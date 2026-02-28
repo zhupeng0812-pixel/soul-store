@@ -403,7 +403,7 @@ export interface ShellListResponse {
   - Logo 链接到 `/`。
   - 主导航：Dashboard、灵魂、模板、壳、设置（根据权限显隐）。
   - 右侧：当前用户 `display_name` 或 `username`，下拉：个人设置、API Key、退出登录。
-- **侧边栏**：根据当前一级菜单展示二级项（如 灵魂 → 列表/创建，模板 → 列表/内置模板，壳 → 列表/文件管理，设置 → 用户/组织/部门/角色/API Key）。
+- **侧边栏**：根据当前一级菜单展示二级项（如 灵魂 → 列表/创建灵魂，模板 → 列表/**创建模板**，壳 → 列表/文件管理，设置 → 用户/组织/部门/角色/API Key）。
 - **权限**：无 `soul:read` 可不显示“灵魂”；无 `template:read` 不显示“模板”；无 `shell:read` 不显示“壳”；无 `user:read` 或 `org:manage` 等不显示“设置”或对应子项。403 时可在内容区提示“无权限”。
 
 ---
@@ -472,7 +472,8 @@ export interface ShellListResponse {
 #### 5.4.1 模板列表（TemplateListView）— P0
 
 - **路由**：`/templates`。
-- **展示**：卡片式。每卡：图标(icon)、名称、描述、分类、标签、使用次数(usage_count)、是否内置；操作：查看、使用（创建灵魂）、派生、编辑、删除（仅非内置且有权）。
+- **展示**：卡片式/表格。每卡：图标(icon)、名称、描述、分类、标签、使用次数(usage_count)、是否内置；操作：查看、使用（创建灵魂）、派生、编辑、删除（仅非内置且有权）。
+- **顶部操作**：**「新增」按钮**（非「新增灵魂（选模板）」），点击打开**创建模板页面**（`/templates/create`）。
 - **筛选**：分类(category)、是否仅内置(is_builtin)，对应 `GET /api/v1/templates` 的 query。
 - **数据**：`GET /api/v1/templates`、`GET /api/v1/templates/builtin`（内置单独展示或合并展示）。
 - **权限**：`template:read`；`template:update`/`template:delete` 控制编辑/删除；`soul:create` 控制“使用（创建灵魂）”。
@@ -482,16 +483,24 @@ export interface ShellListResponse {
 - **路由**：`/templates/:id`。
 - **数据**：`GET /api/v1/templates/:id`，得到 TemplateResponse（含 soul、identity 等完整内容）。
 - **布局**：同灵魂详情，Tab 展示各 Markdown 字段只读渲染；显示 usage_count、author、created_at/updated_at。
-- **操作**：从该模板创建灵魂、派生为新模板、编辑、删除（非内置）。
+- **操作**：从该模板创建灵魂、**派生**、**编辑**、删除（非内置）。**「编辑」按钮**位于「派生」右侧，单击后页面进入**编辑模式**（同页切换为可编辑表单）；编辑完成后可选择**保存**或**取消**（取消恢复只读）。
 - **权限**：`template:read`；`template:update`/`template:delete`、`template:create`（派生）、`soul:create`（创建灵魂）。
 
-#### 5.4.3 模板创建/编辑（TemplateFormView）— P1
+#### 5.4.3 创建模板页（TemplateCreateView）— P0
 
-- **路由**：`/templates/create`、`/templates/:id/edit`。
-- **创建**：表单 TemplateCreate，提交 `POST /api/v1/templates`。
-- **编辑**：先 GET 详情，再 `PUT` 或 `PATCH /api/v1/templates/:id`。
+- **路由**：`/templates/create`。
+- **入口**：模板列表页顶部「新增」按钮、**左侧菜单栏「创建模板」**。
+- **布局**：与模板详情页类似，但为**编辑模式**（表单可编辑）。包含：名称、描述、分类、图标等基础字段，以及 SOUL、IDENTITY、USER、AGENTS、BOOTSTRAP、TOOLS、HEARTBEAT 等 Markdown 编辑区（Tab 或折叠）。
+- **从灵魂作为基础**：可从**当前灵魂列表**筛选并**选择一条灵魂**作为新模板的基础内容；选择后拉取该灵魂详情，将各 Markdown 字段预填到表单，用户可再编辑后提交。
+- **提交**：`POST /api/v1/templates`（TemplateCreate），成功后跳转模板详情。
+- **权限**：`template:create`。
+
+#### 5.4.4 模板编辑（详情内编辑 / TemplateFormView）— P1
+
+- **路由**：模板详情页内编辑（无独立 `/templates/:id/edit` 亦可），或 `/templates/:id/edit`。
+- **编辑**：在模板详情页点击「编辑」进入编辑模式，先 GET 详情，表单绑定后 `PATCH /api/v1/templates/:id`；编辑完成后可选**保存**或**取消**。
 - **从灵魂保存为模板**：在灵魂详情点“保存为模板”，调用 `POST /api/v1/souls/:id/save-as-template`，可选填新模板名称等，成功后跳转模板详情。
-- **权限**：`template:create`、`template:update`。
+- **权限**：`template:update`。
 
 ---
 
@@ -601,9 +610,9 @@ export interface ShellListResponse {
 
 /templates            → TemplateListView
 /templates/builtin    → 可合并到 TemplateListView 或单独
-/templates/create     → TemplateFormView（P1）
-/templates/:id        → TemplateDetailView
-/templates/:id/edit   → TemplateFormView（P1）
+/templates/create     → TemplateCreateView（创建模板，P0）
+/templates/:id        → TemplateDetailView（含详情内编辑模式）
+/templates/:id/edit   → 可选独立路由或详情内编辑
 
 /shells               → ShellListView
 /shells/:id           → ShellDetailView（P1）

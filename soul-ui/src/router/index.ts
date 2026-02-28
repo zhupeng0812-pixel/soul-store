@@ -19,6 +19,7 @@ const routes = [
       { path: 'souls/create', name: 'SoulCreate', component: () => import('../views/souls/SoulCreateView.vue'), meta: { title: '创建灵魂' } },
       { path: 'souls/:id', name: 'SoulDetail', component: () => import('../views/souls/SoulDetailView.vue'), meta: { title: '灵魂详情' } },
       { path: 'templates', name: 'TemplateList', component: () => import('../views/templates/TemplateListView.vue'), meta: { title: '模板列表' } },
+      { path: 'templates/create', name: 'TemplateCreate', component: () => import('../views/templates/TemplateCreateView.vue'), meta: { title: '创建模板' } },
       { path: 'templates/:id', name: 'TemplateDetail', component: () => import('../views/templates/TemplateDetailView.vue'), meta: { title: '模板详情' } },
       { path: 'shells', name: 'ShellList', component: () => import('../views/shells/ShellListView.vue'), meta: { title: '壳列表' } },
       { path: 'shells/:id', name: 'ShellDetail', component: () => import('../views/shells/ShellDetailView.vue'), meta: { title: '壳详情' } },

@@ -129,7 +129,7 @@ const categoryOptions = computed(() => {
           style="width: 140px"
         />
       </div>
-      <NButton type="primary" @click="router.push('/souls/create')">新增灵魂（选模板）</NButton>
+      <NButton type="primary" @click="router.push('/templates/create')">新增</NButton>
     </div>
     <NSpin :show="loading">
       <NDataTable

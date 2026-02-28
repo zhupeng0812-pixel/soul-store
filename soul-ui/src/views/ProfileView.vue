@@ -40,7 +40,7 @@ const departmentNames = computed(() => {
 const roleNames = computed(() => {
   const ids = auth.user?.role_ids ?? []
   if (!ids.length) return '—'
-  const names = ids.map((id) => roles.value.find((r) => r.id === id)?.display_name || roles.value.find((r) => r.id === id)?.name ?? id)
+  const names = ids.map((id) => (roles.value.find((r) => r.id === id)?.display_name || roles.value.find((r) => r.id === id)?.name) ?? id)
   return names.join('、')
 })
 

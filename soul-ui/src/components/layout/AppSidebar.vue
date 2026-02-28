@@ -23,6 +23,7 @@ const iconMap: Record<string, string> = {
   'souls-create': '➕',
   templates: '📄',
   'templates-list': '📋',
+  'templates-create': '➕',
   shells: '🖥️',
   'shells-list': '📋',
   settings: '⚙️',
@@ -69,7 +70,10 @@ const menuOptions = computed(() => {
       key: 'templates',
       path: '/templates',
       icon: renderIcon('templates'),
-      children: [{ label: '模板列表', key: 'templates-list', path: '/templates', icon: renderIcon('templates-list') }],
+      children: [
+        { label: '模板列表', key: 'templates-list', path: '/templates', icon: renderIcon('templates-list') },
+        { label: '创建模板', key: 'templates-create', path: '/templates/create', icon: renderIcon('templates-create') },
+      ],
     })
   }
   if (canAccessShells(auth.user)) {
@@ -109,6 +113,7 @@ const keyToPath: Record<string, string> = {
   'souls-list': '/souls',
   'souls-create': '/souls/create',
   'templates-list': '/templates',
+  'templates-create': '/templates/create',
   'shells-list': '/shells',
   users: '/settings/users',
   orgs: '/settings/orgs',
@@ -123,7 +128,7 @@ const activeKey = computed(() => {
   if (path === '/profile') return 'profile'
   if (path.startsWith('/souls/create')) return 'souls-create'
   if (path.startsWith('/souls')) return path === '/souls' ? 'souls-list' : 'souls'
-  if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : 'templates'
+  if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : path === '/templates/create' ? 'templates-create' : 'templates'
   if (path.startsWith('/shells')) return path === '/shells' ? 'shells-list' : 'shells'
   if (path.startsWith('/settings/users')) return 'users'
   if (path.startsWith('/settings/orgs')) return 'orgs'
