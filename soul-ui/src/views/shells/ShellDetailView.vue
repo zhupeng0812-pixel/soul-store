@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NCard, NDescriptions, NDescriptionsItem, NButton, NTag, NSpin, useMessage } from 'naive-ui'
+import { NCard, NDescriptions, NDescriptionsItem, NButton, NTag, NSpin, NSpace, useMessage, useDialog } from 'naive-ui'
 import { getShell, deleteShell } from '../../api/shells'
 import type { ShellResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const shell = ref<ShellResponse | null>(null)
 const loading = ref(true)
 
 const shellId = computed(() => route.params.id as string)
+
+const breadcrumbItems = computed(() => [
+  { label: '总览', path: '/' },
+  { label: '壳列表', path: '/shells' },
+  { label: shell.value?.name ?? '详情' },
+])
 
 onMounted(async () => {
   if (!shellId.value) return
@@ -27,18 +35,27 @@ onMounted(async () => {
 })
 
 function handleDelete() {
-  if (!shell.value || !confirm(`确定注销壳「${shell.value.name}」？`)) return
-  deleteShell(shellId.value)
-    .then(() => {
-      message.success('已注销')
-      router.replace('/shells')
-    })
-    .catch(() => message.error('注销失败'))
+  if (!shell.value) return
+  dialog.warning({
+    title: '确认注销',
+    content: `确定要注销壳「${shell.value.name}」吗？此操作不可恢复。`,
+    positiveText: '确认注销',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      deleteShell(shellId.value)
+        .then(() => {
+          message.success('已注销')
+          router.replace('/shells')
+        })
+        .catch(() => message.error('注销失败'))
+    },
+  })
 }
 </script>
 
 <template>
   <div class="space-y-4">
+    <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="shell">
         <div class="flex items-center justify-between">

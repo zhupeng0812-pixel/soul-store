@@ -1,20 +1,39 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NDataTable, NButton, NSpace, NTag, NSpin, useMessage } from 'naive-ui'
+import { NDataTable, NButton, NSpace, NInput, NTag, NSpin, useMessage, useDialog } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
-import { h } from 'vue'
 import { listShells, deleteShell } from '../../api/shells'
 import type { ShellListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const list = ref<ShellListResponse[]>([])
 const loading = ref(true)
+const search = ref('')
+
+const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '壳列表' }]
+
+const filteredList = computed(() =>
+  list.value.filter((s) => !search.value || s.name.toLowerCase().includes(search.value.toLowerCase()))
+)
 
 const columns: DataTableColumns<ShellListResponse> = [
-  { title: '名称', key: 'name', ellipsis: { tooltip: true } },
+  {
+    title: '名称',
+    key: 'name',
+    ellipsis: { tooltip: true },
+    sorter: (a, b) => a.name.localeCompare(b.name),
+    render: (r) =>
+      h(
+        'span',
+        { class: 'cursor-pointer text-blue-600 hover:underline', onClick: () => router.push(`/shells/${r.id}`) },
+        r.name
+      ),
+  },
   { title: '类型', key: 'agent_type', width: 100 },
   {
     title: '状态',
@@ -26,7 +45,13 @@ const columns: DataTableColumns<ShellListResponse> = [
       return h(NTag, { type, size: 'small' }, () => status)
     },
   },
-  { title: '创建时间', key: 'created_at', width: 180, render: (r) => formatDate(r.created_at) },
+  {
+    title: '创建时间',
+    key: 'created_at',
+    width: 180,
+    render: (r) => formatDate(r.created_at),
+    sorter: (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+  },
   {
     title: '操作',
     key: 'actions',
@@ -43,13 +68,20 @@ const columns: DataTableColumns<ShellListResponse> = [
 ]
 
 function handleDelete(id: string, name: string) {
-  if (!confirm(`确定注销壳「${name}」？`)) return
-  deleteShell(id)
-    .then(() => {
-      message.success('已注销')
-      list.value = list.value.filter((x) => x.id !== id)
-    })
-    .catch(() => message.error('注销失败'))
+  dialog.warning({
+    title: '确认注销',
+    content: `确定要注销壳「${name}」吗？此操作不可恢复。`,
+    positiveText: '确认注销',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      deleteShell(id)
+        .then(() => {
+          message.success('已注销')
+          list.value = list.value.filter((x) => x.id !== id)
+        })
+        .catch(() => message.error('注销失败'))
+    },
+  })
 }
 
 onMounted(async () => {
@@ -64,9 +96,24 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-4">
-    <h1 class="text-2xl font-semibold text-gray-800">壳列表</h1>
+    <BreadcrumbNav :items="breadcrumbItems" />
+    <div class="flex items-center justify-between">
+      <div class="flex gap-4">
+        <NInput
+          v-model:value="search"
+          placeholder="搜索名称"
+          clearable
+          style="max-width: 240px"
+        />
+      </div>
+      <NButton type="primary" disabled title="壳由 Soul-Agent 注册">新增（Agent 注册）</NButton>
+    </div>
     <NSpin :show="loading">
-      <NDataTable :columns="columns" :data="list" :row-key="(r) => r.id" />
+      <NDataTable
+        :columns="columns"
+        :data="filteredList"
+        :row-key="(r) => r.id"
+      />
     </NSpin>
   </div>
 </template>

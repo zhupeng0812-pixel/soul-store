@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { NConfigProvider, NMessageProvider } from 'naive-ui'
+import { NConfigProvider, NMessageProvider, NDialogProvider } from 'naive-ui'
 import { useAuthStore } from './stores/auth'
 import { onUnauthorized, getRefreshToken } from './api/client'
 
@@ -26,7 +26,9 @@ onMounted(async () => {
 <template>
   <NConfigProvider>
     <NMessageProvider>
-      <router-view />
+      <NDialogProvider>
+        <router-view />
+      </NDialogProvider>
     </NMessageProvider>
   </NConfigProvider>
 </template>

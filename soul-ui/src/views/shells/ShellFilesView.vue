@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { NCard, NButton, NInput, NSpin, NList, NListItem, NThing, useMessage } from 'naive-ui'
 import { listShellFiles, getShellFile, deleteShellFile } from '../../api/shellFiles'
 import type { FileListEntry } from '../../api/shellFiles'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -15,6 +16,12 @@ const entries = ref<FileListEntry[]>([])
 const loading = ref(true)
 const fileContent = ref<string | null>(null)
 const currentPath = ref('')
+
+const breadcrumbItems = computed(() => [
+  { label: '总览', path: '/' },
+  { label: '壳列表', path: '/shells' },
+  { label: '文件管理' },
+])
 
 async function loadDir(p: string) {
   if (!shellId.value) return
@@ -106,6 +113,7 @@ watch(path, (p) => loadDir(p || ''), { immediate: false })
 
 <template>
   <div class="space-y-4">
+    <BreadcrumbNav :items="breadcrumbItems" />
     <div class="flex items-center justify-between">
       <h1 class="text-2xl font-semibold text-gray-800">壳文件管理</h1>
       <NButton quaternary @click="$router.push(`/shells/${shellId}`)">返回壳详情</NButton>

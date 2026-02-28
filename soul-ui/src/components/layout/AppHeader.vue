@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { NButton, NDropdown, NAvatar } from 'naive-ui'
-import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+
+const pageTitle = computed(() => (route.meta.title as string) ?? 'SoulStore')
 
 const options = [
   { label: '个人设置', key: 'profile' },
@@ -20,7 +24,7 @@ function handleSelect(key: string) {
   } else if (key === 'apikeys') {
     router.push('/settings/apikeys')
   } else if (key === 'profile') {
-    router.push('/settings/apikeys')
+    router.push('/profile')
   }
 }
 </script>
@@ -28,7 +32,7 @@ function handleSelect(key: string) {
 <template>
   <header class="flex h-14 items-center justify-between border-b border-gray-200 bg-white px-6">
     <div class="flex items-center gap-4">
-      <router-link to="/" class="text-xl font-semibold text-gray-800">SoulStore</router-link>
+      <h1 class="text-xl font-semibold text-gray-800">{{ pageTitle }}</h1>
     </div>
     <div class="flex items-center gap-3">
       <NDropdown :options="options" trigger="click" @select="handleSelect">

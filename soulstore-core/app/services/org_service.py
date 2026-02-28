@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.department import Department
@@ -56,6 +56,22 @@ async def update_org(db: AsyncSession, org: Organization, data: OrgUpdate) -> Or
         org.settings = data.settings
     await db.flush()
     return org
+
+
+async def delete_org(db: AsyncSession, org: Organization) -> None:
+    """删除组织：先删除其下所有部门，若有用户归属该组织则拒绝删除。"""
+    # 删除该组织下所有部门
+    await db.execute(delete(Department).where(Department.org_id == org.id))
+    await db.flush()
+    # 若有用户属于该组织则不允许删除
+    result = await db.execute(select(User).where(User.org_id == org.id).limit(1))
+    if result.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="组织下仍有用户，请先移除或转移用户后再删除",
+        )
+    await db.delete(org)
+    await db.flush()
 
 
 # --- Departments ---

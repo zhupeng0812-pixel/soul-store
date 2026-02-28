@@ -24,6 +24,10 @@ export async function updateOrg(
   return data
 }
 
+export async function deleteOrg(id: string): Promise<void> {
+  await apiClient.delete(`/api/v1/orgs/${id}`)
+}
+
 export async function listDepartments(orgId: string): Promise<DepartmentResponse[]> {
   const { data } = await apiClient.get<DepartmentResponse[]>(`/api/v1/orgs/${orgId}/departments`)
   return data

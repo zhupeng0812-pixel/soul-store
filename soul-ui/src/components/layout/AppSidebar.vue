@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { NMenu } from 'naive-ui'
+import { ref, computed, h } from 'vue'
+import { NMenu, NButton, NTooltip } from 'naive-ui'
 import { useRouter, useRoute } from 'vue-router'
-import { computed } from 'vue'
 import { useAuthStore } from '../../stores/auth'
 import {
   canAccessSouls,
@@ -14,17 +14,52 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
+const collapsed = ref(false)
+
+const iconMap: Record<string, string> = {
+  dashboard: '📊',
+  souls: '🌀',
+  'souls-list': '📋',
+  'souls-create': '➕',
+  templates: '📄',
+  'templates-list': '📋',
+  shells: '🖥️',
+  'shells-list': '📋',
+  settings: '⚙️',
+  users: '👥',
+  orgs: '🏢',
+  roles: '🔐',
+  apikeys: '🔑',
+  profile: '👤',
+}
+
+function renderIcon(key: string) {
+  return () => h('span', { class: 'sidebar-icon' }, iconMap[key] || '•')
+}
+
 const menuOptions = computed(() => {
-  const items: Array<{ label: string; key: string; path?: string; children?: Array<{ label: string; key: string; path: string }> }> = []
-  items.push({ label: '总览', key: 'dashboard', path: '/' })
+  const items: Array<{
+    label: string
+    key: string
+    path?: string
+    icon?: () => unknown
+    children?: Array<{ label: string; key: string; path: string; icon?: () => unknown }>
+  }> = []
+  items.push({
+    label: '总览',
+    key: 'dashboard',
+    path: '/',
+    icon: renderIcon('dashboard'),
+  })
   if (canAccessSouls(auth.user)) {
     items.push({
       label: '灵魂',
       key: 'souls',
       path: '/souls',
+      icon: renderIcon('souls'),
       children: [
-        { label: '灵魂列表', key: 'souls-list', path: '/souls' },
-        { label: '创建灵魂', key: 'souls-create', path: '/souls/create' },
+        { label: '灵魂列表', key: 'souls-list', path: '/souls', icon: renderIcon('souls-list') },
+        { label: '创建灵魂', key: 'souls-create', path: '/souls/create', icon: renderIcon('souls-create') },
       ],
     })
   }
@@ -33,7 +68,8 @@ const menuOptions = computed(() => {
       label: '模板',
       key: 'templates',
       path: '/templates',
-      children: [{ label: '模板列表', key: 'templates-list', path: '/templates' }],
+      icon: renderIcon('templates'),
+      children: [{ label: '模板列表', key: 'templates-list', path: '/templates', icon: renderIcon('templates-list') }],
     })
   }
   if (canAccessShells(auth.user)) {
@@ -41,7 +77,8 @@ const menuOptions = computed(() => {
       label: '壳',
       key: 'shells',
       path: '/shells',
-      children: [{ label: '壳列表', key: 'shells-list', path: '/shells' }],
+      icon: renderIcon('shells'),
+      children: [{ label: '壳列表', key: 'shells-list', path: '/shells', icon: renderIcon('shells-list') }],
     })
   }
   if (canAccessSettings(auth.user)) {
@@ -49,14 +86,21 @@ const menuOptions = computed(() => {
       label: '设置',
       key: 'settings',
       path: '/settings/users',
+      icon: renderIcon('settings'),
       children: [
-        { label: '用户', key: 'users', path: '/settings/users' },
-        { label: '组织', key: 'orgs', path: '/settings/orgs' },
-        { label: '角色', key: 'roles', path: '/settings/roles' },
-        { label: 'API Key', key: 'apikeys', path: '/settings/apikeys' },
+        { label: '用户', key: 'users', path: '/settings/users', icon: renderIcon('users') },
+        { label: '组织与部门', key: 'orgs', path: '/settings/orgs', icon: renderIcon('orgs') },
+        { label: '角色', key: 'roles', path: '/settings/roles', icon: renderIcon('roles') },
+        { label: 'API Key', key: 'apikeys', path: '/settings/apikeys', icon: renderIcon('apikeys') },
       ],
     })
   }
+  items.push({
+    label: '个人设置',
+    key: 'profile',
+    path: '/profile',
+    icon: renderIcon('profile'),
+  })
   return items
 })
 
@@ -70,11 +114,13 @@ const keyToPath: Record<string, string> = {
   orgs: '/settings/orgs',
   roles: '/settings/roles',
   apikeys: '/settings/apikeys',
+  profile: '/profile',
 }
 
 const activeKey = computed(() => {
   const path = route.path
   if (path === '/') return 'dashboard'
+  if (path === '/profile') return 'profile'
   if (path.startsWith('/souls/create')) return 'souls-create'
   if (path.startsWith('/souls')) return path === '/souls' ? 'souls-list' : 'souls'
   if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : 'templates'
@@ -93,13 +139,53 @@ function handleUpdateValue(key: string) {
 </script>
 
 <template>
-  <aside class="w-56 shrink-0 border-r border-gray-200 bg-white">
+  <aside
+    class="sidebar flex shrink-0 flex-col border-r border-gray-200 bg-white transition-[width] duration-200"
+    :class="collapsed ? 'w-[64px]' : 'w-56'"
+  >
+    <div
+      class="flex h-14 items-center border-b border-gray-100"
+      :class="collapsed ? 'justify-center px-0' : 'justify-between px-3'"
+    >
+      <span v-if="!collapsed" class="font-semibold text-gray-800">SoulStore</span>
+      <NTooltip v-if="collapsed" placement="right">
+        <template #trigger>
+          <NButton
+            quaternary
+            circle
+            size="small"
+            @click="collapsed = !collapsed"
+          >
+            →
+          </NButton>
+        </template>
+        展开菜单
+      </NTooltip>
+      <NButton
+        v-else
+        quaternary
+        circle
+        size="small"
+        class="shrink-0"
+        @click="collapsed = !collapsed"
+      >
+        ←
+      </NButton>
+    </div>
     <NMenu
       :value="activeKey"
-      :options="menuOptions"
-      :expand-icon="undefined"
-      style="height: 100%"
+      :options="(menuOptions as any)"
+      :collapsed="collapsed"
+      :collapsed-width="64"
+      style="height: calc(100vh - 56px); flex: 1"
       @update:value="handleUpdateValue"
     />
   </aside>
 </template>
+
+<style scoped>
+.sidebar-icon {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+</style>

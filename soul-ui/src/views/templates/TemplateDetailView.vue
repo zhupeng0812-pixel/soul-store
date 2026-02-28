@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NCard, NTabs, NTabPane, NButton, NDescriptions, NDescriptionsItem, NTag, NSpin, useMessage } from 'naive-ui'
+import { NCard, NTabs, NTabPane, NButton, NDescriptions, NDescriptionsItem, NTag, NSpin, useMessage, useDialog } from 'naive-ui'
 import { getTemplate, forkTemplate, deleteTemplate } from '../../api/templates'
 import type { TemplateResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const template = ref<TemplateResponse | null>(null)
 const loading = ref(true)
 
 const templateId = computed(() => route.params.id as string)
+
+const breadcrumbItems = computed(() => [
+  { label: '总览', path: '/' },
+  { label: '模板列表', path: '/templates' },
+  { label: template.value?.name ?? '详情' },
+])
 
 const mdTabs = [
   { name: 'SOUL', key: 'soul' },
@@ -50,13 +58,21 @@ function handleDelete() {
     message.warning('内置模板不可删除')
     return
   }
-  if (!template.value || !confirm(`确定删除模板「${template.value.name}」？`)) return
-  deleteTemplate(templateId.value)
-    .then(() => {
-      message.success('已删除')
-      router.replace('/templates')
-    })
-    .catch(() => message.error('删除失败'))
+  if (!template.value) return
+  dialog.warning({
+    title: '确认删除',
+    content: `确定要删除模板「${template.value.name}」吗？此操作不可恢复。`,
+    positiveText: '确认删除',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      deleteTemplate(templateId.value)
+        .then(() => {
+          message.success('已删除')
+          router.replace('/templates')
+        })
+        .catch(() => message.error('删除失败'))
+    },
+  })
 }
 
 onMounted(load)
@@ -64,6 +80,7 @@ onMounted(load)
 
 <template>
   <div class="space-y-4">
+    <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="template">
         <div class="flex items-center justify-between">

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { NGrid, NGi, NCard, NStatistic, NSpin, NButton } from 'naive-ui'
+import BreadcrumbNav from '../components/layout/BreadcrumbNav.vue'
 import { listSouls } from '../api/souls'
 import { listTemplates } from '../api/templates'
 import { listShells } from '../api/shells'
@@ -13,6 +14,7 @@ const templateCount = ref(0)
 const shellCount = ref(0)
 const shellOnlineCount = ref(0)
 const loading = ref(true)
+const breadcrumbItems = [{ label: '总览' }]
 
 onMounted(async () => {
   try {
@@ -41,7 +43,7 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-6">
-    <h1 class="text-2xl font-semibold text-gray-800">总览</h1>
+    <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <NGrid :cols="4" :x-gap="16">
         <NGi>

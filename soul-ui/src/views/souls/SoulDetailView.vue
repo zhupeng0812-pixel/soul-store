@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NCard, NTabs, NTabPane, NButton, NSpace, NSpin, NDescriptions, NDescriptionsItem, useMessage } from 'naive-ui'
+import { NCard, NTabs, NTabPane, NButton, NSpace, NSpin, NDescriptions, NDescriptionsItem, useMessage, useDialog } from 'naive-ui'
 import { getSoul, listSoulVersions, deleteSoul, exportSoul, saveAsTemplate } from '../../api/souls'
 import type { SoulResponse, SoulVersionResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const soul = ref<SoulResponse | null>(null)
 const versions = ref<SoulVersionResponse[]>([])
 const loading = ref(true)
 const exporting = ref(false)
 
 const soulId = computed(() => route.params.id as string)
+
+const breadcrumbItems = computed(() => [
+  { label: '总览', path: '/' },
+  { label: '灵魂列表', path: '/souls' },
+  { label: soul.value?.name ?? '详情' },
+])
 
 const mdTabs = [
   { name: 'SOUL', key: 'soul' },
@@ -73,13 +81,20 @@ function handleSaveAsTemplate() {
 
 function handleDelete() {
   if (!soul.value) return
-  if (!confirm(`确定删除灵魂「${soul.value.name}」？`)) return
-  deleteSoul(soulId.value)
-    .then(() => {
-      message.success('已删除')
-      router.replace('/souls')
-    })
-    .catch(() => message.error('删除失败'))
+  dialog.warning({
+    title: '确认删除',
+    content: `确定要删除灵魂「${soul.value.name}」吗？此操作不可恢复。`,
+    positiveText: '确认删除',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      deleteSoul(soulId.value)
+        .then(() => {
+          message.success('已删除')
+          router.replace('/souls')
+        })
+        .catch(() => message.error('删除失败'))
+    },
+  })
 }
 
 onMounted(load)
@@ -87,6 +102,7 @@ onMounted(load)
 
 <template>
   <div class="space-y-4">
+    <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="soul">
         <div class="flex items-center justify-between">

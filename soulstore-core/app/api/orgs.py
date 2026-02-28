@@ -73,6 +73,21 @@ async def update_org(
     return org
 
 
+@router.delete("/{org_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_org(
+    org_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.type != "superadmin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only superadmin can delete organization")
+    org = await svc.get_org(db, org_id)
+    if not org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    await svc.delete_org(db, org)
+    return None
+
+
 @router.post("/{org_id}/departments", response_model=DepartmentResponse)
 async def create_department(
     org_id: uuid.UUID,

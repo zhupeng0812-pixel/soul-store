@@ -6,6 +6,7 @@ import { listTemplates } from '../../api/templates'
 import { createSoul } from '../../api/souls'
 import type { TemplateListResponse } from '../../types'
 import type { SoulCreate } from '../../types'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -23,6 +24,12 @@ const form = ref<SoulCreate & { template_id?: string | null }>({
   heartbeat: '',
   memory: '',
 })
+
+const breadcrumbItems = [
+  { label: '总览', path: '/' },
+  { label: '灵魂列表', path: '/souls' },
+  { label: '创建灵魂' },
+]
 
 const templateOptions = ref<Array<{ label: string; value: string }>>([])
 
@@ -61,6 +68,7 @@ function onSubmit() {
 
 <template>
   <div class="max-w-2xl space-y-4">
+    <BreadcrumbNav :items="breadcrumbItems" />
     <h1 class="text-2xl font-semibold text-gray-800">创建灵魂</h1>
     <NCard>
       <NForm label-placement="top">
@@ -73,8 +81,6 @@ function onSubmit() {
             :options="templateOptions"
             placeholder="选择模板或空白创建"
             clearable
-            value-field="value"
-            label-field="label"
           />
         </NFormItem>
         <NFormItem>

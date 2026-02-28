@@ -110,6 +110,11 @@ async def test_orgs_crud(client: AsyncClient, auth_headers: dict):
     assert r.status_code == 200
     assert r.json()["name"] == name2
 
+    r = await client.delete(f"{BASE}/orgs/{org_id}", headers=auth_headers)
+    assert r.status_code == 204
+    r = await client.get(f"{BASE}/orgs/{org_id}", headers=auth_headers)
+    assert r.status_code == 404
+
 
 # ---------- 部门 ----------
 @pytest.mark.asyncio
