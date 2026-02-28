@@ -18,8 +18,10 @@ class UserInfo(BaseModel):
     username: str
     display_name: str
     email: str | None = None
+    phone: str | None = None
     type: str
     org_id: uuid.UUID | None = None
+    department_ids: list = []
     role_ids: list = []
-    
+
     model_config = {"from_attributes": True}

@@ -95,7 +95,9 @@ def user_to_info(user: User) -> UserInfo:
         username=user.username,
         display_name=user.display_name or "",
         email=user.email,
+        phone=user.phone,
         type=user.type,
         org_id=user.org_id,
+        department_ids=user.department_ids or [],
         role_ids=user.role_ids or [],
     )

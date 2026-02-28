@@ -59,6 +59,8 @@ class UserListResponse(BaseModel):
     type: str
     status: str
     org_id: uuid.UUID | None
+    department_ids: list = []
+    role_ids: list = []
     created_at: datetime
 
     model_config = {"from_attributes": True}

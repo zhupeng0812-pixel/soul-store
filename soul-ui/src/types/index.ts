@@ -16,8 +16,10 @@ export interface UserInfo {
   username: string
   display_name: string
   email: string | null
+  phone?: string | null
   type: string
   org_id: string | null
+  department_ids: string[]
   role_ids: string[]
 }
 
@@ -248,6 +250,8 @@ export interface UserListResponse {
   type: string
   status: string
   org_id: string | null
+  department_ids: string[]
+  role_ids: string[]
   created_at: string
 }
 

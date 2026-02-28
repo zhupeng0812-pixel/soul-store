@@ -8,6 +8,7 @@ import type {
 
 export async function listUsers(params?: {
   org_id?: string
+  department_id?: string
   limit?: number
   offset?: number
 }): Promise<UserListResponse[]> {
