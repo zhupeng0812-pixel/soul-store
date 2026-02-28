@@ -1,0 +1,206 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.deps import get_current_user
+from app.db.database import get_db
+from app.models.user import User
+from app.schemas.soul import (
+    SoulCreate,
+    SoulImportRequest,
+    SoulListResponse,
+    SoulResponse,
+    SoulUpdate,
+    SoulVersionResponse,
+)
+from app.schemas.template import TemplateResponse
+from app.services import soul_service as svc
+
+router = APIRouter(prefix="/souls", tags=["souls"])
+
+
+@router.post("", response_model=SoulResponse)
+async def create_soul(
+    body: SoulCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.create_soul(db, current_user.id, current_user.org_id, body)
+    await db.refresh(soul)
+    return soul
+
+
+@router.get("", response_model=list[SoulListResponse])
+async def list_souls(
+    limit: int = 50,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    souls = await svc.list_souls(
+        db,
+        owner_id=current_user.id,
+        org_id=current_user.org_id,
+        limit=min(limit, 100),
+        offset=offset,
+    )
+    return souls
+
+
+@router.post("/import", response_model=SoulResponse)
+async def import_soul(
+    body: SoulImportRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.import_soul(db, current_user.id, current_user.org_id, body)
+    await db.refresh(soul)
+    return soul
+
+
+@router.get("/{soul_id}", response_model=SoulResponse)
+async def get_soul(
+    soul_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    return soul
+
+
+@router.put("/{soul_id}", response_model=SoulResponse)
+async def put_soul(
+    soul_id: uuid.UUID,
+    body: SoulUpdate,
+    change_summary: str = "",
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    soul = await svc.update_soul(db, soul, body, current_user.id, change_summary)
+    await db.refresh(soul)
+    return soul
+
+
+@router.patch("/{soul_id}", response_model=SoulResponse)
+async def update_soul(
+    soul_id: uuid.UUID,
+    body: SoulUpdate,
+    change_summary: str = "",
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    soul = await svc.update_soul(db, soul, body, current_user.id, change_summary)
+    await db.refresh(soul)
+    return soul
+
+
+@router.post("/{soul_id}/export", response_model=SoulResponse)
+async def export_soul(
+    soul_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    return soul
+
+
+class SaveAsTemplateRequest(BaseModel):
+    name: str
+    description: str = ""
+    category: str = "general"
+    tags: list[str] = []
+    icon: str = "🤖"
+
+
+@router.post("/{soul_id}/save-as-template", response_model=TemplateResponse)
+async def save_soul_as_template(
+    soul_id: uuid.UUID,
+    body: SaveAsTemplateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    tpl = await svc.save_as_template(
+        db, soul, body.name, body.description, body.category, body.tags, body.icon,
+        author_id=current_user.id, org_id=current_user.org_id,
+    )
+    await db.refresh(tpl)
+    return tpl
+
+
+@router.delete("/{soul_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_soul(
+    soul_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    await svc.delete_soul(db, soul)
+    return None
+
+
+@router.get("/{soul_id}/versions", response_model=list[SoulVersionResponse])
+async def list_soul_versions(
+    soul_id: uuid.UUID,
+    limit: int = 50,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    versions = await svc.get_soul_versions(
+        db, soul_id, owner_id=current_user.id, limit=min(limit, 100), offset=offset
+    )
+    return versions
+
+
+@router.get("/{soul_id}/versions/{version}", response_model=SoulVersionResponse)
+async def get_soul_version(
+    soul_id: uuid.UUID,
+    version: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    soul = await svc.get_soul(
+        db, soul_id, owner_id=current_user.id, org_id=current_user.org_id
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    ver = await svc.get_soul_version(db, soul_id, version, owner_id=current_user.id)
+    if not ver:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Version not found"
+        )
+    return ver

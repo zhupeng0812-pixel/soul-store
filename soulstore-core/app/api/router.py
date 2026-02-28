@@ -1,0 +1,28 @@
+from fastapi import APIRouter
+
+from app.api.apikeys import router as apikeys_router
+from app.api.auth import router as auth_router
+from app.api.departments import router as departments_router
+from app.api.orgs import router as orgs_router
+from app.api.possessions import router as possessions_router
+from app.api.roles import router as roles_router
+from app.api.shell_files import router as shell_files_router
+from app.api.shells import router as shells_router
+from app.api.souls import router as souls_router
+from app.api.sync import router as sync_router
+from app.api.templates import router as templates_router
+from app.api.users import router as users_router
+
+api = APIRouter(prefix="/api/v1")
+api.include_router(auth_router)
+api.include_router(users_router)
+api.include_router(orgs_router)
+api.include_router(departments_router)
+api.include_router(roles_router)
+api.include_router(souls_router)
+api.include_router(templates_router)
+api.include_router(shells_router)
+api.include_router(shell_files_router)
+api.include_router(sync_router)
+api.include_router(possessions_router)
+api.include_router(apikeys_router)

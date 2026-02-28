@@ -1,0 +1,56 @@
+# Scripts
+
+## run-api-tests.sh — 一键接口测试
+
+运行 SoulStore Core 全部 API 测试，并将结果写入 **output/** 目录。
+
+**用法：**
+
+```bash
+# 在 soul-store 项目根目录
+./scripts/run-api-tests.sh
+# 或
+bash scripts/run-api-tests.sh
+```
+
+**前置条件：** 数据库已就绪（可先执行一次 `./scripts/dev-start.sh`，待服务启动后 Ctrl+C 停止，再执行本脚本；或手动完成 docker-compose、迁移与 seed）。
+
+**输出文件（均在 `output/` 下）：**
+
+| 文件 | 说明 |
+|------|------|
+| test-report.txt | 完整控制台输出 |
+| test-results.xml | JUnit XML（供 CI 解析） |
+| test-summary.txt | 简要摘要（结果、退出码、最后几行） |
+| test-report-{时间戳}.txt | 带时间戳的副本，便于保留历史 |
+| test-results-{时间戳}.xml | 带时间戳的 JUnit 副本 |
+
+---
+
+## dev-start.sh — 一键启动开发服务
+
+在项目根目录执行，自动完成：
+
+1. 启动 PostgreSQL（Docker）
+2. 等待数据库就绪
+3. 安装 soulstore-core 依赖（`uv sync`）
+4. 执行数据库迁移（`alembic upgrade head`）
+5. 初始化种子数据（superadmin + 内置模板）
+6. 启动 API 服务（`uvicorn --reload`，端口 8000）
+
+**用法：**
+
+```bash
+# 在 soul-store 项目根目录
+./scripts/dev-start.sh
+# 或
+bash scripts/dev-start.sh
+```
+
+**前置条件：** 已安装 [Docker](https://docs.docker.com/get-docker/) 与 [uv](https://docs.astral.sh/uv/)。
+
+启动后：
+
+- API: http://127.0.0.1:8000
+- 文档: http://127.0.0.1:8000/docs
+- 默认账号: `admin` / `admin123`

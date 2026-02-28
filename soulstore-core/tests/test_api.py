@@ -1,0 +1,612 @@
+"""
+API 端到端测试，覆盖全部 API。
+运行前：docker-compose up -d && uv run alembic upgrade head && uv run python -m seeds.seed
+"""
+import uuid
+
+import pytest
+from httpx import AsyncClient
+
+
+BASE = "/api/v1"
+
+
+# ---------- 健康与未认证 ----------
+@pytest.mark.asyncio
+async def test_health(client: AsyncClient):
+    r = await client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+
+
+# ---------- 认证 ----------
+@pytest.mark.asyncio
+async def test_auth_login(client: AsyncClient):
+    r = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": "admin", "password": "admin123"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert "access_token" in data
+    assert "refresh_token" in data
+    assert data["token_type"] == "bearer"
+
+
+@pytest.mark.asyncio
+async def test_auth_login_invalid(client: AsyncClient):
+    r = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": "admin", "password": "wrong"},
+    )
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_auth_me(client: AsyncClient, auth_headers: dict):
+    r = await client.get(f"{BASE}/auth/me", headers=auth_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["username"] == "admin"
+    assert data["type"] == "superadmin"
+
+
+@pytest.mark.asyncio
+async def test_auth_refresh(client: AsyncClient, auth_headers: dict):
+    login_r = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": "admin", "password": "admin123"},
+    )
+    refresh_token = login_r.json()["refresh_token"]
+    r = await client.post(
+        f"{BASE}/auth/refresh",
+        json={"refresh_token": refresh_token},
+    )
+    assert r.status_code == 200
+    assert "access_token" in r.json()
+
+
+@pytest.mark.asyncio
+async def test_auth_logout(client: AsyncClient):
+    r = await client.post(f"{BASE}/auth/logout")
+    assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_auth_dingtalk_stub(client: AsyncClient):
+    r = await client.post(f"{BASE}/auth/dingtalk")
+    assert r.status_code == 200
+    assert "Not implemented" in r.json().get("message", "")
+
+
+# ---------- 组织 ----------
+@pytest.mark.asyncio
+async def test_orgs_crud(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    name1 = f"Test Org API {unique}"
+    name2 = f"Test Org Updated {unique}"
+    r = await client.post(
+        f"{BASE}/orgs",
+        headers=auth_headers,
+        json={"name": name1, "plan": "free"},
+    )
+    assert r.status_code == 200
+    org = r.json()
+    org_id = org["id"]
+
+    r = await client.get(f"{BASE}/orgs", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/orgs/{org_id}", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["name"] == name1
+
+    r = await client.put(
+        f"{BASE}/orgs/{org_id}",
+        headers=auth_headers,
+        json={"name": name2},
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == name2
+
+
+# ---------- 部门 ----------
+@pytest.mark.asyncio
+async def test_orgs_departments_and_departments_crud(
+    client: AsyncClient, auth_headers: dict
+):
+    unique = uuid.uuid4().hex[:8]
+    r = await client.post(
+        f"{BASE}/orgs",
+        headers=auth_headers,
+        json={"name": f"Org For Depts {unique}", "plan": "free"},
+    )
+    assert r.status_code == 200
+    org_id = r.json()["id"]
+
+    r = await client.post(
+        f"{BASE}/orgs/{org_id}/departments",
+        headers=auth_headers,
+        json={"name": "技术部", "sort_order": 1},
+    )
+    assert r.status_code == 200
+    dept = r.json()
+    dept_id = dept["id"]
+
+    r = await client.get(
+        f"{BASE}/orgs/{org_id}/departments",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    assert len(r.json()) >= 1
+
+    r = await client.get(f"{BASE}/departments/{dept_id}", headers=auth_headers)
+    assert r.status_code == 200
+
+    r = await client.put(
+        f"{BASE}/departments/{dept_id}",
+        headers=auth_headers,
+        json={"name": "技术部-更新", "sort_order": 2},
+    )
+    assert r.status_code == 200
+
+    r = await client.put(
+        f"{BASE}/departments/{dept_id}/members",
+        headers=auth_headers,
+        json={"user_ids": []},
+    )
+    assert r.status_code == 204
+
+    r = await client.delete(f"{BASE}/departments/{dept_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_orgs_sync_dingtalk_stub(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/orgs/{uuid.uuid4()}/sync-dingtalk",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    assert "Not implemented" in r.json().get("message", "")
+
+
+# ---------- 角色 ----------
+@pytest.mark.asyncio
+async def test_roles_crud(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/roles",
+        headers=auth_headers,
+        json={
+            "name": "test-role-api",
+            "display_name": "Test Role",
+            "description": "For API test",
+            "permissions": ["soul:read", "template:read"],
+        },
+    )
+    assert r.status_code == 200
+    role = r.json()
+    role_id = role["id"]
+
+    r = await client.get(f"{BASE}/roles", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/roles/{role_id}", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["name"] == "test-role-api"
+
+    r = await client.put(
+        f"{BASE}/roles/{role_id}",
+        headers=auth_headers,
+        json={"display_name": "Test Role Updated", "permissions": ["soul:read"]},
+    )
+    assert r.status_code == 200
+
+    r = await client.delete(f"{BASE}/roles/{role_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+# ---------- 用户 ----------
+@pytest.mark.asyncio
+async def test_users_crud(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    r = await client.post(
+        f"{BASE}/users",
+        headers=auth_headers,
+        json={
+            "username": f"testuser_api_{unique}",
+            "display_name": "Test User",
+            "password": "testpass123",
+            "type": "normal",
+        },
+    )
+    assert r.status_code == 200
+    user = r.json()
+    user_id = user["id"]
+
+    r = await client.get(f"{BASE}/users", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/users/{user_id}", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["username"] == f"testuser_api_{unique}"
+
+    r = await client.put(
+        f"{BASE}/users/{user_id}",
+        headers=auth_headers,
+        json={"display_name": "Test User Updated"},
+    )
+    assert r.status_code == 200
+
+    r = await client.put(
+        f"{BASE}/users/{user_id}/password",
+        headers=auth_headers,
+        json={"password": "newpass456"},
+    )
+    assert r.status_code == 204
+
+    r = await client.put(
+        f"{BASE}/users/{user_id}/roles",
+        headers=auth_headers,
+        json={"role_ids": []},
+    )
+    assert r.status_code == 204
+
+    r = await client.delete(f"{BASE}/users/{user_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+# ---------- 灵魂 ----------
+@pytest.mark.asyncio
+async def test_souls_import(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/souls/import",
+        headers=auth_headers,
+        json={
+            "name": "Imported Soul",
+            "soul": "# SOUL\n\nImported.",
+            "identity": "# IDENTITY\n\nTest.",
+        },
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == "Imported Soul"
+
+
+@pytest.mark.asyncio
+async def test_souls_crud(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": "API Test Soul",
+            "soul": "# SOUL",
+            "identity": "# IDENTITY",
+        },
+    )
+    assert r.status_code == 200
+    soul = r.json()
+    soul_id = soul["id"]
+
+    r = await client.get(f"{BASE}/souls", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/souls/{soul_id}", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["name"] == "API Test Soul"
+
+    r = await client.put(
+        f"{BASE}/souls/{soul_id}",
+        headers=auth_headers,
+        json={"name": "API Test Soul Updated", "memory": "# MEMORY\n\nUpdated."},
+    )
+    assert r.status_code == 200
+
+    r = await client.patch(
+        f"{BASE}/souls/{soul_id}",
+        headers=auth_headers,
+        json={"identity": "# IDENTITY\n\nPatched."},
+    )
+    assert r.status_code == 200
+
+    r = await client.post(
+        f"{BASE}/souls/{soul_id}/export",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    assert "id" in r.json() and "soul" in r.json()
+
+    r = await client.get(
+        f"{BASE}/souls/{soul_id}/versions",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(
+        f"{BASE}/souls/{soul_id}/versions/1",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+
+    r = await client.post(
+        f"{BASE}/souls/{soul_id}/save-as-template",
+        headers=auth_headers,
+        json={"name": "From Soul Template", "description": "Saved from soul"},
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == "From Soul Template"
+
+    r = await client.delete(f"{BASE}/souls/{soul_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+# ---------- 模板 ----------
+@pytest.mark.asyncio
+async def test_templates_crud(client: AsyncClient, auth_headers: dict):
+    r = await client.get(f"{BASE}/templates", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/templates/builtin", headers=auth_headers)
+    assert r.status_code == 200
+    builtins = r.json()
+    assert isinstance(builtins, list)
+    if builtins:
+        tpl_id = builtins[0]["id"]
+        r = await client.get(f"{BASE}/templates/{tpl_id}", headers=auth_headers)
+        assert r.status_code == 200
+
+    r = await client.post(
+        f"{BASE}/templates",
+        headers=auth_headers,
+        json={
+            "name": "API Test Template",
+            "description": "For test",
+            "category": "general",
+            "soul": "# SOUL",
+        },
+    )
+    assert r.status_code == 200
+    tpl = r.json()
+    tpl_id = tpl["id"]
+
+    r = await client.post(
+        f"{BASE}/templates/{tpl_id}/fork",
+        headers=auth_headers,
+        json={"name": "Forked Template"},
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == "Forked Template"
+
+    r = await client.put(
+        f"{BASE}/templates/{tpl_id}",
+        headers=auth_headers,
+        json={"description": "Updated desc"},
+    )
+    assert r.status_code == 200
+
+    r = await client.patch(
+        f"{BASE}/templates/{tpl_id}",
+        headers=auth_headers,
+        json={"category": "development"},
+    )
+    assert r.status_code == 200
+
+    r = await client.delete(f"{BASE}/templates/{tpl_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+# ---------- 壳 ----------
+@pytest.mark.asyncio
+async def test_shells_crud(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/shells",
+        headers=auth_headers,
+        json={
+            "name": "API Test Shell",
+            "agent_type": "openclaw",
+            "endpoints": {"api": "http://localhost:8080"},
+        },
+    )
+    assert r.status_code == 200
+    shell = r.json()
+    shell_id = shell["id"]
+
+    r = await client.get(f"{BASE}/shells", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/shells/{shell_id}", headers=auth_headers)
+    assert r.status_code == 200
+
+    r = await client.put(
+        f"{BASE}/shells/{shell_id}/heartbeat",
+        headers=auth_headers,
+        json={"health": {"status": "online", "cpu_usage_pct": 10}},
+    )
+    assert r.status_code == 200
+
+    # 壳文件列表：无 file_service 时会 400，视为端点存在即通过
+    r = await client.get(
+        f"{BASE}/shells/{shell_id}/files",
+        headers=auth_headers,
+    )
+    assert r.status_code in (200, 400, 502, 503)
+
+    r = await client.delete(f"{BASE}/shells/{shell_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+# ---------- 寄生（灵魂绑定壳）----------
+@pytest.mark.asyncio
+async def test_possessions_crud(client: AsyncClient, auth_headers: dict):
+    soul_r = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={"name": "Soul For Bind", "soul": "# SOUL"},
+    )
+    assert soul_r.status_code == 200
+    soul_id = soul_r.json()["id"]
+
+    shell_r = await client.post(
+        f"{BASE}/shells",
+        headers=auth_headers,
+        json={"name": "Shell For Bind", "agent_type": "openclaw"},
+    )
+    assert shell_r.status_code == 200
+    shell_id = shell_r.json()["id"]
+
+    r = await client.post(
+        f"{BASE}/possessions",
+        headers=auth_headers,
+        json={"soul_id": soul_id, "shell_id": shell_id},
+    )
+    assert r.status_code == 200
+    pos = r.json()
+    pos_id = pos["id"]
+
+    r = await client.get(
+        f"{BASE}/possessions",
+        headers=auth_headers,
+        params={"soul_id": soul_id},
+    )
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.delete(
+        f"{BASE}/possessions/{pos_id}",
+        headers=auth_headers,
+    )
+    assert r.status_code == 204
+
+    await client.delete(f"{BASE}/souls/{soul_id}", headers=auth_headers)
+    await client.delete(f"{BASE}/shells/{shell_id}", headers=auth_headers)
+
+
+# ---------- 同步 ----------
+@pytest.mark.asyncio
+async def test_sync(client: AsyncClient, auth_headers: dict):
+    soul_r = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={"name": "Sync Test Soul", "soul": "# SOUL"},
+    )
+    assert soul_r.status_code == 200
+    soul_id = soul_r.json()["id"]
+
+    r = await client.get(
+        f"{BASE}/sync/status",
+        headers=auth_headers,
+        params={"soul_id": soul_id, "local_version": 0},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert "version" in data
+    assert "has_update" in data
+
+    r = await client.post(
+        f"{BASE}/sync/pull",
+        headers=auth_headers,
+        json={"soul_id": soul_id, "from_version": 0},
+    )
+    assert r.status_code == 200
+    assert "soul" in r.json() or "version" in r.json()
+
+    r = await client.post(
+        f"{BASE}/sync/push",
+        headers=auth_headers,
+        json={
+            "soul_id": soul_id,
+            "base_version": 1,
+            "memory": "# MEMORY\n\nPushed.",
+            "change_summary": "sync test",
+        },
+    )
+    assert r.status_code == 200
+    assert r.json().get("new_version") or r.json().get("status") == "ok"
+
+    await client.delete(f"{BASE}/souls/{soul_id}", headers=auth_headers)
+
+
+# ---------- API Key ----------
+@pytest.mark.asyncio
+async def test_apikeys_crud(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/apikeys",
+        headers=auth_headers,
+        json={"name": "Test API Key", "permissions": ["soul:read"]},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert "key" in data
+    assert "key_prefix" in data
+    apikey_id = data["id"]
+
+    r = await client.get(f"{BASE}/apikeys", headers=auth_headers)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+    r = await client.get(f"{BASE}/apikeys/{apikey_id}", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["name"] == "Test API Key"
+
+    r = await client.delete(f"{BASE}/apikeys/{apikey_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+
+# ---------- API Key 认证 ----------
+@pytest.mark.asyncio
+async def test_auth_via_apikey(client: AsyncClient, auth_headers: dict):
+    r = await client.post(
+        f"{BASE}/apikeys",
+        headers=auth_headers,
+        json={"name": "Auth Test Key", "permissions": []},
+    )
+    assert r.status_code == 200
+    raw_key = r.json()["key"]
+
+    r = await client.get(
+        f"{BASE}/auth/me",
+        headers={"X-API-Key": raw_key},
+    )
+    assert r.status_code == 200
+    assert r.json()["username"] == "admin"
+
+
+# ---------- 未认证返回 401 ----------
+@pytest.mark.asyncio
+async def test_me_unauthorized(client: AsyncClient):
+    r = await client.get(f"{BASE}/auth/me")
+    assert r.status_code == 401
+
+
+# ---------- 404 / 边界 ----------
+@pytest.mark.asyncio
+async def test_soul_not_found(client: AsyncClient, auth_headers: dict):
+    r = await client.get(
+        f"{BASE}/souls/{uuid.uuid4()}",
+        headers=auth_headers,
+    )
+    assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_shell_files_path(client: AsyncClient, auth_headers: dict):
+    """壳文件 path 端点存在即可；无 file_service 时可能 400/502"""
+    r = await client.post(
+        f"{BASE}/shells",
+        headers=auth_headers,
+        json={"name": "File Test Shell", "agent_type": "openclaw"},
+    )
+    assert r.status_code == 200
+    shell_id = r.json()["id"]
+    r = await client.get(
+        f"{BASE}/shells/{shell_id}/files/some/path",
+        headers=auth_headers,
+    )
+    assert r.status_code in (200, 400, 404, 502)
+    await client.delete(f"{BASE}/shells/{shell_id}", headers=auth_headers)
