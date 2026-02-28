@@ -1,0 +1,43 @@
+import { apiClient } from './client'
+import type {
+  UserCreate,
+  UserUpdate,
+  UserResponse,
+  UserListResponse,
+} from '../types'
+
+export async function listUsers(params?: {
+  org_id?: string
+  limit?: number
+  offset?: number
+}): Promise<UserListResponse[]> {
+  const { data } = await apiClient.get<UserListResponse[]>('/api/v1/users', { params })
+  return data
+}
+
+export async function getUser(id: string): Promise<UserResponse> {
+  const { data } = await apiClient.get<UserResponse>(`/api/v1/users/${id}`)
+  return data
+}
+
+export async function createUser(body: UserCreate): Promise<UserResponse> {
+  const { data } = await apiClient.post<UserResponse>('/api/v1/users', body)
+  return data
+}
+
+export async function updateUser(id: string, body: UserUpdate): Promise<UserResponse> {
+  const { data } = await apiClient.put<UserResponse>(`/api/v1/users/${id}`, body)
+  return data
+}
+
+export async function deleteUser(id: string): Promise<void> {
+  await apiClient.delete(`/api/v1/users/${id}`)
+}
+
+export async function updateUserPassword(id: string, password: string): Promise<void> {
+  await apiClient.put(`/api/v1/users/${id}/password`, { password })
+}
+
+export async function updateUserRoles(id: string, role_ids: string[]): Promise<void> {
+  await apiClient.put(`/api/v1/users/${id}/roles`, { role_ids })
+}

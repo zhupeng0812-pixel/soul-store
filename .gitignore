@@ -1,10 +1,12 @@
 .DS_Store
+Thumbs.db
 
 # 测试输出（脚本生成）
 /output/
 
 # Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -16,6 +18,16 @@ build/
 .pytest_cache/
 .coverage
 htmlcov/
+*.manifest
+
+# Node / soul-ui
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm
+.eslintcache
 
 # 环境与本地配置
 .env
@@ -27,3 +39,4 @@ htmlcov/
 .vscode/
 *.swp
 *.swo
+*~
