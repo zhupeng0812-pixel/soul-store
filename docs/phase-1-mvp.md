@@ -85,6 +85,8 @@
 | 灵魂加密存储 | P1 | AES-256 加密灵魂敏感字段（memory、personality） |
 | 壳注册 | P0 | Agent 上报设备信息，注册为可用壳 |
 | 壳状态心跳 | P1 | Agent 定期上报健康状态（CPU/内存/在线） |
+| ECS 资源池 | P0 | ECS 清单管理（CRUD）、SSH 连接测试、远程命令执行 |
+| ECS→壳注册 | P0 | 通过远程 SSH 在 ECS 上执行 soul-agent init 注册为壳 |
 | 基础同步 API | P0 | 基于版本号的增量同步接口（pull/push） |
 | 用户与组织管理 | P0 | 多用户、组织架构（公司/部门）、兼容钉钉通讯录结构 |
 | 角色权限控制 | P0 | RBAC 权限体系，内置管理员/普通用户，支持自定义角色 |
@@ -124,6 +126,15 @@ GET    /api/v1/shells/:id/files          # 列出壳上的授权根目录
 GET    /api/v1/shells/:id/files/*path    # 浏览目录 / 读取文件
 PUT    /api/v1/shells/:id/files/*path    # 上传文件
 DELETE /api/v1/shells/:id/files/*path    # 删除文件
+
+# ECS 资源池（壳的子模块）
+POST   /api/v1/ecs                       # 创建（录入）ECS 实例
+GET    /api/v1/ecs                       # 列出 ECS 实例
+GET    /api/v1/ecs/:id                  # 获取 ECS 详情
+PUT    /api/v1/ecs/:id                  # 更新 ECS 信息
+DELETE /api/v1/ecs/:id                  # 删除 ECS 记录
+POST   /api/v1/ecs/:id/ssh/test         # 测试 SSH 连接
+POST   /api/v1/ecs/:id/ssh/exec         # 远程 SSH 执行命令
 
 # 同步
 POST   /api/v1/sync/pull          # 拉取远程变更（基于版本号）
@@ -390,6 +401,46 @@ DELETE /api/v1/apikeys/:id        # 吊销 API Key
   "org_id": "org_uuid",
   "created_at": "2026-03-01T00:00:00Z"
 }
+
+// EcsInstance（ECS 云实例 — 壳的资源池）
+// ECS 是 Shell 的子模块，一个 ECS 可注册为一个 Shell
+{
+  "id": "ecs_uuid",
+  "name": "开发机-杭州",
+  "description": "用于日常开发的 ECS 实例",
+  "provider": "aliyun",
+  "region": "cn-hangzhou",
+  "instance_id": "i-bp1a2b3c4d5e6f",
+  "instance_type": "ecs.g7.large",
+  "image_id": "ubuntu_22_04_x64",
+  "network": {
+    "public_ip": "47.96.xx.xx",
+    "private_ip": "172.16.0.100",
+    "vpc_id": "vpc-xxx",
+    "vswitch_id": "vsw-xxx",
+    "security_group_id": "sg-xxx"
+  },
+  "hardware": {
+    "cpu": "2 vCPU",
+    "memory_gb": 8,
+    "disk_gb": 100,
+    "os": "Ubuntu 22.04 LTS",
+    "arch": "x86_64"
+  },
+  "ssh": {
+    "host": "47.96.xx.xx",
+    "port": 22,
+    "username": "root",
+    "auth_type": "password"
+  },
+  "status": "running",
+  "shell_id": "shell_uuid",
+  "org_id": "org_uuid",
+  "owner_id": "user_uuid",
+  "tags": ["dev", "hangzhou"],
+  "created_at": "2026-03-01T00:00:00Z",
+  "updated_at": "2026-03-01T00:00:00Z"
+}
 ```
 
 ---
@@ -596,6 +647,9 @@ soul-agent list           # 从 Core 查询绑定的灵魂列表
 | 壳列表 | P0 | 展示所有注册壳，在线/离线状态、硬件信息 |
 | 壳详情 | P1 | 查看壳的详细信息：能力、绑定的灵魂、健康历史 |
 | 壳文件管理器 | P0 | 远程浏览壳上的文件目录树、查看/编辑文件内容、上传/下载文件 |
+| ECS 列表 | P0 | ECS 清单管理，展示壳注册状态，SSH 连接测试 |
+| ECS 详情 | P0 | ECS 详情、壳关联状态、远程命令执行终端 |
+| ECS 创建 | P0 | 录入 ECS 实例信息（SSH 配置、网络、硬件） |
 | 绑定管理 | P1 | 管理灵魂与壳的绑定关系（寄生） |
 | 同步日志 | P1 | 查看同步历史和状态 |
 | 用户管理 | P0 | 用户列表、创建/编辑用户、分配角色、禁用/删除 |
@@ -761,6 +815,11 @@ SoulStore Core 内部统一使用 JSON 数据模型，通过 Soul-Agent 的适�
 | `shell:delete` | 注销壳 |
 | `shell:files` | 访问壳上的文件 |
 | `shell:bind` | 将灵魂绑定/解绑壳 |
+| `ecs:create` | 创建（录入）ECS 实例 |
+| `ecs:read` | 查看 ECS 列表和详情 |
+| `ecs:update` | 更新 ECS 信息 |
+| `ecs:delete` | 删除 ECS 记录 |
+| `ecs:exec` | 远程 SSH 执行命令（高权限） |
 | `user:read` | 查看用户列表 |
 | `user:create` | 创建用户 |
 | `user:update` | 编辑用户 |
@@ -918,6 +977,7 @@ soul-store/
 │   │   │   ├── template_routes.py
 │   │   │   ├── shell_routes.py
 │   │   │   ├── file_proxy_routes.py   # 壳文件中继代理
+│   │   │   ├── ecs_routes.py          # ECS 资源池 CRUD + SSH 执行
 │   │   │   └── sync_routes.py
 │   │   ├── models/                # 数据模型（SQLAlchemy）
 │   │   │   ├── __init__.py
@@ -928,6 +988,7 @@ soul-store/
 │   │   │   ├── soul.py
 │   │   │   ├── template.py
 │   │   │   ├── shell.py
+│   │   │   ├── ecs.py                 # EcsInstance, EcsSshCredential
 │   │   │   └── possession.py
 │   │   ├── schemas/               # Pydantic 请求/响应模型
 │   │   │   ├── __init__.py
@@ -937,7 +998,8 @@ soul-store/
 │   │   │   ├── role.py
 │   │   │   ├── soul.py
 │   │   │   ├── template.py
-│   │   │   └── shell.py
+│   │   │   ├── shell.py
+│   │   │   └── ecs.py                # EcsCreate, EcsUpdate, EcsResponse, SshExec
 │   │   ├── services/              # 业务逻辑层
 │   │   │   ├── __init__.py
 │   │   │   ├── auth_service.py
@@ -947,6 +1009,8 @@ soul-store/
 │   │   │   ├── soul_service.py
 │   │   │   ├── template_service.py
 │   │   │   ├── shell_service.py
+│   │   │   ├── ecs_service.py         # ECS CRUD 业务逻辑
+│   │   │   ├── ssh_service.py         # SSH 连接测试与命令执行
 │   │   │   └── sync_service.py
 │   │   ├── db/                    # 数据库连接和迁移
 │   │   │   ├── __init__.py
@@ -1137,10 +1201,15 @@ Phase 1 完成时需要通过以下场景验证：
 - [ ] 通过 UI 编辑灵魂信息并保存
 - [ ] 灵魂版本号自动递增
 
-### 场景 3：壳注册和查看
-- [ ] Soul-Agent 在 Mac 上启动并自动注册为壳
-- [ ] Soul-Agent 在另一台设备（Docker 容器模拟）启动注册
-- [ ] Soul-UI 上看到两个壳的在线状态
+### 场景 3：ECS 资源管理与壳注册
+- [ ] 在 Soul-UI ECS 列表页手动录入一台阿里云 ECS 实例（含 SSH 配置）
+- [ ] 测试 SSH 连接成功，返回服务器基本信息
+- [ ] 通过远程命令执行安装 soul-agent 到 ECS 上
+- [ ] 通过远程命令执行 `soul-agent login && soul-agent init` 将 ECS 注册为壳
+- [ ] ECS 详情页显示已注册为壳，可跳转壳详情
+- [ ] Soul-UI 壳列表看到 ECS 注册的壳在线
+- [ ] Soul-Agent 在 Mac 上启动并自动注册为壳（非 ECS 方式）
+- [ ] Soul-UI 上看到多个壳的在线状态
 
 ### 场景 4：壳文件远程管理
 - [ ] Soul-Agent 启动后文件服务自动运行，注册 file_service 端点到 Core
@@ -1195,7 +1264,7 @@ Phase 1 完成时需要通过以下场景验证：
 - ❌ 钉钉通讯录自动同步（部门/成员双向同步） → Phase 2
 - ❌ 钉钉工作通知推送 → Phase 2+
 - ❌ 监控告警（Prometheus） → Phase 3
-- ❌ 云资源编排（Core 调用阿里云 SDK 创建/销毁 ECS，UI 可视化部署 Shell） → Phase 2
+- ❌ 云资源自动编排（Core 调用阿里云 SDK 自动创建/销毁 ECS） → Phase 2（Phase 1 仅支持手动录入 ECS + SSH 远程管理）
 - ❌ WebSocket 实时对话（客户端通过 ws 直连壳上 Agent 对话） → Phase 2
 - ❌ 桌面端客户端（Electron/Tauri，集成对话 + 文件管理） → Phase 2
 - ❌ 移动端 App（iOS/Android） → Phase 2+

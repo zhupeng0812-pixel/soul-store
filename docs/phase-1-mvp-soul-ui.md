@@ -52,6 +52,7 @@ soul-ui/
 │   │   ├── templates.ts
 │   │   ├── shells.ts
 │   │   ├── shellFiles.ts
+│   │   ├── ecs.ts
 │   │   ├── users.ts
 │   │   ├── orgs.ts
 │   │   ├── roles.ts
@@ -174,6 +175,13 @@ soul-ui/
 | 壳文件 | GET | `/api/v1/shells/:id/files/:path` | 获取文件/目录，query: download, stat |
 | 壳文件 | PUT | `/api/v1/shells/:id/files/:path` | 上传/覆盖 |
 | 壳文件 | DELETE | `/api/v1/shells/:id/files/:path` | 删除 |
+| ECS | POST | `/api/v1/ecs` | 创建（录入）ECS 实例 |
+| ECS | GET | `/api/v1/ecs` | 列表，query: limit, offset, status, tag, search |
+| ECS | GET | `/api/v1/ecs/:id` | 详情 EcsResponse |
+| ECS | PUT | `/api/v1/ecs/:id` | 更新 ECS 信息 |
+| ECS | DELETE | `/api/v1/ecs/:id` | 删除 ECS 记录 |
+| ECS SSH | POST | `/api/v1/ecs/:id/ssh/test` | 测试 SSH 连接 |
+| ECS SSH | POST | `/api/v1/ecs/:id/ssh/exec` | 远程 SSH 执行命令 SshExecRequest → SshExecResponse |
 | 同步 | GET | `/api/v1/sync/status` | 同步状态 |
 | 同步 | POST | `/api/v1/sync/pull` | 拉取 |
 | 同步 | POST | `/api/v1/sync/push` | 推送 |
@@ -373,6 +381,81 @@ export interface ShellListResponse {
   updated_at: string
 }
 
+// ========== ECS ==========
+export interface EcsCreate {
+  name: string
+  description?: string
+  provider: string
+  region?: string
+  instance_id?: string
+  instance_type?: string
+  image_id?: string
+  network?: Record<string, unknown>
+  hardware?: Record<string, unknown>
+  ssh: {
+    host: string
+    port?: number
+    username: string
+    auth_type: 'password' | 'key'
+    password?: string
+    private_key?: string
+    passphrase?: string
+  }
+  tags?: string[]
+}
+
+export interface EcsResponse {
+  id: string
+  name: string
+  description: string | null
+  provider: string
+  region: string | null
+  instance_id: string | null
+  instance_type: string | null
+  network: Record<string, unknown> | null
+  hardware: Record<string, unknown> | null
+  ssh: { host: string; port: number; username: string; auth_type: string }
+  status: string
+  shell_id: string | null
+  org_id: string | null
+  owner_id: string
+  tags: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface EcsListResponse {
+  id: string
+  name: string
+  provider: string
+  region: string | null
+  status: string
+  shell_id: string | null
+  tags: string[]
+  network: { public_ip?: string } | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SshTestResult {
+  success: boolean
+  message: string
+  server_info?: { hostname: string; os: string; kernel: string; uptime: string }
+}
+
+export interface SshExecRequest {
+  command: string
+  timeout?: number
+  working_directory?: string
+}
+
+export interface SshExecResponse {
+  exit_code: number
+  stdout: string
+  stderr: string
+  duration_ms: number
+}
+
 // ========== User / Org / Department / Role / Possession / ApiKey / Sync ==========
 // 按 Core 的 UserResponse, OrgResponse, DepartmentResponse, RoleResponse,
 // PossessionListResponse, ApiKeyCreateResponse, SyncStatusResponse 等补充完整
@@ -403,7 +486,7 @@ export interface ShellListResponse {
   - Logo 链接到 `/`。
   - 主导航：Dashboard、灵魂、模板、壳、设置（根据权限显隐）。
   - 右侧：当前用户 `display_name` 或 `username`，下拉：个人设置、API Key、退出登录。
-- **侧边栏**：根据当前一级菜单展示二级项（如 灵魂 → 列表/创建灵魂，模板 → 列表/**创建模板**，壳 → 列表/文件管理，设置 → 用户/组织/部门/角色/API Key）。
+- **侧边栏**：根据当前一级菜单展示二级项（如 灵魂 → 列表/创建灵魂，模板 → 列表/**创建模板**，壳 → 列表/文件管理，ECS → 列表/创建 ECS，设置 → 用户/组织/部门/角色/API Key）。
 - **权限**：无 `soul:read` 可不显示“灵魂”；无 `template:read` 不显示“模板”；无 `shell:read` 不显示“壳”；无 `user:read` 或 `org:manage` 等不显示“设置”或对应子项。403 时可在内容区提示“无权限”。
 
 ---
@@ -536,7 +619,53 @@ export interface ShellListResponse {
 
 ---
 
-### 5.6 绑定管理（寄生）— P1
+### 5.6 ECS 资源池模块
+
+#### 5.6.1 ECS 列表（EcsListView）— P0
+
+- **路由**：`/ecs`。
+- **数据**：`GET /api/v1/ecs`，支持 status、tag、search 筛选。
+- **表格列**：名称、云服务商、地域、公网 IP、实例状态（running/stopped/unknown）、壳注册状态（已注册→绿色/未注册→灰色，已注册时可点击跳转壳详情）、创建时间；操作：查看、终端（远程命令）、删除。
+- **顶部**：搜索框、状态下拉、标签下拉、「+ 创建 ECS」按钮。
+- **权限**：`ecs:read` 可看列表；`ecs:create` 显示创建按钮；`ecs:delete` 显示删除。
+
+#### 5.6.2 ECS 详情（EcsDetailView）— P0
+
+- **路由**：`/ecs/:id`。
+- **数据**：`GET /api/v1/ecs/:id`。
+- **布局**：
+  - **基本信息区**：名称、描述、云服务商、地域、实例 ID、规格、镜像。
+  - **网络信息区**：公网 IP、内网 IP、VPC/VSwitch/安全组。
+  - **硬件信息区**：CPU、内存、磁盘、操作系统、架构。
+  - **SSH 连接区**：地址、端口、用户名、认证方式（不显示密码/密钥），「测试连接」按钮调用 `POST /ecs/:id/ssh/test`。
+  - **壳注册状态区**：
+    - 已注册：显示关联壳名称、Agent 类型、最后心跳、在线状态，提供「查看壳详情」链接。
+    - 未注册：显示「一键初始化为壳」按钮（多步向导：测试连接→安装 Agent→注册壳）。
+  - **远程终端区**：命令输入框 + 输出显示区，调用 `POST /ecs/:id/ssh/exec`，展示 stdout/stderr（stderr 红色）、exit_code、执行耗时。支持命令历史。
+  - **标签区**：展示标签列表。
+- **操作按钮**：编辑、测试连接、删除。
+- **权限**：`ecs:read` 可查看；`ecs:update` 显示编辑；`ecs:exec` 显示终端区和一键初始化；`ecs:delete` 显示删除。
+
+#### 5.6.3 ECS 创建（EcsCreateView）— P0
+
+- **路由**：`/ecs/create`。
+- **表单**（分步或单页）：
+  1. **基本信息**：名称（必填）、描述、云服务商（下拉，默认阿里云）、地域、实例 ID、规格、镜像。
+  2. **网络与硬件**：公网 IP、内网 IP、VPC 等可选字段；CPU、内存、磁盘、操作系统。
+  3. **SSH 配置**：SSH 地址（必填，默认填充公网 IP）、端口（默认 22）、用户名（必填）、认证方式（密码/密钥）、密码或私钥内容。可选「立即测试连接」。
+  4. **标签**：Tag 输入框。
+- **提交**：`POST /api/v1/ecs`，成功后跳转 ECS 详情页。
+- **权限**：`ecs:create`。
+
+#### 5.6.4 ECS 编辑 — P0
+
+- 在 ECS 详情页内编辑或 `/ecs/:id/edit`。
+- 先 GET 详情，表单绑定后 `PUT /api/v1/ecs/:id`。更新 SSH 密码/私钥时需重新输入。
+- **权限**：`ecs:update`。
+
+---
+
+### 5.7 绑定管理（寄生）— P1
 
 - **路由**：`/possessions` 或集成在灵魂详情/壳详情中。
 - **列表**：`GET /api/v1/possessions`，展示 soul_id、shell_id（可解析为灵魂名、壳名）。
@@ -618,6 +747,11 @@ export interface ShellListResponse {
 /shells/:id           → ShellDetailView（P1）
 /shells/:id/files     → ShellFilesView
 /shells/:id/files/*   → ShellFilesView（同一组件，path 用 params）
+
+/ecs                  → EcsListView（ECS 资源池，P0）
+/ecs/create           → EcsCreateView（P0）
+/ecs/:id              → EcsDetailView（含远程终端，P0）
+/ecs/:id/edit         → EcsEditView 或详情内编辑（P0）
 
 /possessions          → 绑定管理（P1）
 
@@ -709,6 +843,22 @@ export interface ShellListResponse {
 | capabilities | dict | 能力清单 | 详情展示 |
 | hardware | dict | os、arch、cpu、memory_gb 等 | 详情展示 |
 
+### 10.4 ECS 实例
+
+| 字段 | 类型 | 说明 | UI 建议 |
+|------|------|------|---------|
+| id, name, description | - | 基础信息 | 列表/详情标题、表单 |
+| provider | string | 云服务商（aliyun 等） | 列表列、详情展示 |
+| region | string | 地域 | 列表列、详情 |
+| instance_id | string | 云平台实例 ID | 详情展示 |
+| instance_type | string | 实例规格 | 详情展示 |
+| network | dict | public_ip、private_ip、vpc 等 | 列表取 public_ip，详情完整展示 |
+| hardware | dict | cpu、memory_gb、disk_gb、os、arch | 详情展示 |
+| ssh | dict | host、port、username、auth_type（不含密码） | 详情展示，不显示密码/密钥 |
+| status | string | running/stopped/unknown | 列表状态列 |
+| shell_id | UUID \| null | 关联壳 ID，非空表示已注册 | 列表「壳状态」列，详情壳关联区 |
+| tags | string[] | 标签 | 列表筛选、详情标签展示 |
+
 ---
 
-本文档与 phase-1-mvp.md、soulstore-core 实际 API 保持同步；若 Core 后续增删改端点，本设计需同步更新。
+本文档与 phase-1-mvp.md、phase-1-mvp-ecs.md、soulstore-core 实际 API 保持同步；若 Core 后续增删改端点，本设计需同步更新。

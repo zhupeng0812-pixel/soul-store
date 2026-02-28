@@ -15,11 +15,12 @@ Soul-Agent 是运行在终端设备上的轻量客户端，负责：
 3. **壳文件服务**：暴露 REST File API，供 Core 中继或客户端直连，实现远程浏览/读写壳上文件。
 4. **适配层**：将 Core 统一的灵魂 JSON 与各终端 Agent 的目录/文件格式互转。
 
-与 Core、UI 的关系：
+与 Core、UI、ECS 的关系：
 
-- **Core**：提供 REST API（灵魂/模板/壳/同步/认证等）；壳文件中继将请求转发到 Soul-Agent File API。
-- **Soul-UI**：通过 Core 管理灵魂/壳；壳文件管理器通过 Core 访问壳文件（中继模式）。
+- **Core**：提供 REST API（灵魂/模板/壳/同步/认证/ECS 等）；壳文件中继将请求转发到 Soul-Agent File API。
+- **Soul-UI**：通过 Core 管理灵魂/壳/ECS；壳文件管理器通过 Core 访问壳文件（中继模式）；ECS 页面可远程 SSH 执行 soul-agent 命令。
 - **Soul-Agent**：使用 Core 的认证（JWT 或 API Key）、调用 Core API、提供 File API 供 Core 或直连访问。
+- **ECS 资源池**：ECS 是壳的资源池，Soul-Agent 安装并运行在 ECS 上；通过 UI 远程 SSH 执行 `soul-agent init` 即可将 ECS 注册为壳。
 
 ---
 
@@ -58,6 +59,7 @@ Soul-Agent 是运行在终端设备上的轻量客户端，负责：
 - 调用 Core `POST /api/v1/shells`，上报：name、agent_type（如 openclaw）、endpoints（含 `file_service`）、capabilities（file_management.root_paths、max_upload_mb 等）、hardware（os、arch、cpu、memory 等）。
 - 将返回的 shell_id 与本地配置持久化，供后续 pull/push、文件服务上报使用。
 - 若已注册（本地已有 shell_id），可支持 `soul-agent init --refresh` 更新端点或能力。
+- **ECS 场景**：在 ECS 上安装 soul-agent 后，通过 UI 远程 SSH 执行 `soul-agent login --server <url> --apikey <key> && soul-agent init`，即可将 ECS 注册为壳。Core 注册壳成功后，可自动关联对应的 ECS 记录（通过 IP 匹配或手动关联）。
 
 ### 3.3 灵魂拉取与同步（P0）
 
@@ -282,5 +284,6 @@ soul-agent/
 ## 十、参考
 
 - `docs/phase-1-mvp.md`：架构、Soul-Agent 小节、同步流程、项目结构。
-- `docs/总结与规划.md`：Core/UI 完成情况与 Soul-Agent 在整体中的位置。
+- `docs/phase-1-mvp-ecs.md`：ECS 资源池设计，Soul-Agent 在 ECS 上的安装与初始化流程。
+- `docs/phase-1-总结与规划.md`：Core/UI 完成情况与 Soul-Agent 在整体中的位置。
 - soulstore-core：`app/api/`、`app/schemas/sync.py`、`app/services/sync_service.py`、`app/api/shell_files.py`。
