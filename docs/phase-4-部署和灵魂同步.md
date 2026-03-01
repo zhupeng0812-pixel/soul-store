@@ -19,6 +19,15 @@
 | F2 | 遗留：多轮对话上下文保持验证 | P2 | Phase 3 §12.5 C2 |
 | F3 | 遗留：Model Provider 配置 API | P2 | Phase 3 未实现 |
 
+**Phase 5 前瞻（本文档 §13 详细讨论）：**
+
+| # | 需求 | 优先级 | 说明 |
+|---|------|--------|------|
+| S1-S2 | soul-agent sidecar 持续同步 | P0 | Phase 3 §12 方案 A，持续守护 workspace |
+| S3-S4 | 反向同步：Shell → Core（MEMORY.md 等） | P0 | AI 运行时修改回写 Core，防止重部署丢失 |
+| S5-S8 | 同步策略、冲突处理、审核 UI | P1 | 可配置 always/confirm/never + diff 审核 |
+| S9-S10 | Bridge `soul.sync` 实时推送 | P2 | Phase 3 §12 方案 B，秒级推送补充 |
+
 ---
 
 ## 二、D1：环境变量配置化
@@ -270,6 +279,11 @@ OpenClaw 自动检测 workspace 文件变化并重载
 9. 多轮对话上下文验证
 10. Model Provider 配置 API
 
+### Phase 5 核心（详见 §13）
+11. soul-agent sidecar 持续同步
+12. 反向同步 Shell → Core（MEMORY.md 自动回写）
+13. 同步策略配置 + 冲突处理 + UI 审核
+
 ---
 
 ## 十二、验收标准
@@ -280,3 +294,321 @@ OpenClaw 自动检测 workspace 文件变化并重载
 4. **只读配置**：容器内无法修改 `openclaw.json`
 5. **模板创建**：从 8 个模板中选择创建 Soul → 内容自动填充
 6. **环境配置**：通过 `.env` 文件启动 Core，不修改代码
+
+---
+
+## 十三、Phase 4 同步能力边界与 Phase 5 规划
+
+### 13.1 Phase 4 实现 vs 完整同步能力
+
+Phase 4 实现的是**单向、触发式**的同步——每当 Core 侧发生明确动作（部署/编辑保存），通过 SSH 将文件写入 workspace。这覆盖了最基本的场景，但存在两个显著缺口：
+
+| 缺口 | 说明 | 影响 |
+|------|------|------|
+| **无持续同步守护** | 没有 soul-agent sidecar 进程持续监听 Core 变更 | SSH 写入是瞬时的，若写入失败或容器重启后文件丢失，没有自愈机制 |
+| **无反向同步（Shell → Core）** | AI 在运行时修改 workspace 文件（如 MEMORY.md），变更不会回写 Core | Core 侧的 Soul 数据与实际运行状态逐渐偏离，重新部署会覆盖运行时积累的内容 |
+
+```
+Phase 4 覆盖:        Core ──SSH 推送──→ Shell workspace
+Phase 5 补全:        Core ←──反向同步──→ Shell workspace
+                           ↑  soul-agent 持续守护  ↑
+```
+
+### 13.2 soul-agent Sidecar 持续同步（Phase 5 — P0）
+
+> 对应 Phase 3 §12 方案 A
+
+#### 需求定义
+
+soul-agent 作为 Docker sidecar 容器，与 OpenClaw 共享 workspace volume，持续保证 Core 灵魂数据与 workspace 文件的一致性。
+
+#### 核心职责
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  Docker Compose (单个 OpenClaw 实例)                         │
+│                                                              │
+│  ┌─────────────┐     shared volume      ┌────────────────┐  │
+│  │  OpenClaw    │ ←─── workspace/*.md ──→│  soul-agent    │  │
+│  │  Gateway     │                        │  (sidecar)     │  │
+│  └─────────────┘                        └───────┬────────┘  │
+│                                                  │           │
+└──────────────────────────────────────────────────┼───────────┘
+                                                   │
+                                    HTTP/WS        │
+                                                   ▼
+                                             ┌──────────┐
+                                             │   Core   │
+                                             │  (API)   │
+                                             └──────────┘
+```
+
+#### 工作模式
+
+1. **启动同步（pull）**：容器启动时从 Core 拉取最新 Soul，写入 workspace
+2. **定期轮询（pull）**：每 N 秒（默认 30s）检查 Core 侧 Soul 版本号，有更新则拉取
+3. **文件监听（push）**：通过 `inotify/fswatch` 监听 workspace 文件变化，检测到变更后推送回 Core
+4. **冲突处理**：版本号对比，Core 版本更高则覆盖本地，本地版本更新则推送（详见 13.4）
+
+#### docker-compose 模板变更
+
+```yaml
+services:
+  openclaw-{inst_short}:
+    image: ghcr.io/openclaw/openclaw:latest
+    volumes:
+      - {base_dir}/{inst_id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+      - {base_dir}/{inst_id}/workspace:/home/node/.openclaw/workspace
+      - {plugin_dir}:/app/plugins/soul-bridge:ro
+
+  soul-agent-{inst_short}:
+    image: soulstore/soul-agent:latest
+    restart: unless-stopped
+    environment:
+      SOULSTORE_CORE_URL: http://host.docker.internal:8000
+      SOULSTORE_SHELL_ID: {inst_id}
+      SOULSTORE_SOUL_ID: {soul_id}
+      SOULSTORE_API_KEY: {soul_agent_token}
+      SOULSTORE_SYNC_INTERVAL: "30"
+    volumes:
+      - {base_dir}/{inst_id}/workspace:/workspace
+    command: ["soul-agent", "sync", "--watch", "--path", "/workspace", "--adapter", "openclaw"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+```
+
+#### Core 侧需要新增的 API
+
+| 方法 | 端点 | 用途 |
+|------|------|------|
+| GET | `/api/v1/sync/{soul_id}/version` | 返回 Soul 当前版本号 |
+| GET | `/api/v1/sync/{soul_id}/pull` | 拉取 Soul 完整内容（带版本号） |
+| POST | `/api/v1/sync/{soul_id}/push` | 推送 workspace 变更回 Core |
+| POST | `/api/v1/sync/{soul_id}/heartbeat` | soul-agent 心跳上报 |
+
+#### 实施要点
+
+- soul-agent Docker 镜像需构建并发布（`soulstore/soul-agent:latest`）
+- `deploy_service.generate_compose()` 增加 sidecar 服务块
+- 新增 soul-agent 认证 token 生成和管理
+- sidecar 资源消耗低（0.5 CPU / 256M），不显著增加 ECS 负担
+
+---
+
+### 13.3 反向同步：Shell → Core（Phase 5 — P0）
+
+#### 场景分析
+
+这是目前缺失的最关键场景。当 Soul 被注入到 OpenClaw 实例后，AI 在与用户交互过程中会**主动修改 workspace 文件**：
+
+| 场景 | 被修改的文件 | 说明 |
+|------|-------------|------|
+| AI 积累对话记忆 | `MEMORY.md` | OpenClaw 将重要信息写入 memory 文件，用于长期记忆 |
+| AI 自我完善人格 | `IDENTITY.md` / `SOUL.md` | 用户与 AI 讨论后，AI 可能调整自己的性格描述或工作方式 |
+| AI 调整工作流 | `AGENTS.md` / `TOOLS.md` | 基于使用反馈，AI 优化 Agent 配置或工具使用策略 |
+| 用户直接指令修改 | 任意 `.md` | 用户对 AI 说"记住我喜欢简洁回复"，AI 更新相关文件 |
+
+**如果不做反向同步，会出现：**
+1. 重新部署时，Core 的旧版本覆盖 AI 运行时积累的 memory 和人格完善——**AI 失忆**
+2. 用户在 UI 看到的 Soul 内容与 AI 实际使用的不一致——**数据不一致**
+3. 多实例绑定同一 Soul 时，各实例的运行时修改互相隔离——**无法汇聚经验**
+
+#### 数据流
+
+```
+用户对话: "记住我喜欢简洁的回复"
+  │
+  ▼
+OpenClaw Agent 执行: 写入 MEMORY.md / 修改 IDENTITY.md
+  │
+  ▼
+soul-agent (fswatch) 检测到文件变化
+  │
+  ├── 读取变更文件内容
+  ├── 与本地缓存对比，确认是实质性变更
+  ├── 附带本地版本号，POST /api/v1/sync/{soul_id}/push
+  │
+  ▼
+Core 接收推送
+  ├── 版本冲突检查（见 13.4）
+  ├── 更新 Soul 对应字段
+  ├── 递增版本号
+  ├── 创建 SoulVersion 记录（change_summary: "Runtime sync from instance xxx"）
+  └── 如有其他在线实例绑定此 Soul → 触发推送（广播同步）
+```
+
+#### 需要解决的关键问题
+
+**1. 哪些文件允许反向同步？**
+
+不是所有 workspace 文件都应该回写 Core。需要定义白名单：
+
+| 文件 | 允许反向同步 | 原因 |
+|------|-------------|------|
+| `MEMORY.md` | ✅ 始终允许 | AI 记忆是运行时核心产出，丢失影响最大 |
+| `IDENTITY.md` | ⚠️ 需确认 | AI 自我调整人格，可能偏离预设意图 |
+| `SOUL.md` | ⚠️ 需确认 | 核心定义变更需谨慎 |
+| `AGENTS.md` | ❌ 默认禁止 | Agent 配置变更可能导致不可预期行为 |
+| `TOOLS.md` | ❌ 默认禁止 | 工具配置变更影响安全性 |
+| `BOOTSTRAP.md` | ❌ 默认禁止 | 启动行为不应被运行时修改 |
+| `HEARTBEAT.md` | ❌ 默认禁止 | 定时任务配置不应被运行时修改 |
+| `USER.md` | ⚠️ 需确认 | 用户说明可能随交互深入而完善 |
+
+建议实现为**可配置的同步策略**：
+
+```python
+class SyncPolicy:
+    ALWAYS = "always"       # 始终双向同步
+    CONFIRM = "confirm"     # 变更需 UI 确认后才合入 Core
+    NEVER = "never"         # 仅单向 Core → Shell
+
+DEFAULT_SYNC_POLICY = {
+    "MEMORY.md": SyncPolicy.ALWAYS,
+    "IDENTITY.md": SyncPolicy.CONFIRM,
+    "SOUL.md": SyncPolicy.CONFIRM,
+    "USER.md": SyncPolicy.CONFIRM,
+    "AGENTS.md": SyncPolicy.NEVER,
+    "TOOLS.md": SyncPolicy.NEVER,
+    "BOOTSTRAP.md": SyncPolicy.NEVER,
+    "HEARTBEAT.md": SyncPolicy.NEVER,
+}
+```
+
+**2. UI 如何展示运行时变更？**
+
+对于 `SyncPolicy.CONFIRM` 的文件：
+
+```
+UI Soul 详情页:
+  ┌─────────────────────────────────────────┐
+  │  IDENTITY.md                    [更新]   │
+  │                                         │
+  │  ⚠️ 运行时修改待确认 (来自 openclaw-xxx) │
+  │  ┌─ Core 版本 ─────────────────────┐    │
+  │  │ 性格: 友善、专业               │    │
+  │  └─────────────────────────────────┘    │
+  │  ┌─ 运行时版本 (diff) ────────────┐    │
+  │  │ 性格: 友善、专业、简洁         │    │
+  │  └─────────────────────────────────┘    │
+  │        [采纳运行时版本] [保留Core版本]    │
+  └─────────────────────────────────────────┘
+```
+
+---
+
+### 13.4 版本冲突处理策略（Phase 5 — P1）
+
+当 Core 和 Shell 同时修改同一个 Soul 字段时，存在冲突可能：
+
+#### 冲突场景
+
+```
+时间线:
+  T1: Core Soul version = 5
+  T2: 用户在 UI 编辑 IDENTITY.md, Core version → 6
+  T3: soul-agent 基于 version 5 推送 MEMORY.md 变更
+      → 无冲突 (不同字段)
+  T4: soul-agent 基于 version 5 推送 IDENTITY.md 变更  
+      → 冲突! Core 已是 version 6
+```
+
+#### 解决策略
+
+```
+                    push 请求 (version=N, field=X)
+                            │
+                            ▼
+                    Core 当前 version == N ?
+                     ╱                    ╲
+                   是                      否
+                   │                       │
+            直接合入                 检查冲突字段
+            version → N+1            │
+                                     ▼
+                              被修改的字段相同？
+                               ╱            ╲
+                             是               否
+                             │                │
+                      标记为待确认        自动合入
+                      (pending_review)   version → N+1
+                      通知 UI
+```
+
+#### 数据模型扩展
+
+```python
+class SoulSyncEvent(Base):
+    id: UUID
+    soul_id: UUID
+    instance_id: UUID
+    field: str                # "MEMORY.md", "IDENTITY.md" 等
+    content: str              # 推送的内容
+    local_version: int        # soul-agent 侧的版本号
+    status: str               # "merged" | "pending_review" | "rejected"
+    reviewed_by: UUID | None  # 审核人
+    reviewed_at: datetime | None
+    created_at: datetime
+```
+
+---
+
+### 13.5 Bridge 增强：`soul.sync` 实时通道（Phase 5 — P2）
+
+> 对应 Phase 3 §12 方案 B，作为 soul-agent sidecar 的**补充增强**
+
+在已有的 soul-bridge-plugin WS 通道上增加灵魂同步指令，实现 Core 编辑后**秒级推送**：
+
+```
+Core 编辑 Soul → bridge_pool.broadcast({
+  type: "soul.sync",
+  payload: {
+    soul_id: "xxx",
+    version: 7,
+    changed_fields: ["identity"],
+    content: { identity: "新内容..." }
+  }
+}) → soul-bridge-plugin 收到 → 写入 workspace/IDENTITY.md
+```
+
+**与 soul-agent sidecar 的关系**：
+- soul-agent sidecar 负责**可靠性**（定期轮询 + 文件监听 + 冲突处理）
+- Bridge `soul.sync` 负责**实时性**（秒级推送，但依赖 WS 连接在线）
+- 两者互补：Bridge 在线时秒级生效，离线时 soul-agent 定期轮询兜底
+
+---
+
+### 13.6 Phase 5 灵魂同步需求清单
+
+| # | 需求 | 优先级 | 依赖 |
+|---|------|--------|------|
+| S1 | soul-agent Docker 镜像构建与发布 | P0 | — |
+| S2 | soul-agent sidecar 集成到 deploy compose | P0 | S1 |
+| S3 | Core Sync API（version/pull/push/heartbeat） | P0 | — |
+| S4 | 反向同步：MEMORY.md 自动回写 Core | P0 | S2 + S3 |
+| S5 | 反向同步策略配置（always/confirm/never） | P1 | S4 |
+| S6 | UI 运行时变更审核界面（diff + 确认） | P1 | S5 |
+| S7 | SoulSyncEvent 数据模型与审计日志 | P1 | S4 |
+| S8 | 版本冲突检测与自动/手动解决 | P1 | S3 + S7 |
+| S9 | Bridge `soul.sync` 实时推送指令 | P2 | bridge-plugin |
+| S10 | 多实例绑定同一 Soul 时的变更广播 | P2 | S4 + S9 |
+| S11 | soul-agent 同步状态 UI 展示（最后同步时间、状态） | P1 | S2 |
+
+---
+
+### 13.7 Phase 4 → Phase 5 的衔接
+
+Phase 4 建立的基础为 Phase 5 做了如下铺垫：
+
+| Phase 4 基础 | Phase 5 扩展 |
+|-------------|-------------|
+| `_inject_soul_to_workspace()` SSH 写入 | soul-agent pull 持续保持 |
+| `sync_soul_to_instances()` 编辑触发 | Bridge `soul.sync` 秒级推送 |
+| Soul → `.md` 文件映射 (SOUL_FIELD_FILE_MAP) | soul-agent adapter 复用同一映射 |
+| `openclaw.json:ro` 只读挂载 | workspace 读写保留，反向同步可用 |
+| Soul 版本号 (`soul.version`) | 冲突检测的基础版本号 |
+| SoulVersion 表（历史记录） | SoulSyncEvent 表扩展审计能力 |
+
+Phase 5 开始前，Phase 4 的 SSH 同步仍然是有效的过渡方案——灵魂内容会在部署和编辑时被正确注入，只是缺少运行时反向回写能力。
