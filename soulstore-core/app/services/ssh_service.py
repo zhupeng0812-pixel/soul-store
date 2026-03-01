@@ -31,6 +31,8 @@ async def test_connection(
             "host": host,
             "port": port,
             "username": username,
+            # 允许首次连接或未在 known_hosts 中的 ECS，避免 "Host key is not trusted" 报错
+            "known_hosts": None,
         }
         if auth_type == "key" and private_key:
             key_data = private_key.encode() if isinstance(private_key, str) else private_key
@@ -79,6 +81,7 @@ async def execute_command(
         "host": host,
         "port": port,
         "username": username,
+        "known_hosts": None,
     }
     if auth_type == "key" and private_key:
         key_data = private_key.encode() if isinstance(private_key, str) else private_key
