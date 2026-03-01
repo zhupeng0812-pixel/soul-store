@@ -1,0 +1,19 @@
+{
+  "name": "bridge-plugin",
+  "version": "1.0.0",
+  "description": "A simplified bridge plugin that connects remote bridge service with local OpenClaw Gateway",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.0.0"
+  }
+}

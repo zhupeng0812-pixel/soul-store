@@ -1,0 +1,91 @@
+{
+  "id": "bridge-plugin",
+  "name": "bridge-plugin",
+  "description": "A simplified bridge plugin that connects remote bridge service with local OpenClaw Gateway",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["bridge", "gateway"],
+    "properties": {
+      "bridge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "token", "userId"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Remote bridge service WebSocket URL",
+            "examples": ["wss://bridge.example.com/ws"]
+          },
+          "token": {
+            "type": "string",
+            "description": "Authentication token for bridge service"
+          },
+          "userId": {
+            "type": "string",
+            "description": "User identifier for the bridge connection"
+          },
+          "protocol": {
+            "type": "number",
+            "default": 1,
+            "description": "Protocol version"
+          }
+        }
+      },
+      "gateway": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "token", "clientId"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Local OpenClaw Gateway WebSocket URL",
+            "examples": ["ws://127.0.0.1:18789"]
+          },
+          "token": {
+            "type": "string",
+            "description": "Authentication token for local gateway"
+          },
+          "clientId": {
+            "type": "string",
+            "description": "Client identifier for gateway connection",
+            "examples": ["bridge-connector-1"]
+          },
+          "clientMode": {
+            "type": "string",
+            "enum": ["backend", "frontend"],
+            "default": "backend",
+            "description": "Client mode"
+          },
+          "protocol": {
+            "type": "number",
+            "default": 1,
+            "description": "Protocol version"
+          }
+        }
+      },
+      "retry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "baseMs": {
+            "type": "number",
+            "default": 1000,
+            "description": "Initial retry delay in milliseconds"
+          },
+          "maxMs": {
+            "type": "number",
+            "default": 30000,
+            "description": "Maximum retry delay in milliseconds"
+          },
+          "maxAttempts": {
+            "type": "number",
+            "default": 0,
+            "description": "Maximum retry attempts (0 = unlimited)"
+          }
+        }
+      }
+    }
+  }
+}

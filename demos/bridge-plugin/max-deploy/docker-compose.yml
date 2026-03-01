@@ -1,0 +1,160 @@
+name: openclaw-stack
+
+# =============================================================
+# OpenClaw + claw-bridge-plugin + bridge-server
+# =============================================================
+#
+# 服务拓扑：
+#
+#   ┌─────────────────────────────────┐
+#   │        openclaw-gateway          │
+#   │  port 18789 (WS + HTTP)          │
+#   │  挂载 claw-bridge-plugin 插件    │
+#   └────────────┬────────────────────┘
+#                │ POST /openclaw/event
+#                │ WS ws://127.0.0.1:18789
+#                ▼
+#   ┌─────────────────────────────────┐
+#   │        bridge-server             │
+#   │  port 8080 (FastAPI)             │
+#   │  SSE /sse/events                 │
+#   │  WS  /ws/events                  │
+#   └─────────────────────────────────┘
+#
+# 两个服务共享同一个内部网络（openclaw-net），
+# bridge-server 通过容器名 openclaw-gateway:18789 访问 Gateway。
+
+services:
+
+  # ──────────────────────────────────────────────────────────
+  # OpenClaw Gateway
+  # ──────────────────────────────────────────────────────────
+  openclaw-gateway:
+    image: ghcr.io/openclaw/openclaw:latest
+    container_name: openclaw-gateway
+    restart: unless-stopped
+    init: true
+
+    environment:
+      HOME: /home/node
+      TERM: xterm-256color
+
+      # Gateway 认证 Token（必填，部署脚本会自动生成）
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
+
+      # AI 模型 API Keys（按需填写）
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-}
+
+      # 频道 Token
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+
+      # claw-bridge 插件配置
+      # bridge-server 在同一 docker network 内，用容器名访问
+      CLAW_BRIDGE_URL: http://bridge-server:8080
+      CLAW_BRIDGE_LANE: ${LANE:-}
+
+    volumes:
+      # openclaw.json 配置 + session 数据
+      - ${OPENCLAW_CONFIG_DIR:-./data/openclaw-config}:/home/node/.openclaw
+
+      # Agent Workspace（工作目录）
+      - ${OPENCLAW_WORKSPACE_DIR:-./data/workspace}:/home/node/.openclaw/workspace
+
+      # claw-bridge-plugin 插件目录（只读挂载）
+      - ${CLAW_BRIDGE_PLUGIN_DIR:-./claw-bridge-plugin}:/app/plugins/claw-bridge:ro
+
+    ports:
+      # Gateway WebSocket + HTTP 端口（webchat 对话框、CLI 连接）
+      - "${OPENCLAW_GATEWAY_PORT:-18789}:18789"
+
+    command:
+      - node
+      - openclaw.mjs
+      - gateway
+      - --bind
+      - lan
+      - --port
+      - "18789"
+
+    networks:
+      - openclaw-net
+
+    healthcheck:
+      test: ["CMD-SHELL", "node openclaw.mjs health --token \"$OPENCLAW_GATEWAY_TOKEN\" 2>/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+    depends_on:
+      bridge-server:
+        condition: service_healthy
+
+  # ──────────────────────────────────────────────────────────
+  # Bridge Server（Python FastAPI）
+  # ──────────────────────────────────────────────────────────
+  bridge-server:
+    build:
+      context: ./bridge-server
+      dockerfile: Dockerfile
+    container_name: bridge-server
+    restart: unless-stopped
+
+    environment:
+      # bridge-server 连接 Gateway WS
+      # 容器内通过服务名访问 openclaw-gateway
+      OPENCLAW_GATEWAY_URL: ws://openclaw-gateway:18789
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
+
+      # 服务监听
+      HOST: 0.0.0.0
+      PORT: "8080"
+
+      # 安审配置
+      MODERATION_ENABLED: ${MODERATION_ENABLED:-true}
+      MODERATION_BLOCK_KEYWORDS: ${MODERATION_BLOCK_KEYWORDS:-}
+
+      # 泳道
+      LANE: ${LANE:-}
+
+      # 日志
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+      # 数据库（SQLite，持久化到 volume）
+      DATABASE_URL: sqlite+aiosqlite:////data/bridge.db
+
+    volumes:
+      # SQLite 数据库持久化
+      - bridge-data:/data
+
+    ports:
+      # bridge-server API + SSE + WS 端口
+      - "${BRIDGE_SERVER_PORT:-8080}:8080"
+
+    networks:
+      - openclaw-net
+
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+# ──────────────────────────────────────────────────────────────
+# 网络
+# ──────────────────────────────────────────────────────────────
+networks:
+  openclaw-net:
+    driver: bridge
+
+# ──────────────────────────────────────────────────────────────
+# 数据卷
+# ──────────────────────────────────────────────────────────────
+volumes:
+  bridge-data:
+    driver: local
