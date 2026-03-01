@@ -7,6 +7,7 @@ import {
   canAccessSouls,
   canAccessTemplates,
   canAccessShells,
+  canAccessEcs,
   canAccessSettings,
 } from '../../utils/permission'
 
@@ -26,6 +27,9 @@ const iconMap: Record<string, string> = {
   'templates-create': '➕',
   shells: '🖥️',
   'shells-list': '📋',
+  ecs: '☁️',
+  'ecs-list': '📋',
+  'ecs-create': '➕',
   settings: '⚙️',
   users: '👥',
   orgs: '🏢',
@@ -85,6 +89,18 @@ const menuOptions = computed(() => {
       children: [{ label: '壳列表', key: 'shells-list', path: '/shells', icon: renderIcon('shells-list') }],
     })
   }
+  if (canAccessEcs(auth.user)) {
+    items.push({
+      label: 'ECS',
+      key: 'ecs',
+      path: '/ecs',
+      icon: renderIcon('ecs'),
+      children: [
+        { label: 'ECS 列表', key: 'ecs-list', path: '/ecs', icon: renderIcon('ecs-list') },
+        { label: '创建 ECS', key: 'ecs-create', path: '/ecs/create', icon: renderIcon('ecs-create') },
+      ],
+    })
+  }
   if (canAccessSettings(auth.user)) {
     items.push({
       label: '设置',
@@ -115,6 +131,8 @@ const keyToPath: Record<string, string> = {
   'templates-list': '/templates',
   'templates-create': '/templates/create',
   'shells-list': '/shells',
+  'ecs-list': '/ecs',
+  'ecs-create': '/ecs/create',
   users: '/settings/users',
   orgs: '/settings/orgs',
   roles: '/settings/roles',
@@ -130,6 +148,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/souls')) return path === '/souls' ? 'souls-list' : 'souls'
   if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : path === '/templates/create' ? 'templates-create' : 'templates'
   if (path.startsWith('/shells')) return path === '/shells' ? 'shells-list' : 'shells'
+  if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
   if (path.startsWith('/settings/users')) return 'users'
   if (path.startsWith('/settings/orgs')) return 'orgs'
   if (path.startsWith('/settings/roles')) return 'roles'

@@ -1,4 +1,8 @@
-"""Load config from YAML and env."""
+"""Load config from YAML and env.
+
+ECS / headless: set SOUL_AGENT_SERVER_URL and use API Key login so that
+soul-agent init can be run remotely (e.g. from Soul-UI SSH terminal).
+"""
 import os
 from pathlib import Path
 from typing import Any

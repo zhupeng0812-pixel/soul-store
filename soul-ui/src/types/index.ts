@@ -338,3 +338,95 @@ export interface SyncStatusResponse {
   remote_version?: number
   has_update?: boolean
 }
+
+// ECS
+export interface EcsSshConfig {
+  host: string
+  port?: number
+  username: string
+  auth_type: 'password' | 'key'
+  password?: string
+  private_key?: string
+  passphrase?: string
+}
+
+export interface EcsCreate {
+  name: string
+  description?: string
+  provider: string
+  region?: string
+  instance_id?: string
+  instance_type?: string
+  image_id?: string
+  network?: Record<string, unknown>
+  hardware?: Record<string, unknown>
+  ssh: EcsSshConfig
+  tags?: string[]
+}
+
+export interface EcsUpdate {
+  name?: string
+  description?: string
+  region?: string
+  instance_id?: string
+  instance_type?: string
+  image_id?: string
+  network?: Record<string, unknown>
+  hardware?: Record<string, unknown>
+  ssh?: EcsSshConfig
+  tags?: string[]
+  status?: string
+}
+
+export interface EcsResponse {
+  id: string
+  name: string
+  description: string | null
+  provider: string
+  region: string | null
+  instance_id: string | null
+  instance_type: string | null
+  image_id: string | null
+  network: Record<string, unknown> | null
+  hardware: Record<string, unknown> | null
+  ssh: { host: string; port: number; username: string; auth_type: string }
+  status: string
+  shell_id: string | null
+  org_id: string | null
+  owner_id: string
+  tags: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface EcsListResponse {
+  id: string
+  name: string
+  provider: string
+  region: string | null
+  status: string
+  shell_id: string | null
+  tags: string[] | null
+  network: Record<string, unknown> | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SshTestResult {
+  success: boolean
+  message: string
+  server_info?: { hostname: string; os: string; kernel: string; uptime: string }
+}
+
+export interface SshExecRequest {
+  command: string
+  timeout?: number
+  working_directory?: string
+}
+
+export interface SshExecResponse {
+  exit_code: number
+  stdout: string
+  stderr: string
+  duration_ms: number
+}

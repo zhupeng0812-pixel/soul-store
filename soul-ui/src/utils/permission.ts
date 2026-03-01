@@ -16,6 +16,11 @@ export function canAccessShells(user: UserInfo | null): boolean {
   return true
 }
 
+export function canAccessEcs(user: UserInfo | null): boolean {
+  if (!user) return false
+  return true
+}
+
 export function canAccessSettings(user: UserInfo | null): boolean {
   if (!user) return false
   return ['superadmin', 'admin'].includes(user.type)

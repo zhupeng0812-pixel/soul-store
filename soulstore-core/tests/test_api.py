@@ -615,3 +615,55 @@ async def test_shell_files_path(client: AsyncClient, auth_headers: dict):
     )
     assert r.status_code in (200, 400, 404, 502)
     await client.delete(f"{BASE}/shells/{shell_id}", headers=auth_headers)
+
+
+@pytest.mark.asyncio
+async def test_ecs_crud(client: AsyncClient, auth_headers: dict):
+    """ECS 增删改查（不测试真实 SSH 连接）"""
+    r = await client.post(
+        f"{BASE}/ecs",
+        headers=auth_headers,
+        json={
+            "name": "Test ECS",
+            "description": "For test",
+            "provider": "aliyun",
+            "region": "cn-hangzhou",
+            "ssh": {
+                "host": "192.0.2.1",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "test-password",
+            },
+            "tags": ["test"],
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    ecs_id = data["id"]
+    assert data["name"] == "Test ECS"
+    assert data["ssh"]["host"] == "192.0.2.1"
+    assert "password" not in data["ssh"]  # response must not expose password key
+
+    r = await client.get(f"{BASE}/ecs", headers=auth_headers)
+    assert r.status_code == 200
+    assert any(e["id"] == ecs_id for e in r.json())
+
+    r = await client.get(f"{BASE}/ecs/{ecs_id}", headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["name"] == "Test ECS"
+
+    r = await client.put(
+        f"{BASE}/ecs/{ecs_id}",
+        headers=auth_headers,
+        json={"name": "Test ECS Updated", "status": "running"},
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == "Test ECS Updated"
+    assert r.json()["status"] == "running"
+
+    r = await client.delete(f"{BASE}/ecs/{ecs_id}", headers=auth_headers)
+    assert r.status_code == 204
+
+    r = await client.get(f"{BASE}/ecs/{ecs_id}", headers=auth_headers)
+    assert r.status_code == 404

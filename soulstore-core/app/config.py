@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     superadmin_username: str = "admin"
     superadmin_password: str = "admin123"
 
+    # SSH 凭证加密密钥（32 字节 base64），用于 ECS SSH 密码/私钥加密存储
+    ecs_credential_encryption_key: str = ""
+
     model_config = {"env_prefix": "SOULSTORE_"}
 
 

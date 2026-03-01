@@ -81,7 +81,12 @@ def init(
     name: str = typer.Option(None, "--name", help="Shell display name"),
     port: int = typer.Option(8081, "--file-port", help="File service port"),
 ):
-    """Register this device as a shell."""
+    """Register this device as a shell.
+
+    When running on ECS: use `soul-agent login --server <URL> --apikey <KEY>` then
+    `soul-agent init` (e.g. triggered via Soul-UI remote SSH). Set SOUL_AGENT_SERVER_URL
+    in env for non-interactive login.
+    """
     cfg = _config()
     store = _store(cfg)
     client = _client(store)
