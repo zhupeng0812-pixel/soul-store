@@ -9,8 +9,6 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from textwrap import dedent
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.openclaw_instance import OpenClawInstance
@@ -21,9 +19,13 @@ from app.utils.crypto import decrypt_credential
 
 logger = logging.getLogger(__name__)
 
-BASE_DIR = "/opt/soulstore/instances"
-PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
+DEFAULT_BASE_DIR = "/opt/soulstore/instances"
+FALLBACK_BASE_DIR = "$HOME/.soulstore/instances"
+DEFAULT_PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
+
+# Non-interactive SSH often has a minimal PATH; prepend common locations.
+SSH_PATH_PREFIX = "export PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
 
 PROVIDER_BASE_URLS: dict[str, str] = {
     "google": "https://generativelanguage.googleapis.com/v1beta",
@@ -40,7 +42,12 @@ def _short_id(uid: uuid.UUID) -> str:
 # ── Config Generation ────────────────────────────────────────────
 
 
-def generate_compose(instances: list[OpenClawInstance], ecs_id: uuid.UUID) -> str:
+def generate_compose(
+    instances: list[OpenClawInstance],
+    ecs_id: uuid.UUID,
+    base_dir: str = DEFAULT_BASE_DIR,
+    plugin_dir: str = DEFAULT_PLUGIN_DIR,
+) -> str:
     """为一台 ECS 生成包含所有实例的 docker-compose.yml。"""
     ecs_short = _short_id(ecs_id)
     services: list[str] = []
@@ -58,7 +65,7 @@ def generate_compose(instances: list[OpenClawInstance], ecs_id: uuid.UUID) -> st
             key_name = f"{inst.model_provider.upper()}_API_KEY"
             env_lines.append(f"      {key_name}: {api_key}")
 
-        svc_block = dedent(f"""\
+        svc_block = f"""\
   openclaw-{inst_short}:
     image: {IMAGE}
     container_name: openclaw-{inst_short}
@@ -66,9 +73,9 @@ def generate_compose(instances: list[OpenClawInstance], ecs_id: uuid.UUID) -> st
     environment:
 {chr(10).join(env_lines)}
     volumes:
-      - {BASE_DIR}/{inst.id}/config:/home/node/.openclaw
-      - {BASE_DIR}/{inst.id}/workspace:/home/node/.openclaw/workspace
-      - {PLUGIN_DIR}:/app/plugins/soul-bridge:ro
+      - {base_dir}/{inst.id}/config:/home/node/.openclaw
+      - {base_dir}/{inst.id}/workspace:/home/node/.openclaw/workspace
+      - {plugin_dir}:/app/plugins/soul-bridge:ro
     command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
     networks:
       - soulstore-net
@@ -77,7 +84,7 @@ def generate_compose(instances: list[OpenClawInstance], ecs_id: uuid.UUID) -> st
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 20s""")
+      start_period: 20s"""
 
         services.append(svc_block)
 
@@ -156,6 +163,29 @@ def generate_openclaw_config(
 # ── Deployment ───────────────────────────────────────────────────
 
 
+async def _resolve_base_dir(db: AsyncSession, ecs_id: uuid.UUID) -> str:
+    """Probe ECS to determine writable base directory.
+
+    Prefers /opt/soulstore/instances (server convention); falls back to
+    $HOME/.soulstore/instances for non-root users.
+    """
+    probe = await ssh_service.execute_command(
+        db, ecs_id,
+        f"{SSH_PATH_PREFIX} && mkdir -p {DEFAULT_BASE_DIR} 2>/dev/null && echo OK",
+        timeout=10,
+    )
+    if probe.exit_code == 0 and "OK" in probe.stdout:
+        return DEFAULT_BASE_DIR
+    fallback = await ssh_service.execute_command(
+        db, ecs_id,
+        f'{SSH_PATH_PREFIX} && eval DIR="{FALLBACK_BASE_DIR}" && mkdir -p "$DIR" && echo "$DIR"',
+        timeout=10,
+    )
+    if fallback.exit_code == 0 and fallback.stdout.strip():
+        return fallback.stdout.strip()
+    return DEFAULT_BASE_DIR
+
+
 async def deploy_instance(
     db: AsyncSession,
     instance: OpenClawInstance,
@@ -169,45 +199,70 @@ async def deploy_instance(
     inst_id = str(instance.id)
     inst_short = _short_id(instance.id)
 
+    base_dir = await _resolve_base_dir(db, instance.ecs_id)
+
+    # Resolve plugin directory: prefer settings, then probe well-known paths on target
+    from app.config import settings as app_settings
+    plugin_dir = app_settings.plugin_dir or ""
+    if not plugin_dir:
+        for candidate in (DEFAULT_PLUGIN_DIR, "$HOME/soul-bridge-plugin/dist", "$HOME/soul-bridge-plugin"):
+            probe = await ssh_service.execute_command(
+                db, instance.ecs_id,
+                f'{SSH_PATH_PREFIX} && eval D="{candidate}" && test -f "$D/openclaw.plugin.json" && test -f "$D/index.js" && echo "$D"',
+                timeout=10,
+            )
+            if probe.exit_code == 0 and probe.stdout.strip():
+                plugin_dir = probe.stdout.strip()
+                break
+    if not plugin_dir:
+        plugin_dir = DEFAULT_PLUGIN_DIR
+
+    logger.info(f"[deploy] base_dir={base_dir}, plugin_dir={plugin_dir}")
+
     # 1. Generate configs
     openclaw_config = generate_openclaw_config(instance, core_bridge_ws_url)
     config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
 
     # 2. Prepare directories and write config via SSH
     setup_cmds = " && ".join([
-        f"mkdir -p {BASE_DIR}/{inst_id}/config",
-        f"mkdir -p {BASE_DIR}/{inst_id}/workspace",
-        f"cat > {BASE_DIR}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG",
+        SSH_PATH_PREFIX,
+        f"mkdir -p {base_dir}/{inst_id}/config",
+        f"mkdir -p {base_dir}/{inst_id}/workspace",
+        f"cat > {base_dir}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG",
     ])
 
     result = await ssh_service.execute_command(db, instance.ecs_id, setup_cmds, timeout=30)
     if result.exit_code != 0:
         logger.error(f"[deploy] setup failed for {inst_id}: {result.stderr}")
+        instance.health = {"error": f"Setup failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
 
     # 3. Generate compose for all instances on this ECS
     all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)
-    compose_content = generate_compose(all_instances, instance.ecs_id)
+    compose_content = generate_compose(all_instances, instance.ecs_id, base_dir=base_dir, plugin_dir=plugin_dir)
     compose_hash = hashlib.sha256(compose_content.encode()).hexdigest()[:16]
 
+    compose_file = f"{base_dir}/docker-compose-{_short_id(instance.ecs_id)}.yml"
     write_compose_cmd = (
-        f"cat > {BASE_DIR}/docker-compose-{_short_id(instance.ecs_id)}.yml << 'EOFCOMPOSE'\n"
+        f"{SSH_PATH_PREFIX} && "
+        f"cat > {compose_file} << 'EOFCOMPOSE'\n"
         f"{compose_content}\nEOFCOMPOSE"
     )
     result = await ssh_service.execute_command(db, instance.ecs_id, write_compose_cmd, timeout=30)
     if result.exit_code != 0:
         logger.error(f"[deploy] write compose failed: {result.stderr}")
+        instance.health = {"error": f"Write compose failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
 
     # 4. Start container
-    compose_file = f"{BASE_DIR}/docker-compose-{_short_id(instance.ecs_id)}.yml"
-    start_cmd = f"docker compose -f {compose_file} up -d openclaw-{inst_short}"
+    start_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d openclaw-{inst_short}"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
     if result.exit_code != 0:
         logger.error(f"[deploy] docker compose up failed: {result.stderr}")
+        instance.health = {"error": f"Docker start failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
 
@@ -219,16 +274,30 @@ async def deploy_instance(
     instance.health = {"status": "starting"}
     await db.flush()
 
-    logger.info(f"[deploy] instance {inst_id} deployed successfully")
+    logger.info(f"[deploy] instance {inst_id} deployed successfully (base_dir={base_dir})")
     return True
+
+
+async def _find_compose_file(db: AsyncSession, ecs_id: uuid.UUID) -> str:
+    """Locate the docker-compose file on the ECS."""
+    ecs_short = _short_id(ecs_id)
+    for base in (DEFAULT_BASE_DIR, FALLBACK_BASE_DIR):
+        probe = await ssh_service.execute_command(
+            db, ecs_id,
+            f'{SSH_PATH_PREFIX} && eval F="{base}/docker-compose-{ecs_short}.yml" && test -f "$F" && echo "$F"',
+            timeout=10,
+        )
+        if probe.exit_code == 0 and probe.stdout.strip():
+            return probe.stdout.strip()
+    return f"{DEFAULT_BASE_DIR}/docker-compose-{ecs_short}.yml"
 
 
 async def stop_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
     if not instance.ecs_id:
         return False
     inst_short = _short_id(instance.id)
-    compose_file = f"{BASE_DIR}/docker-compose-{_short_id(instance.ecs_id)}.yml"
-    cmd = f"docker compose -f {compose_file} stop openclaw-{inst_short}"
+    compose_file = await _find_compose_file(db, instance.ecs_id)
+    cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} stop openclaw-{inst_short}"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
     if result.exit_code != 0:
@@ -246,8 +315,8 @@ async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool
     if not instance.ecs_id:
         return False
     inst_short = _short_id(instance.id)
-    compose_file = f"{BASE_DIR}/docker-compose-{_short_id(instance.ecs_id)}.yml"
-    cmd = f"docker compose -f {compose_file} restart openclaw-{inst_short}"
+    compose_file = await _find_compose_file(db, instance.ecs_id)
+    cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} restart openclaw-{inst_short}"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
     if result.exit_code != 0:
@@ -267,8 +336,8 @@ async def get_instance_logs(
     if not instance.ecs_id:
         return ""
     inst_short = _short_id(instance.id)
-    compose_file = f"{BASE_DIR}/docker-compose-{_short_id(instance.ecs_id)}.yml"
-    cmd = f"docker compose -f {compose_file} logs --tail={lines} openclaw-{inst_short} 2>&1"
+    compose_file = await _find_compose_file(db, instance.ecs_id)
+    cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} logs --tail={lines} openclaw-{inst_short} 2>&1"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=30)
     return result.stdout or result.stderr or ""

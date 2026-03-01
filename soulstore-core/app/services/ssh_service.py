@@ -19,6 +19,13 @@ def _truncate(s: str, max_size: int) -> str:
     return s[:max_size] + "\n... (truncated)"
 
 
+def _wrap_login_shell(command: str) -> str:
+    """将命令包装在登录 shell 中执行，以加载 .zprofile/.zshrc 中的 PATH（Homebrew、nvm 等）。"""
+    # 单引号转义：' -> '\''
+    escaped = command.replace("'", "'\"'\"'")
+    return f"zsh -l -c '{escaped}'"
+
+
 async def test_connection(
     db: AsyncSession,
     ecs_id: uuid.UUID,
@@ -97,7 +104,8 @@ async def execute_command(
             run_kw: dict = {"timeout": timeout}
             if working_directory:
                 run_kw["cwd"] = working_directory
-            result = await conn.run(command, **run_kw)
+            run_command = _wrap_login_shell(command)
+            result = await conn.run(run_command, **run_kw)
             duration_ms = int((time.monotonic() - started) * 1000)
             stdout = _truncate(result.stdout or "", MAX_STDOUT_SIZE)
             stderr = _truncate(result.stderr or "", MAX_STDERR_SIZE)

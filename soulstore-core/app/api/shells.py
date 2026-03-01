@@ -192,16 +192,20 @@ async def deploy_openclaw_instance(
     if not instance.ecs_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Instance has no ECS assigned")
 
-    await oc_svc.update_deploy_status(db, instance, "deploying")
+    await oc_svc.update_deploy_status(db, instance, "configuring")
 
     from app.config import settings
     core_ws_url = getattr(settings, "bridge_ws_url", "ws://localhost:8000/api/v1/bridge/ws")
 
     ok = await deploy_service.deploy_instance(db, instance, core_ws_url)
-    if not ok:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Deploy failed")
-
     await db.refresh(instance)
+    if not ok:
+        error_msg = (instance.health or {}).get("error", "Deploy failed")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Deploy failed: {error_msg}",
+        )
+
     return instance
 
 
