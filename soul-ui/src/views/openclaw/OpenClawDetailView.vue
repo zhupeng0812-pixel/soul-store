@@ -43,11 +43,23 @@ const breadcrumbItems = [
   { label: '实例详情' },
 ]
 
-function deployStatusType(s: string): 'success' | 'error' | 'warning' | 'default' {
-  if (s === 'deployed') return 'success'
-  if (s === 'deploying') return 'warning'
+function deployStatusType(s: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
+  if (s === 'online') return 'success'
+  if (s === 'deployed' || s === 'connecting') return 'info'
+  if (s === 'deploying' || s === 'configuring') return 'warning'
   if (s === 'failed') return 'error'
   return 'default'
+}
+
+const deployStatusLabel: Record<string, string> = {
+  pending: '未部署',
+  configuring: '配置中',
+  deploying: '部署中',
+  deployed: '已部署',
+  connecting: '连接中',
+  online: '在线',
+  failed: '失败',
+  stopped: '已停止',
 }
 
 async function refresh() {
@@ -157,7 +169,7 @@ onMounted(refresh)
             <NDescriptionsItem label="名称">{{ instance.name }}</NDescriptionsItem>
             <NDescriptionsItem label="部署状态">
               <NTag :type="deployStatusType(instance.deploy_status)" size="small">
-                {{ instance.deploy_status }}
+                {{ deployStatusLabel[instance.deploy_status] || instance.deploy_status }}
               </NTag>
             </NDescriptionsItem>
             <NDescriptionsItem label="Bridge 连接">

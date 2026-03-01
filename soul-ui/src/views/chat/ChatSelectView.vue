@@ -1,0 +1,140 @@
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { NCard, NButton, NEmpty, NSpin, NTag, NSpace, NInput, useMessage } from 'naive-ui'
+import { listOpenClawInstances } from '../../api/openclaw'
+import type { OpenClawInstanceListResponse } from '../../types'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+
+const router = useRouter()
+const message = useMessage()
+const instances = ref<OpenClawInstanceListResponse[]>([])
+const loading = ref(true)
+const search = ref('')
+
+const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '聊天' }]
+
+const onlineInstances = computed(() =>
+  instances.value.filter((i) => i.bridge_connected),
+)
+
+const offlineInstances = computed(() =>
+  instances.value.filter((i) => !i.bridge_connected && i.deploy_status !== 'pending'),
+)
+
+const filteredOnline = computed(() =>
+  onlineInstances.value.filter(
+    (i) => !search.value || i.name.toLowerCase().includes(search.value.toLowerCase()),
+  ),
+)
+
+const filteredOffline = computed(() =>
+  offlineInstances.value.filter(
+    (i) => !search.value || i.name.toLowerCase().includes(search.value.toLowerCase()),
+  ),
+)
+
+onMounted(async () => {
+  try {
+    instances.value = await listOpenClawInstances()
+  } catch {
+    message.error('加载实例列表失败')
+  } finally {
+    loading.value = false
+  }
+})
+</script>
+
+<template>
+  <div class="space-y-4">
+    <BreadcrumbNav :items="breadcrumbItems" />
+
+    <div class="flex items-center justify-between">
+      <h2 class="text-xl font-semibold text-gray-800">选择实例开始聊天</h2>
+      <NInput
+        v-model:value="search"
+        placeholder="搜索实例名称"
+        clearable
+        style="max-width: 240px"
+      />
+    </div>
+
+    <NSpin :show="loading">
+      <NEmpty
+        v-if="!loading && instances.length === 0"
+        description="还没有 OpenClaw 实例"
+      >
+        <template #extra>
+          <NButton type="primary" @click="router.push('/openclaw/create')">
+            创建实例
+          </NButton>
+        </template>
+      </NEmpty>
+
+      <template v-if="filteredOnline.length > 0">
+        <h3 class="text-sm font-medium text-gray-500">在线实例</h3>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <NCard
+            v-for="inst in filteredOnline"
+            :key="inst.id"
+            hoverable
+            class="cursor-pointer transition-shadow hover:shadow-md"
+            @click="router.push(`/chat/${inst.id}`)"
+          >
+            <div class="flex items-center justify-between">
+              <span class="font-medium text-gray-800">{{ inst.name }}</span>
+              <NTag type="success" size="small">在线</NTag>
+            </div>
+            <div class="mt-2 text-sm text-gray-500">
+              {{ inst.model_name || '未配置模型' }}
+            </div>
+          </NCard>
+        </div>
+      </template>
+
+      <template v-if="filteredOffline.length > 0">
+        <h3 class="mt-4 text-sm font-medium text-gray-500">已部署（离线）</h3>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <NCard
+            v-for="inst in filteredOffline"
+            :key="inst.id"
+            class="opacity-60"
+          >
+            <div class="flex items-center justify-between">
+              <span class="font-medium text-gray-800">{{ inst.name }}</span>
+              <NSpace :size="4">
+                <NTag type="warning" size="small">{{ inst.deploy_status }}</NTag>
+                <NTag type="default" size="small">离线</NTag>
+              </NSpace>
+            </div>
+            <div class="mt-2 flex items-center justify-between">
+              <span class="text-sm text-gray-500">{{ inst.model_name || '未配置模型' }}</span>
+              <NButton
+                size="tiny"
+                @click.stop="router.push(`/openclaw/${inst.id}`)"
+              >
+                查看详情
+              </NButton>
+            </div>
+          </NCard>
+        </div>
+      </template>
+
+      <NEmpty
+        v-if="!loading && instances.length > 0 && filteredOnline.length === 0 && filteredOffline.length === 0"
+        description="没有匹配的实例"
+      />
+
+      <div
+        v-if="!loading && onlineInstances.length === 0 && instances.length > 0"
+        class="mt-4 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800"
+      >
+        当前没有在线实例。请先前往
+        <router-link to="/openclaw" class="font-medium text-yellow-900 underline">
+          OpenClaw 实例列表
+        </router-link>
+        部署一个实例。
+      </div>
+    </NSpin>
+  </div>
+</template>

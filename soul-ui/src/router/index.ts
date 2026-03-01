@@ -31,6 +31,7 @@ const routes = [
       { path: 'openclaw', name: 'OpenClawList', component: () => import('../views/openclaw/OpenClawListView.vue'), meta: { title: 'OpenClaw 实例' } },
       { path: 'openclaw/create', name: 'OpenClawCreate', component: () => import('../views/openclaw/OpenClawCreateView.vue'), meta: { title: '创建 OpenClaw 实例' } },
       { path: 'openclaw/:id', name: 'OpenClawDetail', component: () => import('../views/openclaw/OpenClawDetailView.vue'), meta: { title: 'OpenClaw 详情' } },
+      { path: 'chat', name: 'ChatSelect', component: () => import('../views/chat/ChatSelectView.vue'), meta: { title: '选择实例' } },
       { path: 'chat/:instanceId', name: 'Chat', component: () => import('../views/chat/ChatView.vue'), meta: { title: '聊天' } },
       { path: 'settings/users', name: 'UserList', component: () => import('../views/settings/UserListView.vue'), meta: { title: '用户管理' } },
       { path: 'settings/orgs', name: 'OrgSettings', component: () => import('../views/settings/OrgSettingsView.vue'), meta: { title: '组织与部门' } },

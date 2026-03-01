@@ -663,9 +663,68 @@ Phase 3 的变更**全部集中在 UI 层和少量后端状态管理**，不触�
 
 ---
 
-## 十一、Phase 3 之后：灵魂同步（Soul Sync）
+## 十一、Phase 3 P0 实施总结
 
-### 11.1 Phase 3 交付后的断裂点
+### 11.1 已完成的变更
+
+以下是 Phase 3 P0（MVP）阶段实际实施的全部变更：
+
+#### 后端变更
+
+| 文件 | 变更内容 |
+|------|----------|
+| `soulstore-core/app/services/deploy_service.py` | `generate_openclaw_config()` 同步 Phase 2 验证过的 5 项配置修复：`reload.mode: "off"`、`controlUi` fallback、`baseUrl`（按 provider 自动填充）、`models` 对象数组、`commands` 配置。新增 `PROVIDER_BASE_URLS` 常量。`stop_instance()` 状态改为 `"stopped"` 而非 `"pending"` |
+| `soulstore-core/app/api/bridge.py` | Bridge 连接建立时自动将 `deploy_status` 从 `deployed`/`connecting` 推进到 `online`；断连时从 `online` 回退到 `deployed`。修复 `db.get()` 参数类型为 `uuid.UUID` |
+
+#### 前端变更
+
+| 文件 | 变更内容 |
+|------|----------|
+| `soul-ui/src/components/layout/AppSidebar.vue` | 新增"聊天 💬"菜单入口（位于 OpenClaw 之后），`/chat` 路由映射，`activeKey` 识别 `/chat*` 路径 |
+| `soul-ui/src/router/index.ts` | 新增 `/chat` 路由指向 `ChatSelectView.vue` |
+| `soul-ui/src/views/chat/ChatSelectView.vue` | **新建**：聊天实例选择页，分"在线实例"/"已部署（离线）"两组展示，卡片点击进入聊天，无实例时引导创建 |
+| `soul-ui/src/views/chat/ChatView.vue` | 新增离线横幅（实例离线时显示警告并禁用输入）、"等待回复…"动画指示器（发送后显示，收到 assistant 消息后消失） |
+| `soul-ui/src/views/openclaw/OpenClawDetailView.vue` | 部署状态徽章优化：支持 8 种状态的中文标签和颜色映射（未部署/配置中/部署中/已部署/连接中/在线/失败/已停止） |
+| `soul-ui/src/views/openclaw/OpenClawListView.vue` | 同步部署状态中文标签和颜色映射 |
+| `soul-ui/src/views/DashboardView.vue` | 新增"快速开始"三步引导（无实例时显示）、在线实例快捷聊天列表、"开始聊天"统计卡片入口 |
+
+### 11.2 当前可用的用户流程
+
+```
+管理员登录 → Dashboard
+  │
+  ├── 无实例 → "快速开始"引导
+  │     ├── Step 1: 添加 ECS → /ecs/create
+  │     ├── Step 2: 创建灵魂 → /souls/create
+  │     └── Step 3: 创建实例 → /openclaw/create
+  │
+  ├── 有在线实例 → Dashboard 直接显示在线实例列表 → 点击"聊天"
+  │
+  ├── 侧边栏 → 聊天 → /chat → 选择在线实例 → /chat/:instanceId
+  │
+  └── 侧边栏 → OpenClaw → 列表 → "聊天"按钮 / 详情 → "聊天"按钮
+```
+
+### 11.3 未完成的 P1/P2 任务
+
+| 优先级 | 任务 | 状态 |
+|--------|------|------|
+| P1 | OpenClawCreateView 改为 Stepper 向导 | 未开始 |
+| P1 | 模型提供商选择器（含自定义供应商） | 未开始 |
+| P1 | 部署进度可视化（Steps 组件 + 轮询） | 未开始 |
+| P1 | ECS 创建时的前置检查清单 | 未开始 |
+| P1 | 灵魂创建时的模板快速选择 | 未开始 |
+| P1 | 新用户首次登录引导 | 未开始 |
+| P2 | SSE 实时推送替代消息轮询 | 未开始 |
+| P2 | 聊天 Markdown 增强（代码高亮） | 未开始 |
+| P2 | 多轮对话上下文保持验证 | 未开始 |
+| P2 | 部署失败的诊断信息展示 | 未开始 |
+
+---
+
+## 十二、Phase 3 之后：灵魂同步（Soul Sync）
+
+### 12.1 Phase 3 交付后的断裂点
 
 Phase 3 完成后，用户可以：
 - 创建灵魂，编辑 persona / identity / tools 等配置
@@ -676,7 +735,7 @@ Phase 3 完成后，用户可以：
 
 换句话说：Phase 3 的 AI 聊天用的是 OpenClaw 的默认人格，不是用户在 Core 里配置的灵魂。
 
-### 11.2 已有组件盘点
+### 12.2 已有组件盘点
 
 灵魂同步的基础设施**已经大部分就绪**，只是没有串联起来：
 
@@ -704,7 +763,7 @@ Shell 文件 API (proxy 到 soul-agent)         ──┘
 | `heartbeat` | `HEARTBEAT.md` |
 | `memory` | `MEMORY.md` |
 
-### 11.3 灵魂同步的三个时机
+### 12.3 灵魂同步的三个时机
 
 ```
 时机 1: 首次部署                时机 2: 手动/自动同步            时机 3: Core 变更推送
@@ -801,7 +860,7 @@ Core 编辑灵魂 → Core 调用 bridge_pool.send_to_instance() →
 
 **优先级**: P2
 
-### 11.4 灵魂同步开发任务
+### 12.4 灵魂同步开发任务
 
 | # | 任务 | 说明 | 涉及文件 | 优先级 |
 |---|------|------|----------|--------|
@@ -816,7 +875,7 @@ Core 编辑灵魂 → Core 调用 bridge_pool.send_to_instance() →
 | S9 | Core 编辑后主动推送 | Soul 更新时通过 bridge 推送到在线 Shell | `soul_service.py` | P2 |
 | S10 | 灵魂版本冲突处理 | Shell 本地修改 vs Core 修改的合并策略 | `sync_engine.py` | P2 |
 
-### 11.5 目标状态
+### 12.5 目标状态
 
 灵魂同步完成后的完整链路：
 

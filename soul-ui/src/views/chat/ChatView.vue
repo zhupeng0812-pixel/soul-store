@@ -38,6 +38,7 @@ const sending = ref(false)
 const loading = ref(true)
 const pollTimer = ref<number | null>(null)
 const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
+const waitingReply = ref(false)
 
 const breadcrumbItems = computed(() => [
   { label: '总览', path: '/' },
@@ -105,6 +106,9 @@ async function pollNewMessages() {
     })
     if (newMessages.length > 0) {
       messages.value.push(...newMessages)
+      if (newMessages.some((m) => m.role === 'assistant')) {
+        waitingReply.value = false
+      }
       scrollToBottom()
     }
   } catch {
@@ -142,6 +146,7 @@ async function handleSend() {
       created_at: new Date().toISOString(),
     })
     scrollToBottom()
+    waitingReply.value = true
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '发送失败')
@@ -246,6 +251,18 @@ watch(currentSessionKey, () => {
           </NButton>
         </div>
 
+        <!-- Offline banner -->
+        <div
+          v-if="instance && !instance.bridge_connected"
+          class="border-b border-yellow-200 bg-yellow-50 px-4 py-2 text-sm text-yellow-800"
+        >
+          实例离线，无法发送消息。请前往
+          <router-link :to="`/openclaw/${instanceId}`" class="font-medium underline">
+            实例详情
+          </router-link>
+          检查部署状态。
+        </div>
+
         <!-- Messages -->
         <NScrollbar ref="scrollbarRef" class="flex-1 px-4 py-3" style="min-height: 0">
           <NSpin v-if="loading" class="flex h-full items-center justify-center" />
@@ -283,6 +300,13 @@ watch(currentSessionKey, () => {
                 </div>
               </div>
             </div>
+            <!-- Waiting for reply -->
+            <div v-if="waitingReply" class="mb-4">
+              <div class="inline-flex items-center gap-2 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-500">
+                <span class="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400"></span>
+                等待回复…
+              </div>
+            </div>
           </template>
         </NScrollbar>
 
@@ -294,13 +318,13 @@ watch(currentSessionKey, () => {
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
               placeholder="输入消息... (Enter 发送, Shift+Enter 换行)"
-              :disabled="sending"
+              :disabled="sending || (instance !== null && !instance.bridge_connected)"
               @keydown="handleKeydown"
             />
             <NButton
               type="primary"
               :loading="sending"
-              :disabled="!inputText.trim()"
+              :disabled="!inputText.trim() || (instance !== null && !instance.bridge_connected)"
               @click="handleSend"
             >
               发送

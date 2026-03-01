@@ -105,6 +105,14 @@ const menuOptions = computed(() => {
       ],
     })
   }
+  if (canAccessShells(auth.user)) {
+    items.push({
+      label: '聊天',
+      key: 'chat',
+      path: '/chat',
+      icon: renderIcon('chat'),
+    })
+  }
   if (canAccessEcs(auth.user)) {
     items.push({
       label: 'ECS',
@@ -149,6 +157,7 @@ const keyToPath: Record<string, string> = {
   'shells-list': '/shells',
   'openclaw-list': '/openclaw',
   'openclaw-create': '/openclaw/create',
+  chat: '/chat',
   'ecs-list': '/ecs',
   'ecs-create': '/ecs/create',
   users: '/settings/users',
@@ -167,7 +176,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : path === '/templates/create' ? 'templates-create' : 'templates'
   if (path.startsWith('/shells')) return path === '/shells' ? 'shells-list' : 'shells'
   if (path.startsWith('/openclaw')) return path === '/openclaw' ? 'openclaw-list' : path === '/openclaw/create' ? 'openclaw-create' : 'openclaw'
-  if (path.startsWith('/chat')) return 'openclaw'
+  if (path.startsWith('/chat')) return 'chat'
   if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
   if (path.startsWith('/settings/users')) return 'users'
   if (path.startsWith('/settings/orgs')) return 'orgs'

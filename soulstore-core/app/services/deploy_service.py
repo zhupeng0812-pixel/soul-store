@@ -25,6 +25,13 @@ BASE_DIR = "/opt/soulstore/instances"
 PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
 
+PROVIDER_BASE_URLS: dict[str, str] = {
+    "google": "https://generativelanguage.googleapis.com/v1beta",
+    "anthropic": "https://api.anthropic.com",
+    "openai": "https://api.openai.com/v1",
+    "deepseek": "https://api.deepseek.com",
+}
+
 
 def _short_id(uid: uuid.UUID) -> str:
     return str(uid).split("-")[0]
@@ -88,6 +95,8 @@ def generate_openclaw_config(
     api_key = decrypt_credential(instance.api_key_encrypted or "")
     inst_short = _short_id(instance.id)
 
+    provider = (instance.model_provider or "").lower()
+
     config: dict = {
         "models": {"mode": "merge", "providers": {}},
         "agents": {
@@ -105,7 +114,8 @@ def generate_openclaw_config(
             "mode": "local",
             "bind": "lan",
             "auth": {"mode": "token", "token": gateway_token},
-            "reload": {"mode": "hot", "debounceMs": 300},
+            "reload": {"mode": "off", "debounceMs": 300},
+            "controlUi": {"dangerouslyAllowHostHeaderOriginFallback": True},
         },
         "plugins": {
             "load": {"paths": ["/app/plugins/soul-bridge"]},
@@ -127,11 +137,18 @@ def generate_openclaw_config(
                 }
             },
         },
+        "commands": {"native": "auto", "nativeSkills": "auto"},
     }
 
-    if api_key and instance.model_provider:
-        provider = instance.model_provider.lower()
-        config["models"]["providers"][provider] = {"apiKey": api_key}
+    if api_key and provider:
+        provider_cfg: dict = {"apiKey": api_key}
+        base_url = PROVIDER_BASE_URLS.get(provider)
+        if base_url:
+            provider_cfg["baseUrl"] = base_url
+        model_id = (instance.model_name or "").split("/", 1)[-1] if "/" in (instance.model_name or "") else instance.model_name
+        if model_id:
+            provider_cfg["models"] = [{"id": model_id, "name": model_id}]
+        config["models"]["providers"][provider] = provider_cfg
 
     return config
 
@@ -218,7 +235,7 @@ async def stop_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
         logger.error(f"[deploy] stop failed: {result.stderr}")
         return False
 
-    instance.deploy_status = "pending"
+    instance.deploy_status = "stopped"
     instance.health = {"status": "stopped"}
     instance.bridge_connected = False
     await db.flush()

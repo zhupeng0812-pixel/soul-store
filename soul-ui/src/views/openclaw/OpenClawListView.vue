@@ -27,12 +27,22 @@ const filteredList = computed(() =>
 )
 
 function deployStatusType(status: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
-  switch (status) {
-    case 'deployed': return 'success'
-    case 'deploying': return 'warning'
-    case 'failed': return 'error'
-    default: return 'default'
-  }
+  if (status === 'online') return 'success'
+  if (status === 'deployed' || status === 'connecting') return 'info'
+  if (status === 'deploying' || status === 'configuring') return 'warning'
+  if (status === 'failed') return 'error'
+  return 'default'
+}
+
+const deployStatusLabel: Record<string, string> = {
+  pending: '未部署',
+  configuring: '配置中',
+  deploying: '部署中',
+  deployed: '已部署',
+  connecting: '连接中',
+  online: '在线',
+  failed: '失败',
+  stopped: '已停止',
 }
 
 const columns: DataTableColumns<OpenClawInstanceListResponse> = [
@@ -63,7 +73,7 @@ const columns: DataTableColumns<OpenClawInstanceListResponse> = [
     key: 'deploy_status',
     width: 110,
     render: (r) =>
-      h(NTag, { type: deployStatusType(r.deploy_status), size: 'small' }, () => r.deploy_status),
+      h(NTag, { type: deployStatusType(r.deploy_status), size: 'small' }, () => deployStatusLabel[r.deploy_status] || r.deploy_status),
   },
   {
     title: 'Bridge',

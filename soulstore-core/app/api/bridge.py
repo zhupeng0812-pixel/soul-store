@@ -58,11 +58,12 @@ async def _authenticate_plugin(ws: WebSocket) -> str | None:
 
     instance_id = str(instance.id)
 
-    # Update bridge_connected flag
     async with async_session() as db:
         inst = await db.get(OpenClawInstance, instance.id)
         if inst:
             inst.bridge_connected = True
+            if inst.deploy_status in ("deployed", "connecting"):
+                inst.deploy_status = "online"
             await db.commit()
 
     await ws.send_json({
@@ -106,12 +107,13 @@ async def bridge_ws(ws: WebSocket):
         logger.error(f"[bridge-ws] error for {instance_id}: {e}")
     finally:
         await bridge_pool.unregister(instance_id)
-        # Update bridge_connected flag
         try:
             async with async_session() as db:
-                inst = await db.get(OpenClawInstance, instance_id)
+                inst = await db.get(OpenClawInstance, uuid.UUID(instance_id))
                 if inst:
                     inst.bridge_connected = False
+                    if inst.deploy_status == "online":
+                        inst.deploy_status = "deployed"
                     await db.commit()
         except Exception:
             pass
