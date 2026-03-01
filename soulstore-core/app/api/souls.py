@@ -17,6 +17,7 @@ from app.schemas.soul import (
 )
 from app.schemas.template import TemplateResponse
 from app.services import soul_service as svc
+from app.services import deploy_service
 
 router = APIRouter(prefix="/souls", tags=["souls"])
 
@@ -89,6 +90,9 @@ async def put_soul(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
     soul = await svc.update_soul(db, soul, body, current_user.id, change_summary)
     await db.refresh(soul)
+    synced = await deploy_service.sync_soul_to_instances(db, soul.id)
+    if synced > 0:
+        await db.commit()
     return soul
 
 
@@ -107,6 +111,9 @@ async def update_soul(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
     soul = await svc.update_soul(db, soul, body, current_user.id, change_summary)
     await db.refresh(soul)
+    synced = await deploy_service.sync_soul_to_instances(db, soul.id)
+    if synced > 0:
+        await db.commit()
     return soul
 
 

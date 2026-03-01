@@ -14,8 +14,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.openclaw_instance import OpenClawInstance
 from app.services import ecs_service as ecs_svc
 from app.services import openclaw_service as oc_svc
+from app.services import soul_service
 from app.services import ssh_service
 from app.utils.crypto import decrypt_credential
+
+SOUL_FIELD_FILE_MAP = {
+    "soul": "SOUL.md",
+    "identity": "IDENTITY.md",
+    "user": "USER.md",
+    "agents": "AGENTS.md",
+    "bootstrap": "BOOTSTRAP.md",
+    "tools": "TOOLS.md",
+    "heartbeat": "HEARTBEAT.md",
+    "memory": "MEMORY.md",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -82,12 +94,17 @@ def generate_compose(
     environment:
 {chr(10).join(env_lines)}
     volumes:
-      - {base_dir}/{inst.id}/config:/home/node/.openclaw
+      - {base_dir}/{inst.id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - {base_dir}/{inst.id}/workspace:/home/node/.openclaw/workspace
       - {plugin_dir}:/app/plugins/soul-bridge:ro
     command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
     networks:
       - soulstore-net
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
     healthcheck:
       test: ["CMD-SHELL", "node openclaw.mjs health --token \\"$OPENCLAW_GATEWAY_TOKEN\\" 2>/dev/null || exit 1"]
       interval: 30s
@@ -244,6 +261,56 @@ async def _resolve_base_dir(db: AsyncSession, ecs_id: uuid.UUID) -> str:
     return DEFAULT_BASE_DIR
 
 
+async def _inject_soul_to_workspace(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    base_dir: str,
+) -> None:
+    """Write Soul content as .md files into the instance workspace directory."""
+    if not instance.soul_id:
+        return
+    soul = await soul_service.get_soul(db, instance.soul_id)
+    if not soul:
+        logger.warning(f"[deploy] soul {instance.soul_id} not found for instance {instance.id}")
+        return
+
+    workspace = f"{base_dir}/{instance.id}/workspace"
+    for field, filename in SOUL_FIELD_FILE_MAP.items():
+        content = getattr(soul, field, "") or ""
+        if not content.strip():
+            continue
+        write_cmd = (
+            f"{SSH_PATH_PREFIX} && "
+            f"cat > {workspace}/{filename} << 'EOFSOUL'\n{content}\nEOFSOUL"
+        )
+        result = await ssh_service.execute_command(db, instance.ecs_id, write_cmd, timeout=10)
+        if result.exit_code != 0:
+            logger.warning(f"[deploy] failed to write {filename}: {result.stderr[:200]}")
+
+    logger.info(f"[deploy] injected soul {soul.name} into workspace for instance {instance.id}")
+
+
+async def sync_soul_to_instances(db: AsyncSession, soul_id: uuid.UUID) -> int:
+    """Sync Soul content to all online instances bound to this Soul.
+
+    Returns number of instances synced.
+    """
+    instances = await oc_svc.list_openclaw_instances(db, limit=200)
+    synced = 0
+    for inst in instances:
+        if inst.soul_id != soul_id or inst.deploy_status != "online":
+            continue
+        try:
+            base_dir = await _resolve_base_dir(db, inst.ecs_id)
+            await _inject_soul_to_workspace(db, inst, base_dir)
+            chown_cmd = f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst.id}/workspace 2>/dev/null || true"
+            await ssh_service.execute_command(db, inst.ecs_id, chown_cmd, timeout=10)
+            synced += 1
+        except Exception as e:
+            logger.error(f"[sync] failed to sync soul to instance {inst.id}: {e}")
+    return synced
+
+
 async def deploy_instance(
     db: AsyncSession,
     instance: OpenClawInstance,
@@ -289,6 +356,9 @@ async def deploy_instance(
         instance.health = {"error": f"Setup failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
+
+    # 2.5. Inject Soul content into workspace
+    await _inject_soul_to_workspace(db, instance, base_dir)
 
     await ssh_service.execute_command(db, instance.ecs_id, chown_cmd, timeout=10)
 
