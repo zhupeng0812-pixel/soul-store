@@ -134,6 +134,7 @@ const step1Valid = computed(() => form.name.trim() && form.ecs_id)
 const step2Valid = computed(() => {
   if (!form.model_id) return false
   if (isCustom.value && !form.custom_provider_id.trim()) return false
+  if (isCustom.value && !form.custom_base_url.trim()) return false
   return true
 })
 
@@ -167,6 +168,7 @@ async function handleCreate(deploy: boolean) {
       model_provider: resolvedProvider.value,
       model_name: resolvedModelName.value,
       api_key: form.api_key || undefined,
+      model_base_url: isCustom.value ? form.custom_base_url || undefined : undefined,
     })
     if (deploy) {
       try {
@@ -274,7 +276,7 @@ async function handleCreate(deploy: boolean) {
               <NFormItem label="Provider ID" required>
                 <NInput v-model:value="form.custom_provider_id" placeholder="如：moonshot、qwen、ollama" />
               </NFormItem>
-              <NFormItem label="Base URL">
+              <NFormItem label="Base URL" required>
                 <NInput v-model:value="form.custom_base_url" placeholder="如：https://api.moonshot.cn/v1" />
               </NFormItem>
               <NFormItem label="Model ID" required>

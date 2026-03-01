@@ -34,6 +34,14 @@ PROVIDER_BASE_URLS: dict[str, str] = {
     "deepseek": "https://api.deepseek.com",
 }
 
+# OpenClaw 内置识别的 provider，不需要显式指定 api 类型
+BUILTIN_PROVIDERS = {"google", "anthropic", "openai", "deepseek"}
+
+# 自定义 provider 默认使用 OpenAI Chat Completions 协议
+# 合法值: openai-completions, openai-responses, anthropic-messages,
+#         google-generative-ai, ollama, bedrock-converse-stream, github-copilot
+DEFAULT_CUSTOM_API = "openai-completions"
+
 
 def _short_id(uid: uuid.UUID) -> str:
     return str(uid).split("-")[0]
@@ -149,7 +157,9 @@ def generate_openclaw_config(
 
     if api_key and provider:
         provider_cfg: dict = {"apiKey": api_key}
-        base_url = PROVIDER_BASE_URLS.get(provider)
+        if provider not in BUILTIN_PROVIDERS:
+            provider_cfg["api"] = DEFAULT_CUSTOM_API
+        base_url = PROVIDER_BASE_URLS.get(provider) or (instance.endpoints or {}).get("model_base_url")
         if base_url:
             provider_cfg["baseUrl"] = base_url
         model_id = (instance.model_name or "").split("/", 1)[-1] if "/" in (instance.model_name or "") else instance.model_name

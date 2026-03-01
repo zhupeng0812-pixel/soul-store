@@ -23,13 +23,17 @@ async def create_openclaw_instance(
     if data.api_key:
         api_key_encrypted = encrypt_credential(data.api_key)
 
+    endpoints = data.endpoints or {}
+    if data.model_base_url:
+        endpoints["model_base_url"] = data.model_base_url
+
     instance = OpenClawInstance(
         name=data.name,
         shell_type="openclaw",
         agent_type="openclaw",
         source="platform",
         provision=data.provision or {},
-        endpoints=data.endpoints or {},
+        endpoints=endpoints,
         network=data.network or {},
         capabilities=data.capabilities or {},
         hardware=data.hardware or {},
@@ -104,6 +108,10 @@ async def update_openclaw_instance(
         instance.model_name = data.model_name
     if data.api_key is not None:
         instance.api_key_encrypted = encrypt_credential(data.api_key)
+    if data.model_base_url is not None:
+        eps = instance.endpoints or {}
+        eps["model_base_url"] = data.model_base_url
+        instance.endpoints = eps
     await db.flush()
     return instance
 

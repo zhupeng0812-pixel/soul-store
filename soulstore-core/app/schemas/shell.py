@@ -84,6 +84,7 @@ class OpenClawInstanceCreate(BaseModel):
     model_provider: str = "anthropic"
     model_name: str = "anthropic/claude-sonnet-4-20250514"
     api_key: str | None = None
+    model_base_url: str | None = None
 
     # 可选覆盖
     provision: dict = {}
@@ -99,6 +100,7 @@ class OpenClawInstanceUpdate(BaseModel):
     model_provider: str | None = None
     model_name: str | None = None
     api_key: str | None = None
+    model_base_url: str | None = None
 
 
 class OpenClawInstanceResponse(ShellResponse):
