@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -10,6 +10,9 @@ import {
   NSpin,
   NTag,
   NCode,
+  NSteps,
+  NStep,
+  NAlert,
   useMessage,
   useDialog,
 } from 'naive-ui'
@@ -36,6 +39,7 @@ const loading = ref(true)
 const actionLoading = ref(false)
 const logs = ref('')
 const logsLoading = ref(false)
+const pollTimer = ref<number | null>(null)
 
 const breadcrumbItems = [
   { label: '总览', path: '/' },
@@ -62,6 +66,34 @@ const deployStatusLabel: Record<string, string> = {
   stopped: '已停止',
 }
 
+const DEPLOY_STAGES = ['pending', 'configuring', 'deploying', 'deployed', 'connecting', 'online'] as const
+
+const deployStepCurrent = computed(() => {
+  const s = instance.value?.deploy_status || 'pending'
+  if (s === 'failed') return -1
+  if (s === 'stopped') return 0
+  const idx = DEPLOY_STAGES.indexOf(s as (typeof DEPLOY_STAGES)[number])
+  return idx >= 0 ? idx + 1 : 1
+})
+
+const deployStepStatus = computed<'process' | 'error' | 'finish'>(() => {
+  const s = instance.value?.deploy_status || 'pending'
+  if (s === 'failed') return 'error'
+  if (s === 'online') return 'finish'
+  return 'process'
+})
+
+const isDeploying = computed(() => {
+  const s = instance.value?.deploy_status
+  return s === 'configuring' || s === 'deploying' || s === 'connecting'
+})
+
+const deployError = computed(() => {
+  if (instance.value?.deploy_status !== 'failed') return null
+  const h = instance.value.health as Record<string, unknown> | null
+  return (h?.error as string) || (h?.message as string) || null
+})
+
 async function refresh() {
   loading.value = true
   try {
@@ -73,11 +105,29 @@ async function refresh() {
   }
 }
 
+function startPolling() {
+  stopPolling()
+  pollTimer.value = window.setInterval(async () => {
+    try {
+      instance.value = await getOpenClawInstance(instanceId)
+      if (!isDeploying.value) stopPolling()
+    } catch { /* ignore */ }
+  }, 3000)
+}
+
+function stopPolling() {
+  if (pollTimer.value) {
+    clearInterval(pollTimer.value)
+    pollTimer.value = null
+  }
+}
+
 async function handleDeploy() {
   actionLoading.value = true
   try {
     instance.value = await deployOpenClawInstance(instanceId)
     message.success('部署已触发')
+    startPolling()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '部署失败')
@@ -104,6 +154,7 @@ async function handleRestart() {
   try {
     instance.value = await restartOpenClawInstance(instanceId)
     message.success('已重启')
+    startPolling()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '重启失败')
@@ -142,7 +193,12 @@ function handleDelete() {
   })
 }
 
-onMounted(refresh)
+onMounted(async () => {
+  await refresh()
+  if (isDeploying.value) startPolling()
+})
+
+onUnmounted(stopPolling)
 </script>
 
 <template>
@@ -162,6 +218,46 @@ onMounted(refresh)
             <NButton type="error" @click="handleDelete">删除</NButton>
           </NSpace>
         </div>
+
+        <!-- Deploy Progress -->
+        <NCard title="部署进度" size="small">
+          <NSteps
+            :current="deployStepCurrent"
+            :status="deployStepStatus"
+            size="small"
+          >
+            <NStep title="待部署" />
+            <NStep title="生成配置" />
+            <NStep title="部署容器" />
+            <NStep title="已部署" />
+            <NStep title="Bridge 连接" />
+            <NStep title="在线" />
+          </NSteps>
+          <NAlert
+            v-if="instance.deploy_status === 'failed' && deployError"
+            type="error"
+            class="mt-3"
+            title="部署失败"
+          >
+            {{ deployError }}
+          </NAlert>
+          <NAlert
+            v-else-if="instance.deploy_status === 'failed'"
+            type="error"
+            class="mt-3"
+            title="部署失败"
+          >
+            部署过程出错。请查看下方容器日志获取详细信息，或点击「部署」重试。
+          </NAlert>
+          <NAlert
+            v-if="instance.deploy_status === 'stopped'"
+            type="warning"
+            class="mt-3"
+            title="已停止"
+          >
+            实例已停止运行。点击「部署」重新启动。
+          </NAlert>
+        </NCard>
 
         <NCard title="基本信息">
           <NDescriptions :column="2" label-placement="left" bordered>

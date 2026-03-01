@@ -13,6 +13,8 @@ import {
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
+import { markedHighlight } from 'marked-highlight'
+import hljs from 'highlight.js'
 import { sendChatMessage, listChatMessages, listChatSessions } from '../../api/chat'
 import { getOpenClawInstance } from '../../api/openclaw'
 import type {
@@ -26,7 +28,19 @@ import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
-const marked = new Marked()
+
+const marked = new Marked(
+  markedHighlight({
+    emptyLangClass: 'hljs',
+    langPrefix: 'hljs language-',
+    highlight(code, lang) {
+      if (lang && hljs.getLanguage(lang)) {
+        return hljs.highlight(code, { language: lang }).value
+      }
+      return hljs.highlightAuto(code).value
+    },
+  }),
+)
 
 const instanceId = route.params.instanceId as string
 const instance = ref<OpenClawInstanceResponse | null>(null)
@@ -133,7 +147,6 @@ async function handleSend() {
       currentSessionKey.value = result.session_key
     }
 
-    // Immediately show user message locally
     messages.value.push({
       id: result.message_id,
       instance_id: instanceId,
@@ -340,15 +353,44 @@ watch(currentSessionKey, () => {
 .prose :deep(pre) {
   background: #1e1e1e;
   color: #d4d4d4;
-  border-radius: 6px;
-  padding: 12px;
+  border-radius: 8px;
+  padding: 14px 16px;
   overflow-x: auto;
   margin: 8px 0;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+.prose :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
 }
 .prose :deep(code) {
   font-size: 0.85em;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 2px 5px;
+  border-radius: 4px;
 }
 .prose :deep(p) {
   margin: 4px 0;
 }
+
+/* highlight.js token colors (VS Code Dark+ inspired) */
+.prose :deep(.hljs-keyword) { color: #569cd6; }
+.prose :deep(.hljs-string) { color: #ce9178; }
+.prose :deep(.hljs-number) { color: #b5cea8; }
+.prose :deep(.hljs-comment) { color: #6a9955; font-style: italic; }
+.prose :deep(.hljs-function) { color: #dcdcaa; }
+.prose :deep(.hljs-title) { color: #dcdcaa; }
+.prose :deep(.hljs-params) { color: #9cdcfe; }
+.prose :deep(.hljs-built_in) { color: #4ec9b0; }
+.prose :deep(.hljs-type) { color: #4ec9b0; }
+.prose :deep(.hljs-attr) { color: #9cdcfe; }
+.prose :deep(.hljs-variable) { color: #9cdcfe; }
+.prose :deep(.hljs-literal) { color: #569cd6; }
+.prose :deep(.hljs-meta) { color: #c586c0; }
+.prose :deep(.hljs-selector-tag) { color: #d7ba7d; }
+.prose :deep(.hljs-selector-class) { color: #d7ba7d; }
+.prose :deep(.hljs-selector-id) { color: #d7ba7d; }
+.prose :deep(.hljs-name) { color: #569cd6; }
 </style>
