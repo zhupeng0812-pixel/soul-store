@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   NSteps, NStep, NForm, NFormItem, NInput, NButton, NSpace, NCard,
   NSelect, NRadioGroup, NRadio, NDescriptions, NDescriptionsItem,
-  NTag, NDivider, useMessage,
+  NTag, NDivider, useMessage, useDialog,
 } from 'naive-ui'
 import { createOpenClawInstance, deployOpenClawInstance } from '../../api/openclaw'
 import { listEcs } from '../../api/ecs'
@@ -14,6 +14,7 @@ import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const loading = ref(false)
 const currentStep = ref(1)
 
@@ -174,13 +175,23 @@ async function handleCreate(deploy: boolean) {
       try {
         await deployOpenClawInstance(created.id)
         message.success('创建并部署成功')
-      } catch {
-        message.warning('实例已创建，但部署触发失败，请手动部署')
+        router.push(`/openclaw/${created.id}`)
+      } catch (de: unknown) {
+        const derr = de as { response?: { data?: { detail?: string } } }
+        const detail = derr.response?.data?.detail || '未知错误'
+        dialog.warning({
+          title: '实例已创建，但部署失败',
+          content: detail,
+          positiveText: '前往详情页',
+          negativeText: '留在此页',
+          style: { maxWidth: '560px' },
+          onPositiveClick: () => router.push(`/openclaw/${created.id}`),
+        })
       }
     } else {
       message.success('创建成功')
+      router.push(`/openclaw/${created.id}`)
     }
-    router.push(`/openclaw/${created.id}`)
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '创建失败')

@@ -49,7 +49,7 @@ export function onUnauthorized(callback: () => void) {
     async (err: AxiosError) => {
       const original = err.config
       if (err.response?.status !== 401 || !original || (original as { _retry?: boolean })._retry) {
-        callback()
+        if (err.response?.status === 401) callback()
         return Promise.reject(err)
       }
       try {

@@ -130,7 +130,14 @@ async function handleDeploy() {
     startPolling()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
-    message.error(err.response?.data?.detail ?? '部署失败')
+    const detail = err.response?.data?.detail || '部署失败'
+    dialog.error({
+      title: '部署失败',
+      content: detail,
+      positiveText: '我知道了',
+      style: { maxWidth: '600px' },
+    })
+    await refresh()
   } finally {
     actionLoading.value = false
   }
@@ -143,7 +150,12 @@ async function handleStop() {
     message.success('已停止')
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
-    message.error(err.response?.data?.detail ?? '停止失败')
+    dialog.error({
+      title: '停止失败',
+      content: err.response?.data?.detail || '操作失败',
+      positiveText: '我知道了',
+      style: { maxWidth: '600px' },
+    })
   } finally {
     actionLoading.value = false
   }
@@ -157,7 +169,12 @@ async function handleRestart() {
     startPolling()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
-    message.error(err.response?.data?.detail ?? '重启失败')
+    dialog.error({
+      title: '重启失败',
+      content: err.response?.data?.detail || '操作失败',
+      positiveText: '我知道了',
+      style: { maxWidth: '600px' },
+    })
   } finally {
     actionLoading.value = false
   }
