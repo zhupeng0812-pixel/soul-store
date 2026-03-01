@@ -24,8 +24,9 @@ FALLBACK_BASE_DIR = "$HOME/.soulstore/instances"
 DEFAULT_PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
 
-# Non-interactive SSH often has a minimal PATH; prepend common locations.
 SSH_PATH_PREFIX = "export PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
 PROVIDER_BASE_URLS: dict[str, str] = {
     "google": "https://generativelanguage.googleapis.com/v1beta",
@@ -173,6 +174,53 @@ def generate_openclaw_config(
 # ── Deployment ───────────────────────────────────────────────────
 
 
+async def _is_local_ecs(db: AsyncSession, ecs_id: uuid.UUID) -> bool:
+    """Check whether the ECS points to the local machine."""
+    ecs = await ecs_svc.get_ecs(db, ecs_id)
+    return (ecs.ssh_host or "").lower() in LOCAL_HOSTS if ecs else False
+
+
+async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: bool) -> str:
+    """Resolve plugin directory on the target ECS.
+
+    For local ECS: use settings.plugin_dir (host path mounted via Docker Desktop).
+    For remote ECS: probe well-known paths; if not found, upload the plugin.
+    """
+    from app.config import settings as app_settings
+
+    if is_local and app_settings.plugin_dir:
+        return app_settings.plugin_dir
+
+    candidates = [
+        DEFAULT_PLUGIN_DIR,
+        f"{DEFAULT_PLUGIN_DIR}/dist",
+        "/root/soul-bridge-plugin/dist",
+    ]
+
+    for candidate in candidates:
+        probe = await ssh_service.execute_command(
+            db, ecs_id,
+            f'{SSH_PATH_PREFIX} && eval D="{candidate}" && test -f "$D/openclaw.plugin.json" && test -f "$D/index.js" && echo "$D"',
+            timeout=10,
+        )
+        if probe.exit_code == 0 and probe.stdout.strip():
+            return probe.stdout.strip()
+
+    if not is_local and app_settings.plugin_dir:
+        import pathlib
+        local_plugin = pathlib.Path(app_settings.plugin_dir)
+        if local_plugin.is_dir() and (local_plugin / "index.js").exists():
+            remote_parent = DEFAULT_PLUGIN_DIR
+            upload_cmd = f"{SSH_PATH_PREFIX} && mkdir -p {remote_parent}"
+            await ssh_service.execute_command(db, ecs_id, upload_cmd, timeout=10)
+            await ssh_service.upload_directory(db, ecs_id, str(local_plugin), remote_parent)
+            actual_dir = f"{remote_parent}/{local_plugin.name}"
+            logger.info(f"[deploy] uploaded plugin to {actual_dir}")
+            return actual_dir
+
+    return DEFAULT_PLUGIN_DIR
+
+
 async def _resolve_base_dir(db: AsyncSession, ecs_id: uuid.UUID) -> str:
     """Probe ECS to determine writable base directory.
 
@@ -209,37 +257,31 @@ async def deploy_instance(
     inst_id = str(instance.id)
     inst_short = _short_id(instance.id)
 
+    is_local = await _is_local_ecs(db, instance.ecs_id)
     base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    plugin_dir = await _resolve_plugin_dir(db, instance.ecs_id, is_local)
 
-    # Resolve plugin directory: prefer settings, then probe well-known paths on target
     from app.config import settings as app_settings
-    plugin_dir = app_settings.plugin_dir or ""
-    if not plugin_dir:
-        for candidate in (DEFAULT_PLUGIN_DIR, "$HOME/soul-bridge-plugin/dist", "$HOME/soul-bridge-plugin"):
-            probe = await ssh_service.execute_command(
-                db, instance.ecs_id,
-                f'{SSH_PATH_PREFIX} && eval D="{candidate}" && test -f "$D/openclaw.plugin.json" && test -f "$D/index.js" && echo "$D"',
-                timeout=10,
-            )
-            if probe.exit_code == 0 and probe.stdout.strip():
-                plugin_dir = probe.stdout.strip()
-                break
-    if not plugin_dir:
-        plugin_dir = DEFAULT_PLUGIN_DIR
+    if not is_local and app_settings.bridge_ws_url_public:
+        actual_bridge_url = app_settings.bridge_ws_url_public
+    else:
+        actual_bridge_url = core_bridge_ws_url
 
-    logger.info(f"[deploy] base_dir={base_dir}, plugin_dir={plugin_dir}")
+    logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
 
     # 1. Generate configs
-    openclaw_config = generate_openclaw_config(instance, core_bridge_ws_url)
+    openclaw_config = generate_openclaw_config(instance, actual_bridge_url)
     config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
 
     # 2. Prepare directories and write config via SSH
-    setup_cmds = " && ".join([
-        SSH_PATH_PREFIX,
-        f"mkdir -p {base_dir}/{inst_id}/config",
-        f"mkdir -p {base_dir}/{inst_id}/workspace",
-        f"cat > {base_dir}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG",
-    ])
+    # NOTE: heredoc terminator EOFCFG must be on its own line, so chown runs after heredoc ends.
+    setup_cmds = (
+        f"{SSH_PATH_PREFIX} && "
+        f"mkdir -p {base_dir}/{inst_id}/config && "
+        f"mkdir -p {base_dir}/{inst_id}/workspace && "
+        f"cat > {base_dir}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG"
+    )
+    chown_cmd = f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id} 2>/dev/null || true"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, setup_cmds, timeout=30)
     if result.exit_code != 0:
@@ -247,6 +289,8 @@ async def deploy_instance(
         instance.health = {"error": f"Setup failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
+
+    await ssh_service.execute_command(db, instance.ecs_id, chown_cmd, timeout=10)
 
     # 3. Generate compose for all instances on this ECS
     all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)

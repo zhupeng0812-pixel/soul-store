@@ -18,9 +18,11 @@ class Settings(BaseSettings):
     # SSH 凭证加密密钥（32 字节 base64），用于 ECS SSH 密码/私钥加密存储
     ecs_credential_encryption_key: str = ""
 
-    # Bridge plugin 连接 Core 所用的公网 WS 地址
-    # 容器内连回宿主机 Core，macOS Docker Desktop 使用 host.docker.internal
+    # Bridge plugin 连接 Core 所用的 WS 地址
+    # 本地 Docker Desktop: ws://host.docker.internal:8000/api/v1/bridge/ws
+    # 远程 ECS 需要 Core 可从公网访问，设置 SOULSTORE_BRIDGE_WS_URL_PUBLIC
     bridge_ws_url: str = "ws://host.docker.internal:8000/api/v1/bridge/ws"
+    bridge_ws_url_public: str = ""
 
     # soul-bridge-plugin 构建产物目录（挂载到容器 /app/plugins/soul-bridge）
     # 可通过 SOULSTORE_PLUGIN_DIR 环境变量覆盖

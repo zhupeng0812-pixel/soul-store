@@ -1,5 +1,6 @@
 """SSH 连接测试与远程命令执行。"""
 import asyncio
+import logging
 import time
 import uuid
 
@@ -8,6 +9,8 @@ import asyncssh
 from app.schemas.ecs import SshExecResponse, SshTestResult
 from app.services import ecs_service as ecs_svc
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 MAX_STDOUT_SIZE = 1024 * 1024  # 1MB
 MAX_STDERR_SIZE = 1024 * 1024  # 1MB
@@ -131,3 +134,33 @@ async def execute_command(
             stderr=str(e),
             duration_ms=duration_ms,
         )
+
+
+async def upload_directory(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    local_path: str,
+    remote_path: str,
+) -> None:
+    """Upload a local directory to the remote ECS via SFTP."""
+    host, port, username, auth_type, password, private_key, passphrase = (
+        await ecs_svc.get_ssh_credentials(db, ecs_id)
+    )
+    conn_kw: dict = {
+        "host": host,
+        "port": port,
+        "username": username,
+        "known_hosts": None,
+    }
+    if auth_type == "key" and private_key:
+        key_data = private_key.encode() if isinstance(private_key, str) else private_key
+        conn_kw["client_keys"] = [asyncssh.import_private_key(key_data, passphrase or "")]
+    else:
+        if not password:
+            raise RuntimeError("No password or private key configured")
+        conn_kw["password"] = password
+
+    async with asyncssh.connect(**conn_kw) as conn:
+        async with conn.start_sftp_client() as sftp:
+            await sftp.put(local_path, remote_path, recurse=True)
+    logger.info(f"[ssh] uploaded {local_path} -> {remote_path}")
