@@ -206,7 +206,7 @@ export class WsClient {
     this.clearLivenessTimers();
     this.pingTimer = setInterval(() => {
       if (this.ws?.readyState === WebSocket.OPEN) {
-        try { this.ws.send(JSON.stringify({ type: 'ping' })); } catch {}
+        try { this.ws.ping(); } catch {}
       }
     }, config.pingIntervalMs);
 

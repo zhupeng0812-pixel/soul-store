@@ -1,0 +1,88 @@
+{
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "google": {
+        "apiKey": "${GOOGLE_API_KEY}",
+        "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+        "models": [
+          {"id": "gemini-3-flash-preview", "name": "gemini-3-flash-preview"},
+          {"id": "gemini-2.5-flash", "name": "gemini-2.5-flash"},
+          {"id": "gemini-2.5-pro", "name": "gemini-2.5-pro"}
+        ]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "google/gemini-3-flash-preview"
+      },
+      "workspace": "/home/node/.openclaw/workspace",
+      "compaction": {
+        "mode": "safeguard"
+      },
+      "maxConcurrent": 4,
+      "subagents": {
+        "maxConcurrent": 8
+      }
+    },
+    "list": [
+      {
+        "id": "main",
+        "default": true,
+        "subagents": {
+          "allowAgents": ["*"]
+        }
+      }
+    ]
+  },
+  "gateway": {
+    "port": 18789,
+    "mode": "local",
+    "bind": "lan",
+    "auth": {
+      "mode": "token",
+      "token": "${OPENCLAW_GATEWAY_TOKEN}"
+    },
+    "reload": {
+      "mode": "off",
+      "debounceMs": 300
+    },
+    "controlUi": {
+      "dangerouslyAllowHostHeaderOriginFallback": true
+    }
+  },
+  "plugins": {
+    "load": {
+      "paths": [
+        "/app/plugins/soul-bridge"
+      ]
+    },
+    "entries": {
+      "soul-bridge": {
+        "config": {
+          "bridge": {
+            "url": "ws://host.docker.internal:8000/api/v1/bridge/ws",
+            "token": "${BRIDGE_TOKEN}",
+            "userId": "${INSTANCE_ID}"
+          },
+          "gateway": {
+            "url": "ws://127.0.0.1:18789",
+            "token": "${OPENCLAW_GATEWAY_TOKEN}",
+            "clientId": "bridge-local-dev"
+          },
+          "retry": {
+            "baseMs": 1000,
+            "maxMs": 30000,
+            "maxAttempts": 0
+          }
+        }
+      }
+    }
+  },
+  "commands": {
+    "native": "auto",
+    "nativeSkills": "auto"
+  }
+}

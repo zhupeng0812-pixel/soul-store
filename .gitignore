@@ -34,6 +34,13 @@ pnpm-debug.log*
 .env.*
 !.env.example
 
+# 本地验证状态
+scripts/.local-verify-state.json
+
+# OpenClaw 本地部署（含 API key 和运行时数据）
+openclaw-local/.env
+openclaw-local/data/
+
 # IDE / 编辑器
 .idea/
 .vscode/

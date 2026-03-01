@@ -5,6 +5,7 @@
  *   Core  --[req]--> bridgeClient --> gatewayClient --> Gateway
  *   Core <--[res/event]-- bridgeClient <-- gatewayClient <-- Gateway
  */
+import { createHash } from 'node:crypto';
 import { WsClient, Logger, RetryConfig } from './ws-client.js';
 
 export interface BridgeConfig {
@@ -117,18 +118,40 @@ export class BridgeService {
     this.gatewayClient.send(frame);
   }
 
-  /** Gateway -> Core: forward all res/event frames from gateway to bridge */
+  /** Gateway -> Core: forward res/event frames from gateway to bridge. */
   private handleGatewayMessage(data: unknown): void {
     if (this.stopped) return;
 
     const frame = data as Record<string, unknown>;
+    const frameType = frame.type as string;
 
-    if (!this.bridgeClient?.isReady()) {
-      this.options.logger?.debug?.('bridge not ready, dropping gateway frame');
+    // Skip system events that shouldn't be forwarded to Core
+    if (frameType === 'event') {
+      const event = frame.event as string;
+      if (event === 'connect.challenge' || event === 'presence' || event === 'tick' || event === 'health' || event === 'heartbeat') {
+        return;
+      }
+      this.options.logger?.info(`[gw->bridge] forwarding event=${event}`);
+    }
+
+    // Skip connect response
+    if (frameType === 'res' && frame.id === 'connect') {
       return;
     }
 
-    this.bridgeClient.send(frame);
+    if (frameType === 'res') {
+      this.options.logger?.info(`[gw->bridge] forwarding res id=${frame.id} ok=${frame.ok}`);
+    }
+
+    if (!this.bridgeClient?.isReady()) {
+      this.options.logger?.warn(`[gw->bridge] bridge not ready, dropping frame type=${frameType}`);
+      return;
+    }
+
+    const sent = this.bridgeClient.send(frame);
+    if (!sent) {
+      this.options.logger?.warn(`[gw->bridge] send failed for type=${frameType}`);
+    }
   }
 
   private buildBridgeConnectFrame(config: PluginConfig, version: string) {
@@ -161,10 +184,10 @@ export class BridgeService {
 
   private buildGatewayConnectFrame(config: PluginConfig, version: string) {
     const params: Record<string, unknown> = {
-      minProtocol: config.gateway.protocol ?? 1,
-      maxProtocol: config.gateway.protocol ?? 1,
+      minProtocol: 3,
+      maxProtocol: 3,
       client: {
-        id: config.gateway.clientId,
+        id: 'cli',
         version,
         platform: process.platform,
         mode: config.gateway.clientMode ?? 'backend',
@@ -178,12 +201,6 @@ export class BridgeService {
     if (config.gateway.token) {
       params.auth = { token: config.gateway.token };
     }
-
-    params.device = {
-      id: config.gateway.clientId,
-      role: 'operator',
-      scopes: ['operator.admin'],
-    };
 
     return {
       type: 'req' as const,

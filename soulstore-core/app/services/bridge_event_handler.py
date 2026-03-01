@@ -13,6 +13,15 @@ from app.services import chat_service
 
 logger = logging.getLogger(__name__)
 
+AGENT_SESSION_PREFIX = "agent:main:"
+
+
+def _normalize_session_key(key: str) -> str:
+    """Strip OpenClaw's agent:main: prefix so session keys match Core's format."""
+    if key.startswith(AGENT_SESSION_PREFIX):
+        return key[len(AGENT_SESSION_PREFIX):]
+    return key
+
 
 async def handle_bridge_frame(instance_id: str, frame: dict) -> None:
     """处理从 bridge-plugin 收到的每一帧。"""
@@ -25,7 +34,12 @@ async def handle_bridge_frame(instance_id: str, frame: dict) -> None:
 
 
 async def _handle_response(instance_id: str, frame: dict) -> None:
-    """处理 req 的响应帧。"""
+    """处理 req 的响应帧。
+
+    注意：res 帧只做日志记录和错误处理，不持久化 assistant 消息。
+    消息持久化统一由 event 帧 (agent.run.complete / agent.message) 负责，
+    避免 event + res 双写导致重复消息。
+    """
     request_id = frame.get("id", "")
     ok = frame.get("ok", False)
 
@@ -37,21 +51,32 @@ async def _handle_response(instance_id: str, frame: dict) -> None:
         )
         return
 
-    payload = frame.get("payload", {})
-    result = payload.get("result", {})
-    assistant_text = result.get("text") or result.get("content")
-
-    if assistant_text:
-        session_key = result.get("sessionKey") or payload.get("sessionKey") or request_id
-        await _persist_assistant_message(instance_id, session_key, assistant_text, request_id)
+    logger.debug(f"[event-handler] ok response for {instance_id} req={request_id}")
 
 
 async def _handle_event(instance_id: str, frame: dict) -> None:
-    """处理 Gateway 推送的 event 帧。"""
-    event_name = frame.get("event", "")
-    data = frame.get("data", {})
+    """处理 Gateway 推送的 event 帧。
 
-    if event_name == "agent.message":
+    OpenClaw event 格式:
+      event="agent", payload.stream="lifecycle|assistant"
+      event="chat",  payload.state="delta|final"
+    """
+    event_name = frame.get("event", "")
+    payload = frame.get("payload") or frame.get("data") or {}
+
+    if event_name == "chat" and payload.get("state") == "final":
+        await _handle_chat_final(instance_id, payload)
+
+    elif event_name == "agent":
+        stream = payload.get("stream", "")
+        if stream == "lifecycle":
+            phase = (payload.get("data") or {}).get("phase")
+            if phase == "end":
+                await _handle_agent_run_end(instance_id, payload)
+
+    # Legacy event names for backward compatibility
+    elif event_name == "agent.message":
+        data = payload
         text = data.get("text") or data.get("content")
         session_key = data.get("sessionKey", "default")
         run_id = data.get("runId")
@@ -59,27 +84,65 @@ async def _handle_event(instance_id: str, frame: dict) -> None:
             await _persist_assistant_message(instance_id, session_key, text, run_id)
 
     elif event_name == "agent.run.complete":
+        data = payload
         session_key = data.get("sessionKey", "default")
         run_id = data.get("runId")
         assistant_text = data.get("text") or data.get("result", {}).get("text")
         if assistant_text:
             await _persist_assistant_message(instance_id, session_key, assistant_text, run_id)
 
-        async with async_session() as db:
-            await chat_service.save_agent_run(
-                db,
-                instance_id=uuid.UUID(instance_id),
-                session_key=session_key,
-                run_id=run_id,
-                model=data.get("model"),
-                provider=data.get("provider"),
-                assistant_text=assistant_text,
-                success=data.get("success"),
-                stop_reason=data.get("stopReason"),
-                duration_ms=data.get("durationMs"),
-                usage_json=data.get("usage"),
-            )
-            await db.commit()
+
+async def _handle_chat_final(instance_id: str, payload: dict) -> None:
+    """Handle OpenClaw chat event with state=final — persist assistant message."""
+    message = payload.get("message", {})
+    role = message.get("role", "")
+    if role != "assistant":
+        return
+
+    content_parts = message.get("content", [])
+    text_parts = [
+        p.get("text", "") for p in content_parts
+        if isinstance(p, dict) and p.get("type") == "text"
+    ]
+    text = "\n".join(t for t in text_parts if t)
+    if not text:
+        return
+
+    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+    run_id = payload.get("runId")
+
+    logger.info(
+        f"[event-handler] chat.final for {instance_id} "
+        f"run={run_id} len={len(text)}"
+    )
+    await _persist_assistant_message(instance_id, session_key, text, run_id)
+
+
+async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
+    """Handle OpenClaw agent lifecycle phase=end — save agent run record."""
+    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+    run_id = payload.get("runId")
+    data = payload.get("data") or {}
+
+    logger.info(
+        f"[event-handler] agent.run.end for {instance_id} run={run_id}"
+    )
+
+    async with async_session() as db:
+        await chat_service.save_agent_run(
+            db,
+            instance_id=uuid.UUID(instance_id),
+            session_key=session_key,
+            run_id=run_id,
+            model=data.get("model"),
+            provider=data.get("provider"),
+            assistant_text=None,
+            success=not data.get("isError", False),
+            stop_reason=data.get("stopReason"),
+            duration_ms=data.get("durationMs"),
+            usage_json=data.get("usage"),
+        )
+        await db.commit()
 
 
 async def _persist_assistant_message(

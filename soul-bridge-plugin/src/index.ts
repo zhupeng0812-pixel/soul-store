@@ -4,28 +4,22 @@
  * Dual-WS client that relays frames between SoulStore Core and the local
  * OpenClaw Gateway.  Configuration is provided via openclaw.json under
  * plugins.entries["soul-bridge"].config.
+ *
+ * OpenClaw plugin API: register(api) receives a single object with
+ * api.logger, api.pluginConfig, api.registerService(), etc.
  */
 import { BridgeService, PluginConfig } from './bridge-service.js';
 import { Logger } from './ws-client.js';
 
-export interface PluginContext {
-  logger: Logger;
-  pluginConfig: Record<string, unknown>;
-  runtime: {
-    config?: {
-      loadConfig?: () => Record<string, unknown>;
-    };
-  };
-}
-
 export interface PluginAPI {
   registerService: (service: {
     id: string;
-    start: (ctx: { config: unknown }) => void;
+    start: () => void;
     stop: () => void;
   }) => void;
-  registerTool: (tool: unknown) => void;
+  registerTool?: (tool: unknown) => void;
   logger: Logger;
+  pluginConfig?: Record<string, unknown>;
 }
 
 const DEFAULT_RETRY: PluginConfig['retry'] = {
@@ -77,8 +71,9 @@ function createPlugin() {
     name: 'soul-bridge',
     description: 'SoulStore bridge: dual-WS relay between Core and local OpenClaw Gateway',
 
-    register(api: PluginAPI, context: PluginContext) {
-      const { logger, pluginConfig } = context;
+    register(api: PluginAPI) {
+      const logger = api.logger;
+      const pluginConfig = api.pluginConfig ?? {};
 
       let config: PluginConfig;
       try {

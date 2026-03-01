@@ -60,10 +60,11 @@ async def send_message(
     req_frame = {
         "type": "req",
         "id": request_id,
-        "method": "message.send",
+        "method": "chat.send",
         "params": {
             "message": body.message,
             "sessionKey": session_key,
+            "idempotencyKey": request_id,
         },
     }
 

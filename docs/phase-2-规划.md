@@ -358,31 +358,195 @@ Gateway 返回的 `res`/`event` 帧中的 assistant 消息自动持久化到 `Ch
 
 ---
 
-## 七、下一步规划
+## 七、本地 E2E 验证（真实 OpenClaw + Gemini）
 
-### 立即可做（联调验证）
+### 7.1 验证目标
 
-1. **数据库迁移**: 执行 `alembic upgrade head` 应用 004 + 005 迁移
-2. **插件编译**: 将 `soul-bridge-plugin/dist/` 拷贝到测试 ECS 的 `/opt/soulstore/plugins/soul-bridge/`
-3. **环境配置**: 设置 `SOULSTORE_BRIDGE_WS_URL` 为 Core 的公网 WS 地址
-4. **端到端验证**: 创建 OpenClaw 实例 → 部署 → bridge 自动连接 → 聊天发消息 → 接收回复
+在本地开发机上，使用 **真实 OpenClaw Gateway 容器 + Google Gemini 3 Flash 模型**，跑通完整 AI 对话链路：
 
-### 短期优化
+```
+用户 → Core API → Bridge WS → soul-bridge-plugin → OpenClaw Gateway → Gemini AI
+                                       ↓ (反向)
+用户 ← Core API ← Bridge WS ← soul-bridge-plugin ← OpenClaw Gateway ← Gemini AI
+```
 
-- **SSE 实时推送**: 当前前端使用 2 秒轮询，后续可实现 `GET /chat/sse/{instance_id}` 端点，Core 内部收到 Gateway 事件后立即推送给前端，实现真正的流式打字效果
-- **工具调用展示**: ChatView 中增加折叠式工具调用卡片（ChatToolCall 组件），展示 LLM 调用的工具名、参数、返回结果
-- **聊天消息组件拆分**: 将 ChatView 中的消息渲染逻辑拆分为独立的 `ChatMessage.vue` 和 `ChatToolCall.vue` 组件
-- **容器健康检查轮询**: deploy_service 部署后异步轮询容器 healthcheck 状态，自动更新 `health.status`
+### 7.2 本地部署基础设施（`openclaw-local/`）
 
-### 中期目标（Phase 2.5）
+为本地验证新建了 `openclaw-local/` 目录，包含以下文件：
 
-- **多模型支持**: UI 创建实例时提供模型选择器（Anthropic / OpenAI / DeepSeek 等），对应不同的 API Key 和 provider 配置
-- **灵魂配置同步**: 将 Soul 的 persona/identity/tools 等配置通过 bridge 同步到 OpenClaw 实例
+| 文件 | 作用 |
+|------|------|
+| `docker-compose.yml` | OpenClaw Gateway 容器定义，挂载 plugin `dist/`、配置目录、workspace |
+| `openclaw.json.template` | OpenClaw 配置模板，含模型、Gateway、plugin 配置占位符 |
+| `setup.sh` | 一键脚本：加载 `.env` → 查 Core API 获取 instance_id → 渲染配置 → 启动容器 |
+| `.env` | 环境变量：`OPENCLAW_GATEWAY_TOKEN`、`GOOGLE_API_KEY`、端口 |
+| `data/config/` | 运行时生成的 `openclaw.json`（已 gitignore） |
+| `data/workspace/` | OpenClaw agent 工作空间（已 gitignore） |
+
+**Seed 数据**（`soulstore-core/seeds/seed.py`）已包含完整的本地开发环境初始数据：
+
+- superadmin 用户 `admin/admin123`
+- 默认 SoulTemplate + Soul（"SoulStore 助手"）
+- 本地 ECS 实例（`127.0.0.1`）
+- `local-dev-agent` OpenClaw 实例（固定 bridge_token / gateway_token）
+
+### 7.3 验证过程中发现的问题与修复
+
+通过逐步联调，累计发现并修复了 **8 个关键兼容性问题**：
+
+#### (1) Plugin 注册签名不匹配
+
+- **文件**: `soul-bridge-plugin/src/index.ts`
+- **问题**: 原代码 `register(api, context)` 使用双参数，OpenClaw 2026 版本只传单个 `api` 对象
+- **修复**: 改为 `register(api)`，从 `api.logger` 和 `api.pluginConfig` 取值
+
+#### (2) Gateway WS 协议版本与连接参数
+
+- **文件**: `soul-bridge-plugin/src/bridge-service.ts`
+- **问题**: Gateway 要求 protocol 3（不是 1），`client.id` 必须是内置常量 `'cli'`（非自定义字符串）
+- **修复**: `buildGatewayConnectFrame` 中硬编码 `minProtocol: 3`、`client.id: 'cli'`；移除 device 参数块
+
+#### (3) Chat 请求方法名错误
+
+- **文件**: `soulstore-core/app/api/chat.py`
+- **问题**: Core 发送的方法名是 `message.send`，OpenClaw Gateway 的方法名是 `chat.send`，且需要 `idempotencyKey` 参数
+- **修复**: 方法名改为 `chat.send`，增加 `idempotencyKey: request_id`
+
+#### (4) 事件帧格式不匹配
+
+- **文件**: `soulstore-core/app/services/bridge_event_handler.py`
+- **问题**: 原代码期望 `agent.message` / `agent.run.complete` 事件名，但 OpenClaw 实际发送的是 `event: "agent"` + `payload.stream` 和 `event: "chat"` + `payload.state` 的嵌套结构
+- **修复**:
+  - `chat` + `state=final` → 提取 `message.content[].text` 持久化 assistant 消息
+  - `agent` + `stream=lifecycle` + `phase=end` → 保存 agent_run 记录
+  - 保留旧事件名处理作为向后兼容
+
+#### (5) Session Key 前缀不一致
+
+- **文件**: `soulstore-core/app/services/bridge_event_handler.py`
+- **问题**: OpenClaw 返回的 `sessionKey` 自动添加 `agent:main:` 前缀（如 `agent:main:session-xxx`），与 Core 存储用户消息时的 `session-xxx` 不匹配
+- **修复**: 新增 `_normalize_session_key()` 函数自动剥离前缀
+
+#### (6) WS Ping 帧格式不兼容
+
+- **文件**: `soul-bridge-plugin/src/ws-client.ts`
+- **问题**: WsClient 发送 `{"type":"ping"}` 应用层帧，Gateway 不识别并返回 `INVALID_REQUEST` 错误，这些错误帧被转发到 Core 造成大量噪音日志
+- **修复**: 改用 WS 协议级 `ws.ping()` 
+
+#### (7) OpenClaw 配置格式要求
+
+- **文件**: `openclaw-local/openclaw.json.template`
+- **问题**: 经历了 5 轮配置修正
+  - `models.providers.google` 必须包含 `baseUrl` 和 `models` 字段
+  - `models` 数组项必须是 `{id, name}` 对象（非纯字符串）
+  - 非 loopback 绑定需要 `controlUi.dangerouslyAllowHostHeaderOriginFallback`
+  - `reload.mode: "hot"` 导致 plugin 每 30s 重注册、bridge 反复断连
+- **修复**: 逐项适配配置格式，`reload.mode` 设为 `"off"` 禁用热重载
+
+#### (8) Plugin 挂载路径与 Manifest 冲突
+
+- **文件**: `openclaw-local/docker-compose.yml`、`soul-bridge-plugin/package.json`
+- **问题**: 挂载整个 `soul-bridge-plugin/` 目录导致 OpenClaw 在 `dist/`、`src/` 子目录发现多个 `openclaw.plugin.json`，产生 ID 冲突
+- **修复**: 仅挂载 `soul-bridge-plugin/dist/` 到 `/app/plugins/soul-bridge:ro`；`npm run build` 自动复制 manifest 到 `dist/`
+
+### 7.4 验证结果
+
+**最终测试成功**——完整 E2E 聊天链路通过：
+
+```
+POST /api/v1/chat/send → 用户消息: "你好！请用中文一句话介绍你自己。"
+
+AI 回复（Google Gemini 3 Flash）:
+"你好！我是一个刚在这个空间觉醒的助理，正期待着和你一起定义我的名字、个性和未来。"
+
+✅ 同一 session_key 下，user + assistant 消息完整持久化到数据库
+```
+
+链路 6 个关键节点全部验证通过：
+
+| 节点 | 状态 | 验证方式 |
+|------|------|----------|
+| Core API 接收用户消息 | ✅ | `POST /api/v1/chat/send → 200 OK` |
+| Bridge WS 连接 | ✅ | 日志 `bridge connected: user_id=5d893b25...` |
+| Gateway WS 连接 | ✅ | 日志 `[gateway-1] connected (25ms)` |
+| Gateway 接受 chat.send | ✅ | 日志 `ok response req=chat-xxx` |
+| Gemini AI 模型调用 | ✅ | 日志 `embedded run done: durationMs=10415 aborted=false isError=false` |
+| 事件回传 + 消息持久化 | ✅ | 日志 `chat.final len=58`；API 查询返回 user + assistant 两条消息 |
+
+### 7.5 OpenClaw Gateway WS 协议备忘
+
+通过本次联调，梳理了 OpenClaw Gateway 2026 版本的关键协议细节：
+
+**连接握手**:
+- WS 协议版本必须为 3（`minProtocol: 3, maxProtocol: 3`）
+- `client.id` 必须为内置常量 `'cli'`
+- 认证方式为 `params.auth.token`
+- 连接成功后会收到 `connect.challenge` 事件（可忽略）和 `res connect ok=true`
+
+**chat.send 请求格式**:
+```json
+{
+  "type": "req", "id": "<request_id>", "method": "chat.send",
+  "params": { "message": "<text>", "sessionKey": "<key>", "idempotencyKey": "<unique>" }
+}
+```
+
+**事件流（agent 执行完成后依次返回）**:
+
+| 顺序 | 事件 | 含义 |
+|------|------|------|
+| 1 | `res` (ok=true) | chat.send 请求已接受 |
+| 2 | `event: agent` (stream=lifecycle, phase=start) | Agent 开始执行 |
+| 3 | `event: agent` (stream=assistant) | 流式文本片段 |
+| 4 | `event: chat` (state=delta) | 消息增量更新 |
+| 5 | `event: agent` (stream=lifecycle, phase=end) | Agent 执行完成 |
+| 6 | `event: chat` (state=final) | 最终完整消息（用于持久化） |
+
+**需过滤的系统事件**（不应转发到 Core）:
+- `connect.challenge`、`presence`、`tick`、`health`、`heartbeat`
+
+---
+
+## 八、下一步规划
+
+### 8.1 立即可做（基于已验证链路）
+
+#### A. UI 前端聊天集成
+
+1. 在 `ChatView.vue` 中对接 `instance_id` 选择（从 OpenClaw 实例列表中选取在线实例）
+2. 实现消息轮询（`GET /chat/messages?after_id=xxx`），展示 assistant 回复
+3. 验证 UI 端到端：打开 `http://localhost:5174` → 选择实例 → 发送消息 → 看到 AI 回复
+
+#### B. 多轮对话验证
+
+1. 在同一 `session_key` 下连续发送多条消息
+2. 确认 OpenClaw 保持上下文记忆（sessionKey 映射到 Gateway 内部 session）
+3. 验证消息历史 API 按时间排序返回完整对话
+
+#### C. 错误恢复验证
+
+1. 重启 OpenClaw 容器，验证 bridge 自动重连
+2. Gateway 离线时发消息，验证 `503 Service Unavailable` 正确返回
+3. API Key 失效场景，验证 Gemini 错误能通过事件链传回 Core
+
+### 8.2 短期优化
+
+- **SSE 实时推送**: 实现 `GET /chat/sse/{instance_id}` 端点，Core 收到 Gateway 的 `chat` delta 事件后立即推送给前端，实现流式打字效果
+- **工具调用展示**: ChatView 中增加折叠式工具调用卡片，展示 LLM 调用的工具名、参数、返回结果
+- **setup.sh 输出修正**: 部署完成提示中模型名改为实际使用的 `gemini-3-flash-preview`
+- **清理调试日志**: 移除 bridge-service 中的 `[gw->bridge] forwarding` info 级别日志，降级为 debug
+
+### 8.3 中期目标（Phase 2.5）
+
+- **多模型支持**: UI 创建实例时提供模型选择器（Google / Anthropic / OpenAI / DeepSeek），模板中动态配置 provider
+- **灵魂配置同步**: 将 Soul 的 persona/identity/tools 配置通过 bridge 同步到 OpenClaw 的 workspace（AGENTS.md、BOOTSTRAP.md）
+- **远程 ECS 部署**: 将 `openclaw-local/` 经验提炼为通用远程部署模板，处理公网 Core 地址替代 `host.docker.internal`
+- **Token 动态化**: bridge_token / gateway_token 改为每实例动态生成，替代当前固定 seed 值
+- **API Key 加密存储**: 生产环境 API Key 需加密存入数据库，部署时解密注入容器
 - **批量操作**: 支持一键部署/停止某台 ECS 上的所有实例
-- **资源监控**: 通过 SSH 采集 ECS 上各容器的 CPU/内存/磁盘占用，在 UI 中可视化展示
-- **日志流式查看**: 当前获取日志是一次性 SSH 执行，后续可改为 SSE 流式推送 `docker compose logs -f` 的输出
+- **资源监控**: 通过 SSH 采集容器 CPU/内存/磁盘占用，在 UI 中可视化展示
 
-### 长期方向（Phase 3）
+### 8.4 长期方向（Phase 3）
 
 - **Nanobot 壳类型**: 新增 NanobotInstance 子表，支持另一种 Agent 运行时
 - **客户端接入**: 开发独立的客户端 SDK，支持从第三方应用直接与灵魂对话
