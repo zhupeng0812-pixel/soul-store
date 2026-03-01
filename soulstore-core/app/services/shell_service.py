@@ -1,6 +1,5 @@
 import uuid
 
-from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +14,7 @@ async def create_shell(
 ) -> Shell:
     shell = Shell(
         name=data.name,
+        shell_type=data.shell_type,
         agent_type=data.agent_type,
         source=data.source,
         provision=data.provision or {},
@@ -24,6 +24,8 @@ async def create_shell(
         hardware=data.hardware or {},
         health={"status": "unknown"},
         org_id=data.org_id or org_id,
+        ecs_id=data.ecs_id,
+        soul_id=data.soul_id,
     )
     db.add(shell)
     await db.flush()
@@ -47,12 +49,18 @@ async def get_shell(
 async def list_shells(
     db: AsyncSession,
     org_id: uuid.UUID | None = None,
+    shell_type: str | None = None,
+    ecs_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[Shell]:
     q = select(Shell).order_by(Shell.updated_at.desc())
     if org_id is not None:
         q = q.where((Shell.org_id == org_id) | (Shell.org_id.is_(None)))
+    if shell_type is not None:
+        q = q.where(Shell.shell_type == shell_type)
+    if ecs_id is not None:
+        q = q.where(Shell.ecs_id == ecs_id)
     q = q.limit(limit).offset(offset)
     result = await db.execute(q)
     return list(result.scalars().all())
@@ -73,6 +81,8 @@ async def update_shell(db: AsyncSession, shell: Shell, data: ShellUpdate) -> She
         shell.capabilities = data.capabilities
     if data.hardware is not None:
         shell.hardware = data.hardware
+    if data.soul_id is not None:
+        shell.soul_id = data.soul_id
     await db.flush()
     return shell
 

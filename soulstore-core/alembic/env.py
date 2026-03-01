@@ -17,6 +17,8 @@ from app.models.soul_version import SoulVersion
 from app.models.template import SoulTemplate
 from app.models.user import User
 from app.models.shell import Shell
+from app.models.openclaw_instance import OpenClawInstance
+from app.models.chat import ChatMessage, AgentRun
 from app.models.possession import Possession
 from app.models.apikey import ApiKey
 

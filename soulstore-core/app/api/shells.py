@@ -1,21 +1,30 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import get_current_user, require_permissions
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.shell import (
+    OpenClawInstanceCreate,
+    OpenClawInstanceListResponse,
+    OpenClawInstanceResponse,
+    OpenClawInstanceUpdate,
     ShellCreate,
     ShellHeartbeatUpdate,
     ShellListResponse,
     ShellResponse,
     ShellUpdate,
 )
+from app.services import deploy_service
+from app.services import openclaw_service as oc_svc
 from app.services import shell_service as svc
 
 router = APIRouter(prefix="/shells", tags=["shells"])
+
+
+# ── Generic Shell CRUD ──────────────────────────────────────────
 
 
 @router.post("", response_model=ShellResponse)
@@ -32,13 +41,22 @@ async def create_shell(
 
 @router.get("", response_model=list[ShellListResponse])
 async def list_shells(
+    shell_type: str | None = Query(None, description="Filter by shell_type"),
+    ecs_id: uuid.UUID | None = Query(None),
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
-    shells = await svc.list_shells(db, org_id=org_id, limit=min(limit, 100), offset=offset)
+    shells = await svc.list_shells(
+        db,
+        org_id=org_id,
+        shell_type=shell_type,
+        ecs_id=ecs_id,
+        limit=min(limit, 100),
+        offset=offset,
+    )
     return shells
 
 
@@ -52,6 +70,22 @@ async def get_shell(
     shell = await svc.get_shell(db, shell_id, org_id=org_id)
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
+    return shell
+
+
+@router.put("/{shell_id}", response_model=ShellResponse)
+async def update_shell(
+    shell_id: uuid.UUID,
+    body: ShellUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    shell = await svc.get_shell(db, shell_id, org_id=org_id)
+    if not shell:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
+    shell = await svc.update_shell(db, shell, body)
+    await db.refresh(shell)
     return shell
 
 
@@ -83,3 +117,146 @@ async def delete_shell(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     await svc.delete_shell(db, shell)
     return None
+
+
+# ── OpenClaw Instance Endpoints ─────────────────────────────────
+
+
+@router.post("/openclaw", response_model=OpenClawInstanceResponse, status_code=status.HTTP_201_CREATED)
+async def create_openclaw_instance(
+    body: OpenClawInstanceCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    org_id = current_user.org_id if current_user.type != "superadmin" else body.org_id
+    instance = await oc_svc.create_openclaw_instance(db, body, org_id=org_id)
+    await db.refresh(instance)
+    return instance
+
+
+@router.get("/openclaw/list", response_model=list[OpenClawInstanceListResponse])
+async def list_openclaw_instances(
+    ecs_id: uuid.UUID | None = Query(None),
+    limit: int = 50,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instances = await oc_svc.list_openclaw_instances(
+        db, org_id=org_id, ecs_id=ecs_id, limit=min(limit, 100), offset=offset
+    )
+    return instances
+
+
+@router.get("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)
+async def get_openclaw_instance(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    return instance
+
+
+@router.put("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)
+async def update_openclaw_instance(
+    shell_id: uuid.UUID,
+    body: OpenClawInstanceUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    instance = await oc_svc.update_openclaw_instance(db, instance, body)
+    await db.refresh(instance)
+    return instance
+
+
+@router.post("/openclaw/{shell_id}/deploy", response_model=OpenClawInstanceResponse)
+async def deploy_openclaw_instance(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:deploy")),
+):
+    """触发 OpenClaw 实例部署（通过 SSH 到 ECS 执行 docker compose up）。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    if not instance.ecs_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Instance has no ECS assigned")
+
+    await oc_svc.update_deploy_status(db, instance, "deploying")
+
+    from app.config import settings
+    core_ws_url = getattr(settings, "bridge_ws_url", "ws://localhost:8000/api/v1/bridge/ws")
+
+    ok = await deploy_service.deploy_instance(db, instance, core_ws_url)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Deploy failed")
+
+    await db.refresh(instance)
+    return instance
+
+
+@router.post("/openclaw/{shell_id}/stop", response_model=OpenClawInstanceResponse)
+async def stop_openclaw_instance(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:stop")),
+):
+    """停止 OpenClaw 实例。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    ok = await deploy_service.stop_instance(db, instance)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Stop failed")
+
+    await db.refresh(instance)
+    return instance
+
+
+@router.post("/openclaw/{shell_id}/restart", response_model=OpenClawInstanceResponse)
+async def restart_openclaw_instance(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:restart")),
+):
+    """重启 OpenClaw 实例。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    ok = await deploy_service.restart_instance(db, instance)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Restart failed")
+
+    await db.refresh(instance)
+    return instance
+
+
+@router.get("/openclaw/{shell_id}/logs")
+async def get_openclaw_instance_logs(
+    shell_id: uuid.UUID,
+    lines: int = Query(100, le=1000),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """获取 OpenClaw 实例容器日志。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    logs = await deploy_service.get_instance_logs(db, instance, lines=lines)
+    return {"logs": logs}

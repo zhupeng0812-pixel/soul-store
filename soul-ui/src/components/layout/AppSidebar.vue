@@ -27,9 +27,13 @@ const iconMap: Record<string, string> = {
   'templates-create': '➕',
   shells: '🖥️',
   'shells-list': '📋',
+  openclaw: '🤖',
+  'openclaw-list': '📋',
+  'openclaw-create': '➕',
   ecs: '☁️',
   'ecs-list': '📋',
   'ecs-create': '➕',
+  chat: '💬',
   settings: '⚙️',
   users: '👥',
   orgs: '🏢',
@@ -89,6 +93,18 @@ const menuOptions = computed(() => {
       children: [{ label: '壳列表', key: 'shells-list', path: '/shells', icon: renderIcon('shells-list') }],
     })
   }
+  if (canAccessShells(auth.user)) {
+    items.push({
+      label: 'OpenClaw',
+      key: 'openclaw',
+      path: '/openclaw',
+      icon: renderIcon('openclaw'),
+      children: [
+        { label: '实例列表', key: 'openclaw-list', path: '/openclaw', icon: renderIcon('openclaw-list') },
+        { label: '创建实例', key: 'openclaw-create', path: '/openclaw/create', icon: renderIcon('openclaw-create') },
+      ],
+    })
+  }
   if (canAccessEcs(auth.user)) {
     items.push({
       label: 'ECS',
@@ -131,6 +147,8 @@ const keyToPath: Record<string, string> = {
   'templates-list': '/templates',
   'templates-create': '/templates/create',
   'shells-list': '/shells',
+  'openclaw-list': '/openclaw',
+  'openclaw-create': '/openclaw/create',
   'ecs-list': '/ecs',
   'ecs-create': '/ecs/create',
   users: '/settings/users',
@@ -148,6 +166,8 @@ const activeKey = computed(() => {
   if (path.startsWith('/souls')) return path === '/souls' ? 'souls-list' : 'souls'
   if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : path === '/templates/create' ? 'templates-create' : 'templates'
   if (path.startsWith('/shells')) return path === '/shells' ? 'shells-list' : 'shells'
+  if (path.startsWith('/openclaw')) return path === '/openclaw' ? 'openclaw-list' : path === '/openclaw/create' ? 'openclaw-create' : 'openclaw'
+  if (path.startsWith('/chat')) return 'openclaw'
   if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
   if (path.startsWith('/settings/users')) return 'users'
   if (path.startsWith('/settings/orgs')) return 'orgs'

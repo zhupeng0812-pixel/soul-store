@@ -1,0 +1,19 @@
+{
+  "name": "soul-bridge",
+  "version": "1.0.0",
+  "description": "SoulStore bridge plugin: dual-WS client connecting SoulStore Core with local OpenClaw Gateway",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.0.0"
+  }
+}

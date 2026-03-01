@@ -2,6 +2,8 @@ from fastapi import APIRouter
 
 from app.api.apikeys import router as apikeys_router
 from app.api.auth import router as auth_router
+from app.api.bridge import router as bridge_router
+from app.api.chat import router as chat_router
 from app.api.departments import router as departments_router
 from app.api.ecs import router as ecs_router
 from app.api.orgs import router as orgs_router
@@ -28,3 +30,5 @@ api.include_router(shell_files_router)
 api.include_router(sync_router)
 api.include_router(possessions_router)
 api.include_router(apikeys_router)
+api.include_router(bridge_router)
+api.include_router(chat_router)

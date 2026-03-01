@@ -1,16 +1,33 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api
 from app.config import settings
 from app.db.database import engine
 from app.models.base import Base
 
+logging.basicConfig(
+    level=logging.DEBUG if settings.debug else logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
+    from app.services.bridge_connection_pool import bridge_pool
+    from app.services.bridge_event_handler import handle_bridge_frame
+    from app.services.heartbeat_monitor import heartbeat_loop
+
+    bridge_pool.add_frame_handler(handle_bridge_frame)
+    heartbeat_task = asyncio.create_task(heartbeat_loop())
+
     yield
+
+    heartbeat_task.cancel()
     await engine.dispose()
 
 
@@ -19,9 +36,22 @@ app = FastAPI(
     debug=settings.debug,
     lifespan=lifespan,
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(api)
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    from app.services.bridge_connection_pool import bridge_pool
+    return {
+        "status": "ok",
+        "bridge_connections": len(bridge_pool.list_connected()),
+    }

@@ -331,6 +331,99 @@ export interface ApiKeyCreateResponse {
   created_at: string
 }
 
+// OpenClaw Instance
+export interface OpenClawInstanceCreate {
+  name: string
+  ecs_id: string
+  soul_id?: string | null
+  org_id?: string | null
+  model_provider?: string
+  model_name?: string
+  api_key?: string
+}
+
+export interface OpenClawInstanceUpdate {
+  name?: string
+  soul_id?: string | null
+  model_provider?: string
+  model_name?: string
+  api_key?: string
+}
+
+export interface OpenClawInstanceResponse {
+  id: string
+  name: string
+  shell_type: string
+  agent_type: string
+  source: string
+  provision: Record<string, unknown>
+  endpoints: Record<string, unknown>
+  network: Record<string, unknown>
+  capabilities: Record<string, unknown>
+  hardware: Record<string, unknown>
+  health: Record<string, unknown>
+  org_id: string | null
+  ecs_id: string | null
+  soul_id: string | null
+  created_at: string
+  updated_at: string
+  gateway_token: string | null
+  bridge_token: string | null
+  model_provider: string | null
+  model_name: string | null
+  deploy_status: string
+  deployed_at: string | null
+  bridge_connected: boolean
+}
+
+export interface OpenClawInstanceListResponse {
+  id: string
+  name: string
+  shell_type: string
+  agent_type: string
+  health: Record<string, unknown>
+  org_id: string | null
+  ecs_id: string | null
+  soul_id: string | null
+  created_at: string
+  updated_at: string
+  deploy_status: string
+  bridge_connected: boolean
+  model_provider: string | null
+  model_name: string | null
+}
+
+// Chat
+export interface ChatSendRequest {
+  instance_id: string
+  message: string
+  session_key?: string
+}
+
+export interface ChatSendResponse {
+  message_id: string
+  session_key: string
+}
+
+export interface ChatMessageResponse {
+  id: string
+  instance_id: string
+  session_key: string
+  role: string
+  content: string | null
+  metadata_json: Record<string, unknown> | null
+  run_id: string | null
+  parent_message_id: string | null
+  created_at: string
+}
+
+export interface ChatSessionResponse {
+  session_key: string
+  instance_id: string
+  message_count: number
+  last_message_at: string | null
+}
+
 // Sync
 export interface SyncStatusResponse {
   status?: string

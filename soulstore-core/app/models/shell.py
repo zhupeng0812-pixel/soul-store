@@ -11,6 +11,7 @@ class Shell(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "shells"
 
     name: Mapped[str] = mapped_column(String, nullable=False)
+    shell_type: Mapped[str] = mapped_column(String, default="generic")
     agent_type: Mapped[str] = mapped_column(String, default="openclaw")
     source: Mapped[str] = mapped_column(String, default="manual")
 
@@ -24,3 +25,14 @@ class Shell(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     org_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=True
     )
+    ecs_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ecs_instances.id"), nullable=True
+    )
+    soul_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("souls.id"), nullable=True
+    )
+
+    __mapper_args__ = {
+        "polymorphic_on": "shell_type",
+        "polymorphic_identity": "generic",
+    }
