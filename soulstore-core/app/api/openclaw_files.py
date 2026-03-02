@@ -9,14 +9,9 @@ from app.db.database import get_db
 from app.models.user import User
 from app.services import openclaw_service as oc_svc
 from app.services import ssh_service
-
-SOUL_AGENT_PORT = 8081
+from app.services.deploy_service import _sidecar_host_port
 
 router = APIRouter(prefix="/openclaw", tags=["openclaw-files"])
-
-
-def _short_id(uid: uuid.UUID) -> str:
-    return str(uid).replace("-", "")[:12]
 
 
 @router.get("/{instance_id}/files")
@@ -38,16 +33,23 @@ async def get_instance_files(
             detail="Instance has no ECS assigned",
         )
 
-    container_name = instance.soul_agent_container_name or f"soul-agent-{_short_id(instance.id)}"
+    # Proxy via SSH direct-tcpip to the mapped host port on 127.0.0.1.
+    # Container DNS names (soul-agent-xxx) are only resolvable inside Docker's
+    # internal network — the Docker host's sshd cannot resolve them.  The
+    # sidecar compose block maps 127.0.0.1:{host_port}→8081 so the host can
+    # reach it without Docker name resolution.
+    host_port = _sidecar_host_port(instance.id)
+    container_name = instance.soul_agent_container_name or f"soul-agent-{str(instance.id).replace('-','')[:12]}"
     file_path = f"/files/{path}" if path else "/files"
 
     status_code, content_type, body = await ssh_service.proxy_file_request(
         db,
         ecs_id=instance.ecs_id,
-        container_name=container_name,
-        container_port=SOUL_AGENT_PORT,
+        container_name="127.0.0.1",
+        container_port=host_port,
         method="GET",
         path=file_path,
+        display_name=container_name,
     )
 
     if status_code >= 400:
@@ -75,19 +77,21 @@ async def put_instance_file(
             detail="Instance has no ECS assigned",
         )
 
-    container_name = instance.soul_agent_container_name or f"soul-agent-{_short_id(instance.id)}"
+    host_port = _sidecar_host_port(instance.id)
+    container_name = instance.soul_agent_container_name or f"soul-agent-{str(instance.id).replace('-','')[:12]}"
     body = await request.body()
     content_type_header = request.headers.get("content-type", "text/plain")
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
         db,
         ecs_id=instance.ecs_id,
-        container_name=container_name,
-        container_port=SOUL_AGENT_PORT,
+        container_name="127.0.0.1",
+        container_port=host_port,
         method="PUT",
         path=f"/files/{path}",
         body=body,
         extra_headers={"Content-Type": content_type_header},
+        display_name=container_name,
     )
 
     if status_code >= 400:
@@ -114,15 +118,17 @@ async def delete_instance_file(
             detail="Instance has no ECS assigned",
         )
 
-    container_name = instance.soul_agent_container_name or f"soul-agent-{_short_id(instance.id)}"
+    host_port = _sidecar_host_port(instance.id)
+    container_name = instance.soul_agent_container_name or f"soul-agent-{str(instance.id).replace('-','')[:12]}"
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
         db,
         ecs_id=instance.ecs_id,
-        container_name=container_name,
-        container_port=SOUL_AGENT_PORT,
+        container_name="127.0.0.1",
+        container_port=host_port,
         method="DELETE",
         path=f"/files/{path}",
+        display_name=container_name,
     )
 
     if status_code >= 400:

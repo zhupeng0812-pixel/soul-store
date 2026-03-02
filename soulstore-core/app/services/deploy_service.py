@@ -67,6 +67,21 @@ def _inst_short_id(uid: uuid.UUID) -> str:
     return str(uid).replace("-", "")[:12]
 
 
+def _sidecar_host_port(uid: uuid.UUID) -> int:
+    """Deterministic host port for soul-agent sidecar HTTP server (20000–29999).
+
+    Derived from the first 2 bytes of the UUID so the port is stable across
+    redeploys and computable anywhere without DB storage.  The sidecar
+    compose block maps this port to the Docker host so that SSH direct-tcpip
+    (which runs on the host's sshd, outside Docker's internal DNS) can reach
+    the container via 127.0.0.1:{host_port} instead of the unresolvable
+    container hostname.
+
+    Collision probability per ECS: ~0.45% for 10 instances, ~4% for 30.
+    """
+    return 20000 + (int.from_bytes(uid.bytes[:2], "big") % 10000)
+
+
 def _decode_soul_agent_token(encrypted: str) -> tuple[uuid.UUID | None, str]:
     """Decode soul_agent_token field: returns (apikey_id, raw_key).
 
@@ -164,6 +179,7 @@ def generate_compose(
         if inst.soul_id and soul_agent_tokens is not None:
             plain_token = soul_agent_tokens.get(inst.id, "")
             container_inst_short = _inst_short_id(inst.id)
+            host_port = _sidecar_host_port(inst.id)
             sidecar_block = f"""\
   soul-agent-{container_inst_short}:
     image: soulstore/soul-agent:latest
@@ -177,6 +193,8 @@ def generate_compose(
       SOUL_AGENT_SYNC_INTERVAL: "30"
     volumes:
       - {base_dir}/{inst.id}/workspace:/workspace
+    ports:
+      - "127.0.0.1:{host_port}:8081"
     command: ["serve", "--path", "/workspace", "--soul-id", "{inst.soul_id}", "--adapter", "openclaw"]
     networks:
       - soulstore-net

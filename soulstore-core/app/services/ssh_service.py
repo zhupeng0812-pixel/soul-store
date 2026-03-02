@@ -146,6 +146,7 @@ async def proxy_file_request(
     path: str,
     body: bytes = b"",
     extra_headers: dict[str, str] | None = None,
+    display_name: str | None = None,
 ) -> tuple[int, str, bytes]:
     """Proxy an HTTP request to a container's HTTP server via SSH direct-tcpip.
 
@@ -153,8 +154,12 @@ async def proxy_file_request(
     remote ECS, sends a raw HTTP/1.0 request, and returns
     (status_code, content_type, response_body).
 
+    display_name: optional human-readable name used in error messages (e.g.
+    the soul-agent container name) when container_name is an IP/127.0.0.1.
+
     Raises HTTPException(503) if the SSH connection or channel cannot be opened.
     """
+    label = display_name or f"{container_name}:{container_port}"
     host, port, username, auth_type, password, private_key, passphrase = (
         await ecs_svc.get_ssh_credentials(db, ecs_id)
     )
@@ -187,7 +192,7 @@ async def proxy_file_request(
                 )
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"soul-agent is offline: cannot connect to {container_name}:{container_port}",
+                    detail=f"soul-agent is offline: cannot connect to {label}",
                 )
 
             # Build raw HTTP/1.0 request

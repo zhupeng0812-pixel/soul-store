@@ -674,6 +674,37 @@ class TestGenerateCompose:
         assert "0.5" in result
         assert "256M" in result
 
+    def test_compose_sidecar_host_port_mapping(self):
+        """sidecar 应将 8081 映射到 host 上的固定端口（127.0.0.1:xxxxx:8081），
+        使 SSH direct-tcpip 能从 Docker host 侧到达容器。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import generate_compose, _sidecar_host_port
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=True)
+        tokens = {inst.id: "tok"}
+        result = generate_compose([inst], ecs_id, soul_agent_tokens=tokens, core_url_for_sidecar="http://core:8000")
+        host_port = _sidecar_host_port(inst.id)
+        assert f"127.0.0.1:{host_port}:8081" in result
+
+    def test_sidecar_host_port_range(self):
+        """_sidecar_host_port 应返回 20000-29999 范围内的端口。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import _sidecar_host_port
+        for _ in range(20):
+            uid = uuid.uuid4()
+            p = _sidecar_host_port(uid)
+            assert 20000 <= p <= 29999
+
+    def test_sidecar_host_port_stable(self):
+        """相同 UUID 应始终得到相同端口。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import _sidecar_host_port
+        uid = uuid.UUID("84ab2b08-efe4-403a-9a94-0a6e697aa986")
+        assert _sidecar_host_port(uid) == _sidecar_host_port(uid)
+
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # 十五、_derive_core_url 单元测试
