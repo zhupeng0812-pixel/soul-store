@@ -34,7 +34,7 @@ echo "==> 4. 执行数据库迁移..."
 uv run alembic upgrade head
 
 echo "==> 5. 初始化种子数据（superadmin + 内置模板）..."
-uv run python -m seeds.seed 2>/dev/null || true
+PYTHONIOENCODING=utf-8 uv run python -m seeds.seed 2>/dev/null || true
 
 echo "==> 6. 启动 API 服务 (http://127.0.0.1:8000)..."
 echo "    接口文档: http://127.0.0.1:8000/docs"

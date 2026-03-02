@@ -3,8 +3,7 @@ Seed initial data for SoulStore development.
 
 Creates:
   1. Superadmin user (admin / admin123)
-  2. Builtin Soul template (default)
-  2.5. Role-based Soul templates (8 roles: 产品经理, 软件工程师, etc.)
+  2. Builtin Soul template (default) + 8 个角色模板（仅创建一次，已存在则跳过）
   3. Demo Soul (灵魂: SoulStore 助手)
   4. Local ECS (127.0.0.1, 模拟本地开发机)
   5. OpenClaw 实例 (绑定 Soul + ECS, 使用固定 bridge_token)
@@ -39,7 +38,11 @@ async def ensure_superadmin(session: AsyncSession) -> User:
     )
     user = result.scalar_one_or_none()
     if user:
-        print(f"  Superadmin already exists: {user.username}")
+        # 始终将密码同步为配置中的 superadmin_password，便于本地开发登录
+        user.password_hash = hash_password(settings.superadmin_password)
+        user.type = "superadmin"
+        user.status = "active"
+        print(f"  Superadmin already exists: {user.username} (password reset to config)")
         return user
     user = User(
         username=settings.superadmin_username,
@@ -56,10 +59,12 @@ async def ensure_superadmin(session: AsyncSession) -> User:
 
 
 async def ensure_builtin_template(session: AsyncSession, author_id: uuid.UUID) -> SoulTemplate | None:
+    """内置 default 模板，仅创建一次（按 name + is_builtin + org_id 判重）。"""
     result = await session.execute(
         select(SoulTemplate).where(
             SoulTemplate.name == "default",
             SoulTemplate.is_builtin.is_(True),
+            SoulTemplate.org_id.is_(None),
         )
     )
     existing = result.scalar_one_or_none()
@@ -466,13 +471,14 @@ ROLE_TEMPLATES = [
 async def ensure_role_templates(
     session: AsyncSession, author_id: uuid.UUID
 ) -> list[SoulTemplate]:
-    """Create role-based builtin templates if they don't already exist."""
+    """8 个角色内置模板，仅创建一次（按 name + is_builtin + org_id 判重）。"""
     created: list[SoulTemplate] = []
     for spec in ROLE_TEMPLATES:
         result = await session.execute(
             select(SoulTemplate).where(
                 SoulTemplate.name == spec["name"],
                 SoulTemplate.is_builtin.is_(True),
+                SoulTemplate.org_id.is_(None),
             )
         )
         existing = result.scalar_one_or_none()
@@ -500,7 +506,8 @@ async def ensure_role_templates(
         )
         session.add(tpl)
         await session.flush()
-        print(f"  Created role template: {spec['name']} {spec['icon']}")
+        # 仅打印 name，避免 Windows 下 icon 含 emoji 导致 gbk 编码错误
+        print(f"  Created role template: {spec['name']}")
         created.append(tpl)
     return created
 
@@ -644,24 +651,22 @@ async def main() -> None:
 
     async with async_session() as session:
         try:
-            print("[1/6] Superadmin user")
+            print("[1/5] Superadmin user")
             user = await ensure_superadmin(session)
 
-            print("[2/6] Builtin template")
+            print("[2/5] Builtin template (default + 8 角色，仅创建一次)")
             tpl = await ensure_builtin_template(session, user.id)
+            await ensure_role_templates(session, user.id)
 
-            print("[2.5/6] Role-based templates")
-            role_templates = await ensure_role_templates(session, user.id)
-
-            print("[3/6] Demo Soul")
+            print("[3/5] Demo Soul")
             soul = await ensure_demo_soul(
                 session, user.id, template_id=tpl.id if tpl else None
             )
 
-            print("[4/6] Local ECS (127.0.0.1)")
+            print("[4/5] Local ECS (127.0.0.1)")
             ecs = await ensure_local_ecs(session, user.id)
 
-            print("[5/6] OpenClaw instance")
+            print("[5/5] OpenClaw instance")
             instance = await ensure_openclaw_instance(session, ecs, soul)
 
             await session.commit()
