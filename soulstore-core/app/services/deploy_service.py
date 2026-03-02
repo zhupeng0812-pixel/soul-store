@@ -324,7 +324,11 @@ async def _inject_soul_to_workspace(
     instance: OpenClawInstance,
     base_dir: str,
 ) -> None:
-    """Write Soul content as .md files into the instance workspace directory."""
+    """Write Soul content as .md files into the instance workspace directory.
+
+    All files are written in a single SSH connection via base64-encoded content
+    to avoid heredoc escaping issues and minimize round-trips.
+    """
     if not instance.soul_id:
         return
     soul = await soul_service.get_soul(db, instance.soul_id)
@@ -332,20 +336,26 @@ async def _inject_soul_to_workspace(
         logger.warning(f"[deploy] soul {instance.soul_id} not found for instance {instance.id}")
         return
 
+    import base64
+
     workspace = f"{base_dir}/{instance.id}/workspace"
+    # Build a single shell script that writes all non-empty fields at once
+    parts: list[str] = [f"mkdir -p {workspace}"]
     for field, filename in SOUL_FIELD_FILE_MAP.items():
         content = getattr(soul, field, "") or ""
         if not content.strip():
             continue
-        write_cmd = (
-            f"{SSH_PATH_PREFIX} && "
-            f"cat > {workspace}/{filename} << 'EOFSOUL'\n{content}\nEOFSOUL"
-        )
-        result = await ssh_service.execute_command(db, instance.ecs_id, write_cmd, timeout=10)
-        if result.exit_code != 0:
-            logger.warning(f"[deploy] failed to write {filename}: {result.stderr[:200]}")
+        b64 = base64.b64encode(content.encode("utf-8")).decode()
+        parts.append(f"echo '{b64}' | base64 -d > {workspace}/{filename}")
 
-    logger.info(f"[deploy] injected soul {soul.name} into workspace for instance {instance.id}")
+    if len(parts) == 1:
+        return  # no non-empty fields
+    full_cmd = f"{SSH_PATH_PREFIX} && " + " && ".join(parts)
+    result = await ssh_service.execute_command(db, instance.ecs_id, full_cmd, timeout=30)
+    if result.exit_code != 0:
+        logger.warning(f"[deploy] inject soul failed: {result.stderr[:200]}")
+    else:
+        logger.info(f"[deploy] injected soul {soul.name} into workspace for instance {instance.id}")
 
 
 async def sync_soul_to_instances(db: AsyncSession, soul_id: uuid.UUID) -> int:
@@ -357,6 +367,11 @@ async def sync_soul_to_instances(db: AsyncSession, soul_id: uuid.UUID) -> int:
     synced = 0
     for inst in instances:
         if inst.soul_id != soul_id or inst.deploy_status != "online":
+            continue
+        # Instances with a soul-agent sidecar will pull changes automatically
+        # via their poll loop — no need for SSH injection.
+        if inst.soul_agent_container_name:
+            synced += 1
             continue
         try:
             base_dir = await _resolve_base_dir(db, inst.ecs_id)

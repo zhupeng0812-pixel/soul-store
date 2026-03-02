@@ -1,11 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
-from app.db.database import get_db
+from app.db.database import async_session, get_db
 from app.models.user import User
 from app.schemas.soul import (
     SoulCreate,
@@ -18,6 +18,17 @@ from app.schemas.soul import (
 from app.schemas.template import TemplateResponse
 from app.services import soul_service as svc
 from app.services import deploy_service
+
+
+async def _sync_soul_background(soul_id: uuid.UUID) -> None:
+    """Run soul-to-instances sync in a background task (own DB session)."""
+    async with async_session() as db:
+        try:
+            synced = await deploy_service.sync_soul_to_instances(db, soul_id)
+            if synced > 0:
+                await db.commit()
+        except Exception:
+            pass
 
 router = APIRouter(prefix="/souls", tags=["souls"])
 
@@ -80,6 +91,7 @@ async def put_soul(
     soul_id: uuid.UUID,
     body: SoulUpdate,
     change_summary: str = "",
+    background_tasks: BackgroundTasks = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -90,9 +102,9 @@ async def put_soul(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
     soul = await svc.update_soul(db, soul, body, current_user.id, change_summary)
     await db.refresh(soul)
-    synced = await deploy_service.sync_soul_to_instances(db, soul.id)
-    if synced > 0:
-        await db.commit()
+    # Sync to instances in background — SSH operations must not block the HTTP response
+    if background_tasks is not None:
+        background_tasks.add_task(_sync_soul_background, soul.id)
     return soul
 
 
@@ -101,6 +113,7 @@ async def update_soul(
     soul_id: uuid.UUID,
     body: SoulUpdate,
     change_summary: str = "",
+    background_tasks: BackgroundTasks = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -111,9 +124,9 @@ async def update_soul(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
     soul = await svc.update_soul(db, soul, body, current_user.id, change_summary)
     await db.refresh(soul)
-    synced = await deploy_service.sync_soul_to_instances(db, soul.id)
-    if synced > 0:
-        await db.commit()
+    # Sync to instances in background — SSH operations must not block the HTTP response
+    if background_tasks is not None:
+        background_tasks.add_task(_sync_soul_background, soul.id)
     return soul
 
 
