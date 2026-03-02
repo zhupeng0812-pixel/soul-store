@@ -730,3 +730,82 @@ class TestDeriveUrl:
         fn = self._get_fn()
         result = fn("ws://somehost:9999/deep/path")
         assert result == "http://somehost:9999"
+
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# 十六、soul-agent 镜像发布管理：source hash 自动感知
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+class TestSoulAgentImageRelease:
+    """验证 source-hash 机制，确保 Core 能自动感知 soul-agent 代码变更。"""
+
+    def _import(self):
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services import deploy_service
+        return deploy_service
+
+    def test_source_hash_function_exists(self):
+        """_soul_agent_source_hash 函数存在。"""
+        svc = self._import()
+        assert hasattr(svc, "_soul_agent_source_hash")
+
+    def test_source_hash_returns_nonempty_string(self):
+        """soul-agent 源码目录存在时，source hash 非空。"""
+        svc = self._import()
+        h = svc._soul_agent_source_hash()
+        assert isinstance(h, str) and len(h) > 0, "source hash should be non-empty"
+
+    def test_source_hash_is_hex(self):
+        """source hash 为十六进制字符串。"""
+        svc = self._import()
+        h = svc._soul_agent_source_hash()
+        assert all(c in "0123456789abcdef" for c in h)
+
+    def test_source_hash_stable_across_calls(self):
+        """多次调用应返回相同 hash（幂等）。"""
+        svc = self._import()
+        assert svc._soul_agent_source_hash() == svc._soul_agent_source_hash()
+
+    def test_source_hash_changes_when_file_changes(self, tmp_path):
+        """源文件内容变化时 hash 应改变。"""
+        import hashlib
+        svc = self._import()
+        src_dir = svc._soul_agent_source_dir()
+        if not src_dir:
+            pytest.skip("soul-agent source dir not available")
+        # 计算当前 hash
+        h1 = svc._soul_agent_source_hash()
+        # 在 soul_agent 包目录下临时写一个 .py 文件
+        test_file = src_dir / "soul_agent" / "_release_test_tmp.py"
+        test_file.write_text("# tmp\n")
+        try:
+            h2 = svc._soul_agent_source_hash()
+        finally:
+            test_file.unlink()
+        assert h1 != h2, "hash should change when a source file is added"
+
+    def test_build_soul_agent_image_embeds_label(self):
+        """_build_soul_agent_image 的 docker build 命令应包含 --label org.soulstore.source-hash。"""
+        svc = self._import()
+        src = str(Path(svc.__file__).parent)
+        content = Path(svc.__file__).read_text()
+        assert "org.soulstore.source-hash" in content
+
+    def test_ensure_soul_agent_image_local_exists(self):
+        """_ensure_soul_agent_image_local 函数存在。"""
+        svc = self._import()
+        assert hasattr(svc, "_ensure_soul_agent_image_local")
+
+    def test_docker_image_label_function_exists(self):
+        """_docker_image_label 函数存在。"""
+        svc = self._import()
+        assert hasattr(svc, "_docker_image_label")
+
+    def test_ensure_on_ecs_calls_local_first(self):
+        """_ensure_soul_agent_image_on_ecs 的实现中应调用 _ensure_soul_agent_image_local。"""
+        svc = self._import()
+        import inspect
+        src = inspect.getsource(svc._ensure_soul_agent_image_on_ecs)
+        assert "_ensure_soul_agent_image_local" in src

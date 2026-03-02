@@ -104,6 +104,26 @@ def _soul_agent_source_dir() -> Path | None:
     return None
 
 
+def _soul_agent_source_hash() -> str:
+    """Compute a short SHA-256 digest of all .py files + pyproject.toml in soul-agent.
+
+    The digest is embedded as a Docker image label (org.soulstore.source-hash) at
+    build time and re-computed at deploy time to detect whether a rebuild is needed.
+    Returns '' if the source directory cannot be found.
+    """
+    src = _soul_agent_source_dir()
+    if not src:
+        return ""
+    h = hashlib.sha256()
+    pkg = src / "soul_agent"
+    for f in sorted(pkg.rglob("*.py")):
+        h.update(f.read_bytes())
+    toml = src / "pyproject.toml"
+    if toml.exists():
+        h.update(toml.read_bytes())
+    return h.hexdigest()[:16]
+
+
 async def _docker_image_id_local(image: str) -> str:
     """Return the full image ID (sha256:...) from the local Docker daemon, or ''."""
     try:
@@ -118,17 +138,40 @@ async def _docker_image_id_local(image: str) -> str:
         return ""
 
 
+async def _docker_image_label(image: str, label: str) -> str:
+    """Read a single label value from a local Docker image. Returns '' if missing."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "inspect",
+            "--format", f"{{{{index .Config.Labels \"{label}\"}}}}",
+            image,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        return stdout.decode().strip()
+    except Exception:
+        return ""
+
+
 async def _build_soul_agent_image() -> None:
-    """Build SOUL_AGENT_IMAGE from the local soul-agent source directory."""
+    """Build SOUL_AGENT_IMAGE from the local soul-agent source directory.
+
+    Embeds the current source hash as label ``org.soulstore.source-hash`` so that
+    subsequent deploys can skip rebuilding when the source hasn't changed.
+    """
     src = _soul_agent_source_dir()
     if not src:
         raise RuntimeError(
             "soul-agent source directory not found. "
             "Set SOULSTORE_SOUL_AGENT_SOURCE_DIR to the directory containing the Dockerfile."
         )
-    logger.info(f"[soul-agent] building image {SOUL_AGENT_IMAGE} from {src} …")
+    src_hash = _soul_agent_source_hash()
+    logger.info(f"[soul-agent] building image {SOUL_AGENT_IMAGE} from {src} (hash={src_hash}) …")
     proc = await asyncio.create_subprocess_exec(
-        "docker", "build", "-t", SOUL_AGENT_IMAGE, str(src),
+        "docker", "build",
+        "--label", f"org.soulstore.source-hash={src_hash}",
+        "-t", SOUL_AGENT_IMAGE, str(src),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -142,6 +185,34 @@ async def _build_soul_agent_image() -> None:
     logger.info(f"[soul-agent] image {SOUL_AGENT_IMAGE} built successfully")
 
 
+async def _ensure_soul_agent_image_local() -> None:
+    """Ensure the local Docker image is up-to-date with the current source.
+
+    Compares the source hash embedded in the image label with the hash of the
+    current source files.  Rebuilds automatically if they differ (or if the image
+    is missing entirely).  This means developers never need to run ``docker build``
+    manually — Core detects code changes on every deploy.
+    """
+    src_hash = _soul_agent_source_hash()
+    if not src_hash:
+        # Can't determine source → fall through to existence check below
+        pass
+    else:
+        image_hash = await _docker_image_label(SOUL_AGENT_IMAGE, "org.soulstore.source-hash")
+        if image_hash != src_hash:
+            logger.info(
+                f"[soul-agent] source changed (image={image_hash or 'none'} → current={src_hash}), rebuilding …"
+            )
+            await _build_soul_agent_image()
+            return
+
+    # Fallback: rebuild only if image is completely missing
+    local_id = await _docker_image_id_local(SOUL_AGENT_IMAGE)
+    if not local_id:
+        logger.info("[soul-agent] image not found locally, building …")
+        await _build_soul_agent_image()
+
+
 async def _ensure_soul_agent_image_on_ecs(
     db: AsyncSession,
     ecs_id: uuid.UUID,
@@ -150,20 +221,18 @@ async def _ensure_soul_agent_image_on_ecs(
     """Ensure the soul-agent Docker image is available on the target ECS.
 
     Flow:
-      1. If the image is missing from the local Docker daemon → build it.
+      1. Auto-rebuild local image if source hash changed (or image is missing).
       2. Local ECS: shares the same Docker daemon as Core → done.
       3. Remote ECS: compare local vs remote image ID.
          If different (or missing on remote) → save tar locally, SFTP to
          ECS, docker load, clean up.  Re-uses the cached image on subsequent
          deploys when the ID hasn't changed.
     """
-    # 1. Ensure local image exists
+    # 1. Ensure local image is up-to-date with source
+    await _ensure_soul_agent_image_local()
     local_id = await _docker_image_id_local(SOUL_AGENT_IMAGE)
     if not local_id:
-        await _build_soul_agent_image()
-        local_id = await _docker_image_id_local(SOUL_AGENT_IMAGE)
-        if not local_id:
-            raise RuntimeError("soul-agent image missing even after build")
+        raise RuntimeError("soul-agent image missing even after build")
 
     if is_local:
         # Local ECS = same Docker daemon; image is already available
