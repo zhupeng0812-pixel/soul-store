@@ -95,13 +95,22 @@ export async function patchOpenClawInstance(
   return data
 }
 
+/** 列出根目录内容时传 ROOT_PATH，会请求 GET .../files/ 使后端收到 path="" */
+export const OPENCLAW_LIST_ROOT_PATH = '.' as const
+
 export async function listOpenClawFiles(
   instanceId: string,
   path: string = '',
 ): Promise<unknown> {
-  const url = path
-    ? `/api/v1/openclaw/${instanceId}/files/${path}`
-    : `/api/v1/openclaw/${instanceId}/files`
+  // path === '.' 时请求 .../files/（尾斜杠），后端 path 为空，用于列出根目录内容
+  // 对路径各段分别 encode，保留斜杠分隔符，避免 encodeURIComponent 把 "/" 编码成 "%2F"
+  const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
+  const url =
+    path === OPENCLAW_LIST_ROOT_PATH
+      ? `/api/v1/openclaw/${instanceId}/files/`
+      : path
+        ? `/api/v1/openclaw/${instanceId}/files/${encodePath(path)}`
+        : `/api/v1/openclaw/${instanceId}/files`
   const { data } = await apiClient.get(url)
   return data
 }
