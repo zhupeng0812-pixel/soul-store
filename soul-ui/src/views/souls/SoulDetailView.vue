@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NCard, NTabs, NTabPane, NButton, NSpace, NSpin, NDescriptions, NDescriptionsItem, useMessage, useDialog } from 'naive-ui'
-import { getSoul, listSoulVersions, deleteSoul, exportSoul, saveAsTemplate } from '../../api/souls'
+import {
+  NCard, NTabs, NTabPane, NButton, NSpace, NSpin,
+  NDescriptions, NDescriptionsItem, NInput, useMessage, useDialog,
+} from 'naive-ui'
+import { getSoul, listSoulVersions, deleteSoul, exportSoul, saveAsTemplate, patchSoul } from '../../api/souls'
 import type { SoulResponse, SoulVersionResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -35,6 +38,16 @@ const mdTabs = [
   { name: 'MEMORY', key: 'memory' },
 ]
 
+// Editing state per tab key
+const editingTab = ref<string | null>(null)
+const tabEditValues = ref<Record<string, string>>({})
+const tabSaveLoading = ref(false)
+
+// Name editing state
+const editingName = ref(false)
+const editNameValue = ref('')
+const nameSaveLoading = ref(false)
+
 async function load() {
   if (!soulId.value) return
   loading.value = true
@@ -49,6 +62,59 @@ async function load() {
     message.error('加载失败')
   } finally {
     loading.value = false
+  }
+}
+
+function startEditTab(key: string) {
+  if (!soul.value) return
+  editingTab.value = key
+  tabEditValues.value[key] = String((soul.value as Record<string, unknown>)[key] ?? '')
+}
+
+function cancelEditTab() {
+  editingTab.value = null
+}
+
+async function saveTab(key: string) {
+  if (!soul.value) return
+  tabSaveLoading.value = true
+  try {
+    const updated = await patchSoul(soulId.value, { [key]: tabEditValues.value[key] })
+    soul.value = updated
+    editingTab.value = null
+    message.success('保存成功')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    tabSaveLoading.value = false
+  }
+}
+
+function startEditName() {
+  if (!soul.value) return
+  editingName.value = true
+  editNameValue.value = soul.value.name
+}
+
+function cancelEditName() {
+  editingName.value = false
+}
+
+async function saveName() {
+  if (!editNameValue.value.trim()) {
+    message.warning('名称不能为空')
+    return
+  }
+  nameSaveLoading.value = true
+  try {
+    const updated = await patchSoul(soulId.value, { name: editNameValue.value.trim() })
+    soul.value = updated
+    editingName.value = false
+    message.success('名称已更新')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    nameSaveLoading.value = false
   }
 }
 
@@ -105,27 +171,64 @@ onMounted(load)
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="soul">
+        <!-- Header: name + action buttons -->
         <div class="flex items-center justify-between">
-          <h1 class="text-2xl font-semibold text-gray-800">{{ soul.name }}</h1>
+          <div class="flex items-center gap-3">
+            <template v-if="!editingName">
+              <h1 class="text-2xl font-semibold text-gray-800">{{ soul.name }}</h1>
+              <NButton size="small" @click="startEditName">编辑名称</NButton>
+            </template>
+            <template v-else>
+              <NInput
+                v-model:value="editNameValue"
+                placeholder="灵魂名称"
+                style="width: 280px"
+                @keyup.enter="saveName"
+                @keyup.escape="cancelEditName"
+              />
+              <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
+              <NButton size="small" @click="cancelEditName">取消</NButton>
+            </template>
+          </div>
           <NSpace>
             <NButton :loading="exporting" @click="handleExport">导出</NButton>
             <NButton @click="handleSaveAsTemplate">保存为模板</NButton>
             <NButton type="error" @click="handleDelete">删除</NButton>
           </NSpace>
         </div>
+
         <NDescriptions :column="2" class="mt-4">
           <NDescriptionsItem label="版本">{{ soul.version }}</NDescriptionsItem>
           <NDescriptionsItem label="来源模板">{{ soul.template_id ?? '—' }}</NDescriptionsItem>
           <NDescriptionsItem label="创建时间">{{ formatDate(soul.created_at) }}</NDescriptionsItem>
           <NDescriptionsItem label="更新时间">{{ formatDate(soul.updated_at) }}</NDescriptionsItem>
         </NDescriptions>
+
         <NCard class="mt-4" title="灵魂定义">
           <NTabs type="line">
             <NTabPane v-for="tab in mdTabs" :key="tab.key" :name="tab.name">
-              <pre class="whitespace-pre-wrap rounded bg-gray-50 p-4 text-sm">{{ String((soul as Record<string, unknown>)[tab.key] ?? '(空)') }}</pre>
+              <template v-if="editingTab !== tab.key">
+                <pre class="whitespace-pre-wrap rounded bg-gray-50 p-4 text-sm">{{ String((soul as Record<string, unknown>)[tab.key] ?? '(空)') }}</pre>
+                <div class="mt-2">
+                  <NButton size="small" @click="startEditTab(tab.key)">编辑</NButton>
+                </div>
+              </template>
+              <template v-else>
+                <NInput
+                  v-model:value="tabEditValues[tab.key]"
+                  type="textarea"
+                  :autosize="{ minRows: 10 }"
+                  class="font-mono text-sm"
+                />
+                <div class="mt-2 flex gap-2">
+                  <NButton size="small" type="primary" :loading="tabSaveLoading" @click="saveTab(tab.key)">保存</NButton>
+                  <NButton size="small" @click="cancelEditTab">取消</NButton>
+                </div>
+              </template>
             </NTabPane>
           </NTabs>
         </NCard>
+
         <NCard v-if="versions.length" class="mt-4" title="版本历史">
           <ul class="space-y-2">
             <li

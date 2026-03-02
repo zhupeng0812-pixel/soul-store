@@ -1,6 +1,9 @@
 """Typer CLI entry for soul-agent."""
 import platform
+import threading
+import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import typer
@@ -234,33 +237,112 @@ def status():
     console.print(table)
 
 
+def _ts() -> str:
+    """Return current time as HH:MM:SS string."""
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def _poll_loop(
+    client: CoreClient,
+    cache: LocalCache,
+    soul_id_uuid: uuid.UUID,
+    adapter_name: str,
+    target_path: Path,
+    interval: int,
+    send_heartbeat: bool = False,
+) -> None:
+    """Background thread: poll Core for updates every `interval` seconds and pull when available."""
+    while True:
+        time.sleep(interval)
+        try:
+            cached = cache.get_soul(soul_id_uuid)
+            local_ver = cached["version"] if cached else 0
+            st = client.sync_status(soul_id_uuid, local_ver)
+            if st.get("has_update"):
+                pull_soul(client, cache, soul_id_uuid, adapter_name, target_path)
+                console.print(f"[green][{_ts()}] Soul updated from Core[/green]")
+            if send_heartbeat:
+                try:
+                    client.send_heartbeat(soul_id_uuid, local_ver)
+                except Exception:
+                    pass
+        except Exception as e:
+            console.print(f"[yellow][{_ts()}] Poll error: {e}[/yellow]")
+
+
 @app.command("sync")
 def sync_cmd(
-    once: bool = typer.Option(False, "--once"),
-    watch: bool = typer.Option(False, "--watch"),
-    path: str = typer.Option(None, "--path", "-p"),
+    soul_id: str = typer.Option(..., "--soul-id", help="Soul UUID"),
+    path: str = typer.Option("~/.openclaw/workspace", "--path"),
+    adapter: str = typer.Option("openclaw", "--adapter"),
+    direction: str = typer.Option("pull", "--direction", help="pull | push | both"),
+    daemon: bool = typer.Option(False, "--daemon", help="Run continuously: periodic pull + fswatch push"),
+    interval: int = typer.Option(30, "--interval", help="Pull poll interval in seconds (daemon mode)"),
+    change_summary: str = typer.Option("", "--summary"),
 ):
-    """Sync: --once for single pull+push, --watch to run on file changes."""
-    if not once and not watch:
-        console.print("[red]Use --once or --watch.[/red]")
-        raise typer.Exit(1)
-    if watch:
-        console.print("[yellow]Watch mode: push on change (TODO: integrate watcher).[/yellow]")
-        raise typer.Exit(0)
-    # --once: for each binding, pull then push
+    """Sync soul: one-shot pull/push/both, or --daemon for continuous bidirectional sync."""
     cfg = _config()
     store = _store(cfg)
     client = _client(store)
     cache = _cache(cfg)
-    for soul_id_str, local_path, adapter_name in cache.list_bindings():
-        sid = uuid.UUID(soul_id_str)
-        target = Path(path or local_path).expanduser().resolve()
+
+    try:
+        sid = uuid.UUID(soul_id)
+    except ValueError:
+        console.print("[red]Invalid soul_id UUID.[/red]")
+        raise typer.Exit(1)
+
+    target = Path(path).expanduser().resolve()
+
+    if not daemon:
+        # One-shot mode
         try:
-            pull_soul(client, cache, sid, adapter_name, target)
-            push_soul(client, cache, sid, adapter_name, target)
+            if direction in ("pull", "both"):
+                soul = pull_soul(client, cache, sid, adapter, target)
+                console.print(f"[green][{_ts()}] Pulled {soul.get('name')} v{soul.get('version')}[/green]")
+            if direction in ("push", "both"):
+                result = push_soul(client, cache, sid, adapter, target, change_summary)
+                console.print(f"[green][{_ts()}] Pushed. New version: {result.get('new_version')}[/green]")
         except Exception as e:
-            console.print(f"[red]{soul_id_str}: {e}[/red]")
-    console.print("[green]Sync done.[/green]")
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(1)
+        return
+
+    # Daemon mode
+    console.print(f"[cyan][{_ts()}] Daemon mode: soul={soul_id} path={target} interval={interval}s[/cyan]")
+
+    # Initial pull
+    try:
+        soul = pull_soul(client, cache, sid, adapter, target)
+        console.print(f"[green][{_ts()}] Initial pull: {soul.get('name')} v{soul.get('version')}[/green]")
+    except Exception as e:
+        console.print(f"[yellow][{_ts()}] Initial pull failed (continuing): {e}[/yellow]")
+
+    # Background poll thread
+    poll_thread = threading.Thread(
+        target=_poll_loop,
+        args=(client, cache, sid, adapter, target, interval),
+        kwargs={"send_heartbeat": False},
+        daemon=True,
+    )
+    poll_thread.start()
+    console.print(f"[cyan][{_ts()}] Poll thread started (every {interval}s)[/cyan]")
+
+    # Main thread: watch for file changes and push
+    from soul_agent.watcher.file_watcher import watch_paths
+
+    def _on_change():
+        try:
+            result = push_soul(client, cache, sid, adapter, target, change_summary)
+            console.print(f"[blue][{_ts()}] File change detected — pushed v{result.get('new_version')}[/blue]")
+        except Exception as e:
+            console.print(f"[yellow][{_ts()}] Push error: {e}[/yellow]")
+
+    console.print(f"[cyan][{_ts()}] Watching {target} for changes (Ctrl+C to stop)...[/cyan]")
+    try:
+        watch_paths([target], _on_change)
+    except KeyboardInterrupt:
+        console.print(f"\n[cyan][{_ts()}] Daemon stopped.[/cyan]")
 
 
 @app.command()
@@ -314,12 +396,105 @@ def create(
 
 @app.command()
 def serve(
-    port: int = typer.Option(8081, "--port", "-p"),
+    soul_id: str = typer.Option(..., "--soul-id", envvar="SOUL_AGENT_SOUL_ID", help="Soul UUID to sync"),
+    path: str = typer.Option("/workspace", "--path", help="Local workspace path"),
+    adapter: str = typer.Option("openclaw", "--adapter"),
+    port: int = typer.Option(8081, "--port", envvar="SOUL_AGENT_FILE_PORT", help="File server port"),
+    interval: int = typer.Option(30, "--interval", envvar="SOUL_AGENT_SYNC_INTERVAL", help="Poll interval in seconds"),
+    apikey: str = typer.Option(None, "--apikey", envvar="SOUL_AGENT_APIKEY", help="API key for headless login"),
+    server_url: str = typer.Option(None, "--server", envvar="SOULSTORE_SERVER_URL", help="Core server URL"),
 ):
-    """Run file service (REST File API)."""
+    """Start fileserver + sync daemon together (for Docker sidecar use)."""
+    # ------------------------------------------------------------------
+    # 1. Auth: if apikey + server_url provided, do headless login first
+    # ------------------------------------------------------------------
     cfg = _config()
-    root_paths = [str(Path(p).expanduser()) for p in cfg.file_service.root_paths]
-    run_file_server(host="0.0.0.0", port=port, root_paths=root_paths, max_upload_mb=cfg.file_service.max_upload_mb)
+    ensure_home(cfg.home)
+    store = _store(cfg)
+
+    if apikey and server_url:
+        from soul_agent.auth.login import login_with_apikey
+        login_with_apikey(server_url, apikey, store)
+        console.print(f"[green][{_ts()}] Logged in via API key to {server_url}[/green]")
+    elif server_url and not store.get_server_url():
+        # server_url provided but no apikey — just set the server so _client() works
+        # (token must have been pre-saved via env or prior login)
+        store.save(server_url, store.get_access_token() or "", store.get_refresh_token() or "", 0)
+
+    try:
+        client = _client(store)
+    except typer.BadParameter as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+
+    cache = _cache(cfg)
+
+    try:
+        sid = uuid.UUID(soul_id)
+    except ValueError:
+        console.print("[red]Invalid SOUL_AGENT_SOUL_ID UUID.[/red]")
+        raise typer.Exit(1)
+
+    target = Path(path).expanduser().resolve()
+    target.mkdir(parents=True, exist_ok=True)
+
+    console.print(f"[cyan][{_ts()}] soul-agent serve starting — soul={soul_id} path={target} port={port} interval={interval}s[/cyan]")
+
+    # ------------------------------------------------------------------
+    # 2. Initial pull
+    # ------------------------------------------------------------------
+    try:
+        soul = pull_soul(client, cache, sid, adapter, target)
+        console.print(f"[green][{_ts()}] Initial pull: {soul.get('name')} v{soul.get('version')}[/green]")
+    except Exception as e:
+        console.print(f"[yellow][{_ts()}] Initial pull failed (continuing): {e}[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 3. Background poll thread (Core -> local)
+    # ------------------------------------------------------------------
+    poll_thread = threading.Thread(
+        target=_poll_loop,
+        args=(client, cache, sid, adapter, target, interval),
+        kwargs={"send_heartbeat": True},
+        daemon=True,
+    )
+    poll_thread.start()
+    console.print(f"[cyan][{_ts()}] Poll thread started (every {interval}s, with heartbeat)[/cyan]")
+
+    # ------------------------------------------------------------------
+    # 4. File server thread (REST API for UI/tools)
+    # ------------------------------------------------------------------
+    root_paths = [str(target)]
+    file_server_thread = threading.Thread(
+        target=run_file_server,
+        kwargs={
+            "host": "0.0.0.0",
+            "port": port,
+            "root_paths": root_paths,
+            "max_upload_mb": cfg.file_service.max_upload_mb,
+        },
+        daemon=True,
+    )
+    file_server_thread.start()
+    console.print(f"[cyan][{_ts()}] File server started on 0.0.0.0:{port} (root: {target})[/cyan]")
+
+    # ------------------------------------------------------------------
+    # 5. Main thread: watch for file changes and push (local -> Core)
+    # ------------------------------------------------------------------
+    from soul_agent.watcher.file_watcher import watch_paths
+
+    def _on_change():
+        try:
+            result = push_soul(client, cache, sid, adapter, target)
+            console.print(f"[blue][{_ts()}] File change — pushed v{result.get('new_version')}[/blue]")
+        except Exception as e:
+            console.print(f"[yellow][{_ts()}] Push error: {e}[/yellow]")
+
+    console.print(f"[cyan][{_ts()}] Watching {target} for changes (Ctrl+C to stop)...[/cyan]")
+    try:
+        watch_paths([target], _on_change)
+    except KeyboardInterrupt:
+        console.print(f"\n[cyan][{_ts()}] serve stopped.[/cyan]")
 
 
 @app.callback()

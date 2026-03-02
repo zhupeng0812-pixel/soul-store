@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import secrets
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +17,7 @@ from app.services import ecs_service as ecs_svc
 from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
-from app.utils.crypto import decrypt_credential
+from app.utils.crypto import decrypt_credential, encrypt_credential
 
 SOUL_FIELD_FILE_MAP = {
     "soul": "SOUL.md",
@@ -60,6 +61,30 @@ def _short_id(uid: uuid.UUID) -> str:
     return str(uid).split("-")[0]
 
 
+def _inst_short_id(uid: uuid.UUID) -> str:
+    """12-char short id (no hyphens) used for soul-agent container names."""
+    return str(uid).replace("-", "")[:12]
+
+
+def _derive_core_url(bridge_ws_url: str) -> str:
+    """Derive the HTTP Core URL from the bridge WS URL.
+
+    ws://host.docker.internal:8000/api/v1/bridge/ws → http://host.docker.internal:8000
+    wss://example.com/api/v1/bridge/ws              → https://example.com
+    """
+    url = bridge_ws_url
+    if url.startswith("wss://"):
+        url = "https://" + url[6:]
+    elif url.startswith("ws://"):
+        url = "http://" + url[5:]
+    # Strip path — keep only scheme + host[:port]
+    if "://" in url:
+        scheme, rest = url.split("://", 1)
+        host_part = rest.split("/")[0]
+        return f"{scheme}://{host_part}"
+    return url
+
+
 # ── Config Generation ────────────────────────────────────────────
 
 
@@ -68,8 +93,14 @@ def generate_compose(
     ecs_id: uuid.UUID,
     base_dir: str = DEFAULT_BASE_DIR,
     plugin_dir: str = DEFAULT_PLUGIN_DIR,
+    soul_agent_tokens: dict[uuid.UUID, str] | None = None,
+    core_url_for_sidecar: str = "",
 ) -> str:
-    """为一台 ECS 生成包含所有实例的 docker-compose.yml。"""
+    """为一台 ECS 生成包含所有实例的 docker-compose.yml。
+
+    When soul_agent_tokens is provided (instance_id → plain token), a
+    soul-agent sidecar service is added for every instance that has a soul_id.
+    """
     ecs_short = _short_id(ecs_id)
     services: list[str] = []
 
@@ -113,6 +144,32 @@ def generate_compose(
       start_period: 20s"""
 
         services.append(svc_block)
+
+        # Add soul-agent sidecar if this instance has a soul attached
+        if inst.soul_id and soul_agent_tokens is not None:
+            plain_token = soul_agent_tokens.get(inst.id, "")
+            container_inst_short = _inst_short_id(inst.id)
+            sidecar_block = f"""\
+  soul-agent-{container_inst_short}:
+    image: soulstore/soul-agent:latest
+    container_name: soul-agent-{container_inst_short}
+    restart: unless-stopped
+    environment:
+      SOULSTORE_SERVER_URL: {core_url_for_sidecar}
+      SOUL_AGENT_APIKEY: {plain_token}
+      SOUL_AGENT_SOUL_ID: {inst.soul_id}
+      SOUL_AGENT_SYNC_INTERVAL: "30"
+    volumes:
+      - {base_dir}/{inst.id}/workspace:/workspace
+    command: ["soul-agent", "serve", "--path", "/workspace", "--soul-id", "{inst.soul_id}", "--adapter", "openclaw"]
+    networks:
+      - soulstore-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M"""
+            services.append(sidecar_block)
 
     compose = f"name: soulstore-openclaw-{ecs_short}\n\nservices:\n" + "\n\n".join(services)
     compose += "\n\nnetworks:\n  soulstore-net:\n    driver: bridge\n"
@@ -336,6 +393,29 @@ async def deploy_instance(
 
     logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
 
+    # ── soul-agent sidecar token / container name ─────────────────────────
+    soul_agent_tokens: dict[uuid.UUID, str] = {}
+    if instance.soul_id:
+        # Generate a fresh token only if one is not already stored
+        if not instance.soul_agent_token:
+            plain_token = secrets.token_urlsafe(32)
+            instance.soul_agent_token = encrypt_credential(plain_token)
+        else:
+            plain_token = decrypt_credential(instance.soul_agent_token)
+        soul_agent_tokens[instance.id] = plain_token
+
+        container_name = f"soul-agent-{_inst_short_id(instance.id)}"
+        instance.soul_agent_container_name = container_name
+        await db.flush()
+
+    # Determine Core HTTP URL for sidecar
+    if app_settings.core_url_for_sidecar:
+        core_url = app_settings.core_url_for_sidecar
+    elif not is_local and app_settings.bridge_ws_url_public:
+        core_url = _derive_core_url(app_settings.bridge_ws_url_public)
+    else:
+        core_url = _derive_core_url(app_settings.bridge_ws_url)
+
     # 1. Generate configs
     openclaw_config = generate_openclaw_config(instance, actual_bridge_url)
     config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
@@ -367,7 +447,20 @@ async def deploy_instance(
 
     # 3. Generate compose for all instances on this ECS
     all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)
-    compose_content = generate_compose(all_instances, instance.ecs_id, base_dir=base_dir, plugin_dir=plugin_dir)
+
+    # Collect soul_agent_tokens for all instances on this ECS (so re-deploys don't reset them)
+    for inst in all_instances:
+        if inst.id not in soul_agent_tokens and inst.soul_id and inst.soul_agent_token:
+            soul_agent_tokens[inst.id] = decrypt_credential(inst.soul_agent_token)
+
+    compose_content = generate_compose(
+        all_instances,
+        instance.ecs_id,
+        base_dir=base_dir,
+        plugin_dir=plugin_dir,
+        soul_agent_tokens=soul_agent_tokens,
+        core_url_for_sidecar=core_url,
+    )
     compose_hash = hashlib.sha256(compose_content.encode()).hexdigest()[:16]
 
     compose_file = f"{base_dir}/docker-compose-{_short_id(instance.ecs_id)}.yml"
@@ -384,7 +477,13 @@ async def deploy_instance(
         return False
 
     # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
-    start_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --remove-orphans openclaw-{inst_short}"
+    services_to_start = [f"openclaw-{inst_short}"]
+    if instance.soul_id:
+        services_to_start.append(f"soul-agent-{_inst_short_id(instance.id)}")
+    start_cmd = (
+        f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --remove-orphans "
+        + " ".join(services_to_start)
+    )
 
     result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
     if result.exit_code != 0:

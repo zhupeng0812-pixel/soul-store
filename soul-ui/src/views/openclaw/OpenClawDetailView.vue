@@ -13,6 +13,10 @@ import {
   NSteps,
   NStep,
   NAlert,
+  NTabs,
+  NTabPane,
+  NInput,
+  NSelect,
   useMessage,
   useDialog,
 } from 'naive-ui'
@@ -22,11 +26,14 @@ import {
   stopOpenClawInstance,
   restartOpenClawInstance,
   getOpenClawInstanceLogs,
+  patchOpenClawInstance,
 } from '../../api/openclaw'
+import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
-import type { OpenClawInstanceResponse } from '../../types'
+import type { OpenClawInstanceResponse, SoulListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,6 +47,23 @@ const actionLoading = ref(false)
 const logs = ref('')
 const logsLoading = ref(false)
 const pollTimer = ref<number | null>(null)
+
+// Name editing
+const editingName = ref(false)
+const editNameValue = ref('')
+const nameSaveLoading = ref(false)
+
+// Soul binding editing
+const editingSoul = ref(false)
+const editSoulValue = ref<string | null>(null)
+const soulSaveLoading = ref(false)
+const soulList = ref<SoulListResponse[]>([])
+const soulOptions = computed(() =>
+  [
+    { label: '（不绑定）', value: '' },
+    ...soulList.value.map((s) => ({ label: s.name, value: s.id })),
+  ]
+)
 
 const breadcrumbItems = [
   { label: '总览', path: '/' },
@@ -210,9 +234,68 @@ function handleDelete() {
   })
 }
 
+// Name editing
+function startEditName() {
+  if (!instance.value) return
+  editNameValue.value = instance.value.name
+  editingName.value = true
+}
+
+function cancelEditName() {
+  editingName.value = false
+}
+
+async function saveName() {
+  if (!editNameValue.value.trim()) {
+    message.warning('名称不能为空')
+    return
+  }
+  nameSaveLoading.value = true
+  try {
+    const updated = await patchOpenClawInstance(instanceId, { name: editNameValue.value.trim() })
+    instance.value = updated
+    editingName.value = false
+    message.success('名称已更新')
+  } catch {
+    message.error('保存失败（后端可能尚未支持 PATCH 接口）')
+  } finally {
+    nameSaveLoading.value = false
+  }
+}
+
+// Soul binding editing
+function startEditSoul() {
+  if (!instance.value) return
+  editSoulValue.value = instance.value.soul_id
+  editingSoul.value = true
+}
+
+function cancelEditSoul() {
+  editingSoul.value = false
+}
+
+async function saveSoul() {
+  soulSaveLoading.value = true
+  try {
+    const soulId = editSoulValue.value && editSoulValue.value !== '' ? editSoulValue.value : null
+    const updated = await patchOpenClawInstance(instanceId, { soul_id: soulId })
+    instance.value = updated
+    editingSoul.value = false
+    message.success('灵魂绑定已更新，重新部署后生效')
+  } catch {
+    message.error('保存失败（后端可能尚未支持 PATCH 接口）')
+  } finally {
+    soulSaveLoading.value = false
+  }
+}
+
 onMounted(async () => {
   await refresh()
   if (isDeploying.value) startPolling()
+  // Load soul list for soul binding dropdown
+  try {
+    soulList.value = await listSouls({ limit: 200 })
+  } catch { /* ignore */ }
 })
 
 onUnmounted(stopPolling)
@@ -223,8 +306,25 @@ onUnmounted(stopPolling)
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="instance">
+        <!-- Header -->
         <div class="flex items-center justify-between">
-          <h2 class="text-xl font-semibold">{{ instance.name }}</h2>
+          <div class="flex items-center gap-3">
+            <template v-if="!editingName">
+              <h2 class="text-xl font-semibold">{{ instance.name }}</h2>
+              <NButton size="small" @click="startEditName">编辑名称</NButton>
+            </template>
+            <template v-else>
+              <NInput
+                v-model:value="editNameValue"
+                placeholder="实例名称"
+                style="width: 280px"
+                @keyup.enter="saveName"
+                @keyup.escape="cancelEditName"
+              />
+              <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
+              <NButton size="small" @click="cancelEditName">取消</NButton>
+            </template>
+          </div>
           <NSpace>
             <NButton @click="router.push(`/chat/${instanceId}`)">聊天</NButton>
             <NButton type="primary" :loading="actionLoading" @click="handleDeploy">
@@ -276,69 +376,117 @@ onUnmounted(stopPolling)
           </NAlert>
         </NCard>
 
-        <NCard title="基本信息">
-          <NDescriptions :column="2" label-placement="left" bordered>
-            <NDescriptionsItem label="ID">{{ instance.id }}</NDescriptionsItem>
-            <NDescriptionsItem label="名称">{{ instance.name }}</NDescriptionsItem>
-            <NDescriptionsItem label="部署状态">
-              <NTag :type="deployStatusType(instance.deploy_status)" size="small">
-                {{ deployStatusLabel[instance.deploy_status] || instance.deploy_status }}
-              </NTag>
-            </NDescriptionsItem>
-            <NDescriptionsItem label="Bridge 连接">
-              <NTag :type="instance.bridge_connected ? 'success' : 'default'" size="small">
-                {{ instance.bridge_connected ? '在线' : '离线' }}
-              </NTag>
-            </NDescriptionsItem>
-            <NDescriptionsItem label="ECS ID">
-              <span
-                v-if="instance.ecs_id"
-                class="cursor-pointer text-blue-600 hover:underline"
-                @click="router.push(`/ecs/${instance.ecs_id}`)"
-              >
-                {{ instance.ecs_id }}
-              </span>
-              <span v-else>—</span>
-            </NDescriptionsItem>
-            <NDescriptionsItem label="灵魂 ID">
-              <span
-                v-if="instance.soul_id"
-                class="cursor-pointer text-blue-600 hover:underline"
-                @click="router.push(`/souls/${instance.soul_id}`)"
-              >
-                {{ instance.soul_id }}
-              </span>
-              <span v-else>—</span>
-            </NDescriptionsItem>
-            <NDescriptionsItem label="模型提供商">
-              {{ instance.model_provider || '—' }}
-            </NDescriptionsItem>
-            <NDescriptionsItem label="模型名称">
-              {{ instance.model_name || '—' }}
-            </NDescriptionsItem>
-            <NDescriptionsItem label="部署时间">
-              {{ instance.deployed_at ? formatDate(instance.deployed_at) : '—' }}
-            </NDescriptionsItem>
-            <NDescriptionsItem label="创建时间">
-              {{ formatDate(instance.created_at) }}
-            </NDescriptionsItem>
-          </NDescriptions>
-        </NCard>
+        <!-- Tabs: 概览 / 文件管理 / 容器日志 -->
+        <NTabs type="line" default-value="overview">
+          <!-- Overview Tab -->
+          <NTabPane name="overview" tab="概览">
+            <NCard title="基本信息">
+              <NDescriptions :column="2" label-placement="left" bordered>
+                <NDescriptionsItem label="ID">{{ instance.id }}</NDescriptionsItem>
+                <NDescriptionsItem label="名称">{{ instance.name }}</NDescriptionsItem>
+                <NDescriptionsItem label="部署状态">
+                  <NTag :type="deployStatusType(instance.deploy_status)" size="small">
+                    {{ deployStatusLabel[instance.deploy_status] || instance.deploy_status }}
+                  </NTag>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="Bridge 连接">
+                  <NTag :type="instance.bridge_connected ? 'success' : 'default'" size="small">
+                    {{ instance.bridge_connected ? '在线' : '离线' }}
+                  </NTag>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="soul-agent 状态">
+                  <NTag
+                    :type="instance.soul_agent_status === 'online' ? 'success' : instance.soul_agent_status ? 'warning' : 'default'"
+                    size="small"
+                  >
+                    <span class="mr-1">{{ instance.soul_agent_status === 'online' ? '●' : '○' }}</span>
+                    {{ instance.soul_agent_status === 'online' ? '在线' : instance.soul_agent_status || '未知' }}
+                  </NTag>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="soul-agent 最后同步">
+                  {{ instance.soul_agent_last_sync ? formatDate(instance.soul_agent_last_sync) : '—' }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="ECS ID">
+                  <span
+                    v-if="instance.ecs_id"
+                    class="cursor-pointer text-blue-600 hover:underline"
+                    @click="router.push(`/ecs/${instance.ecs_id}`)"
+                  >
+                    {{ instance.ecs_id }}
+                  </span>
+                  <span v-else>—</span>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="灵魂">
+                  <div class="flex items-center gap-2">
+                    <template v-if="!editingSoul">
+                      <span
+                        v-if="instance.soul_id"
+                        class="cursor-pointer text-blue-600 hover:underline"
+                        @click="router.push(`/souls/${instance.soul_id}`)"
+                      >
+                        {{ instance.soul_id }}
+                      </span>
+                      <span v-else class="text-gray-400">—</span>
+                      <NButton size="tiny" @click="startEditSoul">更换</NButton>
+                    </template>
+                    <template v-else>
+                      <NSelect
+                        v-model:value="editSoulValue"
+                        :options="soulOptions"
+                        placeholder="选择灵魂"
+                        clearable
+                        filterable
+                        style="width: 220px"
+                      />
+                      <NButton size="tiny" type="primary" :loading="soulSaveLoading" @click="saveSoul">确定</NButton>
+                      <NButton size="tiny" @click="cancelEditSoul">取消</NButton>
+                    </template>
+                  </div>
+                  <div v-if="editingSoul" class="mt-1 text-xs text-orange-500">
+                    更换灵魂后需重新部署才能生效
+                  </div>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="模型提供商">
+                  {{ instance.model_provider || '—' }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="模型名称">
+                  {{ instance.model_name || '—' }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="部署时间">
+                  {{ instance.deployed_at ? formatDate(instance.deployed_at) : '—' }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="创建时间">
+                  {{ formatDate(instance.created_at) }}
+                </NDescriptionsItem>
+              </NDescriptions>
+            </NCard>
+          </NTabPane>
 
-        <NCard title="容器日志">
-          <template #header-extra>
-            <NButton size="small" :loading="logsLoading" @click="handleLoadLogs">
-              刷新日志
-            </NButton>
-          </template>
-          <NCode
-            v-if="logs"
-            :code="logs"
-            language="log"
-            style="max-height: 400px; overflow: auto; white-space: pre-wrap"
-          />
-          <div v-else class="text-gray-400">点击「刷新日志」加载容器输出</div>
-        </NCard>
+          <!-- File Manager Tab -->
+          <NTabPane name="files" tab="文件管理">
+            <NCard title="soul-agent 文件管理">
+              <OpenClawFileManager :instance-id="instanceId" />
+            </NCard>
+          </NTabPane>
+
+          <!-- Logs Tab -->
+          <NTabPane name="logs" tab="容器日志">
+            <NCard title="容器日志">
+              <template #header-extra>
+                <NButton size="small" :loading="logsLoading" @click="handleLoadLogs">
+                  刷新日志
+                </NButton>
+              </template>
+              <NCode
+                v-if="logs"
+                :code="logs"
+                language="log"
+                style="max-height: 400px; overflow: auto; white-space: pre-wrap"
+              />
+              <div v-else class="text-gray-400">点击「刷新日志」加载容器输出</div>
+            </NCard>
+          </NTabPane>
+        </NTabs>
       </template>
     </NSpin>
   </div>

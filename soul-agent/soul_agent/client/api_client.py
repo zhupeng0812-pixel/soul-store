@@ -127,6 +127,23 @@ class CoreClient:
         r.raise_for_status()
         return r.json()
 
+    def send_heartbeat(self, soul_id: uuid.UUID, local_version: int, status: str = "ok") -> dict[str, Any]:
+        """POST /api/v1/sync/heartbeat — notify Core that sidecar is alive."""
+        r = self._request(
+            "POST",
+            "/api/v1/sync/heartbeat",
+            json={
+                "soul_id": str(soul_id),
+                "local_version": local_version,
+                "status": status,
+            },
+        )
+        # 404 = endpoint not yet deployed; swallow gracefully
+        if r.status_code == 404:
+            return {}
+        r.raise_for_status()
+        return r.json()
+
     # --- Possessions ---
     def list_possessions(self) -> list[dict[str, Any]]:
         r = self._request("GET", "/api/v1/possessions")

@@ -13,6 +13,7 @@ from app.models.department import Department
 from app.models.organization import Organization
 from app.models.role import Role
 from app.models.soul import Soul
+from app.models.soul_sync_event import SoulSyncEvent
 from app.models.soul_version import SoulVersion
 from app.models.template import SoulTemplate
 from app.models.user import User

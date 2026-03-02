@@ -34,6 +34,13 @@ export async function updateSoul(
   return data
 }
 
+export async function patchSoul(
+  id: string,
+  data: Partial<SoulUpdate>
+): Promise<SoulResponse> {
+  return updateSoul(id, data)
+}
+
 export async function deleteSoul(id: string): Promise<void> {
   await apiClient.delete(`/api/v1/souls/${id}`)
 }

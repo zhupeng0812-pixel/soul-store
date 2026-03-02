@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NCard, NDescriptions, NDescriptionsItem, NButton, NTag, NSpin, NSpace, useMessage, useDialog } from 'naive-ui'
-import { getShell, deleteShell } from '../../api/shells'
+import {
+  NCard, NDescriptions, NDescriptionsItem, NButton, NTag, NSpin, NSpace,
+  NInput, useMessage, useDialog,
+} from 'naive-ui'
+import { getShell, updateShell, deleteShell } from '../../api/shells'
 import type { ShellResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -13,6 +16,11 @@ const message = useMessage()
 const dialog = useDialog()
 const shell = ref<ShellResponse | null>(null)
 const loading = ref(true)
+
+// Name editing state
+const editingName = ref(false)
+const editNameValue = ref('')
+const nameSaveLoading = ref(false)
 
 const shellId = computed(() => route.params.id as string)
 
@@ -33,6 +41,34 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+function startEditName() {
+  if (!shell.value) return
+  editingName.value = true
+  editNameValue.value = shell.value.name
+}
+
+function cancelEditName() {
+  editingName.value = false
+}
+
+async function saveName() {
+  if (!editNameValue.value.trim()) {
+    message.warning('名称不能为空')
+    return
+  }
+  nameSaveLoading.value = true
+  try {
+    const updated = await updateShell(shellId.value, { name: editNameValue.value.trim() })
+    shell.value = updated
+    editingName.value = false
+    message.success('名称已更新')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    nameSaveLoading.value = false
+  }
+}
 
 function handleDelete() {
   if (!shell.value) return
@@ -59,7 +95,23 @@ function handleDelete() {
     <NSpin :show="loading">
       <template v-if="shell">
         <div class="flex items-center justify-between">
-          <h1 class="text-2xl font-semibold text-gray-800">{{ shell.name }}</h1>
+          <div class="flex items-center gap-3">
+            <template v-if="!editingName">
+              <h1 class="text-2xl font-semibold text-gray-800">{{ shell.name }}</h1>
+              <NButton size="small" @click="startEditName">编辑名称</NButton>
+            </template>
+            <template v-else>
+              <NInput
+                v-model:value="editNameValue"
+                placeholder="壳名称"
+                style="width: 280px"
+                @keyup.enter="saveName"
+                @keyup.escape="cancelEditName"
+              />
+              <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
+              <NButton size="small" @click="cancelEditName">取消</NButton>
+            </template>
+          </div>
           <NSpace>
             <NButton type="primary" @click="router.push(`/shells/${shell.id}/files`)">文件管理</NButton>
             <NButton type="error" @click="handleDelete">注销</NButton>

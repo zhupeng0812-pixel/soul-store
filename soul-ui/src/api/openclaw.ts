@@ -83,3 +83,49 @@ export async function getOpenClawInstanceLogs(
   )
   return data.logs
 }
+
+export async function patchOpenClawInstance(
+  id: string,
+  body: { name?: string; soul_id?: string | null },
+): Promise<OpenClawInstanceResponse> {
+  const { data } = await apiClient.patch<OpenClawInstanceResponse>(
+    `/api/v1/shells/openclaw/${id}`,
+    body,
+  )
+  return data
+}
+
+export async function listOpenClawFiles(
+  instanceId: string,
+  path: string = '',
+): Promise<unknown> {
+  const url = path
+    ? `/api/v1/openclaw/${instanceId}/files/${path}`
+    : `/api/v1/openclaw/${instanceId}/files`
+  const { data } = await apiClient.get(url)
+  return data
+}
+
+export async function getOpenClawFile(
+  instanceId: string,
+  path: string,
+): Promise<string> {
+  const { data } = await apiClient.get<string>(
+    `/api/v1/openclaw/${instanceId}/files/${path}`,
+    { responseType: 'text' },
+  )
+  return data
+}
+
+export async function putOpenClawFile(
+  instanceId: string,
+  path: string,
+  content: string,
+): Promise<unknown> {
+  const { data } = await apiClient.put(
+    `/api/v1/openclaw/${instanceId}/files/${path}`,
+    content,
+    { headers: { 'Content-Type': 'text/plain' } },
+  )
+  return data
+}

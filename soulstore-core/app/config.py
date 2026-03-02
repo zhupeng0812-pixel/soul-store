@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # 可通过 SOULSTORE_PLUGIN_DIR 环境变量覆盖
     plugin_dir: str = str(_REPO_ROOT / "soul-bridge-plugin" / "dist")
 
+    # soul-agent sidecar 访问 Core 所用的 HTTP URL
+    # 留空时自动从 bridge_ws_url 派生（ws:// → http://，去掉路径 /api/v1/bridge/ws）
+    core_url_for_sidecar: str = ""
+
     model_config = {"env_prefix": "SOULSTORE_"}
 
 

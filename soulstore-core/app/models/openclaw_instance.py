@@ -40,6 +40,14 @@ class OpenClawInstance(Shell):
     # Bridge 连接状态（运行时，由 WS 连接池更新）
     bridge_connected: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # Soul-Agent sidecar
+    soul_agent_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    soul_agent_container_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    soul_agent_last_sync: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    soul_agent_status: Mapped[str | None] = mapped_column(String, nullable=True)
+
     __mapper_args__ = {
         "polymorphic_identity": "openclaw",
     }

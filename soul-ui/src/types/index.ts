@@ -374,6 +374,9 @@ export interface OpenClawInstanceResponse {
   deploy_status: string
   deployed_at: string | null
   bridge_connected: boolean
+  soul_agent_status?: string | null
+  soul_agent_last_sync?: string | null
+  soul_agent_container_name?: string | null
 }
 
 export interface OpenClawInstanceListResponse {

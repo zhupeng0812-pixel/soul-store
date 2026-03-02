@@ -24,6 +24,14 @@ export async function shellHeartbeat(
   return data
 }
 
+export async function updateShell(
+  id: string,
+  body: { name?: string }
+): Promise<ShellResponse> {
+  const { data } = await apiClient.put<ShellResponse>(`/api/v1/shells/${id}`, body)
+  return data
+}
+
 export async function deleteShell(id: string): Promise<void> {
   await apiClient.delete(`/api/v1/shells/${id}`)
 }
