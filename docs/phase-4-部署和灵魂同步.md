@@ -56,7 +56,8 @@ SOULSTORE_ECS_CREDENTIAL_ENCRYPTION_KEY=
 # ─── Bridge 连接 ───
 # 本地 Docker Desktop 使用 host.docker.internal
 SOULSTORE_BRIDGE_WS_URL=ws://host.docker.internal:8000/api/v1/bridge/ws
-# 远程 ECS 需要 Core 公网可访问的地址
+# 远程 ECS 公网地址。切换逻辑：部署时若 ECS 的 ssh_host 为远程（非 localhost/127.0.0.1/::1/host.docker.internal）
+# 且本变量已配置，则 openclaw.json 自动使用本地址；否则使用 BRIDGE_WS_URL
 SOULSTORE_BRIDGE_WS_URL_PUBLIC=
 
 # ─── 插件目录 ───

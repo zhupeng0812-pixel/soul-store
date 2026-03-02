@@ -77,21 +77,23 @@
 
 ### M1：种子数据初始化（高优先级）⭐
 
-**前提**：数据库已迁移
+**前提**：数据库已迁移（`uv run alembic upgrade head`，建议包含 006 以加唯一约束）
 
 **步骤**：
 1. 执行 `cd soulstore-core && uv run python -m seeds.seed`
-2. 验证输出包含 8 个角色模板的创建日志
+2. 验证输出包含 8 个角色模板的创建日志（若已存在会打印 "already exists"）
 3. 登录 UI → 灵魂 → 创建灵魂
-4. 验证模板选择页面显示 9 个模板（1 个 default + 8 个角色）
+4. 验证模板选择页面**仅显示 9 个模板**（1 个 default + 8 个角色，无重复）
 5. 模板按分类（business/engineering/creative）分组
 6. 选择「产品经理」模板创建灵魂，验证内容自动填充
 
 **验证要点**：
-- [ ] 8 个角色模板全部创建成功
+- [ ] 8 个角色模板全部创建成功，且列表中无重复（如仅一个「💻 软件工程师」）
 - [ ] UI 模板列表分类正确
 - [ ] 每个模板内容丰富（soul/identity/user/agents/bootstrap/tools/heartbeat 均有内容）
 - [ ] 重复执行 seed 不报错（幂等）
+
+**若曾出现重复内置模板**：seed 会在第一步执行内置模板去重（同名只保留一条），再执行一次 `uv run python -m seeds.seed` 即可修复；并请执行 `uv run alembic upgrade head` 以应用 006 迁移，从数据库层面禁止再次产生重复。
 
 ---
 
