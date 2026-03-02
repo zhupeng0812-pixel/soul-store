@@ -456,7 +456,74 @@ P1 有 1 项部分实现：S3（运行时变更审核 UI）已有后端 API 支�
 
 ---
 
-## 六、下一步建议（Phase 6）
+## 六、手动测试实际执行结果（2026-03-02）
+
+### 执行环境
+- 本地 Docker Desktop（macOS），ECS = `local-dev-machine`（ssh_host=127.0.0.1）
+- 已有 4 个 OpenClaw 实例，均绑定 Soul
+
+### 测试过程
+
+#### ✅ M1：数据库迁移
+```bash
+uv run alembic upgrade head
+# INFO: Running upgrade 006 -> 007: openclaw soul_agent fields
+# INFO: Running upgrade 007 -> 008: soul_sync_events table
+```
+迁移 007 + 008 全部成功。`soul_agent_*` 字段和 `soul_sync_events` 表已创建。
+
+#### ✅ M4 + M8 + M9（合并）：soul-agent sidecar 手动部署测试
+
+**发现并修复的 Bug（4 个）**：
+
+| # | Bug | 修复 |
+|---|-----|------|
+| 1 | Dockerfile 构建失败：`uv sync` 在 `soul_agent/` 复制前运行，且 `README.md` 未 COPY 导致 hatchling 报 OSError | 增加 `README.md` 到 COPY；改用 `--no-install-project` 分层构建 |
+| 2 | 401 Unauthorized：soul-agent 把 API key 存为 access_token，以 `Bearer <key>` 发送，但后端只接受 `X-API-Key` header | `auth/deps.py` 在 JWT decode 失败后回退到 API key 验证 |
+| 3 | 422 Unprocessable Entity：`SyncHeartbeatRequest.instance_id` 为必填，但 soul-agent 不知道自己的 instance_id | 将 `instance_id` 改为 `Optional[uuid.UUID] = None` |
+| 4 | 心跳未传 instance_id：即使改为可选，也未传递 instance_id，Core 无法更新正确实例状态 | compose 新增 `SOUL_AGENT_INSTANCE_ID` 环境变量；CLI 新增 `--instance-id`，传递给 `send_heartbeat()` |
+
+**修复后测试结果**：
+
+```
+[11:05:06] Logged in via API key to http://host.docker.internal:8000
+[11:05:06] soul-agent serve starting — soul=7c58b514-... path=/workspace port=8081 interval=15s
+[11:05:06] Initial pull:  v1
+[11:05:06] Poll thread started (every 15s, with heartbeat)
+[11:05:06] File server started on 0.0.0.0:8081 (root: /workspace)
+[11:05:06] Watching /workspace for changes (Ctrl+C to stop)...
+INFO:     Uvicorn running on http://0.0.0.0:8081 (Press CTRL+C to quit)
+```
+
+**验证结果**：
+- [x] Docker 镜像构建成功，`--help` 显示所有命令（serve/sync/login 等）
+- [x] soul-agent serve 容器正常启动
+- [x] 初始 pull 成功（v1）
+- [x] 文件服务 GET `/files/SOUL.md` 正常返回灵魂内容
+- [x] 文件服务 PUT `/files/MEMORY.md` 写入成功，宿主机文件同步
+- [x] 15 秒后第一次心跳：DB 记录 `soul_agent_status=ok`, `soul_agent_last_sync` 更新
+- [x] `soul_sync_events` 表插入两条 `direction=heartbeat status=ok` 记录
+
+**数据库验证**：
+```
+soul_agent_status=ok  last_sync=2026-03-02 11:05:37+00:00
+soul_sync_events: heartbeat ok at 11:05:22, heartbeat ok at 11:05:37
+```
+
+### 手动测试总结
+
+| 测试 | 状态 | 备注 |
+|------|------|------|
+| M1 数据库迁移 | ✅ 通过 | 007 + 008 均成功 |
+| M4 sidecar 部署 | ✅ 通过（修复后） | 4 个 Bug 已修复并提交 |
+| M8 心跳 API | ✅ 通过 | DB 记录正确 |
+| M9 Docker 镜像 | ✅ 通过 | 构建 + 运行均正常 |
+| M2 Soul 详情页编辑 | 待 UI 验证 | 后端 patchSoul API 已验证 |
+| M7 文件管理 UI | 待 UI 验证 | 文件 API 层已验证 |
+
+---
+
+## 七、下一步建议（Phase 6）
 
 ### 优先级排序
 
@@ -464,7 +531,7 @@ P1 有 1 项部分实现：S3（运行时变更审核 UI）已有后端 API 支�
 1. SSE 实时推送（聊天消息实时到达，替代 polling）
 2. 补全 OpenClaw 实例 PATCH 端点（更新 name/soul_id）
 3. SSH 连接池（文件管理响应延迟优化）
-4. soul-agent 镜像发布到 CI/CD 流水线
+4. soul-agent 镜像发布到 CI/CD 流水线（当前需手动构建）
 
 **P1（Phase 6 核心）**：
 5. Soul 变更审核 UI（diff 对比 + 一键采纳/拒绝）
