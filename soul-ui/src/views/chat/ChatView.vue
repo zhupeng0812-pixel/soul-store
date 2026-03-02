@@ -145,6 +145,13 @@ async function handleSend() {
 
     if (!currentSessionKey.value) {
       currentSessionKey.value = result.session_key
+      // 新建会话发送首条消息后，在左侧列表插入新会话项
+      const newSession: ChatSessionResponse = {
+        session_key: result.session_key,
+        message_count: 1,
+        last_message_at: new Date().toISOString(),
+      }
+      sessions.value = [newSession, ...sessions.value]
     }
 
     messages.value.push({
