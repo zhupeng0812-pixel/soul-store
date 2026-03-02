@@ -38,7 +38,19 @@ async def get_current_user(
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    payload = decode_token(token)
+    # Try JWT decode first; if it fails, fall back to API key verification.
+    # soul-agent sends API keys as Bearer <key> (no X-API-Key header).
+    try:
+        payload = decode_token(token)
+    except HTTPException:
+        from app.services.apikey_service import verify_apikey
+        ak = await verify_apikey(db, token)
+        if ak:
+            result = await db.execute(select(User).where(User.id == ak.user_id))
+            user = result.scalar_one_or_none()
+            if user and user.status == "active":
+                return user
+        raise
     sub = payload.get("sub")
     if not sub:
         raise HTTPException(

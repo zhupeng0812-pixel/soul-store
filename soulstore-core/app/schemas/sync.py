@@ -52,7 +52,7 @@ class SyncPushResponse(BaseModel):
 
 
 class SyncHeartbeatRequest(BaseModel):
-    instance_id: uuid.UUID
+    instance_id: Optional[uuid.UUID] = None  # optional: sidecar may not know its instance_id
     soul_id: uuid.UUID
     local_version: int = 0
     status: str = "ok"

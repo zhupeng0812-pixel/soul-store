@@ -250,6 +250,7 @@ def _poll_loop(
     target_path: Path,
     interval: int,
     send_heartbeat: bool = False,
+    instance_id: uuid.UUID | None = None,
 ) -> None:
     """Background thread: poll Core for updates every `interval` seconds and pull when available."""
     while True:
@@ -263,7 +264,7 @@ def _poll_loop(
                 console.print(f"[green][{_ts()}] Soul updated from Core[/green]")
             if send_heartbeat:
                 try:
-                    client.send_heartbeat(soul_id_uuid, local_ver)
+                    client.send_heartbeat(soul_id_uuid, local_ver, instance_id=instance_id)
                 except Exception:
                     pass
         except Exception as e:
@@ -397,6 +398,7 @@ def create(
 @app.command()
 def serve(
     soul_id: str = typer.Option(..., "--soul-id", envvar="SOUL_AGENT_SOUL_ID", help="Soul UUID to sync"),
+    instance_id: str = typer.Option(None, "--instance-id", envvar="SOUL_AGENT_INSTANCE_ID", help="OpenClaw instance UUID (for heartbeat)"),
     path: str = typer.Option("/workspace", "--path", help="Local workspace path"),
     adapter: str = typer.Option("openclaw", "--adapter"),
     port: int = typer.Option(8081, "--port", envvar="SOUL_AGENT_FILE_PORT", help="File server port"),
@@ -449,13 +451,21 @@ def serve(
     except Exception as e:
         console.print(f"[yellow][{_ts()}] Initial pull failed (continuing): {e}[/yellow]")
 
+    # Resolve optional instance_id for heartbeat
+    instance_uuid = None
+    if instance_id:
+        try:
+            instance_uuid = uuid.UUID(instance_id)
+        except ValueError:
+            console.print(f"[yellow][{_ts()}] Invalid SOUL_AGENT_INSTANCE_ID — heartbeat will omit instance_id[/yellow]")
+
     # ------------------------------------------------------------------
     # 3. Background poll thread (Core -> local)
     # ------------------------------------------------------------------
     poll_thread = threading.Thread(
         target=_poll_loop,
         args=(client, cache, sid, adapter, target, interval),
-        kwargs={"send_heartbeat": True},
+        kwargs={"send_heartbeat": True, "instance_id": instance_uuid},
         daemon=True,
     )
     poll_thread.start()

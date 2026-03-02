@@ -158,6 +158,7 @@ def generate_compose(
       SOULSTORE_SERVER_URL: {core_url_for_sidecar}
       SOUL_AGENT_APIKEY: {plain_token}
       SOUL_AGENT_SOUL_ID: {inst.soul_id}
+      SOUL_AGENT_INSTANCE_ID: {inst.id}
       SOUL_AGENT_SYNC_INTERVAL: "30"
     volumes:
       - {base_dir}/{inst.id}/workspace:/workspace
