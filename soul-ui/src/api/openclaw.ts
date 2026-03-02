@@ -103,8 +103,8 @@ export async function listOpenClawFiles(
   path: string = '',
 ): Promise<unknown> {
   // path === '.' 时请求 .../files/（尾斜杠），后端 path 为空，用于列出根目录内容
-  // 对路径各段分别 encode，保留斜杠分隔符，避免 encodeURIComponent 把 "/" 编码成 "%2F"
-  const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
+  // 对路径各段分别 encode，保留 "/"，避免中文等导致 400
+  const encodePath = (p: string) => p.split('/').map((s) => encodeURIComponent(s)).join('/')
   const url =
     path === OPENCLAW_LIST_ROOT_PATH
       ? `/api/v1/openclaw/${instanceId}/files/`
@@ -115,12 +115,14 @@ export async function listOpenClawFiles(
   return data
 }
 
+const encodeFilePath = (p: string) => p.split('/').map((s) => encodeURIComponent(s)).join('/')
+
 export async function getOpenClawFile(
   instanceId: string,
   path: string,
 ): Promise<string> {
   const { data } = await apiClient.get<string>(
-    `/api/v1/openclaw/${instanceId}/files/${path}`,
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
     { responseType: 'text' },
   )
   return data
@@ -132,7 +134,7 @@ export async function putOpenClawFile(
   content: string,
 ): Promise<unknown> {
   const { data } = await apiClient.put(
-    `/api/v1/openclaw/${instanceId}/files/${path}`,
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
     content,
     { headers: { 'Content-Type': 'text/plain' } },
   )

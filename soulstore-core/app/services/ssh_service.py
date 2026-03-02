@@ -3,6 +3,7 @@ import asyncio
 import logging
 import time
 import uuid
+from urllib.parse import quote
 
 import asyncssh
 from fastapi import HTTPException, status
@@ -203,9 +204,11 @@ async def proxy_file_request(
             if extra_headers:
                 headers.update(extra_headers)
 
+            # 请求行中的 path 需做 URL 编码，否则中文等非 ASCII 会导致下游 400
+            path_encoded = quote(path, safe="/")
             header_lines = "\r\n".join(f"{k}: {v}" for k, v in headers.items())
-            request_line = f"{method.upper()} {path} HTTP/1.0\r\n{header_lines}\r\n\r\n"
-            request_bytes = request_line.encode() + body
+            request_line = f"{method.upper()} {path_encoded} HTTP/1.0\r\n{header_lines}\r\n\r\n"
+            request_bytes = request_line.encode("utf-8") + body
 
             writer.write(request_bytes)
             writer.write_eof()
