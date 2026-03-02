@@ -162,7 +162,7 @@ def generate_compose(
       SOUL_AGENT_SYNC_INTERVAL: "30"
     volumes:
       - {base_dir}/{inst.id}/workspace:/workspace
-    command: ["soul-agent", "serve", "--path", "/workspace", "--soul-id", "{inst.soul_id}", "--adapter", "openclaw"]
+    command: ["serve", "--path", "/workspace", "--soul-id", "{inst.soul_id}", "--adapter", "openclaw"]
     networks:
       - soulstore-net
     deploy:
