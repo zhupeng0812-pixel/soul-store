@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # 留空时自动从 bridge_ws_url 派生（ws:// → http://，去掉路径 /api/v1/bridge/ws）
     core_url_for_sidecar: str = ""
 
+    # soul-agent 源码目录（含 Dockerfile），用于本地构建镜像后传输到 ECS
+    # 留空时使用 monorepo 自动检测路径（{repo_root}/soul-agent）
+    soul_agent_source_dir: str = str(_REPO_ROOT / "soul-agent")
+
     model_config = {"env_prefix": "SOULSTORE_"}
 
 

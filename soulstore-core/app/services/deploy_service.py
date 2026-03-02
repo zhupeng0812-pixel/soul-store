@@ -4,11 +4,15 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import os
+import tempfile
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.openclaw_instance import OpenClawInstance
@@ -19,6 +23,8 @@ from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
 from app.utils.crypto import decrypt_credential, encrypt_credential
+
+SOUL_AGENT_IMAGE = "soulstore/soul-agent:latest"
 
 SOUL_FIELD_FILE_MAP = {
     "soul": "SOUL.md",
@@ -80,6 +86,138 @@ def _sidecar_host_port(uid: uuid.UUID) -> int:
     Collision probability per ECS: ~0.45% for 10 instances, ~4% for 30.
     """
     return 20000 + (int.from_bytes(uid.bytes[:2], "big") % 10000)
+
+
+# ── soul-agent Image Build & Transfer ────────────────────────────
+
+
+def _soul_agent_source_dir() -> Path | None:
+    """Locate the soul-agent source directory (must contain a Dockerfile).
+
+    Checks SOULSTORE_SOUL_AGENT_SOURCE_DIR config first, then falls back to
+    the monorepo layout: {repo_root}/soul-agent.
+    """
+    from app.config import settings as _cfg
+    candidate = Path(_cfg.soul_agent_source_dir)
+    if (candidate / "Dockerfile").exists():
+        return candidate
+    return None
+
+
+async def _docker_image_id_local(image: str) -> str:
+    """Return the full image ID (sha256:...) from the local Docker daemon, or ''."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "inspect", "--format", "{{.Id}}", image,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        return stdout.decode().strip()
+    except Exception:
+        return ""
+
+
+async def _build_soul_agent_image() -> None:
+    """Build SOUL_AGENT_IMAGE from the local soul-agent source directory."""
+    src = _soul_agent_source_dir()
+    if not src:
+        raise RuntimeError(
+            "soul-agent source directory not found. "
+            "Set SOULSTORE_SOUL_AGENT_SOURCE_DIR to the directory containing the Dockerfile."
+        )
+    logger.info(f"[soul-agent] building image {SOUL_AGENT_IMAGE} from {src} …")
+    proc = await asyncio.create_subprocess_exec(
+        "docker", "build", "-t", SOUL_AGENT_IMAGE, str(src),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise RuntimeError("docker build timed out (5 min)")
+    if proc.returncode != 0:
+        raise RuntimeError(f"docker build failed:\n{stderr.decode()[-600:]}")
+    logger.info(f"[soul-agent] image {SOUL_AGENT_IMAGE} built successfully")
+
+
+async def _ensure_soul_agent_image_on_ecs(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    is_local: bool,
+) -> None:
+    """Ensure the soul-agent Docker image is available on the target ECS.
+
+    Flow:
+      1. If the image is missing from the local Docker daemon → build it.
+      2. Local ECS: shares the same Docker daemon as Core → done.
+      3. Remote ECS: compare local vs remote image ID.
+         If different (or missing on remote) → save tar locally, SFTP to
+         ECS, docker load, clean up.  Re-uses the cached image on subsequent
+         deploys when the ID hasn't changed.
+    """
+    # 1. Ensure local image exists
+    local_id = await _docker_image_id_local(SOUL_AGENT_IMAGE)
+    if not local_id:
+        await _build_soul_agent_image()
+        local_id = await _docker_image_id_local(SOUL_AGENT_IMAGE)
+        if not local_id:
+            raise RuntimeError("soul-agent image missing even after build")
+
+    if is_local:
+        # Local ECS = same Docker daemon; image is already available
+        logger.info(f"[soul-agent] local ECS — using existing image ({local_id[:19]})")
+        return
+
+    # 2. Compare with remote image ID
+    remote_result = await ssh_service.execute_command(
+        db, ecs_id,
+        f"{SSH_PATH_PREFIX} && docker inspect --format '{{{{.Id}}}}' {SOUL_AGENT_IMAGE} 2>/dev/null || true",
+        timeout=15,
+    )
+    remote_id = remote_result.stdout.strip()
+    if remote_id and remote_id == local_id:
+        logger.info(f"[soul-agent] ECS {ecs_id} already has up-to-date image, skipping transfer")
+        return
+
+    # 3. Save image to a local temp file
+    logger.info(f"[soul-agent] saving {SOUL_AGENT_IMAGE} to temp archive …")
+    fd, tmp_path = tempfile.mkstemp(suffix=".tar", prefix="soul-agent-")
+    os.close(fd)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "save", "-o", tmp_path, SOUL_AGENT_IMAGE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=180)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError("docker save timed out (3 min)")
+        if proc.returncode != 0:
+            raise RuntimeError(f"docker save failed: {stderr.decode()[-300:]}")
+
+        size_mb = os.path.getsize(tmp_path) // 1024 // 1024
+        remote_tmp = f"/tmp/soul-agent-{ecs_id.hex[:8]}.tar"
+        logger.info(f"[soul-agent] uploading image archive ({size_mb} MB) to ECS {ecs_id} …")
+
+        # 4. Transfer via SFTP
+        await ssh_service.upload_file(db, ecs_id, tmp_path, remote_tmp)
+
+        # 5. Load on remote and clean up remote temp file
+        load = await ssh_service.execute_command(
+            db, ecs_id,
+            f"{SSH_PATH_PREFIX} && docker load -i {remote_tmp} && rm -f {remote_tmp}",
+            timeout=180,
+        )
+        if load.exit_code != 0:
+            raise RuntimeError(f"docker load failed: {load.stderr[-300:]}")
+        logger.info(f"[soul-agent] image loaded on ECS {ecs_id}")
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
 
 def _decode_soul_agent_token(encrypted: str) -> tuple[uuid.UUID | None, str]:
@@ -182,7 +320,8 @@ def generate_compose(
             host_port = _sidecar_host_port(inst.id)
             sidecar_block = f"""\
   soul-agent-{container_inst_short}:
-    image: soulstore/soul-agent:latest
+    image: {SOUL_AGENT_IMAGE}
+    pull_policy: never
     container_name: soul-agent-{container_inst_short}
     restart: unless-stopped
     environment:
@@ -542,6 +681,15 @@ async def deploy_instance(
         instance.health = {"error": f"Write compose failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
+
+    # 3.5. Ensure soul-agent image is on the ECS (build locally + transfer if needed)
+    if instance.soul_id and soul_agent_tokens:
+        try:
+            await _ensure_soul_agent_image_on_ecs(db, instance.ecs_id, is_local)
+        except Exception as e:
+            # Non-fatal: log the error and continue. docker compose up will
+            # fail with a clear "image not found" message if the image is missing.
+            logger.warning(f"[deploy] soul-agent image transfer failed: {e}")
 
     # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
     services_to_start = [f"openclaw-{inst_short}"]
