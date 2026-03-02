@@ -115,6 +115,11 @@ async def delete_shell(
     shell = await svc.get_shell(db, shell_id, org_id=org_id)
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
+    # OpenClaw 实例删除前先在 ECS 上停止并移除容器
+    if getattr(shell, "shell_type", None) == "openclaw" and shell.ecs_id:
+        instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+        if instance:
+            await deploy_service.teardown_instance(db, instance)
     await svc.delete_shell(db, shell)
     return None
 

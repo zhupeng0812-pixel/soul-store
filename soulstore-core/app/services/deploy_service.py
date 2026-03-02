@@ -94,7 +94,7 @@ def generate_compose(
     environment:
 {chr(10).join(env_lines)}
     volumes:
-      - {base_dir}/{inst.id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+      - {base_dir}/{inst.id}/config:/home/node/.openclaw
       - {base_dir}/{inst.id}/workspace:/home/node/.openclaw/workspace
       - {plugin_dir}:/app/plugins/soul-bridge:ro
     command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
@@ -349,6 +349,8 @@ async def deploy_instance(
         f"cat > {base_dir}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG"
     )
     chown_cmd = f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id} 2>/dev/null || true"
+    # openclaw.json 只读：容器内 node 可读不可写，同时 .openclaw 目录可写以便创建 canvas/cron
+    chmod_cmd = f"{SSH_PATH_PREFIX} && chmod 444 {base_dir}/{inst_id}/config/openclaw.json 2>/dev/null || true"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, setup_cmds, timeout=30)
     if result.exit_code != 0:
@@ -361,6 +363,7 @@ async def deploy_instance(
     await _inject_soul_to_workspace(db, instance, base_dir)
 
     await ssh_service.execute_command(db, instance.ecs_id, chown_cmd, timeout=10)
+    await ssh_service.execute_command(db, instance.ecs_id, chmod_cmd, timeout=5)
 
     # 3. Generate compose for all instances on this ECS
     all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)
@@ -380,8 +383,8 @@ async def deploy_instance(
         await oc_svc.update_deploy_status(db, instance, "failed")
         return False
 
-    # 4. Start container
-    start_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d openclaw-{inst_short}"
+    # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
+    start_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --remove-orphans openclaw-{inst_short}"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
     if result.exit_code != 0:
@@ -433,6 +436,21 @@ async def stop_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
     instance.bridge_connected = False
     await db.flush()
     return True
+
+
+async def teardown_instance(db: AsyncSession, instance: OpenClawInstance) -> None:
+    """删除前在 ECS 上停止并移除容器，避免删除实例后容器仍在运行。不写库。"""
+    if not instance.ecs_id:
+        return
+    inst_short = _short_id(instance.id)
+    compose_file = await _find_compose_file(db, instance.ecs_id)
+    stop_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} stop openclaw-{inst_short}"
+    result = await ssh_service.execute_command(db, instance.ecs_id, stop_cmd, timeout=60)
+    if result.exit_code != 0:
+        logger.warning(f"[teardown] stop openclaw-{inst_short} failed: {result.stderr}")
+    rm_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} rm -f openclaw-{inst_short} 2>/dev/null || true"
+    await ssh_service.execute_command(db, instance.ecs_id, rm_cmd, timeout=30)
+    logger.info(f"[teardown] stopped and removed container openclaw-{inst_short} on ECS {instance.ecs_id}")
 
 
 async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:

@@ -1,4 +1,9 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings
+
+# 项目根目录（soul-store 仓库根），config 位于 soulstore-core/app/config.py
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 class Settings(BaseSettings):
@@ -24,9 +29,9 @@ class Settings(BaseSettings):
     bridge_ws_url: str = "ws://host.docker.internal:8000/api/v1/bridge/ws"
     bridge_ws_url_public: str = ""
 
-    # soul-bridge-plugin 构建产物目录（挂载到容器 /app/plugins/soul-bridge）
+    # soul-bridge-plugin 构建产物目录（相对项目根 soul-bridge-plugin/dist），挂载到容器 /app/plugins/soul-bridge
     # 可通过 SOULSTORE_PLUGIN_DIR 环境变量覆盖
-    plugin_dir: str = "/Users/damon/works2/soul-store/soul-bridge-plugin/dist"
+    plugin_dir: str = str(_REPO_ROOT / "soul-bridge-plugin" / "dist")
 
     model_config = {"env_prefix": "SOULSTORE_"}
 
