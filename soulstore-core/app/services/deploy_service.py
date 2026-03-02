@@ -7,12 +7,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import secrets
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.openclaw_instance import OpenClawInstance
+from app.schemas.apikey import ApiKeyCreate
+from app.services import apikey_service
 from app.services import ecs_service as ecs_svc
 from app.services import openclaw_service as oc_svc
 from app.services import soul_service
@@ -64,6 +65,20 @@ def _short_id(uid: uuid.UUID) -> str:
 def _inst_short_id(uid: uuid.UUID) -> str:
     """12-char short id (no hyphens) used for soul-agent container names."""
     return str(uid).replace("-", "")[:12]
+
+
+def _decode_soul_agent_token(encrypted: str) -> tuple[uuid.UUID | None, str]:
+    """Decode soul_agent_token field: returns (apikey_id, raw_key).
+
+    New format: encrypt_credential(json.dumps({"id": "...", "key": "sk_..."}))
+    Old format: encrypt_credential(random_string)  — returns (None, raw_string)
+    """
+    raw = decrypt_credential(encrypted)
+    try:
+        data = json.loads(raw)
+        return uuid.UUID(data["id"]), data["key"]
+    except Exception:
+        return None, raw
 
 
 def _derive_core_url(bridge_ws_url: str) -> str:
@@ -412,13 +427,30 @@ async def deploy_instance(
     # ── soul-agent sidecar token / container name ─────────────────────────
     soul_agent_tokens: dict[uuid.UUID, str] = {}
     if instance.soul_id:
-        # Generate a fresh token only if one is not already stored
-        if not instance.soul_agent_token:
-            plain_token = secrets.token_urlsafe(32)
-            instance.soul_agent_token = encrypt_credential(plain_token)
+        # Always (re)create a real API key so the sidecar can authenticate via
+        # Bearer token against the standard apikey endpoint.
+        ecs = await ecs_svc.get_ecs(db, instance.ecs_id)
+        owner_id = ecs.owner_id if ecs else None
+
+        # Delete the old API key on redeploy to avoid accumulation
+        if instance.soul_agent_token and owner_id:
+            old_key_id, _ = _decode_soul_agent_token(instance.soul_agent_token)
+            if old_key_id:
+                old_ak = await apikey_service.get_apikey(db, old_key_id, user_id=owner_id)
+                if old_ak:
+                    await apikey_service.delete_apikey(db, old_ak)
+
+        if owner_id:
+            ak_name = f"soul-agent-{_inst_short_id(instance.id)}"
+            apikey, raw_key = await apikey_service.create_apikey(
+                db, owner_id, ApiKeyCreate(name=ak_name, permissions=[])
+            )
+            token_json = json.dumps({"id": str(apikey.id), "key": raw_key})
+            instance.soul_agent_token = encrypt_credential(token_json)
+            soul_agent_tokens[instance.id] = raw_key
         else:
-            plain_token = decrypt_credential(instance.soul_agent_token)
-        soul_agent_tokens[instance.id] = plain_token
+            # Fallback: no owner found (shouldn't happen), skip sidecar
+            logger.warning(f"[deploy] cannot create soul-agent apikey: ECS {instance.ecs_id} has no owner")
 
         container_name = f"soul-agent-{_inst_short_id(instance.id)}"
         instance.soul_agent_container_name = container_name
@@ -467,7 +499,8 @@ async def deploy_instance(
     # Collect soul_agent_tokens for all instances on this ECS (so re-deploys don't reset them)
     for inst in all_instances:
         if inst.id not in soul_agent_tokens and inst.soul_id and inst.soul_agent_token:
-            soul_agent_tokens[inst.id] = decrypt_credential(inst.soul_agent_token)
+            _, raw_key = _decode_soul_agent_token(inst.soul_agent_token)
+            soul_agent_tokens[inst.id] = raw_key
 
     compose_content = generate_compose(
         all_instances,
