@@ -150,13 +150,63 @@ Phase 4 的 SSH 写入是**一次性的**；soul-agent sidecar 提供**持续守
 FROM python:3.12-slim
 WORKDIR /app
 RUN pip install uv
-COPY pyproject.toml uv.lock ./
-RUN uv sync --no-dev
+# 先安装依赖（利用 Docker 层缓存），再复制源码
+COPY pyproject.toml uv.lock* README.md ./
+RUN uv sync --no-dev --no-install-project
 COPY soul_agent/ ./soul_agent/
+RUN uv sync --no-dev
 ENTRYPOINT ["uv", "run", "soul-agent"]
+CMD ["--help"]
 ```
 
-**发布**：通过 GitHub Actions 构建并推送到 Docker Hub 或 GHCR。
+**镜像分发：Core 自动构建 + SSH 传输（无需镜像仓库）**
+
+Phase 5 实现中，soul-agent 镜像通过 `deploy_instance()` 在部署时自动构建和传输，无需维护 Docker Hub / GHCR 等外部镜像仓库：
+
+```
+deploy_instance() 调用时序：
+──────────────────────────────────────────────────────────
+1. 检查本地 Docker daemon 是否有 soulstore/soul-agent:latest
+   └─ 若无 → docker build -t soulstore/soul-agent:latest soul-agent/
+            （asyncio subprocess，300s 超时，不阻塞事件循环）
+
+2. 本地 ECS（127.0.0.1）：共享同一 Docker daemon → 直接跳过传输
+
+3. 远端 ECS：对比 docker inspect .Id（完整 sha256）
+   ├─ 本地 ID == 远端 ID → 跳过传输（二次部署秒级完成）
+   └─ ID 不同或远端无镜像：
+      ├─ docker save -o /tmp/soul-agent-xxx.tar
+      ├─ asyncssh SFTP 上传（upload_file）
+      ├─ docker load -i /tmp/soul-agent-xxx.tar
+      └─ rm /tmp/soul-agent-xxx.tar（清理）
+
+4. docker compose up（pull_policy: never，确保不从 registry 拉取）
+```
+
+**关键实现**（`deploy_service.py`）：
+
+```python
+SOUL_AGENT_IMAGE = "soulstore/soul-agent:latest"
+
+async def _ensure_soul_agent_image_on_ecs(db, ecs_id, is_local):
+    local_id = await _docker_image_id_local(SOUL_AGENT_IMAGE)
+    if not local_id:
+        await _build_soul_agent_image()        # docker build 本地构建
+    if is_local:
+        return                                  # 同一 daemon，无需传输
+    remote_id = (await ssh_service.execute_command(
+        db, ecs_id, f"docker inspect --format '{{.Id}}' {SOUL_AGENT_IMAGE}"
+    )).stdout.strip()
+    if remote_id == local_id:
+        return                                  # 镜像一致，跳过
+    # docker save → SFTP upload → docker load
+    fd, tmp = tempfile.mkstemp(suffix=".tar")
+    ...
+    await ssh_service.upload_file(db, ecs_id, tmp, "/tmp/soul-agent-xxx.tar")
+    await ssh_service.execute_command(db, ecs_id, "docker load -i ...")
+```
+
+**配置**：`SOULSTORE_SOUL_AGENT_SOURCE_DIR`（默认 `{repo_root}/soul-agent`，含 Dockerfile 即可）。
 
 **本地测试**（挂载 workspace 目录）：
 
@@ -166,7 +216,7 @@ docker run --rm \
   -e SOUL_AGENT_APIKEY=<key> \
   -v /opt/soulstore/instances/{id}/workspace:/workspace \
   soulstore/soul-agent:latest \
-  sync --soul-id <soul_id> --path /workspace --adapter openclaw --daemon
+  serve --soul-id <soul_id> --path /workspace
 ```
 
 ### 4.3 A3：daemon 模式实现
@@ -227,34 +277,36 @@ services:
       - {base_dir}/{inst_id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - {base_dir}/{inst_id}/workspace:/home/node/.openclaw/workspace
       - {plugin_dir}:/app/plugins/soul-bridge:ro
-    depends_on:
-      - soul-agent-{inst_short}
 
-  soul-agent-{inst_short}:
+  soul-agent-{inst_short_12}:        # 12 位短 ID（无连字符）
     image: soulstore/soul-agent:latest
+    pull_policy: never               # 镜像由 Core SSH 传输，禁止从 registry 拉取
+    container_name: soul-agent-{inst_short_12}
     restart: unless-stopped
     environment:
-      SOULSTORE_SERVER_URL: {bridge_url_base}
-      SOUL_AGENT_APIKEY: {soul_agent_token}
+      SOULSTORE_SERVER_URL: {core_http_url}
+      SOUL_AGENT_APIKEY: {soul_agent_token}   # 真实 sk_xxx API Key（api_keys 表）
       SOUL_AGENT_SOUL_ID: {soul_id}
+      SOUL_AGENT_INSTANCE_ID: {instance_id}   # 用于心跳上报 instance_id
       SOUL_AGENT_SYNC_INTERVAL: "30"
     volumes:
       - {base_dir}/{inst_id}/workspace:/workspace
-    command:
-      - sync
-      - --daemon
-      - --soul-id
-      - "{soul_id}"
-      - --path
-      - /workspace
-      - --adapter
-      - openclaw
+    ports:
+      - "127.0.0.1:{host_port}:8081"          # 仅 localhost，供 SSH direct-tcpip 访问
+    command: ["serve", "--path", "/workspace", "--soul-id", "{soul_id}", "--adapter", "openclaw"]
+    networks:
+      - soulstore-net
     deploy:
       resources:
         limits:
           cpus: "0.5"
           memory: 256M
 ```
+
+**关键字段说明**：
+- `inst_short_12`：`str(uuid).replace("-","")[:12]`（12 位无连字符，与 `_inst_short_id()` 一致）
+- `host_port`：`_sidecar_host_port(instance.id)` = `20000 + int.from_bytes(uuid.bytes[:2]) % 10000`（20000–29999，确定性，无需 DB 存储）
+- `soul_agent_token`：`deploy_instance()` 调用 `create_apikey()` 生成真实 `sk_xxx` key，以 JSON `{"id":"...", "key":"sk_..."}` 加密存入 `soul_agent_token` 字段；重新部署时自动轮换
 
 **新增字段**：
 - `OpenClawInstance` 模型添加 `soul_agent_token`（生成时写入，随实例存储）
@@ -303,16 +355,9 @@ services:
 
 ### 5.2 三种方案对比
 
-#### 方案 A：ECS 主机端口映射（不推荐）
+#### 方案 A：ECS 主机端口映射（公网暴露，不推荐）
 
-docker-compose 中将 soul-agent 的 `8081` 端口映射到 ECS 主机的某个端口（如 `18081`），Core 通过 `http://{ecs_public_ip}:18081` 直接访问。
-
-```yaml
-# docker-compose 中加
-soul-agent-{inst_short}:
-  ports:
-    - "18081:8081"    # 需要为每个实例分配不同端口
-```
+docker-compose 中将 soul-agent 的 `8081` 端口映射到 ECS 主机的公网端口（如 `0.0.0.0:18081:8081`），Core 通过 `http://{ecs_public_ip}:18081` 直接访问。
 
 **问题**：
 - ❌ 端口暴露在公网，安全风险大（需配置安全组）
@@ -333,24 +378,35 @@ UI → Core → bridge_pool.send_and_wait({type:"file.get",...}) → WS → brid
 - ❌ soul-bridge-plugin 是 OpenClaw 插件，额外依赖 OpenClaw 在线
 - ✅ 不需要额外 SSH 连接
 
-#### 方案 C：asyncssh direct-tcpip 隧道（推荐）✅
+#### 方案 C：asyncssh direct-tcpip + localhost 端口映射（推荐）✅
 
-Core 已有 asyncssh SSH 连接能力。asyncssh 支持 `direct-tcpip` 通道——通过 SSH 连接打开一条 TCP 隧道，直接连到 ECS 内网（包括 Docker 容器网络）的任意地址。
+Core 已有 asyncssh SSH 连接能力。asyncssh 支持 `direct-tcpip` 通道——通过 SSH 连接打开一条 TCP 隧道，连接到 ECS 主机上的目标地址。
+
+**关键设计**：将 soul-agent 的 8081 端口仅映射到 Docker host 的 `127.0.0.1:{host_port}`（不对公网开放），Core 通过 `direct-tcpip` 到 `127.0.0.1:{host_port}` 访问：
 
 ```
 Core (asyncssh)
   → SSH 连接到 ECS 主机
-  → open_connection("soul-agent-{inst_short}", 8081)   ← direct-tcpip
+  → open_connection("127.0.0.1", host_port)   ← direct-tcpip（到 localhost 映射端口）
   → 在隧道内发 HTTP 请求
   → 得到 fileserver 响应
 ```
 
+> **为什么不直接用容器名？**
+> SSH `direct-tcpip` 由 Docker host 的 `sshd` 进程发起 TCP 连接。`sshd` 运行在 Docker host 层，**无法解析** Docker 内部 DNS 的容器名（如 `soul-agent-84ab2b08efe4`）——容器名只在 Docker 网络内部可解析。因此必须借助 host port 映射，让 `sshd` 连接到 host 上的 `127.0.0.1:{host_port}`，再由 Docker 转发到容器内的 8081。
+
+**端口分配**：`_sidecar_host_port(uuid)` 由实例 UUID 前 2 字节映射到 20000–29999 范围，无需 DB 存储，任何时刻均可重新计算：
+
+```python
+def _sidecar_host_port(uid: uuid.UUID) -> int:
+    return 20000 + (int.from_bytes(uid.bytes[:2], "big") % 10000)
+```
+
 **优势**：
 - ✅ 复用已有 SSH 认证和连接逻辑，无需额外基础设施
-- ✅ 不暴露任何端口到公网，完全走加密 SSH 通道
-- ✅ soul-agent 容器名（`soul-agent-{inst_short}`）固定可预测，无需动态注册
-- ✅ ECS 主机 Docker 网络内可解析容器名，`direct-tcpip` 天然支持
-- ✅ soul-agent 只需在 Docker 内网监听，不暴露给外部
+- ✅ 端口仅绑定 `127.0.0.1`，不对公网开放，完全走加密 SSH 通道
+- ✅ `host_port` 确定性推导，无需动态注册或 DB 存储
+- ✅ 在 Linux ECS 和 macOS Docker Desktop 本地环境均有效
 
 ---
 
@@ -358,16 +414,18 @@ Core (asyncssh)
 
 #### 5.3.1 asyncssh direct-tcpip 原理
 
-`asyncssh.connect()` 返回的连接对象支持 `open_connection(host, port)` 方法，等价于 SSH 的 `-L` 端口转发，但是按需、单次连接：
+`asyncssh.connect()` 返回的连接对象支持 `open_connection(host, port)` 方法，等价于 SSH 的 `-L` 端口转发，但是按需、单次连接。
+
+实际实现中，连接目标是 **`127.0.0.1:{host_port}`**（Docker host 的 localhost），而非容器名（`sshd` 无法解析 Docker 内部 DNS）：
 
 ```python
+# host_port 由 _sidecar_host_port(instance.id) 确定性计算（20000–29999）
+host_port = 20000 + (int.from_bytes(instance.id.bytes[:2], "big") % 10000)
+
 async with asyncssh.connect(**ecs_conn_kw) as ssh_conn:
-    # 通过 SSH 隧道打开到容器内网地址的 TCP 连接
-    # ECS 主机能解析 Docker 内网容器名，相当于从 ECS 内部发起 TCP 连接
-    reader, writer = await ssh_conn.open_connection(
-        "soul-agent-{inst_short}",  # 容器名，ECS 内网可解析
-        8081                         # soul-agent fileserver 端口
-    )
+    # ECS 主机的 sshd 将 TCP 连接转发到 127.0.0.1:{host_port}
+    # Docker compose 将该端口映射到容器内的 8081（127.0.0.1:{host_port}:8081）
+    reader, writer = await ssh_conn.open_connection("127.0.0.1", host_port)
     # reader/writer 是 asyncio.StreamReader/StreamWriter
     # 可以直接读写原始 HTTP 字节流
 ```
@@ -449,33 +507,44 @@ container_port = 8081  # soul-agent fileserver 固定端口
 
 容器名存储在 `OpenClawInstance` 的新字段 `soul_agent_container_name`，或在需要时从 instance.id 动态推导（无需存储）。
 
-#### 5.3.4 soul-agent compose 配置（无端口暴露）
+#### 5.3.4 soul-agent compose 配置
 
-soul-agent 不需要 `ports` 映射，只在 Docker 内网监听：
+soul-agent 通过 `ports` 将 8081 **仅映射到 Docker host 的 127.0.0.1**，不对公网开放。端口号由 `_sidecar_host_port(uuid)` 确定性计算（20000–29999）：
 
 ```yaml
-soul-agent-{inst_short}:
+soul-agent-{inst_short_12}:          # 12 位无连字符短 ID
   image: soulstore/soul-agent:latest
-  container_name: soul-agent-{inst_short}
+  pull_policy: never                  # 镜像由 Core SSH 传输，禁止从 registry 拉取
+  container_name: soul-agent-{inst_short_12}
   restart: unless-stopped
   networks:
-    - soulstore-net      # 同一内网，openclaw 可访问
-  # 注意：没有 ports 映射，只在内网暴露
+    - soulstore-net                   # 与 openclaw 同一内网
+  ports:
+    - "127.0.0.1:{host_port}:8081"   # 仅 localhost，SSH direct-tcpip 使用
   command:
     - serve
     - --path
     - /workspace
-    - --port
-    - "8081"
     - --soul-id
     - "{soul_id}"
-    - --daemon           # 同时运行 sync daemon
+    - --adapter
+    - openclaw
   volumes:
     - {base_dir}/{inst_id}/workspace:/workspace
   environment:
-    SOULSTORE_SERVER_URL: {core_url}
-    SOUL_AGENT_APIKEY: {soul_agent_token}
+    SOULSTORE_SERVER_URL: {core_http_url}
+    SOUL_AGENT_APIKEY: {soul_agent_token}   # sk_xxx，在 api_keys 表中注册
+    SOUL_AGENT_SOUL_ID: {soul_id}
+    SOUL_AGENT_INSTANCE_ID: {instance_id}
+    SOUL_AGENT_SYNC_INTERVAL: "30"
+  deploy:
+    resources:
+      limits:
+        cpus: "0.5"
+        memory: 256M
 ```
+
+> `127.0.0.1:{host_port}:8081` 绑定到 host 的 loopback，外部无法直接访问。SSH `direct-tcpip` 由 `sshd` 从 host 侧发起连接，可到达此端口，再由 Docker 转发到容器内 8081。
 
 #### 5.3.5 Core 文件中继 API
 
@@ -545,15 +614,16 @@ async def put_instance_file(instance_id: UUID, path: str, request: Request, ...)
 
 ③ Core 收到请求
    ├── 查询 OpenClawInstance，获取 ecs_id 和 instance.id
-   ├── container_name = "soul-agent-{_short_id(instance.id)}"
-   └── 调用 ssh_service.proxy_file_request(ecs_id, container_name, 8081, "GET", "/files")
+   ├── host_port = _sidecar_host_port(instance.id)  # 20000–29999，确定性
+   └── 调用 ssh_service.proxy_file_request(ecs_id, "127.0.0.1", host_port, "GET", "/files")
 
 ④ ssh_service:
    ├── 从数据库获取 ECS SSH 凭证（已有）
    ├── asyncssh.connect(ecs_host, ecs_port, ...)
-   └── ssh_conn.open_connection("soul-agent-{inst_short}", 8081)
+   └── ssh_conn.open_connection("127.0.0.1", host_port)
        ↓ SSH direct-tcpip 隧道建立
-       ↓ ECS 主机将 TCP 连接转发到 Docker 内网的 soul-agent 容器
+       ↓ ECS 主机 sshd 连接到 127.0.0.1:{host_port}（compose 映射的 host port）
+       ↓ Docker 将流量转发到容器内 soul-agent:8081
 
 ⑤ soul-agent 容器的 fileserver 收到 HTTP GET /files 请求
    └── 返回 /workspace 目录列表（JSON）
