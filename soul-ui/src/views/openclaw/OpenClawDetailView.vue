@@ -27,10 +27,11 @@ import {
   restartOpenClawInstance,
   getOpenClawInstanceLogs,
   patchOpenClawInstance,
+  getDeployLogs,
 } from '../../api/openclaw'
 import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
-import type { OpenClawInstanceResponse, SoulListResponse } from '../../types'
+import type { OpenClawInstanceResponse, SoulListResponse, DeployLogResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
@@ -64,6 +65,15 @@ const soulOptions = computed(() =>
     ...soulList.value.map((s) => ({ label: s.name, value: s.id })),
   ]
 )
+
+// Soul-changed redeploy prompt
+const soulChangedNeedRedeploy = ref(false)
+
+// Deploy logs
+const deployLogs = ref<DeployLogResponse[]>([])
+const deployLogsLoading = ref(false)
+const deployLogsPollTimer = ref<number | null>(null)
+const activeTab = ref('overview')
 
 const breadcrumbItems = [
   { label: '总览', path: '/' },
@@ -152,6 +162,9 @@ async function handleDeploy() {
     instance.value = await deployOpenClawInstance(instanceId)
     message.success('部署已触发')
     startPolling()
+    activeTab.value = 'deploy-logs'
+    await loadDeployLogs()
+    startLogsPoll()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     const detail = err.response?.data?.detail || '部署失败'
@@ -172,6 +185,9 @@ async function handleStop() {
   try {
     instance.value = await stopOpenClawInstance(instanceId)
     message.success('已停止')
+    activeTab.value = 'deploy-logs'
+    await loadDeployLogs()
+    startLogsPoll()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     dialog.error({
@@ -191,6 +207,9 @@ async function handleRestart() {
     instance.value = await restartOpenClawInstance(instanceId)
     message.success('已重启')
     startPolling()
+    activeTab.value = 'deploy-logs'
+    await loadDeployLogs()
+    startLogsPoll()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     dialog.error({
@@ -202,6 +221,32 @@ async function handleRestart() {
   } finally {
     actionLoading.value = false
   }
+}
+
+async function loadDeployLogs() {
+  deployLogsLoading.value = true
+  try {
+    deployLogs.value = await getDeployLogs(instanceId, 10)
+  } catch {
+    // ignore
+  } finally {
+    deployLogsLoading.value = false
+  }
+}
+
+function stopLogsPoll() {
+  if (deployLogsPollTimer.value) {
+    clearInterval(deployLogsPollTimer.value)
+    deployLogsPollTimer.value = null
+  }
+}
+
+function startLogsPoll() {
+  stopLogsPoll()
+  deployLogsPollTimer.value = window.setInterval(async () => {
+    await loadDeployLogs()
+    if (!deployLogs.value.some((l) => l.status === 'running')) stopLogsPoll()
+  }, 2000)
 }
 
 async function handleLoadLogs() {
@@ -257,7 +302,7 @@ async function saveName() {
     editingName.value = false
     message.success('名称已更新')
   } catch {
-    message.error('保存失败（后端可能尚未支持 PATCH 接口）')
+    message.error('保存失败')
   } finally {
     nameSaveLoading.value = false
   }
@@ -277,13 +322,16 @@ function cancelEditSoul() {
 async function saveSoul() {
   soulSaveLoading.value = true
   try {
+    const prevSoulId = instance.value?.soul_id
     const soulId = editSoulValue.value && editSoulValue.value !== '' ? editSoulValue.value : null
     const updated = await patchOpenClawInstance(instanceId, { soul_id: soulId })
+    const soulChanged = prevSoulId !== updated.soul_id
     instance.value = updated
     editingSoul.value = false
-    message.success('灵魂绑定已更新，重新部署后生效')
+    message.success('灵魂绑定已更新')
+    if (soulChanged) soulChangedNeedRedeploy.value = true
   } catch {
-    message.error('保存失败（后端可能尚未支持 PATCH 接口）')
+    message.error('保存失败')
   } finally {
     soulSaveLoading.value = false
   }
@@ -292,13 +340,16 @@ async function saveSoul() {
 onMounted(async () => {
   await refresh()
   if (isDeploying.value) startPolling()
-  // Load soul list for soul binding dropdown
   try {
     soulList.value = await listSouls({ limit: 200 })
   } catch { /* ignore */ }
+  loadDeployLogs()
 })
 
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  stopPolling()
+  stopLogsPoll()
+})
 </script>
 
 <template>
@@ -376,8 +427,23 @@ onUnmounted(stopPolling)
           </NAlert>
         </NCard>
 
-        <!-- Tabs: 概览 / 文件管理 / 容器日志 -->
-        <NTabs type="line" default-value="overview">
+        <!-- Soul-changed redeploy alert -->
+        <NAlert
+          v-if="soulChangedNeedRedeploy"
+          type="warning"
+          class="mt-2"
+          title="Soul 绑定已更新"
+          closable
+          @close="soulChangedNeedRedeploy = false"
+        >
+          实例需重新部署才能生效。
+          <NButton size="small" type="primary" :loading="actionLoading" class="ml-3" @click="handleDeploy">
+            立即部署
+          </NButton>
+        </NAlert>
+
+        <!-- Tabs: 概览 / 文件管理 / 容器日志 / 部署历史 -->
+        <NTabs v-model:value="activeTab" type="line">
           <!-- Overview Tab -->
           <NTabPane name="overview" tab="概览">
             <NCard title="基本信息">
@@ -484,6 +550,50 @@ onUnmounted(stopPolling)
                 style="max-height: 400px; overflow: auto; white-space: pre-wrap"
               />
               <div v-else class="text-gray-400">点击「刷新日志」加载容器输出</div>
+            </NCard>
+          </NTabPane>
+
+          <!-- Deploy Logs Tab -->
+          <NTabPane name="deploy-logs" tab="部署历史">
+            <NCard title="部署历史">
+              <template #header-extra>
+                <NButton size="small" :loading="deployLogsLoading" @click="loadDeployLogs">
+                  刷新
+                </NButton>
+              </template>
+              <div v-if="deployLogsLoading && !deployLogs.length" class="py-4 text-center text-gray-400">
+                加载中…
+              </div>
+              <div v-else-if="!deployLogs.length" class="py-4 text-gray-400">暂无部署记录</div>
+              <div v-else class="space-y-3">
+                <div
+                  v-for="log in deployLogs"
+                  :key="log.id"
+                  class="rounded-lg border p-3"
+                >
+                  <div class="flex items-center gap-3">
+                    <NTag
+                      :type="log.status === 'running' ? 'info' : log.status === 'success' ? 'success' : 'error'"
+                      size="small"
+                    >
+                      <span v-if="log.status === 'running'" class="mr-1 animate-spin inline-block">⟳</span>
+                      {{ log.status === 'running' ? '进行中' : log.status === 'success' ? '成功' : '失败' }}
+                    </NTag>
+                    <NTag size="small">{{ log.action }}</NTag>
+                    <span class="text-xs text-gray-500">{{ formatDate(log.started_at) }}</span>
+                    <span v-if="log.finished_at" class="text-xs text-gray-400">
+                      → {{ formatDate(log.finished_at) }}
+                    </span>
+                  </div>
+                  <NCode
+                    v-if="log.log_text"
+                    :code="log.log_text"
+                    language="log"
+                    class="mt-2"
+                    style="max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 0.75rem"
+                  />
+                </div>
+              </div>
             </NCard>
           </NTabPane>
         </NTabs>

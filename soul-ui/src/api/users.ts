@@ -42,3 +42,17 @@ export async function updateUserPassword(id: string, password: string): Promise<
 export async function updateUserRoles(id: string, role_ids: string[]): Promise<void> {
   await apiClient.put(`/api/v1/users/${id}/roles`, { role_ids })
 }
+
+export async function getMe(): Promise<UserResponse> {
+  const { data } = await apiClient.get<UserResponse>('/api/v1/users/me')
+  return data
+}
+
+export async function patchMe(body: { display_name?: string; avatar?: string | null }): Promise<UserResponse> {
+  const { data } = await apiClient.patch<UserResponse>('/api/v1/users/me', body)
+  return data
+}
+
+export async function changeMyPassword(body: { old_password: string; new_password: string }): Promise<void> {
+  await apiClient.put('/api/v1/users/me/password', body)
+}

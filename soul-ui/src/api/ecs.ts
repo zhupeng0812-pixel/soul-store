@@ -48,3 +48,12 @@ export async function ecsSshExec(id: string, body: SshExecRequest): Promise<SshE
   const { data } = await apiClient.post<SshExecResponse>(`/api/v1/ecs/${id}/ssh/exec`, body)
   return data
 }
+
+export async function batchUpdateSoulAgents(
+  ecsId: string,
+): Promise<{ updated: number; failed: number; log: string }> {
+  const { data } = await apiClient.post<{ updated: number; failed: number; log: string }>(
+    `/api/v1/shells/ecs/${ecsId}/update-soul-agents`,
+  )
+  return data
+}

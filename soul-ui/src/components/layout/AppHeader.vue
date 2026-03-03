@@ -37,7 +37,7 @@ function handleSelect(key: string) {
     <div class="flex items-center gap-3">
       <NDropdown :options="options" trigger="click" @select="handleSelect">
         <NButton quaternary class="gap-1">
-          <NAvatar round size="small">
+          <NAvatar round size="small" :src="auth.user?.avatar ?? undefined">
             {{ (auth.displayName || 'U').slice(0, 1).toUpperCase() }}
           </NAvatar>
           <span>{{ auth.displayName || '用户' }}</span>

@@ -4,6 +4,7 @@ import type {
   OpenClawInstanceUpdate,
   OpenClawInstanceResponse,
   OpenClawInstanceListResponse,
+  DeployLogResponse,
 } from '../types'
 
 export async function listOpenClawInstances(params?: {
@@ -137,6 +138,53 @@ export async function putOpenClawFile(
     `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
     content,
     { headers: { 'Content-Type': 'text/plain' } },
+  )
+  return data
+}
+
+export async function getDeployLogs(id: string, limit = 10): Promise<DeployLogResponse[]> {
+  const { data } = await apiClient.get<DeployLogResponse[]>(
+    `/api/v1/shells/openclaw/${id}/deploy-logs`,
+    { params: { limit } },
+  )
+  return data
+}
+
+export async function createOpenClawDir(instanceId: string, path: string): Promise<unknown> {
+  const { data } = await apiClient.post(
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
+  )
+  return data
+}
+
+export async function renameOpenClawFile(
+  instanceId: string,
+  path: string,
+  newPath: string,
+): Promise<unknown> {
+  const { data } = await apiClient.patch(
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
+    { new_path: newPath },
+  )
+  return data
+}
+
+export async function deleteOpenClawFile(instanceId: string, path: string): Promise<unknown> {
+  const { data } = await apiClient.delete(
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
+  )
+  return data
+}
+
+export async function uploadOpenClawFile(
+  instanceId: string,
+  path: string,
+  file: File,
+): Promise<unknown> {
+  const { data } = await apiClient.put(
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
+    file,
+    { headers: { 'Content-Type': file.type || 'application/octet-stream' } },
   )
   return data
 }

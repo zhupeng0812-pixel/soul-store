@@ -10,10 +10,11 @@ import {
   NSpin,
   NSpace,
   NInput,
+  NCode,
   useMessage,
   useDialog,
 } from 'naive-ui'
-import { getEcs, deleteEcs, ecsSshTest, ecsSshExec } from '../../api/ecs'
+import { getEcs, deleteEcs, ecsSshTest, ecsSshExec, batchUpdateSoulAgents } from '../../api/ecs'
 import type { EcsResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -29,6 +30,9 @@ const execCommand = ref('')
 const execOutput = ref<{ stdout: string; stderr: string; exitCode: number; duration: number } | null>(null)
 const execLoading = ref(false)
 
+const batchUpdateLoading = ref(false)
+const batchUpdateResult = ref<{ updated: number; failed: number; log: string } | null>(null)
+
 const ecsId = computed(() => route.params.id as string)
 
 const breadcrumbItems = computed(() => [
@@ -36,11 +40,6 @@ const breadcrumbItems = computed(() => [
   { label: 'ECS 资源池', path: '/ecs' },
   { label: ecs.value?.name ?? '详情' },
 ])
-
-function publicIp() {
-  const n = ecs.value?.network
-  return (n && typeof n === 'object' && (n as Record<string, unknown>).public_ip) as string | undefined
-}
 
 onMounted(async () => {
   if (!ecsId.value) return
@@ -97,6 +96,28 @@ async function handleExec() {
   } finally {
     execLoading.value = false
   }
+}
+
+function handleBatchUpdate() {
+  dialog.warning({
+    title: '批量更新 soul-agent',
+    content: '将重新拉取最新镜像并重启该 ECS 上所有 soul-agent sidecar，请确认。',
+    positiveText: '确认执行',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      batchUpdateLoading.value = true
+      batchUpdateResult.value = null
+      try {
+        batchUpdateResult.value = await batchUpdateSoulAgents(ecsId.value)
+        message.success(`已完成：${batchUpdateResult.value.updated} 成功，${batchUpdateResult.value.failed} 失败`)
+      } catch (e: unknown) {
+        const err = e as { response?: { data?: { detail?: string } } }
+        message.error(err.response?.data?.detail ?? '批量更新失败')
+      } finally {
+        batchUpdateLoading.value = false
+      }
+    },
+  })
 }
 
 function handleDelete() {
@@ -201,6 +222,24 @@ function handleDelete() {
           <NSpace>
             <NTag v-for="t in ecs.tags" :key="t" size="small">{{ t }}</NTag>
           </NSpace>
+        </NCard>
+
+        <NCard class="mt-4" title="Soul Agent 管理">
+          <NButton :loading="batchUpdateLoading" @click="handleBatchUpdate">
+            批量更新所有 soul-agent
+          </NButton>
+          <div v-if="batchUpdateResult" class="mt-3 space-y-2">
+            <div class="text-sm text-gray-700">
+              成功: <span class="font-medium text-green-600">{{ batchUpdateResult.updated }}</span>，
+              失败: <span class="font-medium text-red-500">{{ batchUpdateResult.failed }}</span>
+            </div>
+            <NCode
+              v-if="batchUpdateResult.log"
+              :code="batchUpdateResult.log"
+              language="log"
+              style="max-height: 200px; overflow: auto; white-space: pre-wrap"
+            />
+          </div>
         </NCard>
       </template>
     </NSpin>

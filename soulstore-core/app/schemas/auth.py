@@ -19,6 +19,7 @@ class UserInfo(BaseModel):
     display_name: str
     email: str | None = None
     phone: str | None = None
+    avatar: str | None = None
     type: str
     org_id: uuid.UUID | None = None
     department_ids: list = []

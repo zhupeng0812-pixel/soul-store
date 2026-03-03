@@ -31,6 +31,11 @@ export function setAccessToken(access: string) {
   apiClient.defaults.headers.common['Authorization'] = `Bearer ${access}`
 }
 
+export function getAccessToken(): string | null {
+  const auth = apiClient.defaults.headers.common['Authorization'] as string | undefined
+  return auth ? auth.replace('Bearer ', '') : null
+}
+
 let refreshPromise: Promise<string> | null = null
 
 async function doRefresh(): Promise<string> {

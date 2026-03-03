@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { NCard, NDescriptions, NDescriptionsItem, NButton, NForm, NFormItem, NInput, NModal, useMessage } from 'naive-ui'
+import {
+  NCard,
+  NDescriptions,
+  NDescriptionsItem,
+  NButton,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
+  NAvatar,
+  NAlert,
+  NDivider,
+  useMessage,
+} from 'naive-ui'
 import { useAuthStore } from '../stores/auth'
-import { listOrgs } from '../api/orgs'
-import { listDepartments } from '../api/orgs'
+import { listOrgs, listDepartments } from '../api/orgs'
 import { listRoles } from '../api/roles'
-import { updateUser } from '../api/users'
-import type { OrgListResponse, DepartmentResponse, RoleListResponse } from '../types'
+import { getMe, patchMe, changeMyPassword } from '../api/users'
+import type { OrgListResponse, DepartmentResponse, RoleListResponse, UserResponse } from '../types'
 import BreadcrumbNav from '../components/layout/BreadcrumbNav.vue'
 
 const auth = useAuthStore()
@@ -17,11 +29,21 @@ const roles = ref<RoleListResponse[]>([])
 const loading = ref(false)
 const showEdit = ref(false)
 const editLoading = ref(false)
+const profileData = ref<UserResponse | null>(null)
 const editForm = ref({
   display_name: '',
-  email: '',
-  phone: '',
+  avatar: '',
 })
+
+// Password change
+const showPassword = ref(false)
+const pwLoading = ref(false)
+const pwForm = ref({
+  old_password: '',
+  new_password: '',
+  confirm_password: '',
+})
+const pwError = ref('')
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '个人设置' }]
 
@@ -40,16 +62,20 @@ const departmentNames = computed(() => {
 const roleNames = computed(() => {
   const ids = auth.user?.role_ids ?? []
   if (!ids.length) return '—'
-  const names = ids.map((id) => (roles.value.find((r) => r.id === id)?.display_name || roles.value.find((r) => r.id === id)?.name) ?? id)
+  const names = ids.map(
+    (id) =>
+      (roles.value.find((r) => r.id === id)?.display_name || roles.value.find((r) => r.id === id)?.name) ?? id,
+  )
   return names.join('、')
 })
 
 async function loadRefs() {
   loading.value = true
   try {
-    const [oList, rList] = await Promise.all([listOrgs(), listRoles()])
+    const [oList, rList, me] = await Promise.all([listOrgs(), listRoles(), getMe()])
     orgs.value = oList
     roles.value = rList
+    profileData.value = me
     if (auth.user?.org_id) {
       const depts = await listDepartments(auth.user.org_id)
       departments.value = depts
@@ -63,30 +89,54 @@ async function loadRefs() {
 
 function openEdit() {
   editForm.value = {
-    display_name: auth.user?.display_name ?? '',
-    email: auth.user?.email ?? '',
-    phone: auth.user?.phone ?? '',
+    display_name: profileData.value?.display_name ?? auth.user?.display_name ?? '',
+    avatar: profileData.value?.avatar ?? auth.user?.avatar ?? '',
   }
   showEdit.value = true
 }
 
 async function handleEditSubmit() {
-  if (!auth.user?.id) return
   editLoading.value = true
   try {
-    await updateUser(auth.user.id, {
-      display_name: editForm.value.display_name,
-      email: editForm.value.email || null,
-      phone: editForm.value.phone || null,
+    await patchMe({
+      display_name: editForm.value.display_name || undefined,
+      avatar: editForm.value.avatar || null,
     })
     await auth.loadUser()
+    profileData.value = await getMe()
     message.success('已保存')
     showEdit.value = false
-    await loadRefs()
   } catch (e: unknown) {
     message.error((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? '保存失败')
   } finally {
     editLoading.value = false
+  }
+}
+
+async function handleChangePassword() {
+  pwError.value = ''
+  if (pwForm.value.new_password.length < 8) {
+    pwError.value = '新密码至少需要 8 位'
+    return
+  }
+  if (pwForm.value.new_password !== pwForm.value.confirm_password) {
+    pwError.value = '两次输入的密码不一致'
+    return
+  }
+  pwLoading.value = true
+  try {
+    await changeMyPassword({
+      old_password: pwForm.value.old_password,
+      new_password: pwForm.value.new_password,
+    })
+    message.success('密码已修改')
+    showPassword.value = false
+    pwForm.value = { old_password: '', new_password: '', confirm_password: '' }
+  } catch (e: unknown) {
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    pwError.value = detail === '旧密码错误' ? '旧密码不正确' : (detail ?? '修改失败')
+  } finally {
+    pwLoading.value = false
   }
 }
 
@@ -98,32 +148,85 @@ onMounted(() => {
 <template>
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
+
     <NCard title="账号信息">
-      <NDescriptions :column="1" label-placement="left">
-        <NDescriptionsItem label="用户名">{{ auth.user?.username ?? '—' }}</NDescriptionsItem>
-        <NDescriptionsItem label="显示名">{{ auth.user?.display_name ?? '—' }}</NDescriptionsItem>
-        <NDescriptionsItem label="邮箱">{{ auth.user?.email ?? '—' }}</NDescriptionsItem>
-        <NDescriptionsItem label="手机号">{{ auth.user?.phone ?? '—' }}</NDescriptionsItem>
-        <NDescriptionsItem label="类型">{{ auth.user?.type ?? '—' }}</NDescriptionsItem>
-        <NDescriptionsItem label="组织">{{ orgName }}</NDescriptionsItem>
-        <NDescriptionsItem label="部门">{{ departmentNames }}</NDescriptionsItem>
-        <NDescriptionsItem label="角色">{{ roleNames }}</NDescriptionsItem>
-      </NDescriptions>
       <template #header-extra>
         <NButton size="small" @click="openEdit">编辑个人信息</NButton>
       </template>
+      <div class="flex items-start gap-6">
+        <NAvatar
+          :size="80"
+          :src="profileData?.avatar ?? auth.user?.avatar ?? undefined"
+          :fallback-src="undefined"
+          round
+          style="flex-shrink: 0"
+        >
+          {{ (profileData?.display_name ?? auth.user?.display_name ?? '?')[0] }}
+        </NAvatar>
+        <NDescriptions :column="1" label-placement="left">
+          <NDescriptionsItem label="用户名">{{ auth.user?.username ?? '—' }}</NDescriptionsItem>
+          <NDescriptionsItem label="显示名">{{ profileData?.display_name ?? auth.user?.display_name ?? '—' }}</NDescriptionsItem>
+          <NDescriptionsItem label="邮箱">{{ profileData?.email ?? auth.user?.email ?? '—' }}</NDescriptionsItem>
+          <NDescriptionsItem label="手机号">{{ profileData?.phone ?? auth.user?.phone ?? '—' }}</NDescriptionsItem>
+          <NDescriptionsItem label="类型">{{ auth.user?.type ?? '—' }}</NDescriptionsItem>
+          <NDescriptionsItem label="组织">{{ orgName }}</NDescriptionsItem>
+          <NDescriptionsItem label="部门">{{ departmentNames }}</NDescriptionsItem>
+          <NDescriptionsItem label="角色">{{ roleNames }}</NDescriptionsItem>
+        </NDescriptions>
+      </div>
     </NCard>
+
+    <NCard title="安全设置">
+      <NButton size="small" @click="showPassword = !showPassword">
+        {{ showPassword ? '收起' : '修改密码' }}
+      </NButton>
+      <div v-if="showPassword" class="mt-4 max-w-sm">
+        <NAlert v-if="pwError" type="error" class="mb-3">{{ pwError }}</NAlert>
+        <NForm label-placement="top">
+          <NFormItem label="旧密码">
+            <NInput
+              v-model:value="pwForm.old_password"
+              type="password"
+              show-password-on="click"
+              placeholder="当前密码"
+            />
+          </NFormItem>
+          <NDivider />
+          <NFormItem label="新密码">
+            <NInput
+              v-model:value="pwForm.new_password"
+              type="password"
+              show-password-on="click"
+              placeholder="至少 8 位"
+            />
+          </NFormItem>
+          <NFormItem label="确认新密码">
+            <NInput
+              v-model:value="pwForm.confirm_password"
+              type="password"
+              show-password-on="click"
+              placeholder="再次输入新密码"
+            />
+          </NFormItem>
+          <NFormItem>
+            <NButton type="primary" :loading="pwLoading" @click="handleChangePassword">确认修改</NButton>
+          </NFormItem>
+        </NForm>
+      </div>
+    </NCard>
+
     <NCard title="快捷入口">
       <div class="flex flex-wrap gap-3">
         <NButton @click="$router.push('/settings/apikeys')">管理 API Key</NButton>
       </div>
     </NCard>
 
+    <!-- Edit modal -->
     <NModal
       :show="showEdit"
       title="编辑个人信息"
       preset="card"
-      style="width: 400px"
+      style="width: 420px"
       :mask-closable="false"
       @update:show="(v: boolean) => { showEdit = v }"
     >
@@ -131,12 +234,12 @@ onMounted(() => {
         <NFormItem label="显示名">
           <NInput v-model:value="editForm.display_name" placeholder="显示名" />
         </NFormItem>
-        <NFormItem label="邮箱">
-          <NInput v-model:value="editForm.email" placeholder="邮箱" />
+        <NFormItem label="头像 URL">
+          <NInput v-model:value="editForm.avatar" placeholder="https://example.com/avatar.png" />
         </NFormItem>
-        <NFormItem label="手机号">
-          <NInput v-model:value="editForm.phone" placeholder="手机号" />
-        </NFormItem>
+        <div v-if="editForm.avatar" class="mb-3 flex justify-center">
+          <NAvatar :size="64" :src="editForm.avatar" round />
+        </div>
         <NFormItem>
           <NButton type="primary" :loading="editLoading" @click="handleEditSubmit">保存</NButton>
         </NFormItem>

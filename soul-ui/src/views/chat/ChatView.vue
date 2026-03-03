@@ -3,7 +3,6 @@ import { ref, onMounted, onUnmounted, nextTick, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
-  NCard,
   NInput,
   NSpace,
   NSpin,
@@ -15,7 +14,7 @@ import {
 import { Marked } from 'marked'
 import { markedHighlight } from 'marked-highlight'
 import hljs from 'highlight.js'
-import { sendChatMessage, listChatMessages, listChatSessions } from '../../api/chat'
+import { sendChatMessage, listChatMessages, listChatSessions, openChatStream } from '../../api/chat'
 import { getOpenClawInstance } from '../../api/openclaw'
 import type {
   ChatMessageResponse,
@@ -50,9 +49,11 @@ const currentSessionKey = ref<string | null>(null)
 const inputText = ref('')
 const sending = ref(false)
 const loading = ref(true)
-const pollTimer = ref<number | null>(null)
 const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
 const waitingReply = ref(false)
+const streamingBubble = ref('')
+
+let sseCleanup: (() => void) | null = null
 
 const breadcrumbItems = computed(() => [
   { label: '总览', path: '/' },
@@ -86,8 +87,9 @@ async function loadInstance() {
 async function loadSessions() {
   try {
     sessions.value = await listChatSessions({ instance_id: instanceId })
-    if (sessions.value.length > 0 && !currentSessionKey.value) {
-      currentSessionKey.value = sessions.value[0].session_key
+    const first = sessions.value[0]
+    if (first && !currentSessionKey.value) {
+      currentSessionKey.value = first.session_key
     }
   } catch {
     // ignore
@@ -108,26 +110,47 @@ async function loadMessages() {
   }
 }
 
-async function pollNewMessages() {
-  if (!currentSessionKey.value) return
-  const lastId = messages.value.length > 0 ? messages.value[messages.value.length - 1].id : undefined
-  try {
-    const newMessages = await listChatMessages({
-      instance_id: instanceId,
-      session_key: currentSessionKey.value,
-      after_id: lastId,
-      limit: 50,
-    })
-    if (newMessages.length > 0) {
-      messages.value.push(...newMessages)
-      if (newMessages.some((m) => m.role === 'assistant')) {
-        waitingReply.value = false
-      }
-      scrollToBottom()
-    }
-  } catch {
-    // ignore
+function startSSE(sessionKey: string) {
+  if (sseCleanup) {
+    sseCleanup()
+    sseCleanup = null
   }
+  streamingBubble.value = ''
+  sseCleanup = openChatStream(instanceId, sessionKey, {
+    onConnected() {
+      streamingBubble.value = ''
+      // Load full history on (re)connect
+      loadMessages()
+    },
+    onToken(delta) {
+      streamingBubble.value += delta
+      scrollToBottom()
+    },
+    onMessage(content) {
+      messages.value.push({
+        id: `sse-${Date.now()}`,
+        instance_id: instanceId,
+        session_key: sessionKey,
+        role: 'assistant',
+        content,
+        metadata_json: null,
+        run_id: null,
+        parent_message_id: null,
+        created_at: new Date().toISOString(),
+      })
+      streamingBubble.value = ''
+      waitingReply.value = false
+      scrollToBottom()
+    },
+    onError(msg) {
+      // Only show non-abort errors
+      if (msg && msg !== 'AbortError') {
+        message.warning(`SSE: ${msg}`)
+      }
+      waitingReply.value = false
+      streamingBubble.value = ''
+    },
+  })
 }
 
 async function handleSend() {
@@ -145,13 +168,14 @@ async function handleSend() {
 
     if (!currentSessionKey.value) {
       currentSessionKey.value = result.session_key
-      // 新建会话发送首条消息后，在左侧列表插入新会话项
       const newSession: ChatSessionResponse = {
         session_key: result.session_key,
+        instance_id: instanceId,
         message_count: 1,
         last_message_at: new Date().toISOString(),
       }
       sessions.value = [newSession, ...sessions.value]
+      startSSE(result.session_key)
     }
 
     messages.value.push({
@@ -178,11 +202,15 @@ async function handleSend() {
 function handleNewSession() {
   currentSessionKey.value = null
   messages.value = []
+  if (sseCleanup) {
+    sseCleanup()
+    sseCleanup = null
+  }
+  streamingBubble.value = ''
 }
 
 function selectSession(key: string) {
   currentSessionKey.value = key
-  loadMessages()
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -198,18 +226,20 @@ onMounted(async () => {
   await loadSessions()
   if (currentSessionKey.value) {
     await loadMessages()
+    startSSE(currentSessionKey.value)
   }
   loading.value = false
-
-  pollTimer.value = window.setInterval(pollNewMessages, 2000)
 })
 
 onUnmounted(() => {
-  if (pollTimer.value) clearInterval(pollTimer.value)
+  if (sseCleanup) sseCleanup()
 })
 
-watch(currentSessionKey, () => {
-  if (currentSessionKey.value) loadMessages()
+watch(currentSessionKey, (key) => {
+  if (key) {
+    loadMessages()
+    startSSE(key)
+  }
 })
 </script>
 
@@ -320,11 +350,18 @@ watch(currentSessionKey, () => {
                 </div>
               </div>
             </div>
-            <!-- Waiting for reply -->
-            <div v-if="waitingReply" class="mb-4">
-              <div class="inline-flex items-center gap-2 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-500">
-                <span class="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400"></span>
-                等待回复…
+            <!-- Streaming bubble / waiting indicator -->
+            <div v-if="streamingBubble || waitingReply" class="mb-4">
+              <div class="max-w-[75%] rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800">
+                <span
+                  v-if="streamingBubble"
+                  class="prose prose-sm max-w-none"
+                  v-html="renderMarkdown(streamingBubble + '▋')"
+                />
+                <span v-else class="inline-flex items-center gap-2 text-gray-400">
+                  <span class="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400"></span>
+                  等待回复…
+                </span>
               </div>
             </div>
           </template>

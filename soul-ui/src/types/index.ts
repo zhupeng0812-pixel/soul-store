@@ -17,6 +17,7 @@ export interface UserInfo {
   display_name: string
   email: string | null
   phone?: string | null
+  avatar?: string | null
   type: string
   org_id: string | null
   department_ids: string[]
@@ -233,6 +234,7 @@ export interface UserResponse {
   display_name: string
   email: string | null
   phone: string | null
+  avatar: string | null
   type: string
   status: string
   org_id: string | null
@@ -525,4 +527,14 @@ export interface SshExecResponse {
   stdout: string
   stderr: string
   duration_ms: number
+}
+
+// Deploy Log
+export interface DeployLogResponse {
+  id: string
+  action: 'deploy' | 'stop' | 'restart'
+  status: 'running' | 'success' | 'failed'
+  log_text: string | null
+  started_at: string
+  finished_at: string | null
 }
