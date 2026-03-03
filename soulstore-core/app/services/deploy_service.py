@@ -703,11 +703,13 @@ async def deploy_instance(
     config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
 
     # 2. Prepare directories and write config via SSH
+    # NOTE: chmod 644 first to allow overwrite on redeploy (file may be 444 from prior deploy).
     # NOTE: heredoc terminator EOFCFG must be on its own line, so chown runs after heredoc ends.
     setup_cmds = (
         f"{SSH_PATH_PREFIX} && "
         f"mkdir -p {base_dir}/{inst_id}/config && "
         f"mkdir -p {base_dir}/{inst_id}/workspace && "
+        f"chmod 644 {base_dir}/{inst_id}/config/openclaw.json 2>/dev/null || true && "
         f"cat > {base_dir}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG"
     )
     chown_cmd = f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id} 2>/dev/null || true"
