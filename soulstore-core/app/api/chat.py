@@ -15,6 +15,7 @@ from app.auth.deps import get_current_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.chat import (
+    ChatAttachment,
     ChatMessageResponse,
     ChatSendRequest,
     ChatSendResponse,
@@ -49,14 +50,30 @@ async def send_message(
 
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
 
-    # Persist user message
+    # 构造附件 metadata
+    attachments_data = [a.model_dump() for a in body.attachments]
+    metadata = {"attachments": attachments_data} if attachments_data else None
+
+    # Persist user message（附件存入 metadata_json）
     user_msg = await chat_service.create_message(
         db,
         instance_id=instance.id,
         session_key=session_key,
         role="user",
         content=body.message,
+        metadata_json=metadata,
     )
+
+    # 构建发送给 AI 的消息内容（附件信息注入到消息文本）
+    ai_message = body.message
+    if body.attachments:
+        attachment_notes = []
+        for att in body.attachments:
+            if att.type == "image":
+                attachment_notes.append(f"[图片: {att.name} 已上传到 {att.path}]")
+            else:
+                attachment_notes.append(f"[文件: {att.name} 已上传到 {att.path}，大小: {att.size} 字节]")
+        ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
 
     # Build OpenClaw req frame and send via bridge
     request_id = f"chat-{uuid.uuid4().hex[:8]}"
@@ -65,9 +82,10 @@ async def send_message(
         "id": request_id,
         "method": "chat.send",
         "params": {
-            "message": body.message,
+            "message": ai_message,
             "sessionKey": session_key,
             "idempotencyKey": request_id,
+            "attachments": attachments_data,
         },
     }
 
@@ -136,7 +154,7 @@ async def list_messages(
         limit=limit,
         after_id=after_id,
     )
-    return messages
+    return [ChatMessageResponse.from_orm_with_attachments(m) for m in messages]
 
 
 @router.get("/sessions", response_model=list[ChatSessionResponse])

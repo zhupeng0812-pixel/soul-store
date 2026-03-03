@@ -399,10 +399,19 @@ export interface OpenClawInstanceListResponse {
 }
 
 // Chat
+export interface ChatAttachment {
+  type: 'image' | 'file'
+  path: string
+  name: string
+  size: number
+  mime_type?: string | null
+}
+
 export interface ChatSendRequest {
   instance_id: string
   message: string
   session_key?: string
+  attachments?: ChatAttachment[]
 }
 
 export interface ChatSendResponse {
@@ -420,6 +429,7 @@ export interface ChatMessageResponse {
   run_id: string | null
   parent_message_id: string | null
   created_at: string
+  attachments?: ChatAttachment[]
 }
 
 export interface ChatSessionResponse {

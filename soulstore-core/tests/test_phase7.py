@@ -1,7 +1,7 @@
 """
-Phase-7 Sprint-1 测试用例
-- Dashboard API 测试
-- UI/UX 相关功能测试
+Phase-7 Sprint-1 & Sprint-2 测试用例
+- Sprint-1: Dashboard API 测试、UI/UX 相关功能测试
+- Sprint-2: 聊天附件（图片/文件上传）、Chat Schema 测试
 """
 import pytest
 from httpx import AsyncClient
@@ -175,6 +175,215 @@ class TestPerformance:
             assert response.status_code == 200
             data = response.json()
             assert "souls_count" in data
+
+
+# ==================== Sprint-2: 聊天功能增强测试 ====================
+
+
+class TestChatAttachmentSchema:
+    """ChatAttachment Pydantic Schema 验证测试"""
+
+    def test_image_attachment_valid(self):
+        """测试合法图片附件"""
+        from app.schemas.chat import ChatAttachment
+        att = ChatAttachment(
+            type="image",
+            path="uploads/test.png",
+            name="test.png",
+            size=1024 * 100,
+            mime_type="image/png",
+        )
+        assert att.type == "image"
+        assert att.path == "uploads/test.png"
+        assert att.name == "test.png"
+
+    def test_file_attachment_valid(self):
+        """测试合法文件附件"""
+        from app.schemas.chat import ChatAttachment
+        att = ChatAttachment(
+            type="file",
+            path="uploads/report.csv",
+            name="report.csv",
+            size=1024 * 500,
+        )
+        assert att.type == "file"
+        assert att.mime_type is None
+
+    def test_image_size_limit(self):
+        """测试图片 5MB 大小限制"""
+        from pydantic import ValidationError
+        from app.schemas.chat import ChatSendRequest
+        import pytest as _pytest
+        with _pytest.raises(ValidationError) as exc_info:
+            ChatSendRequest(
+                instance_id="00000000-0000-0000-0000-000000000001",
+                message="test",
+                attachments=[{
+                    "type": "image",
+                    "path": "uploads/big.png",
+                    "name": "big.png",
+                    "size": 6 * 1024 * 1024,  # 6MB > 5MB 限制
+                }],
+            )
+        assert "5MB" in str(exc_info.value)
+
+    def test_file_size_limit(self):
+        """测试文件 20MB 大小限制"""
+        from pydantic import ValidationError
+        from app.schemas.chat import ChatSendRequest
+        import pytest as _pytest
+        with _pytest.raises(ValidationError) as exc_info:
+            ChatSendRequest(
+                instance_id="00000000-0000-0000-0000-000000000001",
+                message="test",
+                attachments=[{
+                    "type": "file",
+                    "path": "uploads/big.zip",
+                    "name": "big.zip",
+                    "size": 21 * 1024 * 1024,  # 21MB > 20MB 限制
+                }],
+            )
+        assert "20MB" in str(exc_info.value)
+
+    def test_multiple_attachments(self):
+        """测试多个附件"""
+        from app.schemas.chat import ChatSendRequest
+        req = ChatSendRequest(
+            instance_id="00000000-0000-0000-0000-000000000001",
+            message="看这些文件",
+            attachments=[
+                {"type": "image", "path": "uploads/a.png", "name": "a.png", "size": 100},
+                {"type": "file", "path": "uploads/b.csv", "name": "b.csv", "size": 200},
+            ],
+        )
+        assert len(req.attachments) == 2
+        assert req.attachments[0].type == "image"
+        assert req.attachments[1].type == "file"
+
+    def test_empty_attachments_default(self):
+        """测试默认无附件"""
+        from app.schemas.chat import ChatSendRequest
+        req = ChatSendRequest(
+            instance_id="00000000-0000-0000-0000-000000000001",
+            message="hello",
+        )
+        assert req.attachments == []
+
+
+class TestChatMessageWithAttachments:
+    """ChatMessageResponse 附件字段测试"""
+
+    def test_message_response_has_attachments_field(self):
+        """测试 ChatMessageResponse 包含 attachments 字段"""
+        from app.schemas.chat import ChatMessageResponse
+        import datetime
+        msg = ChatMessageResponse(
+            id="00000000-0000-0000-0000-000000000001",
+            instance_id="00000000-0000-0000-0000-000000000001",
+            session_key="session-abc",
+            role="user",
+            content="hello",
+            created_at=datetime.datetime.now(),
+        )
+        assert msg.attachments == []
+
+    def test_from_orm_with_attachments(self):
+        """测试从 ORM 对象解析附件"""
+        from app.schemas.chat import ChatMessageResponse
+        import datetime
+        from unittest.mock import MagicMock
+
+        mock_msg = MagicMock()
+        mock_msg.id = "00000000-0000-0000-0000-000000000001"
+        mock_msg.instance_id = "00000000-0000-0000-0000-000000000001"
+        mock_msg.session_key = "session-abc"
+        mock_msg.role = "user"
+        mock_msg.content = "hello"
+        mock_msg.created_at = datetime.datetime.now()
+        mock_msg.metadata_json = {
+            "attachments": [
+                {"type": "image", "path": "uploads/x.png", "name": "x.png", "size": 1024}
+            ]
+        }
+        mock_msg.run_id = None
+        mock_msg.parent_message_id = None
+
+        result = ChatMessageResponse.from_orm_with_attachments(mock_msg)
+        assert len(result.attachments) == 1
+        assert result.attachments[0].type == "image"
+        assert result.attachments[0].name == "x.png"
+
+    def test_from_orm_without_attachments(self):
+        """测试没有附件时返回空列表"""
+        from app.schemas.chat import ChatMessageResponse
+        import datetime
+        from unittest.mock import MagicMock
+
+        mock_msg = MagicMock()
+        mock_msg.id = "00000000-0000-0000-0000-000000000001"
+        mock_msg.instance_id = "00000000-0000-0000-0000-000000000001"
+        mock_msg.session_key = "session-abc"
+        mock_msg.role = "assistant"
+        mock_msg.content = "hello world"
+        mock_msg.created_at = datetime.datetime.now()
+        mock_msg.metadata_json = None
+        mock_msg.run_id = None
+        mock_msg.parent_message_id = None
+
+        result = ChatMessageResponse.from_orm_with_attachments(mock_msg)
+        assert result.attachments == []
+
+
+class TestChatAttachmentAPI:
+    """聊天附件 API 集成测试"""
+
+    async def test_send_message_requires_auth(self, client: AsyncClient):
+        """测试发送消息需要认证"""
+        response = await client.post("/api/v1/chat/send", json={
+            "instance_id": "00000000-0000-0000-0000-000000000001",
+            "message": "hello",
+        })
+        assert response.status_code == 401
+
+    async def test_send_message_validates_attachment_size(self, client_with_auth: AsyncClient):
+        """测试发送消息时附件大小校验"""
+        response = await client_with_auth.post("/api/v1/chat/send", json={
+            "instance_id": "00000000-0000-0000-0000-000000000001",
+            "message": "test",
+            "attachments": [{
+                "type": "image",
+                "path": "uploads/big.png",
+                "name": "big.png",
+                "size": 6 * 1024 * 1024,
+            }],
+        })
+        # 422 表单校验错误（大小超限）
+        assert response.status_code == 422
+
+    async def test_chat_messages_endpoint_exists(self, client_with_auth: AsyncClient):
+        """测试聊天消息列表端点存在"""
+        response = await client_with_auth.get(
+            "/api/v1/chat/messages",
+            params={"instance_id": "00000000-0000-0000-0000-000000000001", "session_key": "test"},
+        )
+        # 404 (实例不存在) 或 200 都可接受，但不是 405
+        assert response.status_code in (200, 404, 422)
+
+    async def test_chat_sessions_endpoint_exists(self, client_with_auth: AsyncClient):
+        """测试聊天会话列表端点存在"""
+        response = await client_with_auth.get(
+            "/api/v1/chat/sessions",
+            params={"instance_id": "00000000-0000-0000-0000-000000000001"},
+        )
+        assert response.status_code in (200, 404, 422)
+
+    async def test_send_message_with_instance_not_found(self, client_with_auth: AsyncClient):
+        """测试向不存在的实例发送消息返回 404"""
+        response = await client_with_auth.post("/api/v1/chat/send", json={
+            "instance_id": "00000000-0000-0000-0000-000000000099",
+            "message": "hello",
+        })
+        assert response.status_code == 404
 
 
 # 运行测试

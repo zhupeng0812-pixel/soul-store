@@ -11,21 +11,26 @@ import {
   NEmpty,
   NDrawer,
   NDrawerContent,
+  NDropdown,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
 import { markedHighlight } from 'marked-highlight'
 import hljs from 'highlight.js'
 import { sendChatMessage, listChatMessages, listChatSessions, openChatStream } from '../../api/chat'
+import { uploadOpenClawFile } from '../../api/openclaw'
 import { getOpenClawInstance } from '../../api/openclaw'
 import type {
+  ChatAttachment,
   ChatMessageResponse,
   ChatSessionResponse,
   OpenClawInstanceResponse,
 } from '../../types'
 import { formatDate } from '../../utils/format'
+import { exportChatAsMarkdown, exportChatAsJson, triggerBrowserDownload } from '../../utils/chatExport'
 import { useResponsive } from '../../composables/useResponsive'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import ChatFileCard from '../../components/chat/ChatFileCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -59,6 +64,11 @@ const streamingBubble = ref('')
 
 // 响应式 Drawer 控制
 const showSessionDrawer = ref(false)
+
+// 附件
+const pendingAttachments = ref<ChatAttachment[]>([])
+const uploadingFile = ref(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
 
 let sseCleanup: (() => void) | null = null
 
@@ -165,16 +175,19 @@ function startSSE(sessionKey: string) {
 
 async function handleSend() {
   const text = inputText.value.trim()
-  if (!text) return
+  if (!text && pendingAttachments.value.length === 0) return
 
   sending.value = true
+  const attachmentsCopy = [...pendingAttachments.value]
   try {
     const result = await sendChatMessage({
       instance_id: instanceId,
-      message: text,
+      message: text || '（发送了附件）',
       session_key: currentSessionKey.value || undefined,
+      attachments: attachmentsCopy,
     })
     inputText.value = ''
+    pendingAttachments.value = []
 
     if (!currentSessionKey.value) {
       currentSessionKey.value = result.session_key
@@ -193,11 +206,12 @@ async function handleSend() {
       instance_id: instanceId,
       session_key: result.session_key,
       role: 'user',
-      content: text,
-      metadata_json: null,
+      content: text || '（发送了附件）',
+      metadata_json: attachmentsCopy.length > 0 ? { attachments: attachmentsCopy } : null,
       run_id: null,
       parent_message_id: null,
       created_at: new Date().toISOString(),
+      attachments: attachmentsCopy,
     })
     scrollToBottom()
     waitingReply.value = true
@@ -230,6 +244,117 @@ function handleKeydown(e: KeyboardEvent) {
     e.preventDefault()
     handleSend()
   }
+}
+
+// ===== 附件上传 =====
+
+async function uploadFileAsAttachment(file: File) {
+  const MAX_IMAGE = 5 * 1024 * 1024
+  const MAX_FILE = 20 * 1024 * 1024
+  const isImage = file.type.startsWith('image/')
+
+  if (isImage && file.size > MAX_IMAGE) {
+    message.error(`图片大小不能超过 5MB`)
+    return
+  }
+  if (!isImage && file.size > MAX_FILE) {
+    message.error(`文件大小不能超过 20MB`)
+    return
+  }
+
+  uploadingFile.value = true
+  try {
+    const ext = file.name.split('.').pop() || ''
+    const uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
+    const uploadPath = `uploads/${uniqueName}`
+    await uploadOpenClawFile(instanceId, uploadPath, file)
+    pendingAttachments.value.push({
+      type: isImage ? 'image' : 'file',
+      path: uploadPath,
+      name: file.name,
+      size: file.size,
+      mime_type: file.type || null,
+    })
+  } catch {
+    message.error(`上传 ${file.name} 失败`)
+  } finally {
+    uploadingFile.value = false
+  }
+}
+
+function triggerFileInput(type: 'image' | 'any') {
+  if (!fileInputRef.value) return
+  fileInputRef.value.accept = type === 'image' ? 'image/*' : '*'
+  fileInputRef.value.click()
+}
+
+async function handleFileInputChange(e: Event) {
+  const files = (e.target as HTMLInputElement).files
+  if (!files) return
+  for (const file of Array.from(files)) {
+    await uploadFileAsAttachment(file)
+  }
+  ;(e.target as HTMLInputElement).value = ''
+}
+
+function handleDragOver(e: DragEvent) {
+  e.preventDefault()
+}
+
+async function handleDrop(e: DragEvent) {
+  e.preventDefault()
+  const files = e.dataTransfer?.files
+  if (!files) return
+  for (const file of Array.from(files)) {
+    await uploadFileAsAttachment(file)
+  }
+}
+
+async function handlePaste(e: ClipboardEvent) {
+  const items = e.clipboardData?.items
+  if (!items) return
+  for (const item of Array.from(items)) {
+    if (item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) await uploadFileAsAttachment(file)
+    }
+  }
+}
+
+function removeAttachment(index: number) {
+  pendingAttachments.value.splice(index, 1)
+}
+
+// ===== 聊天记录导出 =====
+
+const exportOptions = [
+  { label: '导出为 Markdown', key: 'markdown' },
+  { label: '导出为 JSON', key: 'json' },
+]
+
+function handleExport(key: string) {
+  if (key === 'markdown') exportAsMarkdown()
+  else exportAsJson()
+}
+
+function exportAsMarkdown() {
+  const instanceName = instance.value?.name ?? instanceId
+  const sessionKey = currentSessionKey.value ?? 'unknown'
+  const content = exportChatAsMarkdown(messages.value, { instanceName, sessionKey })
+  triggerBrowserDownload(content, `chat-${sessionKey}-${Date.now()}.md`, 'text/markdown')
+}
+
+function exportAsJson() {
+  const content = exportChatAsJson(messages.value, {
+    instanceId,
+    instanceName: instance.value?.name ?? instanceId,
+    sessionKey: currentSessionKey.value,
+  })
+  triggerBrowserDownload(
+    content,
+    `chat-${currentSessionKey.value ?? 'session'}-${Date.now()}.json`,
+    'application/json',
+  )
 }
 
 onMounted(async () => {
@@ -308,13 +433,22 @@ watch(currentSessionKey, (key) => {
               {{ instance.bridge_connected ? '在线' : '离线' }}
             </NTag>
           </NSpace>
-          <NButton
-            size="small"
-            text
-            @click="router.push(`/openclaw/${instanceId}`)"
-          >
-            实例详情
-          </NButton>
+          <NSpace :size="8">
+            <NDropdown
+              v-if="messages.length > 0"
+              :options="exportOptions"
+              @select="handleExport"
+            >
+              <NButton size="small" text>导出</NButton>
+            </NDropdown>
+            <NButton
+              size="small"
+              text
+              @click="router.push(`/openclaw/${instanceId}`)"
+            >
+              实例详情
+            </NButton>
+          </NSpace>
         </div>
 
         <!-- Offline banner -->
@@ -358,6 +492,16 @@ watch(currentSessionKey, (key) => {
                   v-html="renderMarkdown(msg.content)"
                 />
                 <template v-else>{{ msg.content }}</template>
+                <!-- 附件展示 -->
+                <template v-if="msg.attachments && msg.attachments.length > 0">
+                  <ChatFileCard
+                    v-for="(att, idx) in msg.attachments"
+                    :key="idx"
+                    :attachment="att"
+                    :instance-id="instanceId"
+                    :role="msg.role as 'user' | 'assistant'"
+                  />
+                </template>
                 <div
                   class="mt-1 text-xs opacity-60"
                   :class="msg.role === 'user' ? 'text-right' : ''"
@@ -384,20 +528,57 @@ watch(currentSessionKey, (key) => {
         </NScrollbar>
 
         <!-- Input -->
-        <div class="border-t px-4 py-3">
+        <div
+          class="border-t px-4 py-3"
+          @dragover="handleDragOver"
+          @drop="handleDrop"
+        >
+          <!-- 待发送附件预览 -->
+          <div v-if="pendingAttachments.length > 0" class="mb-2 flex flex-wrap gap-2">
+            <div
+              v-for="(att, idx) in pendingAttachments"
+              :key="idx"
+              class="flex items-center gap-1 rounded-md border bg-gray-50 px-2 py-1 text-sm"
+            >
+              <span>{{ att.type === 'image' ? '🖼️' : '📎' }}</span>
+              <span class="max-w-[120px] truncate text-gray-700">{{ att.name }}</span>
+              <button class="text-gray-400 hover:text-red-500" @click="removeAttachment(idx)">✕</button>
+            </div>
+          </div>
+
           <div class="flex items-end gap-2">
+            <!-- 隐藏的文件 input -->
+            <input
+              ref="fileInputRef"
+              type="file"
+              multiple
+              class="hidden"
+              @change="handleFileInputChange"
+            />
+            <!-- 上传按钮 -->
+            <NButton
+              size="small"
+              :loading="uploadingFile"
+              :disabled="instance !== null && !instance.bridge_connected"
+              title="上传图片或文件（支持粘贴和拖拽）"
+              @click="triggerFileInput('any')"
+            >
+              📎
+            </NButton>
+
             <NInput
               v-model:value="inputText"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
-              placeholder="输入消息... (Enter 发送, Shift+Enter 换行)"
+              placeholder="输入消息... (Enter 发送, Shift+Enter 换行，支持粘贴图片)"
               :disabled="sending || (instance !== null && !instance.bridge_connected)"
               @keydown="handleKeydown"
+              @paste="handlePaste"
             />
             <NButton
               type="primary"
               :loading="sending"
-              :disabled="!inputText.trim() || (instance !== null && !instance.bridge_connected)"
+              :disabled="(!inputText.trim() && pendingAttachments.length === 0) || (instance !== null && !instance.bridge_connected)"
               @click="handleSend"
             >
               发送
