@@ -83,10 +83,12 @@ def _truncate(s: str, max_size: int) -> str:
 
 
 def _wrap_login_shell(command: str) -> str:
-    """将命令包装在登录 shell 中执行，以加载 .zprofile/.zshrc 中的 PATH（Homebrew、nvm 等）。"""
+    """将命令包装在登录 shell 中执行，以加载 .bash_profile/.bashrc 中的 PATH。
+    使用 bash 而非 zsh，ECS（CentOS/Ubuntu）默认不安装 zsh。
+    """
     # 单引号转义：' -> '\''
     escaped = command.replace("'", "'\"'\"'")
-    return f"zsh -l -c '{escaped}'"
+    return f"bash -l -c '{escaped}'"
 
 
 async def test_connection(

@@ -26,7 +26,7 @@ M1（Stepper 向导 → 创建并部署）测试中，部署返回 `{"detail":"D
 **修复**（commit `3f9519f`）
 
 - `deploy_service.py`：新增 `SSH_PATH_PREFIX`、`_resolve_base_dir()`、`_find_compose_file()`；去掉 `dedent()` 保留 YAML 缩进；失败写入 `health.error`
-- `ssh_service.py`：包装 `zsh -l -c` 登录 shell 加载环境变量
+- `ssh_service.py`：包装 `bash -l -c` 登录 shell 加载环境变量（ECS 默认无 zsh，改用 bash）
 - `config.py`：`bridge_ws_url` 改为 `host.docker.internal`；新增 `plugin_dir` 指向 `dist/`
 - `shells.py`：初始状态改为 `configuring`；失败返回具体错误
 
