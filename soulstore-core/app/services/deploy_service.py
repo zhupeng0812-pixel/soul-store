@@ -15,6 +15,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sqlalchemy import select
+
+from app.models.deploy_log import DeployLog
 from app.models.openclaw_instance import OpenClawInstance
 from app.schemas.apikey import ApiKeyCreate
 from app.services import apikey_service
@@ -23,6 +26,8 @@ from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
 from app.utils.crypto import decrypt_credential, encrypt_credential
+
+MAX_LOG_SIZE = 65536  # 64KB
 
 SOUL_AGENT_IMAGE = "soulstore/soul-agent:latest"
 
@@ -635,6 +640,9 @@ async def deploy_instance(
         logger.error(f"[deploy] instance {instance.id} has no ecs_id")
         return False
 
+    deploy_log = await _create_deploy_log(db, instance.id, "deploy")
+    log_parts: list[str] = []
+
     inst_id = str(instance.id)
     inst_short = _short_id(instance.id)
 
@@ -707,10 +715,12 @@ async def deploy_instance(
     chmod_cmd = f"{SSH_PATH_PREFIX} && chmod 444 {base_dir}/{inst_id}/config/openclaw.json 2>/dev/null || true"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, setup_cmds, timeout=30)
+    log_parts.append(f"=== setup ===\n{result.stdout}{result.stderr}")
     if result.exit_code != 0:
         logger.error(f"[deploy] setup failed for {inst_id}: {result.stderr}")
         instance.health = {"error": f"Setup failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
+        await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
         return False
 
     # 2.5. Inject Soul content into workspace
@@ -745,10 +755,12 @@ async def deploy_instance(
         f"{compose_content}\nEOFCOMPOSE"
     )
     result = await ssh_service.execute_command(db, instance.ecs_id, write_compose_cmd, timeout=30)
+    log_parts.append(f"=== write-compose ===\n{result.stdout}{result.stderr}")
     if result.exit_code != 0:
         logger.error(f"[deploy] write compose failed: {result.stderr}")
         instance.health = {"error": f"Write compose failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
+        await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
         return False
 
     # 3.5. Ensure soul-agent image is on the ECS (build locally + transfer if needed)
@@ -770,10 +782,12 @@ async def deploy_instance(
     )
 
     result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
+    log_parts.append(f"=== docker-compose-up ===\n{result.stdout}{result.stderr}")
     if result.exit_code != 0:
         logger.error(f"[deploy] docker compose up failed: {result.stderr}")
         instance.health = {"error": f"Docker start failed: {result.stderr[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
+        await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
         return False
 
     # 5. Update status
@@ -784,6 +798,7 @@ async def deploy_instance(
     instance.health = {"status": "starting"}
     await db.flush()
 
+    await _finish_deploy_log(db, deploy_log, True, "\n".join(log_parts))
     logger.info(f"[deploy] instance {inst_id} deployed successfully (base_dir={base_dir})")
     return True
 
@@ -805,19 +820,23 @@ async def _find_compose_file(db: AsyncSession, ecs_id: uuid.UUID) -> str:
 async def stop_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
     if not instance.ecs_id:
         return False
+    deploy_log = await _create_deploy_log(db, instance.id, "stop")
     inst_short = _short_id(instance.id)
     compose_file = await _find_compose_file(db, instance.ecs_id)
     cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} stop openclaw-{inst_short}"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
+    log_text = result.stdout + result.stderr
     if result.exit_code != 0:
         logger.error(f"[deploy] stop failed: {result.stderr}")
+        await _finish_deploy_log(db, deploy_log, False, log_text)
         return False
 
     instance.deploy_status = "stopped"
     instance.health = {"status": "stopped"}
     instance.bridge_connected = False
     await db.flush()
+    await _finish_deploy_log(db, deploy_log, True, log_text)
     return True
 
 
@@ -839,17 +858,21 @@ async def teardown_instance(db: AsyncSession, instance: OpenClawInstance) -> Non
 async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
     if not instance.ecs_id:
         return False
+    deploy_log = await _create_deploy_log(db, instance.id, "restart")
     inst_short = _short_id(instance.id)
     compose_file = await _find_compose_file(db, instance.ecs_id)
     cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} restart openclaw-{inst_short}"
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
+    log_text = result.stdout + result.stderr
     if result.exit_code != 0:
         logger.error(f"[deploy] restart failed: {result.stderr}")
+        await _finish_deploy_log(db, deploy_log, False, log_text)
         return False
 
     instance.health = {"status": "restarting"}
     await db.flush()
+    await _finish_deploy_log(db, deploy_log, True, log_text)
     return True
 
 
@@ -866,3 +889,85 @@ async def get_instance_logs(
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=30)
     return result.stdout or result.stderr or ""
+
+
+# ── Deploy Log Helpers ────────────────────────────────────────────
+
+
+async def _create_deploy_log(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    action: str,
+) -> DeployLog:
+    log = DeployLog(instance_id=instance_id, action=action, status="running")
+    db.add(log)
+    await db.flush()
+    return log
+
+
+async def _finish_deploy_log(
+    db: AsyncSession,
+    log: DeployLog,
+    success: bool,
+    log_text: str,
+) -> None:
+    log.status = "success" if success else "failed"
+    log.finished_at = datetime.now(timezone.utc)
+    # Truncate to prevent bloating DB
+    if len(log_text) > MAX_LOG_SIZE:
+        log_text = log_text[-MAX_LOG_SIZE:] + "\n... (truncated)"
+    log.log_text = log_text
+    await db.flush()
+
+
+async def get_deploy_logs(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    limit: int = 10,
+) -> list[DeployLog]:
+    result = await db.execute(
+        select(DeployLog)
+        .where(DeployLog.instance_id == instance_id)
+        .order_by(DeployLog.started_at.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+# ── Batch soul-agent update ───────────────────────────────────────
+
+
+async def batch_update_soul_agents(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+) -> dict:
+    """逐一重启 ECS 上所有 soul-agent sidecar，使其使用最新镜像。
+
+    各 sidecar 重启间隔 ≥ 2 秒，避免同时断开。
+    返回 {updated: int, failed: int, log: str}
+    """
+    compose_file = await _find_compose_file(db, ecs_id)
+    # 列出所有 soul-agent-* 服务
+    list_cmd = (
+        f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} ps --services 2>/dev/null | grep '^soul-agent-' || true"
+    )
+    list_result = await ssh_service.execute_command(db, ecs_id, list_cmd, timeout=15)
+    services = [s.strip() for s in list_result.stdout.splitlines() if s.strip()]
+
+    log_lines: list[str] = [f"Found {len(services)} soul-agent service(s): {', '.join(services) or 'none'}"]
+    updated = 0
+    failed = 0
+
+    for i, svc_name in enumerate(services):
+        if i > 0:
+            await asyncio.sleep(2)
+        up_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d {svc_name}"
+        result = await ssh_service.execute_command(db, ecs_id, up_cmd, timeout=60)
+        if result.exit_code == 0:
+            log_lines.append(f"[OK] {svc_name}")
+            updated += 1
+        else:
+            log_lines.append(f"[FAIL] {svc_name}: {result.stderr[:200]}")
+            failed += 1
+
+    return {"updated": updated, "failed": failed, "log": "\n".join(log_lines)}

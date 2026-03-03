@@ -116,6 +116,46 @@ async def update_openclaw_instance(
     return instance
 
 
+async def patch_openclaw_instance(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    data: OpenClawInstanceUpdate,
+) -> OpenClawInstance:
+    """部分更新实例字段，支持显式将 soul_id 设为 null（解绑）。"""
+    fields_set = data.model_fields_set
+    if "name" in fields_set and data.name is not None:
+        instance.name = data.name
+    if "soul_id" in fields_set:
+        instance.soul_id = data.soul_id
+        if data.soul_id is None:
+            # 解绑 Soul：清除 soul-agent 凭证，下次部署不再生成 sidecar
+            instance.soul_agent_token = None
+        instance.deploy_status = "needs_redeploy"
+    if "model_provider" in fields_set and data.model_provider is not None:
+        instance.model_provider = data.model_provider
+    if "model_name" in fields_set and data.model_name is not None:
+        instance.model_name = data.model_name
+    if "api_key" in fields_set and data.api_key is not None:
+        instance.api_key_encrypted = encrypt_credential(data.api_key)
+    if "model_base_url" in fields_set and data.model_base_url is not None:
+        eps = instance.endpoints or {}
+        eps["model_base_url"] = data.model_base_url
+        instance.endpoints = eps
+    await db.flush()
+    return instance
+
+
+async def list_instances_by_soul_id(
+    db: AsyncSession,
+    soul_id: uuid.UUID,
+) -> list[OpenClawInstance]:
+    """查找所有绑定指定 Soul 的实例（用于 soul.sync 推送）。"""
+    result = await db.execute(
+        select(OpenClawInstance).where(OpenClawInstance.soul_id == soul_id)
+    )
+    return list(result.scalars().all())
+
+
 async def update_deploy_status(
     db: AsyncSession,
     instance: OpenClawInstance,

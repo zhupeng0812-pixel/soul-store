@@ -1,12 +1,14 @@
 """Chat REST API — 前端聊天界面专用。
 
 POST /chat/send     发送消息（通过 bridge 连接池转发到 OpenClaw）
+GET  /chat/stream   SSE 实时消息推送
 GET  /chat/messages  获取消息历史
 GET  /chat/sessions  获取会话列表
 """
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -20,6 +22,7 @@ from app.schemas.chat import (
 )
 from app.services import chat_service
 from app.services import openclaw_service as oc_svc
+from app.services import sse_manager
 from app.services.bridge_connection_pool import bridge_pool
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -76,6 +79,44 @@ async def send_message(
         )
 
     return ChatSendResponse(message_id=user_msg.id, session_key=session_key)
+
+
+@router.get("/stream")
+async def chat_stream(
+    instance_id: uuid.UUID = Query(...),
+    session_key: str = Query(...),
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """SSE 实时推送端点：建立后浏览器可实时收到 AI 回复 token。
+
+    事件类型：
+    - chat.token   — 流式 token（delta）
+    - chat.message — 完整消息（assistant 一次性回复）
+    - chat.error   — 错误通知
+    """
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+
+    async def event_generator():
+        # Send initial connection confirmation
+        yield "event: connected\ndata: {}\n\n"
+        async for chunk in sse_manager.subscribe(str(instance_id), session_key):
+            if request is not None and await request.is_disconnected():
+                break
+            yield chunk
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/messages", response_model=list[ChatMessageResponse])

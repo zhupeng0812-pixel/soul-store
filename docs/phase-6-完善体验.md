@@ -68,6 +68,29 @@
 - 连接断开后 3 秒内自动重连
 - 重连后消息历史不丢失
 
+**SSE 技术说明与应用（F6-01 附录）**
+
+- **SSE 是什么**  
+  SSE（Server-Sent Events）是 HTML5 标准中的一种「服务端 → 客户端」单向推送协议，基于 HTTP。客户端用 `EventSource` 发起一个 GET 请求并保持长连接，服务端通过同一连接持续发送文本流（`text/event-stream`），每条事件由 `event:`、`data:`、可选 `id:`/`retry:` 等行组成，用空行分隔。  
+  特点：仅服务端推、自动重连（含 Last-Event-ID）、协议简单、天然适合浏览器、可穿透多数代理/防火墙。
+
+- **常见应用场景**  
+  - 实时通知：站内消息、告警、审批状态  
+  - 流式输出：AI 对话逐 token、日志流、进度条  
+  - 行情/仪表盘：股价、监控指标、大屏数据  
+  - 协同编辑：他人光标/选区（配合其他通道做双向）  
+  与 WebSocket 对比：SSE 无需双向时更简单、易部署、易重连；需要客户端高频上行时用 WebSocket 更合适。
+
+- **本项目方案概要**  
+  - **端点**：Core 提供 `GET /api/v1/chat/stream?instance_id=...&session_key=...`，返回 `text/event-stream`，需登录（JWT）。  
+  - **订阅模型**：按 `(instance_id, session_key)` 维护订阅；`sse_manager.subscribe()` 为每个客户端建一个 asyncio 队列，入队 SSE 格式字符串；25 秒无数据时发送 `: keepalive\n\n` 防止超时断连。  
+  - **推送来源**：Bridge 收到 OpenClaw 的 chat 事件后，由 `bridge_event_handler` 调用 `sse_manager.publish()`：  
+    - `state=delta` → 推送 `event: chat.token`，实现流式 token 逐字；  
+    - `state=final`（或兼容的 agent 完成事件）→ 持久化后推送 `event: chat.message`，并可选 `event: chat.error`。  
+  - **事件类型**：`connected`（建连确认）、`chat.token`（流式 delta）、`chat.message`（完整 assistant 消息）、`chat.error`（错误）。  
+  - **断线与重连**：浏览器 `EventSource` 断线会自动重连（可配合 `retry:`）；重连后通过 `GET /chat/messages` 拉取历史，保证「重连后消息历史不丢失」。  
+  - **实现位置**：`soulstore-core/app/services/sse_manager.py`（订阅/发布）、`app/api/chat.py`（/stream 端点）、`app/services/bridge_event_handler.py`（收到 Bridge 帧后 publish）。
+
 ---
 
 #### 需求 F6-02：OpenClaw 实例 PATCH 端点
@@ -229,16 +252,16 @@ deploy_id, instance_id, action, status, started_at, finished_at, log_text
 
 ## 五、需求优先级汇总
 
-| ID | 需求 | 优先级 | 估计复杂度 | 依赖 |
-|----|------|--------|-----------|------|
-| F6-01 | SSE 实时推送（聊天） | P0 | 高 | — |
-| F6-02 | OpenClaw 实例 PATCH 端点 | P0 | 低 | — |
-| F6-03 | SSH 连接池 | P0 | 中 | — |
-| F6-04 | 个人用户信息管理 | P0 | 中 | — |
-| F6-05 | Bridge soul.sync 实时推送 | P1 | 中 | F6-01（SSE 基础设施） |
-| F6-06 | 部署日志持久化 | P1 | 中 | — |
-| F6-07 | soul-agent 批量更新 | P1 | 低 | — |
-| F6-08 | 文件管理完整操作 | P2 | 中 | — |
+| ID | 需求 | 优先级 | 估计复杂度 | 依赖 | 开发状态 |
+|----|------|--------|-----------|------|---------|
+| F6-01 | SSE 实时推送（聊天） | P0 | 高 | — | ✅ 已完成 |
+| F6-02 | OpenClaw 实例 PATCH 端点 | P0 | 低 | — | ✅ 已完成 |
+| F6-03 | SSH 连接池 | P0 | 中 | — | ✅ 已完成 |
+| F6-04 | 个人用户信息管理 | P0 | 中 | — | ✅ 已完成 |
+| F6-05 | Bridge soul.sync 实时推送 | P1 | 中 | F6-01（SSE 基础设施） | ✅ 已完成 |
+| F6-06 | 部署日志持久化 | P1 | 中 | — | ✅ 已完成 |
+| F6-07 | soul-agent 批量更新 | P1 | 低 | — | ✅ 已完成 |
+| F6-08 | 文件管理完整操作 | P2 | 中 | — | ✅ 已完成 |
 
 ---
 
@@ -290,3 +313,39 @@ Phase 6 完成后，产品将达到「公测版」所需的核心体验标准：
 - 同步可靠（soul.sync 实时 + 轮询兜底）
 - 可观测（部署日志）
 - 账户完整（个人信息管理）
+
+---
+
+## 八、Phase 6 开发总结（2026-03-03 完成）
+
+### 完成情况
+
+所有 8 个需求全部实现，自动化测试 191 项通过（80 新增 + 111 回归）。
+
+### 关键变更文件
+
+| 文件 | 变更类型 | 说明 |
+|------|---------|------|
+| `soulstore-core/app/api/shells.py` | 修改 | 新增 PATCH、deploy-logs、batch-update-soul-agents 端点 |
+| `soulstore-core/app/api/users.py` | 修改 | 新增 /me GET/PATCH/password 端点 |
+| `soulstore-core/app/api/chat.py` | 修改 | 新增 /stream SSE 端点 |
+| `soulstore-core/app/api/souls.py` | 修改 | 添加 soul.sync 推送 |
+| `soulstore-core/app/api/openclaw_files.py` | 修改 | 新增 POST/PATCH 代理，重构公共辅助函数 |
+| `soulstore-core/app/services/ssh_service.py` | 修改 | 重构为连接池架构 |
+| `soulstore-core/app/services/sse_manager.py` | 新增 | SSE 订阅管理器 |
+| `soulstore-core/app/services/bridge_event_handler.py` | 修改 | 添加 SSE 推送 |
+| `soulstore-core/app/services/openclaw_service.py` | 修改 | 新增 patch、list_by_soul_id 函数 |
+| `soulstore-core/app/services/deploy_service.py` | 修改 | 集成部署日志，新增批量更新函数 |
+| `soulstore-core/app/models/deploy_log.py` | 新增 | DeployLog 模型 |
+| `soulstore-core/app/schemas/user.py` | 修改 | 新增 UserSelfUpdate、UserPasswordChange、avatar 字段 |
+| `soulstore-core/alembic/versions/009_deploy_logs.py` | 新增 | deploy_logs 表迁移 |
+| `soulstore-core/alembic/env.py` | 修改 | 注册 DeployLog 模型 |
+| `soul-agent/soul_agent/fileserver/routes.py` | 修改 | 新增 PATCH 重命名端点 |
+| `soulstore-core/tests/test_phase6.py` | 新增 | 80 项 Phase 6 自动化测试 |
+
+### Phase 7 建议（下一阶段）
+
+参见「四、不在本期开发的功能」章节，优先级建议：
+1. **Soul 变更审核 UI**（diff 对比）—— 对灵魂质量管理价值高
+2. **ECS 资源监控**（CPU/内存）—— 提升运维可观测性
+3. **RBAC 权限细粒度控制**—— 为多租户/团队场景必要基础设施

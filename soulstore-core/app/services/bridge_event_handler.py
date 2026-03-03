@@ -10,6 +10,7 @@ import uuid
 
 from app.db.database import async_session
 from app.services import chat_service
+from app.services import sse_manager
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,16 @@ async def _handle_event(instance_id: str, frame: dict) -> None:
     if event_name == "chat" and payload.get("state") == "final":
         await _handle_chat_final(instance_id, payload)
 
+    elif event_name == "chat" and payload.get("state") == "delta":
+        # 流式 token — 推送到 SSE
+        session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+        delta = payload.get("delta", "")
+        if delta:
+            await sse_manager.publish(instance_id, session_key, "chat.token", {
+                "delta": delta,
+                "sessionKey": session_key,
+            })
+
     elif event_name == "agent":
         stream = payload.get("stream", "")
         if stream == "lifecycle":
@@ -116,6 +127,13 @@ async def _handle_chat_final(instance_id: str, payload: dict) -> None:
         f"run={run_id} len={len(text)}"
     )
     await _persist_assistant_message(instance_id, session_key, text, run_id)
+    # 推送完整消息到 SSE
+    await sse_manager.publish(instance_id, session_key, "chat.message", {
+        "content": text,
+        "role": "assistant",
+        "sessionKey": session_key,
+        "runId": run_id,
+    })
 
 
 async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:

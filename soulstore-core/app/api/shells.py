@@ -183,6 +183,24 @@ async def update_openclaw_instance(
     return instance
 
 
+@router.patch("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)
+async def patch_openclaw_instance(
+    shell_id: uuid.UUID,
+    body: OpenClawInstanceUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """部分更新 OpenClaw 实例（name / soul_id 等），soul_id 可设为 null 解绑。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    instance = await oc_svc.patch_openclaw_instance(db, instance, body)
+    await db.commit()
+    await db.refresh(instance)
+    return instance
+
+
 @router.post("/openclaw/{shell_id}/deploy", response_model=OpenClawInstanceResponse)
 async def deploy_openclaw_instance(
     shell_id: uuid.UUID,
@@ -269,3 +287,41 @@ async def get_openclaw_instance_logs(
 
     logs = await deploy_service.get_instance_logs(db, instance, lines=lines)
     return {"logs": logs}
+
+
+@router.get("/openclaw/{shell_id}/deploy-logs")
+async def get_deploy_logs(
+    shell_id: uuid.UUID,
+    limit: int = Query(10, le=50),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """获取部署历史记录（最近 N 条）。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    logs = await deploy_service.get_deploy_logs(db, shell_id, limit=limit)
+    return [
+        {
+            "id": str(log.id),
+            "action": log.action,
+            "status": log.status,
+            "log_text": log.log_text,
+            "started_at": log.started_at.isoformat() if log.started_at else None,
+            "finished_at": log.finished_at.isoformat() if log.finished_at else None,
+        }
+        for log in logs
+    ]
+
+
+@router.post("/ecs/{ecs_id}/update-soul-agents")
+async def batch_update_soul_agents(
+    ecs_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:deploy")),
+):
+    """批量重启 ECS 上所有 soul-agent sidecar，使其使用最新镜像。"""
+    result = await deploy_service.batch_update_soul_agents(db, ecs_id)
+    return result

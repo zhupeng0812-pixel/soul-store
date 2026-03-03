@@ -26,6 +26,16 @@ class UserUpdate(BaseModel):
     role_ids: list[uuid.UUID] | None = None
 
 
+class UserSelfUpdate(BaseModel):
+    display_name: str | None = None
+    avatar: str | None = None
+
+
+class UserPasswordChange(BaseModel):
+    old_password: str
+    new_password: str
+
+
 class UserPasswordUpdate(BaseModel):
     password: str
 
@@ -40,6 +50,7 @@ class UserResponse(BaseModel):
     display_name: str
     email: str | None
     phone: str | None
+    avatar: str | None
     type: str
     status: str
     org_id: uuid.UUID | None

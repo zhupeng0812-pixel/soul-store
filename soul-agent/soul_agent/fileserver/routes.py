@@ -1,10 +1,16 @@
-"""File API routes: GET/PUT/POST/DELETE /files."""
+"""File API routes: GET/PUT/POST/PATCH/DELETE /files."""
+import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel
 
 from soul_agent.fileserver.sandbox import list_roots, list_dir, resolve_allowed_path
+
+
+class RenameRequest(BaseModel):
+    new_path: str
 
 router = APIRouter()
 
@@ -72,6 +78,23 @@ async def post_dir(request: Request, path: str):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Path not allowed")
     abs_path.mkdir(parents=True, exist_ok=True)
     return {"path": path, "status": "ok"}
+
+
+@router.patch("/files/{path:path}")
+async def rename_path(request: Request, path: str, body: RenameRequest):
+    """Rename or move a file/directory."""
+    roots = get_root_paths(request)
+    abs_path = resolve_allowed_path(roots, path)
+    if abs_path is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Path not allowed")
+    if not abs_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    new_abs = resolve_allowed_path(roots, body.new_path)
+    if new_abs is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Destination not allowed")
+    new_abs.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(abs_path), str(new_abs))
+    return {"old_path": path, "new_path": body.new_path, "status": "moved"}
 
 
 @router.delete("/files/{path:path}")

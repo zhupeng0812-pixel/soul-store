@@ -3,6 +3,7 @@ import asyncio
 import logging
 import time
 import uuid
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 import asyncssh
@@ -16,6 +17,63 @@ logger = logging.getLogger(__name__)
 
 MAX_STDOUT_SIZE = 1024 * 1024  # 1MB
 MAX_STDERR_SIZE = 1024 * 1024  # 1MB
+
+
+# ── SSH Connection Pool ──────────────────────────────────────────
+
+
+@dataclass
+class _PoolEntry:
+    conn: asyncssh.SSHClientConnection
+    last_used: float = field(default_factory=time.monotonic)
+
+
+class _SshConnectionPool:
+    """按 ecs_id 维护 SSH 连接池，连接复用，TTL 5 分钟。"""
+
+    TTL = 300  # 5 minutes idle timeout
+
+    def __init__(self) -> None:
+        self._entries: dict[str, _PoolEntry] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._global_lock = asyncio.Lock()
+
+    async def _get_lock(self, key: str) -> asyncio.Lock:
+        async with self._global_lock:
+            if key not in self._locks:
+                self._locks[key] = asyncio.Lock()
+            return self._locks[key]
+
+    async def get_connection(self, ecs_id: str, **conn_kw) -> asyncssh.SSHClientConnection:
+        lock = await self._get_lock(ecs_id)
+        async with lock:
+            entry = self._entries.get(ecs_id)
+            if entry is not None:
+                # 检查 TTL 和连接存活状态
+                if time.monotonic() - entry.last_used > self.TTL or entry.conn.is_closed():
+                    try:
+                        entry.conn.close()
+                    except Exception:
+                        pass
+                    del self._entries[ecs_id]
+                else:
+                    entry.last_used = time.monotonic()
+                    return entry.conn
+            conn = await asyncssh.connect(**conn_kw)
+            self._entries[ecs_id] = _PoolEntry(conn=conn)
+            return conn
+
+    def invalidate(self, ecs_id: str) -> None:
+        """连接出错时从池中移除并关闭。"""
+        entry = self._entries.pop(ecs_id, None)
+        if entry:
+            try:
+                entry.conn.close()
+            except Exception:
+                pass
+
+
+ssh_pool = _SshConnectionPool()
 
 
 def _truncate(s: str, max_size: int) -> str:
@@ -79,13 +137,11 @@ async def test_connection(
         return SshTestResult(success=False, message=str(e))
 
 
-async def execute_command(
+async def _build_conn_kw(
     db: AsyncSession,
     ecs_id: uuid.UUID,
-    command: str,
-    timeout: int = 30,
-    working_directory: str | None = None,
-) -> SshExecResponse:
+) -> dict:
+    """获取 SSH 连接参数字典（不含认证失败时的 None 密码）。"""
     host, port, username, auth_type, password, private_key, passphrase = (
         await ecs_svc.get_ssh_credentials(db, ecs_id)
     )
@@ -99,27 +155,40 @@ async def execute_command(
         key_data = private_key.encode() if isinstance(private_key, str) else private_key
         conn_kw["client_keys"] = [asyncssh.import_private_key(key_data, passphrase or "")]
     else:
-        if not password:
-            return SshExecResponse(exit_code=-1, stdout="", stderr="No password or private key configured", duration_ms=0)
-        conn_kw["password"] = password
+        if password:
+            conn_kw["password"] = password
+    return conn_kw
+
+
+async def execute_command(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    command: str,
+    timeout: int = 30,
+    working_directory: str | None = None,
+) -> SshExecResponse:
+    conn_kw = await _build_conn_kw(db, ecs_id)
+    if "client_keys" not in conn_kw and "password" not in conn_kw:
+        return SshExecResponse(exit_code=-1, stdout="", stderr="No password or private key configured", duration_ms=0)
 
     started = time.monotonic()
+    ecs_key = str(ecs_id)
     try:
-        async with asyncssh.connect(**conn_kw) as conn:
-            run_kw: dict = {"timeout": timeout}
-            if working_directory:
-                run_kw["cwd"] = working_directory
-            run_command = _wrap_login_shell(command)
-            result = await conn.run(run_command, **run_kw)
-            duration_ms = int((time.monotonic() - started) * 1000)
-            stdout = _truncate(result.stdout or "", MAX_STDOUT_SIZE)
-            stderr = _truncate(result.stderr or "", MAX_STDERR_SIZE)
-            return SshExecResponse(
-                exit_code=result.exit_status if result.exit_status is not None else -1,
-                stdout=stdout,
-                stderr=stderr,
-                duration_ms=duration_ms,
-            )
+        conn = await ssh_pool.get_connection(ecs_key, **conn_kw)
+        run_kw: dict = {"timeout": timeout}
+        if working_directory:
+            run_kw["cwd"] = working_directory
+        run_command = _wrap_login_shell(command)
+        result = await conn.run(run_command, **run_kw)
+        duration_ms = int((time.monotonic() - started) * 1000)
+        stdout = _truncate(result.stdout or "", MAX_STDOUT_SIZE)
+        stderr = _truncate(result.stderr or "", MAX_STDERR_SIZE)
+        return SshExecResponse(
+            exit_code=result.exit_status if result.exit_status is not None else -1,
+            stdout=stdout,
+            stderr=stderr,
+            duration_ms=duration_ms,
+        )
     except asyncio.TimeoutError:
         duration_ms = int((time.monotonic() - started) * 1000)
         return SshExecResponse(
@@ -129,6 +198,7 @@ async def execute_command(
             duration_ms=duration_ms,
         )
     except asyncssh.Error as e:
+        ssh_pool.invalidate(ecs_key)
         duration_ms = int((time.monotonic() - started) * 1000)
         return SshExecResponse(
             exit_code=-1,
@@ -161,104 +231,86 @@ async def proxy_file_request(
     Raises HTTPException(503) if the SSH connection or channel cannot be opened.
     """
     label = display_name or f"{container_name}:{container_port}"
-    host, port, username, auth_type, password, private_key, passphrase = (
-        await ecs_svc.get_ssh_credentials(db, ecs_id)
-    )
-    conn_kw: dict = {
-        "host": host,
-        "port": port,
-        "username": username,
-        "known_hosts": None,
-    }
-    if auth_type == "key" and private_key:
-        key_data = private_key.encode() if isinstance(private_key, str) else private_key
-        conn_kw["client_keys"] = [asyncssh.import_private_key(key_data, passphrase or "")]
-    else:
-        if not password:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="soul-agent is offline: no SSH credentials configured",
-            )
-        conn_kw["password"] = password
+    ecs_key = str(ecs_id)
+    conn_kw = await _build_conn_kw(db, ecs_id)
+    if "client_keys" not in conn_kw and "password" not in conn_kw:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="soul-agent is offline: no SSH credentials configured",
+        )
 
     try:
-        async with asyncssh.connect(**conn_kw) as ssh_conn:
-            try:
-                reader, writer = await ssh_conn.open_connection(
-                    container_name, container_port
-                )
-            except Exception as e:
-                logger.warning(
-                    f"[ssh_proxy] direct-tcpip to {container_name}:{container_port} failed: {e}"
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"soul-agent is offline: cannot connect to {label}",
-                )
-
-            # Build raw HTTP/1.0 request
-            headers: dict[str, str] = {
-                "Host": f"{container_name}:{container_port}",
-                "Content-Length": str(len(body)),
-            }
-            if extra_headers:
-                headers.update(extra_headers)
-
-            # 请求行中的 path 需做 URL 编码，否则中文等非 ASCII 会导致下游 400
-            path_encoded = quote(path, safe="/")
-            header_lines = "\r\n".join(f"{k}: {v}" for k, v in headers.items())
-            request_line = f"{method.upper()} {path_encoded} HTTP/1.0\r\n{header_lines}\r\n\r\n"
-            request_bytes = request_line.encode("utf-8") + body
-
-            writer.write(request_bytes)
-            writer.write_eof()
-
-            try:
-                raw_response: bytes = await asyncio.wait_for(reader.read(16 * 1024 * 1024), timeout=30)
-            except asyncio.TimeoutError:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="soul-agent request timed out",
-                )
-
-        # Parse HTTP response
-        if b"\r\n\r\n" in raw_response:
-            header_part, response_body = raw_response.split(b"\r\n\r\n", 1)
-        elif b"\n\n" in raw_response:
-            header_part, response_body = raw_response.split(b"\n\n", 1)
-        else:
-            # No headers found – treat entire response as body
-            return 200, "application/octet-stream", raw_response
-
-        header_text = header_part.decode(errors="replace")
-        header_lines_list = header_text.split("\r\n") if "\r\n" in header_text else header_text.split("\n")
-
-        # First line: "HTTP/1.x <code> <reason>"
-        status_code = 200
-        if header_lines_list:
-            parts = header_lines_list[0].split(" ", 2)
-            if len(parts) >= 2:
-                try:
-                    status_code = int(parts[1])
-                except ValueError:
-                    pass
-
-        content_type = "application/octet-stream"
-        for hdr in header_lines_list[1:]:
-            if hdr.lower().startswith("content-type:"):
-                content_type = hdr.split(":", 1)[1].strip()
-                break
-
-        return status_code, content_type, response_body
-
-    except HTTPException:
-        raise
+        ssh_conn = await ssh_pool.get_connection(ecs_key, **conn_kw)
     except (asyncssh.Error, OSError) as e:
         logger.warning(f"[ssh_proxy] SSH connection failed for ecs {ecs_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"soul-agent is offline: SSH error – {e}",
         )
+
+    try:
+        reader, writer = await ssh_conn.open_connection(container_name, container_port)
+    except Exception as e:
+        ssh_pool.invalidate(ecs_key)
+        logger.warning(f"[ssh_proxy] direct-tcpip to {container_name}:{container_port} failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"soul-agent is offline: cannot connect to {label}",
+        )
+
+    # Build raw HTTP/1.0 request
+    headers: dict[str, str] = {
+        "Host": f"{container_name}:{container_port}",
+        "Content-Length": str(len(body)),
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
+    # 请求行中的 path 需做 URL 编码，否则中文等非 ASCII 会导致下游 400
+    path_encoded = quote(path, safe="/")
+    header_lines = "\r\n".join(f"{k}: {v}" for k, v in headers.items())
+    request_line = f"{method.upper()} {path_encoded} HTTP/1.0\r\n{header_lines}\r\n\r\n"
+    request_bytes = request_line.encode("utf-8") + body
+
+    writer.write(request_bytes)
+    writer.write_eof()
+
+    try:
+        raw_response: bytes = await asyncio.wait_for(reader.read(16 * 1024 * 1024), timeout=30)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="soul-agent request timed out",
+        )
+
+    # Parse HTTP response
+    if b"\r\n\r\n" in raw_response:
+        header_part, response_body = raw_response.split(b"\r\n\r\n", 1)
+    elif b"\n\n" in raw_response:
+        header_part, response_body = raw_response.split(b"\n\n", 1)
+    else:
+        return 200, "application/octet-stream", raw_response
+
+    header_text = header_part.decode(errors="replace")
+    header_lines_list = header_text.split("\r\n") if "\r\n" in header_text else header_text.split("\n")
+
+    # First line: "HTTP/1.x <code> <reason>"
+    resp_status = 200
+    if header_lines_list:
+        parts = header_lines_list[0].split(" ", 2)
+        if len(parts) >= 2:
+            try:
+                resp_status = int(parts[1])
+            except ValueError:
+                pass
+
+    content_type = "application/octet-stream"
+    for hdr in header_lines_list[1:]:
+        if hdr.lower().startswith("content-type:"):
+            content_type = hdr.split(":", 1)[1].strip()
+            break
+
+    return resp_status, content_type, response_body
 
 
 async def upload_file(
@@ -268,26 +320,12 @@ async def upload_file(
     remote_path: str,
 ) -> None:
     """Upload a single local file to the remote ECS via SFTP."""
-    host, port, username, auth_type, password, private_key, passphrase = (
-        await ecs_svc.get_ssh_credentials(db, ecs_id)
-    )
-    conn_kw: dict = {
-        "host": host,
-        "port": port,
-        "username": username,
-        "known_hosts": None,
-    }
-    if auth_type == "key" and private_key:
-        key_data = private_key.encode() if isinstance(private_key, str) else private_key
-        conn_kw["client_keys"] = [asyncssh.import_private_key(key_data, passphrase or "")]
-    else:
-        if not password:
-            raise RuntimeError("No password or private key configured")
-        conn_kw["password"] = password
-
-    async with asyncssh.connect(**conn_kw) as conn:
-        async with conn.start_sftp_client() as sftp:
-            await sftp.put(local_path, remote_path)
+    conn_kw = await _build_conn_kw(db, ecs_id)
+    if "client_keys" not in conn_kw and "password" not in conn_kw:
+        raise RuntimeError("No password or private key configured")
+    conn = await ssh_pool.get_connection(str(ecs_id), **conn_kw)
+    async with conn.start_sftp_client() as sftp:
+        await sftp.put(local_path, remote_path)
     logger.info(f"[ssh] uploaded {local_path} → {remote_path}")
 
 
@@ -298,24 +336,10 @@ async def upload_directory(
     remote_path: str,
 ) -> None:
     """Upload a local directory to the remote ECS via SFTP."""
-    host, port, username, auth_type, password, private_key, passphrase = (
-        await ecs_svc.get_ssh_credentials(db, ecs_id)
-    )
-    conn_kw: dict = {
-        "host": host,
-        "port": port,
-        "username": username,
-        "known_hosts": None,
-    }
-    if auth_type == "key" and private_key:
-        key_data = private_key.encode() if isinstance(private_key, str) else private_key
-        conn_kw["client_keys"] = [asyncssh.import_private_key(key_data, passphrase or "")]
-    else:
-        if not password:
-            raise RuntimeError("No password or private key configured")
-        conn_kw["password"] = password
-
-    async with asyncssh.connect(**conn_kw) as conn:
-        async with conn.start_sftp_client() as sftp:
-            await sftp.put(local_path, remote_path, recurse=True)
+    conn_kw = await _build_conn_kw(db, ecs_id)
+    if "client_keys" not in conn_kw and "password" not in conn_kw:
+        raise RuntimeError("No password or private key configured")
+    conn = await ssh_pool.get_connection(str(ecs_id), **conn_kw)
+    async with conn.start_sftp_client() as sftp:
+        await sftp.put(local_path, remote_path, recurse=True)
     logger.info(f"[ssh] uploaded {local_path} -> {remote_path}")

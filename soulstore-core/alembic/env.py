@@ -22,6 +22,7 @@ from app.models.openclaw_instance import OpenClawInstance
 from app.models.chat import ChatMessage, AgentRun
 from app.models.possession import Possession
 from app.models.apikey import ApiKey
+from app.models.deploy_log import DeployLog
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

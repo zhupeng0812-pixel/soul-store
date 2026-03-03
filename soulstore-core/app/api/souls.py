@@ -18,6 +18,8 @@ from app.schemas.soul import (
 from app.schemas.template import TemplateResponse
 from app.services import soul_service as svc
 from app.services import deploy_service
+from app.services import openclaw_service as oc_svc
+from app.services.bridge_connection_pool import bridge_pool
 
 
 async def _sync_soul_background(soul_id: uuid.UUID) -> None:
@@ -27,6 +29,25 @@ async def _sync_soul_background(soul_id: uuid.UUID) -> None:
             synced = await deploy_service.sync_soul_to_instances(db, soul_id)
             if synced > 0:
                 await db.commit()
+        except Exception:
+            pass
+
+
+async def _push_soul_sync_background(soul_id: uuid.UUID) -> None:
+    """通过 Bridge WS 向已连接的实例推送 soul.sync 信号，触发立即拉取。"""
+    async with async_session() as db:
+        try:
+            instances = await oc_svc.list_instances_by_soul_id(db, soul_id)
+            for inst in instances:
+                inst_id = str(inst.id)
+                if bridge_pool.is_connected(inst_id):
+                    frame = {
+                        "type": "req",
+                        "id": f"soul-sync-{uuid.uuid4().hex[:8]}",
+                        "method": "soul.sync",
+                        "params": {"soul_id": str(soul_id)},
+                    }
+                    await bridge_pool.send_to_instance(inst_id, frame)
         except Exception:
             pass
 
@@ -105,6 +126,7 @@ async def put_soul(
     # Sync to instances in background — SSH operations must not block the HTTP response
     if background_tasks is not None:
         background_tasks.add_task(_sync_soul_background, soul.id)
+        background_tasks.add_task(_push_soul_sync_background, soul.id)
     return soul
 
 
@@ -127,6 +149,7 @@ async def update_soul(
     # Sync to instances in background — SSH operations must not block the HTTP response
     if background_tasks is not None:
         background_tasks.add_task(_sync_soul_background, soul.id)
+        background_tasks.add_task(_push_soul_sync_background, soul.id)
     return soul
 
 

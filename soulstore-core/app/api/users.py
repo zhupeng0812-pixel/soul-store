@@ -6,17 +6,66 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import get_current_user
 from app.db.database import get_db
 from app.models.user import User
+from app.auth.password import verify_password
 from app.schemas.user import (
     UserCreate,
     UserListResponse,
+    UserPasswordChange,
     UserPasswordUpdate,
     UserResponse,
     UserRolesUpdate,
+    UserSelfUpdate,
     UserUpdate,
 )
 from app.services import user_service as svc
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+# ── 当前用户自助接口 (/me) ────────────────────────────────────────
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_me(current_user: User = Depends(get_current_user)):
+    """获取当前登录用户信息。"""
+    return current_user
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_me(
+    body: UserSelfUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """修改当前用户昵称或头像。"""
+    if body.display_name is not None:
+        current_user.display_name = body.display_name
+    if body.avatar is not None:
+        current_user.avatar = body.avatar
+    await db.flush()
+    await db.commit()
+    await db.refresh(current_user)
+    return current_user
+
+
+@router.put("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_my_password(
+    body: UserPasswordChange,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """修改当前用户密码（需验证旧密码）。"""
+    if not verify_password(body.old_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="旧密码错误",
+        )
+    await svc.set_password(db, current_user, body.new_password)
+    await db.commit()
+    return None
+
+
+# ── 管理员 CRUD ──────────────────────────────────────────────────
 
 
 @router.post("", response_model=UserResponse)
