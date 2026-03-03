@@ -15,6 +15,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { useAuthStore } from '../stores/auth'
+import { resolveAvatarUrl } from '../api/client'
 import { listOrgs, listDepartments } from '../api/orgs'
 import { listRoles } from '../api/roles'
 import { getMe, patchMe, changeMyPassword } from '../api/users'
@@ -156,12 +157,13 @@ onMounted(() => {
       <div class="flex items-start gap-6">
         <NAvatar
           :size="80"
-          :src="profileData?.avatar ?? auth.user?.avatar ?? undefined"
-          :fallback-src="undefined"
+          :src="resolveAvatarUrl(profileData?.avatar ?? auth.user?.avatar)"
           round
           style="flex-shrink: 0"
         >
-          {{ (profileData?.display_name ?? auth.user?.display_name ?? '?')[0] }}
+          <template v-if="!resolveAvatarUrl(profileData?.avatar ?? auth.user?.avatar)">
+            {{ (profileData?.display_name ?? auth.user?.display_name ?? '?').slice(0, 1) }}
+          </template>
         </NAvatar>
         <NDescriptions :column="1" label-placement="left">
           <NDescriptionsItem label="用户名">{{ auth.user?.username ?? '—' }}</NDescriptionsItem>

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NDropdown, NAvatar } from 'naive-ui'
 import { useAuthStore } from '../../stores/auth'
+import { resolveAvatarUrl } from '../../api/client'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,8 +38,10 @@ function handleSelect(key: string) {
     <div class="flex items-center gap-3">
       <NDropdown :options="options" trigger="click" @select="handleSelect">
         <NButton quaternary class="gap-1">
-          <NAvatar round size="small" :src="auth.user?.avatar ?? undefined">
-            {{ (auth.displayName || 'U').slice(0, 1).toUpperCase() }}
+          <NAvatar round size="small" :src="resolveAvatarUrl(auth.user?.avatar)">
+            <template v-if="!resolveAvatarUrl(auth.user?.avatar)">
+              {{ (auth.displayName || 'U').slice(0, 1).toUpperCase() }}
+            </template>
           </NAvatar>
           <span>{{ auth.displayName || '用户' }}</span>
         </NButton>
