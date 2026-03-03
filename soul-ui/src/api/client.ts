@@ -11,6 +11,15 @@ export const apiClient = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+/** 将后端返回的头像路径转为可请求的完整 URL（相对路径会加上 API baseURL） */
+export function resolveAvatarUrl(avatar: string | null | undefined): string | undefined {
+  if (avatar == null || typeof avatar !== 'string' || !avatar.trim()) return undefined
+  const s = avatar.trim()
+  if (s.startsWith('http://') || s.startsWith('https://')) return s
+  const base = (apiClient.defaults.baseURL as string) || ''
+  return base ? `${base.replace(/\/$/, '')}${s.startsWith('/') ? s : `/${s}`}` : s
+}
+
 const REFRESH_KEY = 'soul_ui_refresh_token'
 
 export function getRefreshToken(): string | null {
