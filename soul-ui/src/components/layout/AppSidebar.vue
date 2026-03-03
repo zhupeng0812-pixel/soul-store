@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, h } from 'vue'
+import { ref, computed, h, watch } from 'vue'
 import { NMenu, NButton, NTooltip } from 'naive-ui'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { useResponsive } from '../../composables/useResponsive'
 import {
   canAccessSouls,
   canAccessTemplates,
@@ -14,8 +15,15 @@ import {
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
+const { isNarrowScreen } = useResponsive()
 
-const collapsed = ref(false)
+// 响应式折叠状态
+const collapsed = ref(isNarrowScreen.value)
+
+// 监听屏幕宽度变化，自动折叠/展开
+watch(isNarrowScreen, (narrow) => {
+  collapsed.value = narrow
+}, { immediate: true })
 
 const iconMap: Record<string, string> = {
   dashboard: '📊',

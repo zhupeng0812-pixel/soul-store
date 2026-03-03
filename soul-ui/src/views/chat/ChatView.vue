@@ -9,6 +9,8 @@ import {
   NTag,
   NScrollbar,
   NEmpty,
+  NDrawer,
+  NDrawerContent,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
@@ -22,11 +24,13 @@ import type {
   OpenClawInstanceResponse,
 } from '../../types'
 import { formatDate } from '../../utils/format'
+import { useResponsive } from '../../composables/useResponsive'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
+const { isMobile, isTablet } = useResponsive()
 
 const marked = new Marked(
   markedHighlight({
@@ -53,6 +57,9 @@ const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
 const waitingReply = ref(false)
 const streamingBubble = ref('')
 
+// 响应式 Drawer 控制
+const showSessionDrawer = ref(false)
+
 let sseCleanup: (() => void) | null = null
 
 const breadcrumbItems = computed(() => [
@@ -61,6 +68,9 @@ const breadcrumbItems = computed(() => [
   { label: instance.value?.name ?? '...', path: `/openclaw/${instanceId}` },
   { label: '聊天' },
 ])
+
+// 是否显示侧边栏（非窄屏）
+const showSidebar = computed(() => !isMobile.value && !isTablet.value)
 
 function renderMarkdown(content: string): string {
   try {
@@ -207,10 +217,12 @@ function handleNewSession() {
     sseCleanup = null
   }
   streamingBubble.value = ''
+  showSessionDrawer.value = false
 }
 
 function selectSession(key: string) {
   currentSessionKey.value = key
+  showSessionDrawer.value = false
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -248,8 +260,8 @@ watch(currentSessionKey, (key) => {
     <BreadcrumbNav :items="breadcrumbItems" />
 
     <div class="flex flex-1 gap-4 overflow-hidden" style="min-height: 0">
-      <!-- Session sidebar -->
-      <div class="flex w-56 shrink-0 flex-col rounded-lg border bg-white">
+      <!-- Session sidebar - 桌面端显示 -->
+      <div v-if="showSidebar" class="flex w-56 shrink-0 flex-col rounded-lg border bg-white">
         <div class="flex items-center justify-between border-b px-3 py-2">
           <span class="text-sm font-medium text-gray-600">会话</span>
           <NButton size="tiny" @click="handleNewSession">新建</NButton>
@@ -283,6 +295,10 @@ watch(currentSessionKey, (key) => {
         <!-- Header -->
         <div class="flex items-center justify-between border-b px-4 py-2">
           <NSpace align="center" :size="8">
+            <!-- 移动端会话列表按钮 -->
+            <NButton v-if="!showSidebar" size="small" @click="showSessionDrawer = true">
+              会话列表
+            </NButton>
             <span class="font-medium">{{ instance?.name ?? '...' }}</span>
             <NTag
               v-if="instance"
@@ -329,7 +345,7 @@ watch(currentSessionKey, (key) => {
               :class="msg.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="max-w-[75%] rounded-lg px-3 py-2 text-sm"
+                class="max-w-[85%] rounded-lg px-3 py-2 text-sm sm:max-w-[75%]"
                 :class="
                   msg.role === 'user'
                     ? 'bg-blue-500 text-white'
@@ -352,7 +368,7 @@ watch(currentSessionKey, (key) => {
             </div>
             <!-- Streaming bubble / waiting indicator -->
             <div v-if="streamingBubble || waitingReply" class="mb-4">
-              <div class="max-w-[75%] rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800">
+              <div class="max-w-[85%] rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 sm:max-w-[75%]">
                 <span
                   v-if="streamingBubble"
                   class="prose prose-sm max-w-none"
@@ -390,6 +406,40 @@ watch(currentSessionKey, (key) => {
         </div>
       </div>
     </div>
+
+    <!-- 移动端会话列表面板 -->
+    <NDrawer v-model:show="showSessionDrawer" placement="left" :width="280">
+      <NDrawerContent title="会话列表">
+        <div class="flex flex-col h-full">
+          <div class="flex items-center justify-between mb-4">
+            <span class="text-sm font-medium text-gray-600">会话</span>
+            <NButton size="tiny" @click="handleNewSession">新建</NButton>
+          </div>
+          <div class="flex-1 overflow-auto">
+            <div
+              v-for="s in sessions"
+              :key="s.session_key"
+              class="cursor-pointer border-b px-3 py-3 text-sm transition hover:bg-gray-50 rounded"
+              :class="{ 'bg-blue-50': s.session_key === currentSessionKey }"
+              @click="selectSession(s.session_key)"
+            >
+              <div class="truncate font-medium text-gray-700">
+                {{ s.session_key }}
+              </div>
+              <div class="mt-0.5 text-xs text-gray-400">
+                {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
+              </div>
+            </div>
+            <NEmpty
+              v-if="sessions.length === 0 && !loading"
+              size="small"
+              description="暂无会话"
+              class="mt-8"
+            />
+          </div>
+        </div>
+      </NDrawerContent>
+    </NDrawer>
   </div>
 </template>
 

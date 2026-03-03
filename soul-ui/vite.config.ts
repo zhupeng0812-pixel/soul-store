@@ -18,4 +18,20 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // UI 库单独打包
+          'vendor-ui': ['naive-ui', 'vue', 'vue-router', 'pinia'],
+          // Markdown 渲染相关
+          'vendor-md': ['marked', 'marked-highlight', 'highlight.js'],
+          // Axios 单独打包
+          'vendor-http': ['axios'],
+        },
+      },
+    },
+    // 代码分割大小限制
+    chunkSizeWarningLimit: 1000,
+  },
 })

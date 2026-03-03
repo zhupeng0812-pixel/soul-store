@@ -57,15 +57,49 @@ async function doRefresh(): Promise<string> {
   return data.access_token
 }
 
+// 401 回调
+let unauthorizedCallback: (() => void) | null = null
+
 export function onUnauthorized(callback: () => void) {
-  apiClient.interceptors.response.use(
-    (res) => res,
-    async (err: AxiosError) => {
-      const original = err.config
-      if (err.response?.status !== 401 || !original || (original as { _retry?: boolean })._retry) {
-        if (err.response?.status === 401) callback()
+  unauthorizedCallback = callback
+}
+
+// 错误提示回调
+let errorMessageCallback: ((msg: string) => void) | null = null
+
+export function onApiError(callback: (msg: string) => void) {
+  errorMessageCallback = callback
+}
+
+// HTTP 状态码错误消息映射
+const errorMessages: Record<number, string> = {
+  400: '请求参数错误',
+  401: '登录已过期，请重新登录',
+  403: '无权访问该资源',
+  404: '请求的资源不存在',
+  422: '数据校验失败',
+  429: '请求过于频繁，请稍后再试',
+  500: '服务器内部错误',
+  502: '网关错误',
+  503: '服务暂时不可用',
+}
+
+// 全局响应拦截器
+apiClient.interceptors.response.use(
+  (res) => res,
+  async (err: AxiosError) => {
+    const { response, config, message: axiosMessage } = err
+    const status = response?.status
+    
+    // 处理 401 - Token 过期
+    if (status === 401) {
+      const original = config
+      if (!original || (original as { _retry?: boolean })._retry) {
+        clearTokens()
+        unauthorizedCallback?.()
         return Promise.reject(err)
       }
+      
       try {
         if (!refreshPromise) refreshPromise = doRefresh()
         const token = await refreshPromise
@@ -76,9 +110,42 @@ export function onUnauthorized(callback: () => void) {
       } catch {
         refreshPromise = null
         clearTokens()
-        callback()
+        unauthorizedCallback?.()
         return Promise.reject(err)
       }
     }
+    
+    // 处理 422 - 表单校验错误
+    if (status === 422) {
+      const detail = (response?.data as { detail?: string | string[] })?.detail
+      const msg = Array.isArray(detail) ? detail.join(', ') : (detail || '表单校验失败')
+      errorMessageCallback?.(msg)
+      return Promise.reject(err)
+    }
+    
+    // 处理其他 HTTP 错误
+    if (status && errorMessages[status]) {
+      errorMessageCallback?.(errorMessages[status])
+    } else if (!response) {
+      // 网络错误
+      if (axiosMessage?.includes('timeout')) {
+        errorMessageCallback?.('请求超时，请稍后重试')
+      } else if (axiosMessage?.includes('Network Error')) {
+        errorMessageCallback?.('网络连接失败，请检查网络')
+      }
+    }
+    
+    return Promise.reject(err)
+  }
+)
+
+// 全局请求拦截器 - 添加请求日志（开发环境）
+if (import.meta.env.DEV) {
+  apiClient.interceptors.request.use(
+    (config) => {
+      console.log(`[API] ${config.method?.toUpperCase()} ${config.url}`)
+      return config
+    },
+    (error) => Promise.reject(error)
   )
 }
