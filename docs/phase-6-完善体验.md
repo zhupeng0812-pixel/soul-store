@@ -316,7 +316,306 @@ Phase 6 完成后，产品将达到「公测版」所需的核心体验标准：
 
 ---
 
-## 八、Phase 6 开发总结（2026-03-03 完成）
+## 八、UI 交互需求补充（soul-ui 跟进）
+
+> Core API 已在 2026-03-03 全部实现，本节补充 soul-ui 对应的前端交互需求。
+> soul-ui 技术栈：Vue 3 + Pinia + Naive UI + TypeScript + Axios
+
+---
+
+### UI-F6-01：聊天 SSE 实时推送
+
+**涉及文件**：`src/views/chat/ChatView.vue`、`src/api/chat.ts`
+
+**现状**：`ChatView.vue` 通过 `setInterval` 每 2 秒调用 `listChatMessages(after_id=...)` 轮询新消息。
+
+**需求**：
+
+1. **替换轮询为 SSE 连接**
+
+   - 进入聊天页面时建立 `EventSource`，URL：
+     ```
+     GET /api/v1/chat/stream?instance_id={id}&session_key={key}&access_token={jwt}
+     ```
+   - 监听三类事件：
+     | 事件 | 触发时机 | UI 行为 |
+     |------|---------|---------|
+     | `chat.token` | AI 逐词输出 | 追加到"正在输入"气泡，不保存到消息列表 |
+     | `chat.message` | AI 完整回复 | 替换"正在输入"气泡，添加到消息列表 |
+     | `chat.error` | 出错 | 气泡显示红色错误文本 |
+
+2. **流式输出气泡**
+
+   - 发送消息后立刻显示一个"AI 正在输入"气泡（带打字光标 `▋`）
+   - 每收到 `chat.token` 将 `delta` 追加到气泡文本（使用 `+=`）
+   - 收到 `chat.message` 时用完整内容替换，渲染 Markdown
+
+3. **断线重连**
+
+   - `EventSource` 原生会自动重连，**同时**在 `onopen` 回调里调用 `listChatMessages(after_id=lastMsgId)` 补回断线期间消息
+   - 重连中显示"连接中…"状态提示（顶部小横条）
+
+4. **API 层新增**（`src/api/chat.ts`）：
+   ```ts
+   // 注意：SSE 直接用 EventSource，不走 axios
+   export function openChatStream(instanceId: string, sessionKey: string): EventSource
+   ```
+
+5. **Session Key 管理**：SSE 连接和发送消息共用同一个 `session_key`；切换会话时先关闭旧 EventSource，再建立新连接。
+
+---
+
+### UI-F6-02：OpenClaw 实例 PATCH
+
+**涉及文件**：`src/views/openclaw/OpenClawDetailView.vue`、`src/api/openclaw.ts`
+
+**现状**：`patchOpenClawInstance(id, {name?, soul_id?})` 已存在于 `src/api/openclaw.ts`，但注释写明"后端可能尚未支持"；保存成功后不显示重新部署提示。
+
+**需求**：
+
+1. **确认启用 PATCH**：移除"后端可能尚未支持"注释，后端已完整实现。
+
+2. **修改 soul_id 后显示提示**：
+   - 保存成功后，若 `soul_id` 发生变化，弹出 `NAlert`（类型 warning）：
+     > "Soul 绑定已更新，实例需重新部署才能生效。"
+   - 提示下方显示"立即部署"按钮，点击触发 `deployOpenClawInstance`
+
+3. **解绑 Soul**：
+   - soul 选择器增加"无（解绑）"选项（值为 `null`）
+   - 解绑后提示：
+     > "已解绑 Soul，下次重新部署后 soul-agent sidecar 将被移除。"
+
+---
+
+### UI-F6-03：SSH 连接池（纯后端，无 UI 变更）
+
+SSH 连接池为后端服务层优化，soul-ui 不需要任何修改。
+用户感知到的变化：文件树展开响应速度明显加快（~200ms → <50ms）。
+
+---
+
+### UI-F6-04：个人用户信息管理
+
+**涉及文件**：`src/views/settings/ProfileView.vue`、`src/api/users.ts`
+
+**现状**：`ProfileView.vue` 可展示并编辑 `display_name` / `email` / `phone`，但：
+- 无头像展示/上传
+- 无修改密码功能
+- 使用旧版 `updateUser(id, body)` 而非新增的 `/users/me` 端点
+
+**需求**：
+
+1. **切换到 `/users/me` 端点**：
+   - 读取改用 `GET /users/me`
+   - 保存改用 `PATCH /users/me`（仅发送修改字段）
+   - **新增 API**（`src/api/users.ts`）：
+     ```ts
+     export const fetchMe = () => request.get<UserResponse>('/users/me')
+     export const patchMe = (body: {display_name?: string; avatar?: string}) =>
+       request.patch<UserResponse>('/users/me', body)
+     export const changeMyPassword = (body: {old_password: string; new_password: string}) =>
+       request.put('/users/me/password', body)
+     ```
+
+2. **头像模块**：
+   - 在用户名上方显示头像（`NAvatar`，大小 80px）
+   - 头像为 URL 字符串（avatar 字段），提供文本框输入头像 URL
+   - 可选：支持从 Gravatar 自动拉取（邮箱 MD5 → Gravatar URL）
+
+3. **修改密码**：
+   - 在个人信息卡片下方增加"修改密码"折叠区域（`NCollapse`）
+   - 表单字段：旧密码、新密码、确认新密码
+   - 验证：新密码 ≥ 8 位；确认密码与新密码一致
+   - 旧密码错误时 API 返回 400，展示"旧密码不正确"错误
+
+4. **导航栏同步**：
+   - 修改 `display_name` 或 `avatar` 保存成功后，更新 `authStore.user`
+   - `AppHeader.vue` 的用户昵称/头像即时刷新（已依赖 `authStore.displayName`）
+
+---
+
+### UI-F6-05：soul.sync 推送（后端驱动，UI 感知）
+
+**涉及文件**：`src/views/openclaw/OpenClawDetailView.vue`
+
+**现状**：无感知。soul.sync 由 soul-agent 内部处理，UI 无需显式触发。
+
+**需求**：
+
+1. **同步状态提示**（可选 Nice-to-have）：
+   - Soul 详情页保存后，如实例在线，用小图标 ✓ 提示"已实时同步至 N 个在线实例"
+   - 通过 `/api/v1/shells/openclaw?soul_id={id}` 查询关联实例数量（或利用现有列表）
+
+2. **无需前端触发 soul.sync**：后端在 PUT/PATCH soul 时自动推送，UI 只需保证保存操作正常发出即可。
+
+---
+
+### UI-F6-06：部署日志持久化
+
+**涉及文件**：`src/views/openclaw/OpenClawDetailView.vue`、`src/api/openclaw.ts`
+
+**现状**：
+- 日志区域调用 `getOpenClawInstanceLogs(id, 200)` 获取 SSH stdout（无历史、无结构）
+- 部署中无实时追加，需手动点刷新
+
+**需求**：
+
+1. **新增 API**（`src/api/openclaw.ts`）：
+   ```ts
+   export const getDeployLogs = (id: string, limit = 10) =>
+     request.get<DeployLogResponse[]>(`/shells/openclaw/${id}/deploy-logs`, { params: { limit } })
+   ```
+   类型定义：
+   ```ts
+   interface DeployLogResponse {
+     id: string
+     action: 'deploy' | 'stop' | 'restart'
+     status: 'running' | 'success' | 'failed'
+     log_text: string | null
+     started_at: string
+     finished_at: string | null
+   }
+   ```
+
+2. **部署历史 Tab**：
+   - 实例详情页新增"部署历史"Tab（与现有"日志"Tab 并列）
+   - 显示最近 10 条部署记录，列：操作类型、状态（带颜色 Tag）、开始时间、耗时
+   - 点击某条记录展开 `log_text`（`NCode` 组件，深色背景，等宽字体）
+
+3. **实时日志（部署进行中）**：
+   - 触发 deploy/stop/restart 后，自动切换到"部署历史"Tab
+   - 对 `status=running` 的记录，每 2 秒轮询一次（`getDeployLogs`），追加最新 `log_text` 内容
+   - `status` 变为 `success`/`failed` 后停止轮询，显示最终状态 Tag
+
+4. **状态 Tag 颜色**：
+   | status | Naive UI type |
+   |--------|--------------|
+   | running | info + 转圈图标 |
+   | success | success |
+   | failed | error |
+
+---
+
+### UI-F6-07：soul-agent 批量更新
+
+**涉及文件**：`src/views/ecs/EcsDetailView.vue`、`src/api/ecs.ts`
+
+**现状**：ECS 详情页显示 SSH 配置、可做连接测试和命令执行，无 soul-agent 相关操作。
+
+**需求**：
+
+1. **新增 API**（`src/api/ecs.ts`）：
+   ```ts
+   export const batchUpdateSoulAgents = (ecsId: string) =>
+     request.post<{ updated: number; failed: number; log: string }>(
+       `/shells/ecs/${ecsId}/update-soul-agents`
+     )
+   ```
+
+2. **ECS 详情页新增操作区**：
+   - 在 ECS 详情页底部增加"Soul Agent 管理"卡片
+   - 按钮："批量更新所有 soul-agent"（需 `shell:deploy` 权限）
+   - 点击前显示确认对话框：
+     > "将依次重启该 ECS 上所有 soul-agent 容器（间隔 2 秒），期间对应实例短暂断线。确认继续？"
+   - 执行中按钮 loading，完成后显示结果：
+     - 成功：`成功更新 N 个容器`（绿色）
+     - 部分失败：`更新 N 个，失败 M 个`（黄色）
+   - 展开显示 `log` 文本（操作详情）
+
+---
+
+### UI-F6-08：文件管理完整操作
+
+**涉及文件**：`src/components/OpenClawFileManager.vue`、`src/api/openclaw.ts`
+
+**现状**：`OpenClawFileManager.vue` 支持文件树展开、文本文件读取和保存，但缺少新建、删除、重命名、上传。
+
+**需求**：
+
+1. **新增 API**（`src/api/openclaw.ts`）：
+   ```ts
+   // 创建目录
+   export const createOpenClawDir = (instanceId: string, path: string) =>
+     request.post(`/openclaw/${instanceId}/files/${path}`)
+
+   // 重命名/移动
+   export const renameOpenClawFile = (instanceId: string, path: string, newPath: string) =>
+     request.patch(`/openclaw/${instanceId}/files/${path}`, { new_path: newPath })
+
+   // 删除
+   export const deleteOpenClawFile = (instanceId: string, path: string) =>
+     request.delete(`/openclaw/${instanceId}/files/${path}`)
+
+   // 上传（二进制）
+   export const uploadOpenClawFile = (instanceId: string, path: string, file: File) => {
+     return request.put(`/openclaw/${instanceId}/files/${path}`, file, {
+       headers: { 'Content-Type': file.type || 'application/octet-stream' }
+     })
+   }
+   ```
+
+2. **文件树右键菜单 / 操作按钮**：
+   - 在每个文件/目录节点 hover 时显示操作图标（`...` 下拉或独立图标）：
+
+   | 节点类型 | 可用操作 |
+   |---------|---------|
+   | 目录 | 新建文件、新建子目录、重命名、删除 |
+   | 文本文件 | 重命名、删除、下载 |
+   | 二进制文件 | 重命名、删除、下载 |
+
+3. **新建文件/目录**：
+   - 点击后在树节点下方内联输入框（`NInput`，自动 focus）
+   - 回车确认，Esc 取消
+   - 确认后刷新对应父节点的子列表
+
+4. **重命名**：
+   - 双击节点名称进入编辑模式（内联 `NInput`）
+   - 回车提交，调用 `renameOpenClawFile`
+   - 不允许跨目录移动（仅同目录改名）
+
+5. **删除**：
+   - 弹出 `NPopconfirm` 确认：
+     - 文件："删除文件 `xxx.md`？此操作不可撤销。"
+     - 非空目录："目录 `xxx/` 非空，将递归删除所有内容，确认继续？"
+   - 删除成功后从树中移除节点
+
+6. **文件上传**：
+   - 在文件树顶部工具栏增加"上传"按钮
+   - 弹出 `NUpload`（Naive UI 上传组件），`accept="*"`，`max-size="50MB"`
+   - 上传路径为当前选中目录（默认根目录）
+   - 上传完成后刷新当前目录节点
+
+7. **文件下载**：
+   - 对文件节点增加"下载"按钮，调用 `getOpenClawFile(instanceId, path)` 并触发 `blob` 下载：
+     ```ts
+     const blob = new Blob([content])
+     const url = URL.createObjectURL(blob)
+     // trigger <a download> click
+     ```
+
+---
+
+### UI 交互需求优先级汇总
+
+| ID | UI 需求 | 对应后端 | 优先级 | 工作量估计 |
+|----|---------|---------|--------|-----------|
+| UI-F6-01 | 聊天 SSE 替换轮询 + 流式气泡 | F6-01 ✅ | P0 | 高 |
+| UI-F6-04a | 个人信息页切换 `/me` 端点 | F6-04 ✅ | P0 | 低 |
+| UI-F6-04b | 修改密码表单 | F6-04 ✅ | P0 | 低 |
+| UI-F6-04c | 头像展示/URL 编辑 | F6-04 ✅ | P0 | 低 |
+| UI-F6-02 | PATCH 确认启用 + 重部署提示 | F6-02 ✅ | P0 | 低 |
+| UI-F6-06a | 部署历史 Tab + 日志展开 | F6-06 ✅ | P1 | 中 |
+| UI-F6-06b | 部署进行中实时追加日志 | F6-06 ✅ | P1 | 低 |
+| UI-F6-08a | 文件删除（含确认） | F6-08 ✅ | P1 | 低 |
+| UI-F6-08b | 新建文件/目录 | F6-08 ✅ | P1 | 中 |
+| UI-F6-08c | 文件重命名 | F6-08 ✅ | P1 | 低 |
+| UI-F6-08d | 文件上传 | F6-08 ✅ | P1 | 中 |
+| UI-F6-07 | ECS 页批量更新 soul-agent | F6-07 ✅ | P2 | 低 |
+| UI-F6-05 | Soul 保存后同步实例提示 | F6-05 ✅ | P2（可选）| 低 |
+
+---
+
+## 九、Core 开发总结（2026-03-03 完成）
 
 ### 完成情况
 
