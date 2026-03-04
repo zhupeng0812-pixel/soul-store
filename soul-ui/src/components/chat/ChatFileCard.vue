@@ -115,12 +115,12 @@ async function downloadFile() {
     >
       🖼️ 图片加载失败，点击重试
     </div>
-    <!-- 图片正常显示 -->
+    <!-- 图片正常显示：block 防止被父级行高压扁，h-auto 保持原始比例 -->
     <img
       v-else-if="blobUrl"
       :src="blobUrl"
       :alt="attachment.name"
-      class="max-w-[240px] max-h-[180px] rounded-lg object-cover cursor-pointer"
+      class="block max-w-[240px] max-h-[180px] w-auto h-auto rounded-lg cursor-pointer"
       @click="downloadFile"
     />
     <div class="text-xs mt-0.5 opacity-60">{{ attachment.name }}</div>
