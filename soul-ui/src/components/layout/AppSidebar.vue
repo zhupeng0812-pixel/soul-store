@@ -189,6 +189,9 @@ const keyToPath: Record<string, string> = {
   'openclaw-list': '/openclaw',
   'openclaw-create': '/openclaw/create',
   chat: '/chat',
+  'skills-list': '/skills',
+  'skills-new': '/skills/new',
+  'token-usage': '/monitoring/tokens',
   'ecs-list': '/ecs',
   'ecs-create': '/ecs/create',
   users: '/settings/users',
@@ -208,6 +211,8 @@ const activeKey = computed(() => {
   if (path.startsWith('/shells')) return path === '/shells' ? 'shells-list' : 'shells'
   if (path.startsWith('/openclaw')) return path === '/openclaw' ? 'openclaw-list' : path === '/openclaw/create' ? 'openclaw-create' : 'openclaw'
   if (path.startsWith('/chat')) return 'chat'
+  if (path.startsWith('/skills')) return path === '/skills' ? 'skills-list' : path === '/skills/new' ? 'skills-new' : 'skills'
+  if (path.startsWith('/monitoring/tokens')) return 'token-usage'
   if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
   if (path.startsWith('/settings/users')) return 'users'
   if (path.startsWith('/settings/orgs')) return 'orgs'
