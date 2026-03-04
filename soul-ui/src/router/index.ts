@@ -43,6 +43,7 @@ const routes = [
       { path: 'skills/review', name: 'SkillReview', component: () => import('../views/skills/SkillReview.vue'), meta: { title: '审核队列' } },
       { path: 'skills/:id', name: 'SkillDetail', component: () => import('../views/skills/SkillDetail.vue'), meta: { title: '技能详情' } },
       { path: 'skills/:id/edit', name: 'SkillEdit', component: () => import('../views/skills/SkillEdit.vue'), meta: { title: '编辑技能' } },
+      { path: 'monitoring/tokens', name: 'TokenUsage', component: () => import('../views/monitoring/TokenUsageView.vue'), meta: { title: 'Token 统计' } },
     ],
   },
 ]

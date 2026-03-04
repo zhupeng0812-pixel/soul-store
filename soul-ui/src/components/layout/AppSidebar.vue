@@ -45,6 +45,8 @@ const iconMap: Record<string, string> = {
   skills: '🧩',
   'skills-list': '📋',
   'skills-create': '➕',
+  monitoring: '📈',
+  'token-usage': '🪙',
   settings: '⚙️',
   users: '👥',
   orgs: '🏢',
@@ -132,6 +134,14 @@ const menuOptions = computed(() => {
     children: [
       { label: '技能列表', key: 'skills-list', path: '/skills', icon: renderIcon('skills-list') },
       { label: '上传技能', key: 'skills-new', path: '/skills/new', icon: renderIcon('skills-create') },
+    ],
+  })
+  items.push({
+    label: '监控',
+    key: 'monitoring',
+    icon: renderIcon('monitoring'),
+    children: [
+      { label: 'Token 统计', key: 'token-usage', path: '/monitoring/tokens', icon: renderIcon('token-usage') },
     ],
   })
   if (canAccessEcs(auth.user)) {

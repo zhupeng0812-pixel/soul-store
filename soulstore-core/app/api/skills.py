@@ -579,3 +579,51 @@ async def refresh_env(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Instance bridge is offline",
         )
+
+
+# ─── 实例资源监控（F7-16）──────────────────────────────────────────────────────
+
+import time as _time
+from datetime import datetime as _dt, timezone as _tz
+from typing import Optional as _Optional
+from pydantic import BaseModel as _BaseModel
+
+
+class InstanceResourceStats(_BaseModel):
+    instance_id: uuid.UUID
+    bridge_connected: bool
+    available_bins: list[str]
+    available_env: list[str]
+    platform_os: str
+    skill_count: int
+    enabled_skill_count: int
+    collected_at: _dt
+
+
+@router.get("/instances/{instance_id}/stats", response_model=InstanceResourceStats)
+async def get_instance_stats(
+    instance_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """返回 OpenClaw 实例的资源快照（环境信息 + Bridge 状态 + 已安装技能概要）。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+
+    skills_result = await db.execute(
+        select(InstanceSkill).where(InstanceSkill.instance_id == instance_id)
+    )
+    inst_skills = skills_result.scalars().all()
+
+    return InstanceResourceStats(
+        instance_id=instance_id,
+        bridge_connected=bridge_pool.is_connected(str(instance_id)),
+        available_bins=instance.available_bins or [],
+        available_env=instance.available_env or [],
+        platform_os=instance.platform_os or "linux",
+        skill_count=len(inst_skills),
+        enabled_skill_count=sum(1 for s in inst_skills if s.enabled),
+        collected_at=_dt.now(_tz.utc),
+    )

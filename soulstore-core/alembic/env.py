@@ -24,6 +24,7 @@ from app.models.possession import Possession
 from app.models.apikey import ApiKey
 from app.models.deploy_log import DeployLog
 from app.models.skill import Skill, InstanceSkill
+from app.models.token_usage import TokenUsage
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

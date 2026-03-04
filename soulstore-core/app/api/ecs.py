@@ -1,6 +1,10 @@
+import time
 import uuid
+from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user, require_permissions
@@ -18,6 +22,26 @@ from app.schemas.ecs import (
 )
 from app.services import ecs_service as ecs_svc
 from app.services import ssh_service as ssh_svc
+
+# 简单内存缓存，避免高频 SSH 采集
+_stats_cache: dict[str, tuple[dict, float]] = {}
+_CACHE_TTL = 30  # 秒
+
+
+class EcsResourceStats(BaseModel):
+    ecs_id: uuid.UUID
+    cpu_usage_percent: Optional[float] = None
+    memory_total_mb: Optional[int] = None
+    memory_used_mb: Optional[int] = None
+    memory_usage_percent: Optional[float] = None
+    disk_total_gb: Optional[float] = None
+    disk_used_gb: Optional[float] = None
+    disk_usage_percent: Optional[float] = None
+    load_avg_1m: Optional[float] = None
+    uptime_seconds: Optional[int] = None
+    collected_at: datetime
+    from_cache: bool = False
+    error: Optional[str] = None
 
 router = APIRouter(prefix="/ecs", tags=["ecs"])
 
@@ -183,3 +207,95 @@ async def ecs_ssh_exec(
         timeout=body.timeout,
         working_directory=body.working_directory,
     )
+
+
+@router.get("/{ecs_id}/stats", response_model=EcsResourceStats)
+async def get_ecs_stats(
+    ecs_id: uuid.UUID,
+    force_refresh: bool = False,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("ecs:read")),
+):
+    """
+    采集 ECS 宿主机资源监控数据（CPU/内存/磁盘/负载）。
+    结果缓存 30s，可通过 force_refresh=true 强制刷新。
+    """
+    org_id = _org_id_for_scope(current_user)
+    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    if not ecs:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
+
+    cache_key = str(ecs_id)
+    now_ts = time.monotonic()
+    if not force_refresh and cache_key in _stats_cache:
+        cached_data, cached_at = _stats_cache[cache_key]
+        if now_ts - cached_at < _CACHE_TTL:
+            return EcsResourceStats(**cached_data, from_cache=True)
+
+    stats = EcsResourceStats(
+        ecs_id=ecs_id,
+        collected_at=datetime.now(timezone.utc),
+    )
+
+    # 一次 SSH 执行，采集所有指标
+    cmd = (
+        "echo '---CPU---' && "
+        "grep 'cpu ' /proc/stat | awk '{idle=$5; total=0; for(i=2;i<=NF;i++) total+=$i; "
+        "print (total-idle)/total*100}' && "
+        "echo '---MEM---' && "
+        "free -m | awk 'NR==2{print $2,$3}' && "
+        "echo '---DISK---' && "
+        "df -BG / | awk 'NR==2{gsub(/G/,\"\",$2); gsub(/G/,\"\",$3); "
+        "gsub(/%/,\"\",$5); print $2,$3,$5}' && "
+        "echo '---LOAD---' && "
+        "cat /proc/loadavg | awk '{print $1}' && "
+        "echo '---UPTIME---' && "
+        "awk '{print int($1)}' /proc/uptime"
+    )
+
+    result = await ssh_svc.execute_command(db, ecs_id, command=cmd, timeout=10)
+
+    if result.exit_code != 0 or result.stderr:
+        stats.error = result.stderr or "SSH command failed"
+    else:
+        try:
+            lines = result.stdout.strip().splitlines()
+            sections: dict[str, list[str]] = {}
+            cur = ""
+            for line in lines:
+                if line.startswith("---") and line.endswith("---"):
+                    cur = line.strip("-")
+                else:
+                    sections.setdefault(cur, []).append(line.strip())
+
+            if "CPU" in sections and sections["CPU"]:
+                stats.cpu_usage_percent = round(float(sections["CPU"][0]), 1)
+
+            if "MEM" in sections and sections["MEM"]:
+                parts = sections["MEM"][0].split()
+                stats.memory_total_mb = int(parts[0])
+                stats.memory_used_mb = int(parts[1])
+                if stats.memory_total_mb > 0:
+                    stats.memory_usage_percent = round(
+                        stats.memory_used_mb / stats.memory_total_mb * 100, 1
+                    )
+
+            if "DISK" in sections and sections["DISK"]:
+                parts = sections["DISK"][0].split()
+                stats.disk_total_gb = float(parts[0])
+                stats.disk_used_gb = float(parts[1])
+                stats.disk_usage_percent = float(parts[2])
+
+            if "LOAD" in sections and sections["LOAD"]:
+                stats.load_avg_1m = float(sections["LOAD"][0])
+
+            if "UPTIME" in sections and sections["UPTIME"]:
+                stats.uptime_seconds = int(sections["UPTIME"][0])
+        except Exception as e:
+            stats.error = f"Parse error: {e}"
+
+    cache_data = stats.model_dump()
+    cache_data["ecs_id"] = str(cache_data["ecs_id"])
+    _stats_cache[cache_key] = (stats.model_dump(), now_ts)
+
+    return stats
