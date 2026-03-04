@@ -20,9 +20,7 @@ router = APIRouter(prefix="/token-usage", tags=["token-usage"])
 
 
 def _is_admin(user: User) -> bool:
-    return getattr(user, "is_superadmin", False) or (
-        user.role in ("admin", "superadmin") if hasattr(user, "role") else False
-    )
+    return user.type in ("admin", "superadmin")
 
 
 class TokenUsageRecord(BaseModel):
@@ -89,14 +87,11 @@ async def list_my_usage(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """返回当前用户的 Token 用量明细（最近 N 条）。"""
-    result = await db.execute(
-        select(TokenUsage)
-        .where(TokenUsage.user_id == current_user.id)
-        .order_by(TokenUsage.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    """返回 Token 用量明细（admin 可查全部，普通用户只查自己）。"""
+    q = select(TokenUsage).order_by(TokenUsage.created_at.desc())
+    if not _is_admin(current_user):
+        q = q.where(TokenUsage.user_id == current_user.id)
+    result = await db.execute(q.limit(limit).offset(offset))
     return result.scalars().all()
 
 
