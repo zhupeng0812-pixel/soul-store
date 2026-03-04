@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { nextTick } from 'vue'
+import { mount, flushPromises } from '@vue/test-utils'
 import ChatFileCard from '../chat/ChatFileCard.vue'
 import type { ChatAttachment } from '../../types'
 
@@ -11,6 +12,21 @@ vi.mock('../../api/client', () => ({
     },
   },
 }))
+
+// mock global fetch：模拟带鉴权的图片请求返回成功 Blob
+const mockBlob = new Blob(['fake-image-data'], { type: 'image/png' })
+const mockBlobUrl = 'blob:http://localhost/mock-uuid'
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    ok: true,
+    blob: () => Promise.resolve(mockBlob),
+  }))
+  vi.stubGlobal('URL', {
+    createObjectURL: vi.fn(() => mockBlobUrl),
+    revokeObjectURL: vi.fn(),
+  })
+})
 
 describe('ChatFileCard', () => {
   const imageAttachment: ChatAttachment = {
@@ -29,12 +45,42 @@ describe('ChatFileCard', () => {
     mime_type: 'text/csv',
   }
 
-  it('renders image attachment with img tag', () => {
+  it('fetches image with Authorization header and renders via blob URL', async () => {
     const wrapper = mount(ChatFileCard, {
       props: { attachment: imageAttachment, instanceId: 'inst-1', role: 'user' },
     })
-    expect(wrapper.find('img').exists()).toBe(true)
-    expect(wrapper.find('img').attributes('src')).toContain('uploads/test.png')
+    await flushPromises()
+    // fetch 应携带 Authorization
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining('uploads/test.png'),
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-token' }) })
+    )
+    // 图片 src 应为 blob URL
+    const img = wrapper.find('img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe(mockBlobUrl)
+  })
+
+  it('shows loading placeholder while fetching image', async () => {
+    // fetch 永不 resolve，模拟加载中状态
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    const wrapper = mount(ChatFileCard, {
+      props: { attachment: imageAttachment, instanceId: 'inst-1' },
+    })
+    // 等待 onMounted 执行（设置 imageLoading = true）
+    await nextTick()
+    expect(wrapper.text()).toContain('加载中')
+    expect(wrapper.find('img').exists()).toBe(false)
+  })
+
+  it('shows error placeholder when fetch fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')))
+    const wrapper = mount(ChatFileCard, {
+      props: { attachment: imageAttachment, instanceId: 'inst-1' },
+    })
+    await flushPromises()
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.text()).toContain('图片加载失败')
   })
 
   it('renders file attachment with card layout', () => {
@@ -92,10 +138,11 @@ describe('ChatFileCard', () => {
     expect(wrapper.text()).toContain('下载')
   })
 
-  it('shows image filename below image', () => {
+  it('shows image filename below image', async () => {
     const wrapper = mount(ChatFileCard, {
       props: { attachment: imageAttachment, instanceId: 'inst-1' },
     })
+    await flushPromises()
     expect(wrapper.text()).toContain('test.png')
   })
 })

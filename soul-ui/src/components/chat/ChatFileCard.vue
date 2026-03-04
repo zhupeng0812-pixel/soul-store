@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { NButton } from 'naive-ui'
 import type { ChatAttachment } from '../../types'
 import { apiClient } from '../../api/client'
@@ -33,17 +33,52 @@ const formattedSize = computed(() => {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 })
 
-const imageUrl = computed(() => {
-  if (!isImage.value) return null
+// ── Blob URL（方案 A）──────────────────────────────────────────────────────────
+// <img src> 不携带 Authorization 头，直接使用 API URL 会触发 401。
+// 改为在组件挂载时用 fetch + Authorization 拉取图片，转为 blob: URL 后再赋给 <img>。
+const blobUrl = ref<string | null>(null)
+const imageLoading = ref(false)
+const imageError = ref(false)
+
+function buildFileUrl(): string {
   const base = (apiClient.defaults.baseURL as string) || ''
   return `${base}/api/v1/openclaw/${props.instanceId}/files/${props.attachment.path}`
+}
+
+async function fetchBlobUrl() {
+  if (!isImage.value) return
+  imageLoading.value = true
+  imageError.value = false
+  try {
+    const response = await fetch(buildFileUrl(), {
+      headers: {
+        Authorization: apiClient.defaults.headers.common['Authorization'] as string || '',
+      },
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    blobUrl.value = URL.createObjectURL(blob)
+  } catch {
+    imageError.value = true
+  } finally {
+    imageLoading.value = false
+  }
+}
+
+onMounted(() => {
+  if (isImage.value) fetchBlobUrl()
+})
+
+onUnmounted(() => {
+  if (blobUrl.value) {
+    URL.revokeObjectURL(blobUrl.value)
+    blobUrl.value = null
+  }
 })
 
 async function downloadFile() {
-  const base = (apiClient.defaults.baseURL as string) || ''
-  const url = `${base}/api/v1/openclaw/${props.instanceId}/files/${props.attachment.path}`
   try {
-    const response = await fetch(url, {
+    const response = await fetch(buildFileUrl(), {
       headers: {
         Authorization: apiClient.defaults.headers.common['Authorization'] as string || '',
       },
@@ -64,11 +99,28 @@ async function downloadFile() {
 <template>
   <!-- 图片类型 -->
   <div v-if="isImage" class="mt-1">
+    <!-- 加载中占位 -->
+    <div
+      v-if="imageLoading"
+      class="flex h-[120px] w-[200px] items-center justify-center rounded-lg bg-white/20 text-xs opacity-60"
+    >
+      加载中…
+    </div>
+    <!-- 加载失败占位 -->
+    <div
+      v-else-if="imageError"
+      class="flex h-[60px] w-[200px] items-center justify-center rounded-lg bg-white/20 text-xs opacity-60 cursor-pointer"
+      title="点击重试"
+      @click="fetchBlobUrl"
+    >
+      🖼️ 图片加载失败，点击重试
+    </div>
+    <!-- 图片正常显示 -->
     <img
-      :src="imageUrl!"
+      v-else-if="blobUrl"
+      :src="blobUrl"
       :alt="attachment.name"
       class="max-w-[240px] max-h-[180px] rounded-lg object-cover cursor-pointer"
-      loading="lazy"
       @click="downloadFile"
     />
     <div class="text-xs mt-0.5 opacity-60">{{ attachment.name }}</div>

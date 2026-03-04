@@ -1,0 +1,215 @@
+# ISS-001：聊天气泡图片无法显示（401 鉴权失败）
+
+> 状态：**已修复**
+> 发现日期：2026-03-04
+> 修复日期：2026-03-04
+> 影响版本：Phase-7 Sprint-2 初始实现
+> 修复版本：Phase-7 Sprint-5 收尾期间
+
+---
+
+## 一、问题描述
+
+用户在聊天界面上传图片后发送，消息气泡中图片区域空白（无法渲染），仅显示文件名文本。
+
+**复现路径**：
+
+1. 进入聊天页面（`/chat/:instanceId`）
+2. 粘贴图片 / 点击 📎 上传图片
+3. 发送消息
+4. 消息气泡中图片不显示，只有文件名
+
+**DOM 表现**：
+
+```html
+<!-- 气泡内预期渲染图片，实际只显示了文字内容 -->
+<div class="... bg-blue-500 text-white">
+  tell me what is in this image mascot-no-bg.png 2026/03/04 10:07
+</div>
+```
+
+---
+
+## 二、根本原因
+
+### 核心问题：`<img src>` 不携带 `Authorization` Header
+
+**原始代码**（`soul-ui/src/components/chat/ChatFileCard.vue`）：
+
+```typescript
+// 直接用 REST API URL 作为 <img> 的 src
+const imageUrl = computed(() => {
+  const base = apiClient.defaults.baseURL || ''
+  return `${base}/api/v1/openclaw/${instanceId}/files/${attachment.path}`
+})
+```
+
+```html
+<img :src="imageUrl" :alt="attachment.name" />
+```
+
+### 原因链路
+
+```
+<img src="http://127.0.0.1:8000/api/v1/openclaw/{id}/files/uploads/xxx.png">
+        ↓
+  浏览器发起 GET 请求（裸 HTTP，不携带任何自定义 Header）
+        ↓
+  FastAPI 端点：GET /openclaw/{id}/files/{path}
+  → current_user: User = Depends(get_current_user)  ← 强制鉴权
+        ↓
+  请求头中无 Authorization → 返回 HTTP 401 Unauthorized
+        ↓
+  浏览器无法加载图片 → img 破损 / 空白
+```
+
+### 涉及后端端点
+
+**`soulstore-core/app/api/openclaw_files.py`**：
+
+```python
+@router.get("/{instance_id}/files/{path:path}")
+async def get_instance_files(
+    instance_id: uuid.UUID,
+    path: str = "",
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # ← 必须鉴权
+):
+    ...
+```
+
+所有文件（含图片）的读取接口均需 Bearer Token，这是正确的安全设计。问题出在前端的渲染方式。
+
+---
+
+## 三、修复方案（方案 A：Blob URL）
+
+**文件**：`soul-ui/src/components/chat/ChatFileCard.vue`
+
+**思路**：不再将 API URL 直接赋给 `<img src>`，改为在组件挂载时用 `fetch` 手动携带 `Authorization` Header 下载图片数据，转换为 `blob:` URL，再赋给 `<img src>`。
+
+```typescript
+const blobUrl = ref<string | null>(null)
+const imageLoading = ref(false)
+const imageError = ref(false)
+
+async function fetchBlobUrl() {
+  imageLoading.value = true
+  imageError.value = false
+  try {
+    const response = await fetch(buildFileUrl(), {
+      headers: {
+        Authorization: apiClient.defaults.headers.common['Authorization'] || '',
+      },
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    blobUrl.value = URL.createObjectURL(blob)
+  } catch {
+    imageError.value = true
+  } finally {
+    imageLoading.value = false
+  }
+}
+
+onMounted(() => {
+  if (isImage.value) fetchBlobUrl()
+})
+
+onUnmounted(() => {
+  if (blobUrl.value) {
+    URL.revokeObjectURL(blobUrl.value)  // 释放内存
+    blobUrl.value = null
+  }
+})
+```
+
+**三态 UI**：
+
+| 状态 | 显示内容 |
+|------|---------|
+| 加载中（`imageLoading = true`） | 灰色占位块 + "加载中…" |
+| 加载失败（`imageError = true`） | 错误提示 + 点击重试 |
+| 加载成功（`blobUrl != null`） | 正常显示图片 |
+
+**关键特性**：
+- `onUnmounted` 时调用 `URL.revokeObjectURL()` 防止内存泄漏
+- 加载失败时提供点击重试（重新调用 `fetchBlobUrl()`）
+- 复用已有 `downloadFile()` 的 fetch 鉴权逻辑，代码内聚
+
+---
+
+## 四、测试变更
+
+**文件**：`soul-ui/src/components/__tests__/ChatFileCard.spec.ts`
+
+新增/修改 3 个测试用例：
+
+| 测试用例 | 验证内容 |
+|---------|---------|
+| `fetches image with Authorization header and renders via blob URL` | fetch 携带 Token，`<img src>` 为 blob URL |
+| `shows loading placeholder while fetching image` | 加载中状态显示占位块 |
+| `shows error placeholder when fetch fails` | 网络失败显示错误提示 |
+
+测试结果：**52/52 通过**（原 9 项 → 11 项，新增 2 项）。
+
+---
+
+## 五、为何不选择其他方案
+
+| 方案 | 描述 | 未选原因 |
+|------|------|---------|
+| **方案 B：Token in Query** | 后端支持 `?token=xxx` 跳过 Header 鉴权 | Token 暴露在 URL / 浏览器历史 / 服务器日志中，存在安全风险；需改后端 |
+| **方案 C：Intersection Observer + 全局缓存** | 滚入视口时才 fetch，全局 Map 缓存 blob URL | 实现复杂，当前规模无必要；可作为后续优化 |
+
+---
+
+## 六、未来优化建议
+
+### 建议 1：全局 Blob URL 缓存（方案 C 升级）
+
+当对话消息很多（50+ 条含图片）时，每个 `ChatFileCard` 组件挂载都会独立 fetch 一次，同一张图片重复上传后会重复请求。
+
+**建议**：在 `composables/` 目录建立全局 `useImageBlobCache` composable：
+
+```typescript
+// composables/useImageBlobCache.ts
+const cache = new Map<string, string>() // path → blobUrl
+
+export function useImageBlobCache() {
+  async function getBlobUrl(path: string, fetchFn: () => Promise<Blob>): Promise<string> {
+    if (cache.has(path)) return cache.get(path)!
+    const blob = await fetchFn()
+    const url = URL.createObjectURL(blob)
+    cache.set(path, url)
+    return url
+  }
+  return { getBlobUrl }
+}
+```
+
+### 建议 2：Intersection Observer 懒加载
+
+对于长对话，大量图片不在视口内时不需要立即加载。在 `ChatFileCard` 中用 `IntersectionObserver` 监控可见性，只有气泡滚入视口时才触发 `fetchBlobUrl()`。
+
+### 建议 3：图片压缩预览 + 原图按需加载
+
+后端在接收上传图片时，可生成一份缩略图（如 `uploads/thumb_xxx.png`，尺寸 400px 以内），前端 `<img>` 优先加载缩略图，点击后再 fetch 原图下载。可大幅减少聊天记录滚动时的带宽消耗。
+
+### 建议 4：Service Worker 拦截注入 Token（长期）
+
+通过 Service Worker 拦截对 `/api/v1/openclaw/*/files/*` 的请求，自动从 localStorage 读取 token 并注入 Authorization Header。这样可以恢复 `<img src>` 的直接使用，无需 Blob URL 转换。但实现复杂，且需要处理 token 刷新同步问题，不推荐短期内实施。
+
+---
+
+## 七、相关文件
+
+| 文件 | 变更类型 | 说明 |
+|------|---------|------|
+| `soul-ui/src/components/chat/ChatFileCard.vue` | 修复 | 改用 Blob URL + 三态 UI |
+| `soul-ui/src/components/__tests__/ChatFileCard.spec.ts` | 修复 | 新增 fetch mock + 3 个新测试 |
+
+---
+
+*Issue 记录时间：2026-03-04*
+*记录人：AI Assistant*
