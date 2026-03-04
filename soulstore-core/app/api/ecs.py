@@ -38,7 +38,13 @@ class EcsResourceStats(BaseModel):
     disk_used_gb: Optional[float] = None
     disk_usage_percent: Optional[float] = None
     load_avg_1m: Optional[float] = None
+    load_avg_5m: Optional[float] = None
+    load_avg_15m: Optional[float] = None
     uptime_seconds: Optional[int] = None
+    process_count: Optional[int] = None
+    net_rx_mb: Optional[float] = None
+    net_tx_mb: Optional[float] = None
+    docker_running: Optional[int] = None
     collected_at: datetime
     from_cache: bool = False
     error: Optional[str] = None
@@ -237,7 +243,7 @@ async def get_ecs_stats(
         collected_at=datetime.now(timezone.utc),
     )
 
-    # 一次 SSH 执行，采集所有指标
+    # 一次 SSH 执行，采集所有指标（CPU/内存/磁盘/负载/运行时间/进程数/网络/Docker）
     cmd = (
         "echo '---CPU---' && "
         "grep 'cpu ' /proc/stat | awk '{idle=$5; total=0; for(i=2;i<=NF;i++) total+=$i; "
@@ -248,14 +254,20 @@ async def get_ecs_stats(
         "df -BG / | awk 'NR==2{gsub(/G/,\"\",$2); gsub(/G/,\"\",$3); "
         "gsub(/%/,\"\",$5); print $2,$3,$5}' && "
         "echo '---LOAD---' && "
-        "cat /proc/loadavg | awk '{print $1}' && "
+        "cat /proc/loadavg | awk '{print $1,$2,$3}' && "
         "echo '---UPTIME---' && "
-        "awk '{print int($1)}' /proc/uptime"
+        "awk '{print int($1)}' /proc/uptime && "
+        "echo '---PROCS---' && "
+        "ls /proc | grep -c '^[0-9]' 2>/dev/null || echo 0 && "
+        "echo '---NET---' && "
+        "awk 'NR>2{rx+=$2; tx+=$10} END{printf \"%.2f %.2f\\n\", rx/1048576, tx/1048576}' /proc/net/dev && "
+        "echo '---DOCKER---' && "
+        "docker ps -q 2>/dev/null | wc -l || echo 0"
     )
 
-    result = await ssh_svc.execute_command(db, ecs_id, command=cmd, timeout=10)
+    result = await ssh_svc.execute_command(db, ecs_id, command=cmd, timeout=15)
 
-    if result.exit_code != 0 or result.stderr:
+    if result.exit_code != 0 and not result.stdout:
         stats.error = result.stderr or "SSH command failed"
     else:
         try:
@@ -287,15 +299,37 @@ async def get_ecs_stats(
                 stats.disk_usage_percent = float(parts[2])
 
             if "LOAD" in sections and sections["LOAD"]:
-                stats.load_avg_1m = float(sections["LOAD"][0])
+                load_parts = sections["LOAD"][0].split()
+                if len(load_parts) >= 1:
+                    stats.load_avg_1m = float(load_parts[0])
+                if len(load_parts) >= 2:
+                    stats.load_avg_5m = float(load_parts[1])
+                if len(load_parts) >= 3:
+                    stats.load_avg_15m = float(load_parts[2])
 
             if "UPTIME" in sections and sections["UPTIME"]:
                 stats.uptime_seconds = int(sections["UPTIME"][0])
+
+            if "PROCS" in sections and sections["PROCS"]:
+                stats.process_count = int(sections["PROCS"][0])
+
+            if "NET" in sections and sections["NET"]:
+                net_parts = sections["NET"][0].split()
+                if len(net_parts) >= 2:
+                    stats.net_rx_mb = float(net_parts[0])
+                    stats.net_tx_mb = float(net_parts[1])
+
+            if "DOCKER" in sections and sections["DOCKER"]:
+                stats.docker_running = int(sections["DOCKER"][0])
+
         except Exception as e:
             stats.error = f"Parse error: {e}"
+        # 如果有 stderr 但也有部分数据，记录为警告
+        if result.stderr and not stats.error:
+            stats.error = result.stderr[:200]
 
     cache_data = stats.model_dump()
     cache_data["ecs_id"] = str(cache_data["ecs_id"])
-    _stats_cache[cache_key] = (stats.model_dump(), now_ts)
+    _stats_cache[cache_key] = (cache_data, now_ts)
 
     return stats

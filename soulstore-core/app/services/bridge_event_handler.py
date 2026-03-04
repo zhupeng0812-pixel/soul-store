@@ -10,6 +10,7 @@ import uuid
 
 from app.db.database import async_session
 from app.services import chat_service
+from app.services import session_registry
 from app.services import sse_manager
 from app.api.token_usage import record_token_usage
 
@@ -166,10 +167,13 @@ async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
         if isinstance(usage, dict) and (usage.get("inputTokens") or usage.get("promptTokens")):
             prompt = usage.get("inputTokens") or usage.get("promptTokens") or 0
             completion = usage.get("outputTokens") or usage.get("completionTokens") or 0
+            # 通过 session_registry 查找发起该会话的用户
+            user_id = session_registry.get_user_id(instance_id, session_key)
             try:
                 await record_token_usage(
                     db,
                     instance_id=uuid.UUID(instance_id),
+                    user_id=user_id,
                     model=data.get("model") or "unknown",
                     session_key=session_key,
                     prompt_tokens=int(prompt),

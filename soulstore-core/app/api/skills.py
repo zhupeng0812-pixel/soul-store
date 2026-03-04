@@ -588,15 +588,25 @@ from datetime import datetime as _dt, timezone as _tz
 from typing import Optional as _Optional
 from pydantic import BaseModel as _BaseModel
 
+from app.models.chat import ChatMessage as _ChatMessage
+from sqlalchemy import func as _func
+
 
 class InstanceResourceStats(_BaseModel):
     instance_id: uuid.UUID
     bridge_connected: bool
+    deploy_status: str
+    soul_agent_status: _Optional[str] = None
+    soul_agent_last_sync: _Optional[_dt] = None
     available_bins: list[str]
     available_env: list[str]
     platform_os: str
     skill_count: int
     enabled_skill_count: int
+    model_provider: _Optional[str] = None
+    model_name: _Optional[str] = None
+    last_message_at: _Optional[_dt] = None
+    message_count: int = 0
     collected_at: _dt
 
 
@@ -606,7 +616,7 @@ async def get_instance_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """返回 OpenClaw 实例的资源快照（环境信息 + Bridge 状态 + 已安装技能概要）。"""
+    """返回 OpenClaw 实例的资源快照（环境 + Bridge + 技能 + 模型 + 聊天活跃度）。"""
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
     if not instance:
@@ -617,13 +627,31 @@ async def get_instance_stats(
     )
     inst_skills = skills_result.scalars().all()
 
+    # 聊天活跃度：最后消息时间 + 总消息数
+    chat_agg = await db.execute(
+        select(
+            _func.max(_ChatMessage.created_at).label("last_at"),
+            _func.count(_ChatMessage.id).label("total"),
+        ).where(_ChatMessage.instance_id == instance_id)
+    )
+    row = chat_agg.one()
+    last_message_at = row.last_at
+    message_count = row.total or 0
+
     return InstanceResourceStats(
         instance_id=instance_id,
         bridge_connected=bridge_pool.is_connected(str(instance_id)),
+        deploy_status=instance.deploy_status or "unknown",
+        soul_agent_status=instance.soul_agent_status,
+        soul_agent_last_sync=instance.soul_agent_last_sync,
         available_bins=instance.available_bins or [],
         available_env=instance.available_env or [],
         platform_os=instance.platform_os or "linux",
         skill_count=len(inst_skills),
         enabled_skill_count=sum(1 for s in inst_skills if s.enabled),
+        model_provider=instance.model_provider,
+        model_name=instance.model_name,
+        last_message_at=last_message_at,
+        message_count=message_count,
         collected_at=_dt.now(_tz.utc),
     )

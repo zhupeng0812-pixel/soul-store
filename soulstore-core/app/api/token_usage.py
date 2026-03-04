@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,12 @@ from app.models.token_usage import TokenUsage
 from app.models.user import User
 
 router = APIRouter(prefix="/token-usage", tags=["token-usage"])
+
+
+def _is_admin(user: User) -> bool:
+    return getattr(user, "is_superadmin", False) or (
+        user.role in ("admin", "superadmin") if hasattr(user, "role") else False
+    )
 
 
 class TokenUsageRecord(BaseModel):
@@ -108,10 +114,7 @@ async def get_summary(
     base_q = select(TokenUsage).where(TokenUsage.created_at >= period_start)
 
     # 非 admin 只能查自己的
-    is_admin = getattr(current_user, "is_superadmin", False) or (
-        current_user.role in ("admin", "superadmin") if hasattr(current_user, "role") else False
-    )
-    if not is_admin:
+    if not _is_admin(current_user):
         base_q = base_q.where(TokenUsage.user_id == current_user.id)
 
     if instance_id:
@@ -171,10 +174,7 @@ async def summary_by_instance(
         .order_by(func.sum(TokenUsage.total_tokens).desc())
     )
 
-    is_admin = getattr(current_user, "is_superadmin", False) or (
-        current_user.role in ("admin", "superadmin") if hasattr(current_user, "role") else False
-    )
-    if not is_admin:
+    if not _is_admin(current_user):
         q = q.where(TokenUsage.user_id == current_user.id)
 
     rows = (await db.execute(q)).all()
@@ -182,6 +182,53 @@ async def summary_by_instance(
         TokenUsageByInstance(
             instance_id=r.instance_id,
             total_tokens=r.total_tokens,
+            call_count=r.call_count,
+        )
+        for r in rows
+    ]
+
+
+class TokenUsageByUser(BaseModel):
+    user_id: Optional[uuid.UUID]
+    total_tokens: int
+    prompt_tokens: int
+    completion_tokens: int
+    call_count: int
+
+
+@router.get("/by-user", response_model=list[TokenUsageByUser])
+async def summary_by_user(
+    days: int = Query(7, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """管理员专属：按用户维度汇总 Token 用量排行。"""
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+
+    now = datetime.now(timezone.utc)
+    period_start = now - timedelta(days=days)
+
+    q = (
+        select(
+            TokenUsage.user_id,
+            func.sum(TokenUsage.total_tokens).label("total_tokens"),
+            func.sum(TokenUsage.prompt_tokens).label("prompt_tokens"),
+            func.sum(TokenUsage.completion_tokens).label("completion_tokens"),
+            func.count(TokenUsage.id).label("call_count"),
+        )
+        .where(TokenUsage.created_at >= period_start)
+        .group_by(TokenUsage.user_id)
+        .order_by(func.sum(TokenUsage.total_tokens).desc())
+    )
+
+    rows = (await db.execute(q)).all()
+    return [
+        TokenUsageByUser(
+            user_id=r.user_id,
+            total_tokens=r.total_tokens,
+            prompt_tokens=r.prompt_tokens,
+            completion_tokens=r.completion_tokens,
             call_count=r.call_count,
         )
         for r in rows

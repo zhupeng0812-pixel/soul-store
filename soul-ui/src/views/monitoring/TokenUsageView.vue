@@ -1,16 +1,21 @@
 <template>
   <div class="p-4 md:p-6 space-y-6">
     <!-- 头部 -->
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between flex-wrap gap-2">
       <div>
         <h1 class="text-xl font-semibold">Token 用量统计</h1>
-        <p class="text-sm text-gray-500 mt-0.5">最近 {{ days }} 天的 AI 调用统计</p>
+        <p class="text-sm text-gray-500 mt-0.5">
+          最近 {{ days }} 天的 AI 调用统计
+          <span v-if="summary" class="ml-2 text-gray-400">
+            {{ formatDate(summary.period_start) }} — {{ formatDate(summary.period_end) }}
+          </span>
+        </p>
       </div>
       <NSelect
         v-model:value="days"
         :options="dayOptions"
         size="small"
-        style="width: 110px"
+        style="width: 120px"
         @update:value="loadData"
       />
     </div>
@@ -106,6 +111,7 @@
             <th>实例 ID</th>
             <th>调用次数</th>
             <th>Token 消耗</th>
+            <th>占比</th>
           </tr>
         </thead>
         <tbody>
@@ -113,6 +119,41 @@
             <td class="font-mono text-xs text-gray-600">{{ item.instance_id.substring(0, 8) }}…</td>
             <td>{{ item.call_count }}</td>
             <td>{{ formatNumber(item.total_tokens) }}</td>
+            <td>
+              <NProgress
+                type="line"
+                :percentage="Math.round((item.total_tokens / (summary?.total_tokens || 1)) * 100)"
+                :show-indicator="false"
+                style="width: 80px"
+              />
+            </td>
+          </tr>
+        </tbody>
+      </NTable>
+    </NCard>
+
+    <!-- 用户消耗排行（仅管理员可见） -->
+    <NCard v-if="byUser.length > 0 || loadingByUser" title="用户消耗排行（管理员视图）" size="small">
+      <NSpin v-if="loadingByUser" :size="20" />
+      <NTable v-else size="small" :single-line="false">
+        <thead>
+          <tr>
+            <th>用户 ID</th>
+            <th>调用次数</th>
+            <th>Prompt</th>
+            <th>Completion</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in byUser" :key="item.user_id ?? 'null'">
+            <td class="font-mono text-xs text-gray-600">
+              {{ item.user_id ? item.user_id.substring(0, 8) + '…' : '（未知用户）' }}
+            </td>
+            <td>{{ item.call_count }}</td>
+            <td>{{ formatNumber(item.prompt_tokens) }}</td>
+            <td>{{ formatNumber(item.completion_tokens) }}</td>
+            <td class="font-medium">{{ formatNumber(item.total_tokens) }}</td>
           </tr>
         </tbody>
       </NTable>
@@ -137,10 +178,10 @@
         <tbody>
           <tr v-for="r in records" :key="r.id">
             <td class="text-xs text-gray-500 whitespace-nowrap">{{ formatDate(r.created_at) }}</td>
-            <td><NTag size="small">{{ r.model }}</NTag></td>
-            <td>{{ r.prompt_tokens }}</td>
-            <td>{{ r.completion_tokens }}</td>
-            <td class="font-medium">{{ r.total_tokens }}</td>
+            <td><NTag size="small">{{ r.model ?? '—' }}</NTag></td>
+            <td>{{ formatNumber(r.prompt_tokens) }}</td>
+            <td>{{ formatNumber(r.completion_tokens) }}</td>
+            <td class="font-medium">{{ formatNumber(r.total_tokens) }}</td>
           </tr>
         </tbody>
       </NTable>
@@ -154,60 +195,81 @@ import { NCard, NProgress, NSelect, NSpin, NTable, NTag } from 'naive-ui'
 import {
   getMyTokenUsage,
   getTokenUsageByInstance,
+  getTokenUsageByUser,
   getTokenUsageSummary,
   type TokenUsageByInstance,
+  type TokenUsageByUser,
   type TokenUsageRecord,
   type TokenUsageSummary,
 } from '../../api/monitoring'
 
 const days = ref(7)
 const dayOptions = [
-  { label: '最近7天', value: 7 },
-  { label: '最近14天', value: 14 },
-  { label: '最近30天', value: 30 },
-  { label: '最近90天', value: 90 },
+  { label: '最近 7 天', value: 7 },
+  { label: '最近 14 天', value: 14 },
+  { label: '最近 30 天', value: 30 },
+  { label: '最近 90 天', value: 90 },
 ]
 
 const summary = ref<TokenUsageSummary | null>(null)
 const records = ref<TokenUsageRecord[]>([])
 const byInstance = ref<TokenUsageByInstance[]>([])
+const byUser = ref<TokenUsageByUser[]>([])
 const loadingRecords = ref(false)
 const loadingByInstance = ref(false)
+const loadingByUser = ref(false)
 
 const sortedDailyUsage = computed(() =>
   [...(summary.value?.daily_usage ?? [])].sort((a, b) => a.date.localeCompare(b.date))
 )
 const maxDailyTokens = computed(() =>
-  Math.max(...(sortedDailyUsage.value.map(d => d.total_tokens) || [1]), 1)
+  Math.max(...(sortedDailyUsage.value.map(d => d.total_tokens)), 1)
 )
 const modelBreakdownSorted = computed((): [string, number][] =>
   (Object.entries(summary.value?.model_breakdown ?? {}) as [string, number][]).sort((a, b) => b[1] - a[1])
 )
 
 async function loadData() {
+  summary.value = null
   summary.value = await getTokenUsageSummary(days.value)
+
   loadingRecords.value = true
   loadingByInstance.value = true
-  try {
-    records.value = await getMyTokenUsage(50, 0)
-  } finally {
-    loadingRecords.value = false
-  }
-  try {
-    byInstance.value = await getTokenUsageByInstance(days.value)
-  } finally {
-    loadingByInstance.value = false
-  }
+  loadingByUser.value = true
+
+  getMyTokenUsage(50, 0)
+    .then(r => { records.value = r })
+    .catch(() => {})
+    .finally(() => { loadingRecords.value = false })
+
+  getTokenUsageByInstance(days.value)
+    .then(r => { byInstance.value = r })
+    .catch(() => {})
+    .finally(() => { loadingByInstance.value = false })
+
+  getTokenUsageByUser(days.value)
+    .then(r => { byUser.value = r })
+    .catch(() => { byUser.value = [] })
+    .finally(() => { loadingByUser.value = false })
 }
 
-const formatNumber = (n: number): string =>
-  n >= 1000000 ? `${(n / 1000000).toFixed(1)}M`
-  : n >= 1000 ? `${(n / 1000).toFixed(1)}K`
-  : String(n)
+const formatNumber = (n: number): string => {
+  const val = Number(n)
+  if (!Number.isFinite(val) || val < 0) return '0'
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`
+  if (val >= 1_000) return `${(val / 1_000).toFixed(1)}K`
+  return String(Math.floor(val))
+}
 
-const formatDate = (s: string): string => {
+const formatDate = (s: string | null | undefined): string => {
+  if (!s) return '—'
   const d = new Date(s)
-  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
+  if (Number.isNaN(d.getTime())) return '—'
+  const mm = (d.getMonth() + 1).toString().padStart(2, '0')
+  const dd = d.getDate().toString().padStart(2, '0')
+  const hh = d.getHours().toString().padStart(2, '0')
+  const mi = d.getMinutes().toString().padStart(2, '0')
+  return `${mm}/${dd} ${hh}:${mi}`
 }
 
 onMounted(loadData)

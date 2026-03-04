@@ -35,6 +35,7 @@ import type { OpenClawInstanceResponse, SoulListResponse, DeployLogResponse } fr
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
+import InstanceStatsCard from '../../components/monitoring/InstanceStatsCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -446,6 +447,9 @@ onUnmounted(() => {
         <NTabs v-model:value="activeTab" type="line">
           <!-- Overview Tab -->
           <NTabPane name="overview" tab="概览">
+            <!-- 实例运行状态快照（F7-16） -->
+            <InstanceStatsCard :instance-id="instanceId" title="实例状态快照" class="mb-4" />
+
             <NCard title="基本信息">
               <NDescriptions :column="2" label-placement="left" bordered>
                 <NDescriptionsItem label="ID">{{ instance.id }}</NDescriptionsItem>
