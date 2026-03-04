@@ -20,9 +20,11 @@ from app.schemas.chat import (
     ChatSendRequest,
     ChatSendResponse,
     ChatSessionResponse,
+    ChatSessionUpdateRequest,
 )
 from app.services import chat_service
 from app.services import openclaw_service as oc_svc
+from app.services import session_registry
 from app.services import sse_manager
 from app.services.bridge_connection_pool import bridge_pool
 
@@ -49,6 +51,9 @@ async def send_message(
         )
 
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
+
+    # 注册 session → user_id 映射，供 bridge 事件处理器写入 Token 用量时使用
+    session_registry.register(instance_id_str, session_key, current_user.id)
 
     # 构造附件 metadata
     attachments_data = [a.model_dump() for a in body.attachments]
@@ -173,3 +178,39 @@ async def list_sessions(
         offset=offset,
     )
     return sessions
+
+
+@router.delete("/sessions/{session_key}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_session(
+    session_key: str,
+    instance_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """删除（软删除）会话。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    inst = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    if not inst:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    await chat_service.delete_session(db, instance_id=instance_id, session_key=session_key)
+    await db.commit()
+
+
+@router.patch("/sessions/{session_key}")
+async def update_session_title(
+    session_key: str,
+    body: ChatSessionUpdateRequest,
+    instance_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """更新会话标题。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    inst = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    if not inst:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    result = await chat_service.update_session_title(
+        db, instance_id=instance_id, session_key=session_key, title=body.title,
+    )
+    await db.commit()
+    return result

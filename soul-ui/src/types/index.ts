@@ -437,6 +437,8 @@ export interface ChatSessionResponse {
   instance_id: string
   message_count: number
   last_message_at: string | null
+  first_message: string | null
+  title: string | null
 }
 
 // Sync

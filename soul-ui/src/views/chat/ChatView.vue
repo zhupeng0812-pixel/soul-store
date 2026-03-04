@@ -12,12 +12,20 @@ import {
   NDrawer,
   NDrawerContent,
   NDropdown,
+  NPopconfirm,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
 import { markedHighlight } from 'marked-highlight'
 import hljs from 'highlight.js'
-import { sendChatMessage, listChatMessages, listChatSessions, openChatStream } from '../../api/chat'
+import {
+  sendChatMessage,
+  listChatMessages,
+  listChatSessions,
+  openChatStream,
+  deleteChatSession,
+  updateChatSessionTitle,
+} from '../../api/chat'
 import { uploadOpenClawFile } from '../../api/openclaw'
 import { getOpenClawInstance } from '../../api/openclaw'
 import type {
@@ -59,18 +67,37 @@ const inputText = ref('')
 const sending = ref(false)
 const loading = ref(true)
 const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
+const inputRef = ref<InstanceType<typeof NInput> | null>(null)
 const waitingReply = ref(false)
 const streamingBubble = ref('')
+const sseReconnecting = ref(false)
+
+// C11: 失败消息重试
+interface FailedMessage {
+  text: string
+  attachments: ChatAttachment[]
+}
+const failedMessages = ref<Map<string, FailedMessage>>(new Map())
 
 // 响应式 Drawer 控制
 const showSessionDrawer = ref(false)
+
+// C14: 会话标题编辑
+const editingSessionKey = ref<string | null>(null)
+const editingTitle = ref('')
 
 // 附件
 const pendingAttachments = ref<ChatAttachment[]>([])
 const uploadingFile = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
+// 分页加载
+const loadingMore = ref(false)
+const hasMoreMessages = ref(true)
+const PAGE_SIZE = 50
+
 let sseCleanup: (() => void) | null = null
+let initialLoaded = false
 
 const breadcrumbItems = computed(() => [
   { label: '总览', path: '/' },
@@ -79,21 +106,42 @@ const breadcrumbItems = computed(() => [
   { label: '聊天' },
 ])
 
-// 是否显示侧边栏（非窄屏）
 const showSidebar = computed(() => !isMobile.value && !isTablet.value)
 
+// ===== Markdown 渲染（C5 代码复制 + C12 用户消息也渲染） =====
 function renderMarkdown(content: string): string {
   try {
-    return marked.parse(content) as string
+    const html = marked.parse(content) as string
+    return html.replace(
+      /<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g,
+      (_match, attrs, code) =>
+        `<pre class="code-block-wrapper"><button class="code-copy-btn" onclick="(function(btn){var code=btn.parentElement.querySelector('code');navigator.clipboard.writeText(code.textContent||'');btn.textContent='已复制';setTimeout(function(){btn.textContent='复制'},1500)})(this)">复制</button><code${attrs}>${code}</code></pre>`,
+    )
   } catch {
     return content
   }
 }
 
-function scrollToBottom() {
-  nextTick(() => {
-    scrollbarRef.value?.scrollTo({ top: 999999, behavior: 'smooth' })
-  })
+// C12: 用户消息是否包含 Markdown（代码块或链接等）
+function hasMarkdownSyntax(text: string): boolean {
+  return /```|`[^`]+`|\[.+\]\(.+\)|^#{1,6}\s|^\*\*|^\- /m.test(text)
+}
+
+// ===== C8: scrollToBottom 节流 =====
+let scrollThrottleTimer: ReturnType<typeof setTimeout> | null = null
+function scrollToBottom(force = false) {
+  if (!force && scrollThrottleTimer) return
+  const doScroll = () => {
+    nextTick(() => {
+      scrollbarRef.value?.scrollTo({ top: 999999, behavior: 'smooth' })
+    })
+    scrollThrottleTimer = null
+  }
+  if (force) {
+    doScroll()
+  } else {
+    scrollThrottleTimer = setTimeout(doScroll, 80)
+  }
 }
 
 async function loadInstance() {
@@ -119,14 +167,48 @@ async function loadSessions() {
 async function loadMessages() {
   if (!currentSessionKey.value) return
   try {
-    messages.value = await listChatMessages({
+    const result = await listChatMessages({
       instance_id: instanceId,
       session_key: currentSessionKey.value,
-      limit: 100,
+      limit: PAGE_SIZE,
     })
-    scrollToBottom()
+    messages.value = result
+    hasMoreMessages.value = result.length >= PAGE_SIZE
+    scrollToBottom(true)
   } catch {
     // ignore
+  }
+}
+
+// C2: 加载更早消息
+async function loadOlderMessages() {
+  if (!currentSessionKey.value || loadingMore.value || !hasMoreMessages.value) return
+  if (messages.value.length === 0) return
+
+  loadingMore.value = true
+  try {
+    const all = await listChatMessages({
+      instance_id: instanceId,
+      session_key: currentSessionKey.value,
+      limit: messages.value.length + PAGE_SIZE,
+    })
+    if (all.length > messages.value.length) {
+      messages.value = all
+      hasMoreMessages.value = all.length >= messages.value.length + PAGE_SIZE
+    } else {
+      hasMoreMessages.value = false
+    }
+  } catch {
+    // ignore
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+function handleScroll(e: Event) {
+  const target = e.target as HTMLElement
+  if (target.scrollTop < 60 && hasMoreMessages.value && !loadingMore.value) {
+    loadOlderMessages()
   }
 }
 
@@ -136,10 +218,11 @@ function startSSE(sessionKey: string) {
     sseCleanup = null
   }
   streamingBubble.value = ''
+  sseReconnecting.value = false
   sseCleanup = openChatStream(instanceId, sessionKey, {
     onConnected() {
       streamingBubble.value = ''
-      // Load full history on (re)connect
+      sseReconnecting.value = false
       loadMessages()
     },
     onToken(delta) {
@@ -147,47 +230,71 @@ function startSSE(sessionKey: string) {
       scrollToBottom()
     },
     onMessage(content) {
-      messages.value.push({
-        id: `sse-${Date.now()}`,
-        instance_id: instanceId,
-        session_key: sessionKey,
-        role: 'assistant',
-        content,
-        metadata_json: null,
-        run_id: null,
-        parent_message_id: null,
-        created_at: new Date().toISOString(),
-      })
+      const last = messages.value[messages.value.length - 1]
+      if (!(last && last.role === 'assistant' && last.content === content)) {
+        messages.value.push({
+          id: `sse-${Date.now()}`,
+          instance_id: instanceId,
+          session_key: sessionKey,
+          role: 'assistant',
+          content,
+          metadata_json: null,
+          run_id: null,
+          parent_message_id: null,
+          created_at: new Date().toISOString(),
+        })
+      }
       streamingBubble.value = ''
       waitingReply.value = false
-      scrollToBottom()
+
+      const session = sessions.value.find((s) => s.session_key === sessionKey)
+      if (session) {
+        session.message_count += 1
+        session.last_message_at = new Date().toISOString()
+      }
+
+      scrollToBottom(true)
     },
     onError(msg) {
-      // Only show non-abort errors
       if (msg && msg !== 'AbortError') {
         message.warning(`SSE: ${msg}`)
       }
       waitingReply.value = false
       streamingBubble.value = ''
     },
+    onReconnecting(attempt) {
+      sseReconnecting.value = true
+      if (attempt >= 3) {
+        message.warning(`SSE 正在重连… (第 ${attempt} 次)`)
+      }
+    },
   })
 }
 
-async function handleSend() {
-  const text = inputText.value.trim()
-  if (!text && pendingAttachments.value.length === 0) return
+async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[], retryMsgId?: string) {
+  const text = retryText ?? inputText.value.trim()
+  const attachments = retryAttachments ?? [...pendingAttachments.value]
+  if (!text && attachments.length === 0) return
 
   sending.value = true
-  const attachmentsCopy = [...pendingAttachments.value]
   try {
     const result = await sendChatMessage({
       instance_id: instanceId,
       message: text || '（发送了附件）',
       session_key: currentSessionKey.value || undefined,
-      attachments: attachmentsCopy,
+      attachments: attachments,
     })
-    inputText.value = ''
-    pendingAttachments.value = []
+
+    // 清除重试状态或输入
+    if (retryMsgId) {
+      failedMessages.value.delete(retryMsgId)
+      // 移除旧的失败消息气泡
+      const idx = messages.value.findIndex((m) => m.id === retryMsgId)
+      if (idx >= 0) messages.value.splice(idx, 1)
+    } else {
+      inputText.value = ''
+      pendingAttachments.value = []
+    }
 
     if (!currentSessionKey.value) {
       currentSessionKey.value = result.session_key
@@ -196,9 +303,17 @@ async function handleSend() {
         instance_id: instanceId,
         message_count: 1,
         last_message_at: new Date().toISOString(),
+        first_message: text?.slice(0, 60) || null,
+        title: null,
       }
       sessions.value = [newSession, ...sessions.value]
       startSSE(result.session_key)
+    } else {
+      const session = sessions.value.find((s) => s.session_key === result.session_key)
+      if (session) {
+        session.message_count += 1
+        session.last_message_at = new Date().toISOString()
+      }
     }
 
     messages.value.push({
@@ -207,35 +322,70 @@ async function handleSend() {
       session_key: result.session_key,
       role: 'user',
       content: text || '（发送了附件）',
-      metadata_json: attachmentsCopy.length > 0 ? { attachments: attachmentsCopy } : null,
+      metadata_json: attachments.length > 0 ? { attachments } : null,
       run_id: null,
       parent_message_id: null,
       created_at: new Date().toISOString(),
-      attachments: attachmentsCopy,
+      attachments: attachments,
     })
-    scrollToBottom()
+    scrollToBottom(true)
     waitingReply.value = true
+
+    nextTick(() => {
+      inputRef.value?.focus()
+    })
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
-    message.error(err.response?.data?.detail ?? '发送失败')
+    const errorMsg = err.response?.data?.detail ?? '发送失败'
+    message.error(errorMsg)
+
+    // C11: 记录失败消息，在气泡上显示重试
+    if (!retryMsgId) {
+      const failId = `fail-${Date.now()}`
+      failedMessages.value.set(failId, { text, attachments })
+      messages.value.push({
+        id: failId,
+        instance_id: instanceId,
+        session_key: currentSessionKey.value || '',
+        role: 'user',
+        content: text || '（发送了附件）',
+        metadata_json: attachments.length > 0 ? { attachments } : null,
+        run_id: null,
+        parent_message_id: null,
+        created_at: new Date().toISOString(),
+        attachments: attachments,
+      })
+      scrollToBottom(true)
+    }
   } finally {
     sending.value = false
   }
 }
 
+function retryMessage(msgId: string) {
+  const failed = failedMessages.value.get(msgId)
+  if (!failed) return
+  handleSend(failed.text, failed.attachments, msgId)
+}
+
 function handleNewSession() {
   currentSessionKey.value = null
   messages.value = []
+  hasMoreMessages.value = true
+  failedMessages.value.clear()
   if (sseCleanup) {
     sseCleanup()
     sseCleanup = null
   }
   streamingBubble.value = ''
+  sseReconnecting.value = false
   showSessionDrawer.value = false
+  nextTick(() => inputRef.value?.focus())
 }
 
 function selectSession(key: string) {
   currentSessionKey.value = key
+  failedMessages.value.clear()
   showSessionDrawer.value = false
 }
 
@@ -244,6 +394,50 @@ function handleKeydown(e: KeyboardEvent) {
     e.preventDefault()
     handleSend()
   }
+}
+
+// ===== C13: 会话删除 =====
+async function handleDeleteSession(sessionKey: string) {
+  try {
+    await deleteChatSession({ instance_id: instanceId, session_key: sessionKey })
+    sessions.value = sessions.value.filter((s) => s.session_key !== sessionKey)
+    if (currentSessionKey.value === sessionKey) {
+      handleNewSession()
+      // 自动切到第一个会话
+      if (sessions.value.length > 0) {
+        currentSessionKey.value = sessions.value[0].session_key
+      }
+    }
+    message.success('会话已删除')
+  } catch {
+    message.error('删除会话失败')
+  }
+}
+
+// ===== C14: 会话标题编辑 =====
+function startEditTitle(s: ChatSessionResponse) {
+  editingSessionKey.value = s.session_key
+  editingTitle.value = s.title || s.first_message || ''
+}
+
+async function saveTitle(sessionKey: string) {
+  const title = editingTitle.value.trim()
+  if (!title) {
+    editingSessionKey.value = null
+    return
+  }
+  try {
+    await updateChatSessionTitle({ instance_id: instanceId, session_key: sessionKey, title })
+    const session = sessions.value.find((s) => s.session_key === sessionKey)
+    if (session) session.title = title
+  } catch {
+    message.error('更新标题失败')
+  }
+  editingSessionKey.value = null
+}
+
+function cancelEditTitle() {
+  editingSessionKey.value = null
 }
 
 // ===== 附件上传 =====
@@ -262,24 +456,17 @@ async function uploadFileAsAttachment(file: File) {
     return
   }
 
-  uploadingFile.value = true
-  try {
-    const ext = file.name.split('.').pop() || ''
-    const uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
-    const uploadPath = `uploads/${uniqueName}`
-    await uploadOpenClawFile(instanceId, uploadPath, file)
-    pendingAttachments.value.push({
-      type: isImage ? 'image' : 'file',
-      path: uploadPath,
-      name: file.name,
-      size: file.size,
-      mime_type: file.type || null,
-    })
-  } catch {
-    message.error(`上传 ${file.name} 失败`)
-  } finally {
-    uploadingFile.value = false
-  }
+  const ext = file.name.split('.').pop() || ''
+  const uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
+  const uploadPath = `uploads/${uniqueName}`
+  await uploadOpenClawFile(instanceId, uploadPath, file)
+  pendingAttachments.value.push({
+    type: isImage ? 'image' : 'file',
+    path: uploadPath,
+    name: file.name,
+    size: file.size,
+    mime_type: file.type || null,
+  })
 }
 
 function triggerFileInput(type: 'image' | 'any') {
@@ -291,10 +478,15 @@ function triggerFileInput(type: 'image' | 'any') {
 async function handleFileInputChange(e: Event) {
   const files = (e.target as HTMLInputElement).files
   if (!files) return
-  for (const file of Array.from(files)) {
-    await uploadFileAsAttachment(file)
+  uploadingFile.value = true
+  try {
+    await Promise.all(Array.from(files).map((f) => uploadFileAsAttachment(f)))
+  } catch {
+    message.error('部分文件上传失败')
+  } finally {
+    uploadingFile.value = false
+    ;(e.target as HTMLInputElement).value = ''
   }
-  ;(e.target as HTMLInputElement).value = ''
 }
 
 function handleDragOver(e: DragEvent) {
@@ -305,18 +497,34 @@ async function handleDrop(e: DragEvent) {
   e.preventDefault()
   const files = e.dataTransfer?.files
   if (!files) return
-  for (const file of Array.from(files)) {
-    await uploadFileAsAttachment(file)
+  uploadingFile.value = true
+  try {
+    await Promise.all(Array.from(files).map((f) => uploadFileAsAttachment(f)))
+  } catch {
+    message.error('部分文件上传失败')
+  } finally {
+    uploadingFile.value = false
   }
 }
 
 async function handlePaste(e: ClipboardEvent) {
   const items = e.clipboardData?.items
   if (!items) return
+  const imageFiles: File[] = []
   for (const item of Array.from(items)) {
     if (item.type.startsWith('image/')) {
       const file = item.getAsFile()
-      if (file) await uploadFileAsAttachment(file)
+      if (file) imageFiles.push(file)
+    }
+  }
+  if (imageFiles.length > 0) {
+    uploadingFile.value = true
+    try {
+      await Promise.all(imageFiles.map((f) => uploadFileAsAttachment(f)))
+    } catch {
+      message.error('粘贴图片上传失败')
+    } finally {
+      uploadingFile.value = false
     }
   }
 }
@@ -357,6 +565,13 @@ function exportAsJson() {
   )
 }
 
+// C3: 会话标题（优先自定义标题 > 首条消息 > session_key）
+function sessionTitle(s: ChatSessionResponse): string {
+  if (s.title) return s.title
+  if (s.first_message) return s.first_message
+  return s.session_key
+}
+
 onMounted(async () => {
   loading.value = true
   await loadInstance()
@@ -364,19 +579,23 @@ onMounted(async () => {
   if (currentSessionKey.value) {
     await loadMessages()
     startSSE(currentSessionKey.value)
+    initialLoaded = true
   }
   loading.value = false
+  nextTick(() => inputRef.value?.focus())
 })
 
 onUnmounted(() => {
   if (sseCleanup) sseCleanup()
+  if (scrollThrottleTimer) clearTimeout(scrollThrottleTimer)
 })
 
 watch(currentSessionKey, (key) => {
-  if (key) {
+  if (key && initialLoaded) {
     loadMessages()
     startSSE(key)
   }
+  if (!initialLoaded) initialLoaded = true
 })
 </script>
 
@@ -395,16 +614,55 @@ watch(currentSessionKey, (key) => {
           <div
             v-for="s in sessions"
             :key="s.session_key"
-            class="cursor-pointer border-b px-3 py-2 text-sm transition hover:bg-gray-50"
+            class="group cursor-pointer border-b px-3 py-2 text-sm transition hover:bg-gray-50"
             :class="{ 'bg-blue-50': s.session_key === currentSessionKey }"
             @click="selectSession(s.session_key)"
           >
-            <div class="truncate font-medium text-gray-700">
-              {{ s.session_key }}
-            </div>
-            <div class="mt-0.5 text-xs text-gray-400">
-              {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
-            </div>
+            <!-- C14: 编辑标题模式 -->
+            <template v-if="editingSessionKey === s.session_key">
+              <NInput
+                v-model:value="editingTitle"
+                size="tiny"
+                placeholder="输入会话标题"
+                @keydown.enter="saveTitle(s.session_key)"
+                @keydown.escape="cancelEditTitle"
+                @click.stop
+              />
+              <div class="mt-1 flex gap-1">
+                <NButton size="tiny" type="primary" @click.stop="saveTitle(s.session_key)">保存</NButton>
+                <NButton size="tiny" @click.stop="cancelEditTitle">取消</NButton>
+              </div>
+            </template>
+            <template v-else>
+              <div class="flex items-center justify-between">
+                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(s)">
+                  {{ sessionTitle(s) }}
+                </div>
+                <!-- 操作按钮：hover 显示 -->
+                <div class="hidden group-hover:flex items-center gap-0.5 shrink-0 ml-1">
+                  <button
+                    class="text-gray-400 hover:text-blue-500 text-xs px-1"
+                    title="编辑标题"
+                    @click.stop="startEditTitle(s)"
+                  >✏️</button>
+                  <NPopconfirm
+                    @positive-click="handleDeleteSession(s.session_key)"
+                  >
+                    <template #trigger>
+                      <button
+                        class="text-gray-400 hover:text-red-500 text-xs px-1"
+                        title="删除会话"
+                        @click.stop
+                      >🗑️</button>
+                    </template>
+                    确定删除此会话？
+                  </NPopconfirm>
+                </div>
+              </div>
+              <div class="mt-0.5 text-xs text-gray-400">
+                {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
+              </div>
+            </template>
           </div>
           <NEmpty
             v-if="sessions.length === 0 && !loading"
@@ -420,7 +678,6 @@ watch(currentSessionKey, (key) => {
         <!-- Header -->
         <div class="flex items-center justify-between border-b px-4 py-2">
           <NSpace align="center" :size="8">
-            <!-- 移动端会话列表按钮 -->
             <NButton v-if="!showSidebar" size="small" @click="showSessionDrawer = true">
               会话列表
             </NButton>
@@ -431,6 +688,9 @@ watch(currentSessionKey, (key) => {
               size="small"
             >
               {{ instance.bridge_connected ? '在线' : '离线' }}
+            </NTag>
+            <NTag v-if="sseReconnecting" type="warning" size="small">
+              重连中…
             </NTag>
           </NSpace>
           <NSpace :size="8">
@@ -464,11 +724,23 @@ watch(currentSessionKey, (key) => {
         </div>
 
         <!-- Messages -->
-        <NScrollbar ref="scrollbarRef" class="flex-1 px-4 py-3" style="min-height: 0">
+        <NScrollbar ref="scrollbarRef" class="flex-1 px-4 py-3" style="min-height: 0" @scroll="handleScroll">
           <NSpin v-if="loading" class="flex h-full items-center justify-center" />
           <template v-else>
+            <div v-if="loadingMore" class="mb-3 flex justify-center">
+              <NSpin size="small" />
+            </div>
+            <div
+              v-else-if="hasMoreMessages && messages.length >= PAGE_SIZE"
+              class="mb-3 flex justify-center"
+            >
+              <NButton text size="small" @click="loadOlderMessages">
+                加载更早消息
+              </NButton>
+            </div>
+
             <NEmpty
-              v-if="messages.length === 0"
+              v-if="messages.length === 0 && !waitingReply"
               description="发送一条消息开始聊天"
               class="mt-12"
             />
@@ -480,15 +752,17 @@ watch(currentSessionKey, (key) => {
             >
               <div
                 class="max-w-[85%] rounded-lg px-3 py-2 text-sm sm:max-w-[75%]"
-                :class="
+                :class="[
                   msg.role === 'user'
-                    ? 'bg-blue-500 text-white'
-                    : 'bg-gray-100 text-gray-800'
-                "
+                    ? failedMessages.has(msg.id) ? 'bg-red-100 text-red-800 border border-red-300' : 'bg-blue-500 text-white'
+                    : 'bg-gray-100 text-gray-800',
+                ]"
               >
+                <!-- C12: assistant 和包含 Markdown 的 user 消息都渲染 Markdown -->
                 <div
-                  v-if="msg.role !== 'user' && msg.content"
+                  v-if="msg.content && (msg.role !== 'user' || hasMarkdownSyntax(msg.content))"
                   class="prose prose-sm max-w-none"
+                  :class="msg.role === 'user' ? 'prose-user' : ''"
                   v-html="renderMarkdown(msg.content)"
                 />
                 <template v-else>{{ msg.content }}</template>
@@ -502,7 +776,15 @@ watch(currentSessionKey, (key) => {
                     :role="msg.role as 'user' | 'assistant'"
                   />
                 </template>
+                <!-- C11: 发送失败重试按钮 -->
+                <div v-if="failedMessages.has(msg.id)" class="mt-1 flex items-center gap-2">
+                  <span class="text-xs text-red-600">发送失败</span>
+                  <NButton size="tiny" type="error" ghost @click="retryMessage(msg.id)">
+                    重试
+                  </NButton>
+                </div>
                 <div
+                  v-else
                   class="mt-1 text-xs opacity-60"
                   :class="msg.role === 'user' ? 'text-right' : ''"
                 >
@@ -519,7 +801,9 @@ watch(currentSessionKey, (key) => {
                   v-html="renderMarkdown(streamingBubble + '▋')"
                 />
                 <span v-else class="inline-flex items-center gap-2 text-gray-400">
-                  <span class="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400"></span>
+                  <span class="typing-dots">
+                    <span></span><span></span><span></span>
+                  </span>
                   等待回复…
                 </span>
               </div>
@@ -533,7 +817,6 @@ watch(currentSessionKey, (key) => {
           @dragover="handleDragOver"
           @drop="handleDrop"
         >
-          <!-- 待发送附件预览 -->
           <div v-if="pendingAttachments.length > 0" class="mb-2 flex flex-wrap gap-2">
             <div
               v-for="(att, idx) in pendingAttachments"
@@ -547,7 +830,6 @@ watch(currentSessionKey, (key) => {
           </div>
 
           <div class="flex items-end gap-2">
-            <!-- 隐藏的文件 input -->
             <input
               ref="fileInputRef"
               type="file"
@@ -555,7 +837,6 @@ watch(currentSessionKey, (key) => {
               class="hidden"
               @change="handleFileInputChange"
             />
-            <!-- 上传按钮 -->
             <NButton
               size="small"
               :loading="uploadingFile"
@@ -567,6 +848,7 @@ watch(currentSessionKey, (key) => {
             </NButton>
 
             <NInput
+              ref="inputRef"
               v-model:value="inputText"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
@@ -579,7 +861,7 @@ watch(currentSessionKey, (key) => {
               type="primary"
               :loading="sending"
               :disabled="(!inputText.trim() && pendingAttachments.length === 0) || (instance !== null && !instance.bridge_connected)"
-              @click="handleSend"
+              @click="handleSend()"
             >
               发送
             </NButton>
@@ -600,12 +882,33 @@ watch(currentSessionKey, (key) => {
             <div
               v-for="s in sessions"
               :key="s.session_key"
-              class="cursor-pointer border-b px-3 py-3 text-sm transition hover:bg-gray-50 rounded"
+              class="group cursor-pointer border-b px-3 py-3 text-sm transition hover:bg-gray-50 rounded"
               :class="{ 'bg-blue-50': s.session_key === currentSessionKey }"
               @click="selectSession(s.session_key)"
             >
-              <div class="truncate font-medium text-gray-700">
-                {{ s.session_key }}
+              <div class="flex items-center justify-between">
+                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(s)">
+                  {{ sessionTitle(s) }}
+                </div>
+                <div class="hidden group-hover:flex items-center gap-0.5 shrink-0 ml-1">
+                  <button
+                    class="text-gray-400 hover:text-blue-500 text-xs px-1"
+                    title="编辑标题"
+                    @click.stop="startEditTitle(s)"
+                  >✏️</button>
+                  <NPopconfirm
+                    @positive-click="handleDeleteSession(s.session_key)"
+                  >
+                    <template #trigger>
+                      <button
+                        class="text-gray-400 hover:text-red-500 text-xs px-1"
+                        title="删除会话"
+                        @click.stop
+                      >🗑️</button>
+                    </template>
+                    确定删除此会话？
+                  </NPopconfirm>
+                </div>
               </div>
               <div class="mt-0.5 text-xs text-gray-400">
                 {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
@@ -648,6 +951,76 @@ watch(currentSessionKey, (key) => {
 }
 .prose :deep(p) {
   margin: 4px 0;
+}
+
+/* C12: 用户消息中的 Markdown 样式 */
+.prose-user :deep(pre) {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+.prose-user :deep(code) {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.prose-user :deep(.code-copy-btn) {
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.prose-user :deep(.code-copy-btn:hover) {
+  background: rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+/* C5: 代码块复制按钮 */
+.prose :deep(.code-block-wrapper) {
+  position: relative;
+}
+.prose :deep(.code-copy-btn) {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: #aaa;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.prose :deep(.code-block-wrapper:hover .code-copy-btn) {
+  opacity: 1;
+}
+.prose :deep(.code-copy-btn:hover) {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+/* 等待回复三点动画 */
+.typing-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.typing-dots span {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #9ca3af;
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-4px); }
 }
 
 /* highlight.js token colors (VS Code Dark+ inspired) */

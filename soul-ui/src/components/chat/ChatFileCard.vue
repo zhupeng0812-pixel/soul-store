@@ -3,6 +3,7 @@ import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { NButton } from 'naive-ui'
 import type { ChatAttachment } from '../../types'
 import { apiClient } from '../../api/client'
+import ImageLightbox from './ImageLightbox.vue'
 
 interface Props {
   attachment: ChatAttachment
@@ -33,12 +34,11 @@ const formattedSize = computed(() => {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 })
 
-// ── Blob URL（方案 A）──────────────────────────────────────────────────────────
-// <img src> 不携带 Authorization 头，直接使用 API URL 会触发 401。
-// 改为在组件挂载时用 fetch + Authorization 拉取图片，转为 blob: URL 后再赋给 <img>。
+// ── Blob URL ──
 const blobUrl = ref<string | null>(null)
 const imageLoading = ref(false)
 const imageError = ref(false)
+const showLightbox = ref(false)
 
 function buildFileUrl(): string {
   const base = (apiClient.defaults.baseURL as string) || ''
@@ -58,9 +58,7 @@ async function fetchBlobUrl() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
 
     const contentType = response.headers.get('content-type') || ''
-    // 若后端返回的不是图片（如 JSON 错误或 HTML），直接当作加载失败处理
     if (!contentType.startsWith('image/') && contentType !== 'application/octet-stream') {
-      console.warn('[ChatFileCard] unexpected content-type:', contentType, 'url:', buildFileUrl())
       throw new Error(`Non-image content-type: ${contentType}`)
     }
 
@@ -78,8 +76,6 @@ async function fetchBlobUrl() {
 }
 
 function onImgError() {
-  // blob URL 已存在但图片无法渲染（blob 内容非合法图片数据）
-  console.warn('[ChatFileCard] img element onerror, blobUrl:', blobUrl.value)
   imageError.value = true
   if (blobUrl.value) {
     URL.revokeObjectURL(blobUrl.value)
@@ -137,16 +133,35 @@ async function downloadFile() {
     >
       🖼️ 图片加载失败，点击重试
     </div>
-    <!-- 图片正常显示：block 防止被父级行高压扁，h-auto 保持原始比例 -->
-    <img
-      v-else-if="blobUrl"
+    <!-- 图片正常显示 -->
+    <template v-else-if="blobUrl">
+      <img
+        :src="blobUrl"
+        :alt="attachment.name"
+        class="block max-w-[240px] max-h-[180px] w-auto h-auto rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
+        title="点击放大查看"
+        @error="onImgError"
+        @click="showLightbox = true"
+      />
+      <div class="flex items-center gap-2 mt-0.5">
+        <span class="text-xs opacity-60">{{ attachment.name }}</span>
+        <button
+          class="text-xs opacity-50 hover:opacity-100 underline transition-opacity"
+          @click="downloadFile"
+        >
+          下载
+        </button>
+      </div>
+    </template>
+
+    <!-- Lightbox 放大预览 -->
+    <ImageLightbox
+      v-if="showLightbox && blobUrl"
       :src="blobUrl"
       :alt="attachment.name"
-      class="block max-w-[240px] max-h-[180px] w-auto h-auto rounded-lg cursor-pointer"
-      @error="onImgError"
-      @click="downloadFile"
+      @close="showLightbox = false"
+      @download="downloadFile(); showLightbox = false"
     />
-    <div class="text-xs mt-0.5 opacity-60">{{ attachment.name }}</div>
   </div>
 
   <!-- 文件类型 -->

@@ -1,11 +1,24 @@
 """聊天消息 & Agent 运行记录模型。"""
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class ChatSession(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """会话元数据（标题、软删除）。"""
+    __tablename__ = "chat_sessions"
+
+    instance_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("shells.id", ondelete="CASCADE"), nullable=False
+    )
+    session_key: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ChatMessage(Base, UUIDPrimaryKeyMixin, TimestampMixin):

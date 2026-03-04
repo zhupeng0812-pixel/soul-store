@@ -63,3 +63,9 @@ class ChatSessionResponse(BaseModel):
     instance_id: uuid.UUID
     message_count: int
     last_message_at: datetime | None = None
+    first_message: str | None = None
+    title: str | None = None
+
+
+class ChatSessionUpdateRequest(BaseModel):
+    title: str

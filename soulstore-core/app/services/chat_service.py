@@ -1,10 +1,11 @@
 """聊天消息持久化服务。"""
 import uuid
+from datetime import datetime, timezone
 
-from sqlalchemy import desc, distinct, func, select
+from sqlalchemy import and_, delete, desc, distinct, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.chat import AgentRun, ChatMessage
+from app.models.chat import AgentRun, ChatMessage, ChatSession
 
 
 async def create_message(
@@ -60,6 +61,17 @@ async def list_sessions(
     limit: int = 20,
     offset: int = 0,
 ) -> list[dict]:
+    # 获取已软删除的 session_keys
+    deleted_q = (
+        select(ChatSession.session_key)
+        .where(
+            ChatSession.instance_id == instance_id,
+            ChatSession.deleted_at.is_not(None),
+        )
+    )
+    deleted_result = await db.execute(deleted_q)
+    deleted_keys = {r[0] for r in deleted_result.all()}
+
     q = (
         select(
             ChatMessage.session_key,
@@ -68,22 +80,127 @@ async def list_sessions(
             func.max(ChatMessage.created_at).label("last_message_at"),
         )
         .where(ChatMessage.instance_id == instance_id)
-        .group_by(ChatMessage.session_key, ChatMessage.instance_id)
+    )
+    if deleted_keys:
+        q = q.where(ChatMessage.session_key.not_in(deleted_keys))
+    q = (
+        q.group_by(ChatMessage.session_key, ChatMessage.instance_id)
         .order_by(desc("last_message_at"))
         .offset(offset)
         .limit(limit)
     )
     result = await db.execute(q)
     rows = result.all()
+
+    session_keys = [r.session_key for r in rows]
+    first_messages: dict[str, str | None] = {}
+    titles: dict[str, str | None] = {}
+
+    if session_keys:
+        # 批量获取首条 user 消息
+        first_id_sub = (
+            select(
+                ChatMessage.session_key,
+                func.min(ChatMessage.id).label("first_id"),
+            )
+            .where(
+                and_(
+                    ChatMessage.instance_id == instance_id,
+                    ChatMessage.session_key.in_(session_keys),
+                    ChatMessage.role == "user",
+                )
+            )
+            .group_by(ChatMessage.session_key)
+            .subquery()
+        )
+        first_q = (
+            select(ChatMessage.session_key, ChatMessage.content)
+            .join(first_id_sub, ChatMessage.id == first_id_sub.c.first_id)
+        )
+        first_result = await db.execute(first_q)
+        for fr in first_result.all():
+            content = fr.content or ""
+            first_messages[fr.session_key] = content[:60] if content else None
+
+        # 批量获取自定义标题
+        title_q = (
+            select(ChatSession.session_key, ChatSession.title)
+            .where(
+                ChatSession.instance_id == instance_id,
+                ChatSession.session_key.in_(session_keys),
+                ChatSession.deleted_at.is_(None),
+            )
+        )
+        title_result = await db.execute(title_q)
+        for tr in title_result.all():
+            if tr.title:
+                titles[tr.session_key] = tr.title
+
     return [
         {
             "session_key": r.session_key,
             "instance_id": r.instance_id,
             "message_count": r.message_count,
             "last_message_at": r.last_message_at,
+            "first_message": first_messages.get(r.session_key),
+            "title": titles.get(r.session_key),
         }
         for r in rows
     ]
+
+
+async def delete_session(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    session_key: str,
+) -> bool:
+    """软删除会话（在 chat_sessions 表标记 deleted_at）。"""
+    # upsert session record
+    existing = await db.execute(
+        select(ChatSession).where(
+            ChatSession.instance_id == instance_id,
+            ChatSession.session_key == session_key,
+        )
+    )
+    session = existing.scalar_one_or_none()
+    if session:
+        session.deleted_at = datetime.now(timezone.utc)
+    else:
+        session = ChatSession(
+            instance_id=instance_id,
+            session_key=session_key,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        db.add(session)
+    await db.flush()
+    return True
+
+
+async def update_session_title(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    session_key: str,
+    title: str,
+) -> dict:
+    """更新会话标题（upsert chat_sessions 记录）。"""
+    existing = await db.execute(
+        select(ChatSession).where(
+            ChatSession.instance_id == instance_id,
+            ChatSession.session_key == session_key,
+        )
+    )
+    session = existing.scalar_one_or_none()
+    if session:
+        session.title = title
+    else:
+        session = ChatSession(
+            instance_id=instance_id,
+            session_key=session_key,
+            title=title,
+        )
+        db.add(session)
+    await db.flush()
+    return {"session_key": session_key, "title": title}
 
 
 async def save_agent_run(
