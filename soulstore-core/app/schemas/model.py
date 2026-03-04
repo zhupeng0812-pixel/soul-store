@@ -49,6 +49,8 @@ class ModelProviderResponse(BaseModel):
     enabled: bool
     model_count: int = 0
     config: dict
+    last_check_at: datetime | None = None
+    last_check_ok: bool | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -209,6 +211,47 @@ class PlaygroundMessageResponse(BaseModel):
     latency_ms: int | None
     first_token_ms: int | None
     error: str | None
+    cost_usd: float | None = None
     created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ── Health Monitor ───────────────────────────────────────────────
+
+
+class ProviderHealthLog(BaseModel):
+    id: uuid.UUID
+    provider_id: uuid.UUID
+    success: bool
+    latency_ms: int | None
+    error: str | None
+    checked_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ProbeAllResult(BaseModel):
+    probed: int
+    ok: int
+    fail: int
+
+
+# ── System Prompt Templates ──────────────────────────────────────
+
+
+class SystemPromptTemplateCreate(BaseModel):
+    name: str
+    content: str
+
+
+class SystemPromptTemplateResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    content: str
+    org_id: uuid.UUID | None
+    created_by: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
 
     model_config = {"from_attributes": True}

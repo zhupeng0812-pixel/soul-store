@@ -42,6 +42,8 @@ class LLMAdapter:
         try:
             if api_type == "openai-completions":
                 return await self._test_openai(base_url, api_key, model="gpt-4o-mini")
+            elif api_type == "openai-responses":
+                return await self._test_openai_responses(base_url, api_key, model="gpt-4o-mini")
             elif api_type == "anthropic-messages":
                 return await self._test_anthropic(
                     base_url, api_key, model="claude-haiku-3-20250506"
@@ -73,6 +75,8 @@ class LLMAdapter:
         try:
             if api_type == "openai-completions":
                 return await self._test_openai(base_url, api_key, model=model_id)
+            elif api_type == "openai-responses":
+                return await self._test_openai_responses(base_url, api_key, model=model_id)
             elif api_type == "anthropic-messages":
                 return await self._test_anthropic(base_url, api_key, model=model_id)
             elif api_type == "google-generative-ai":
@@ -111,9 +115,10 @@ class LLMAdapter:
 
         Last yield has usage dict: {"input_tokens": int, "output_tokens": int}.
         """
-        if api_type == "openai-completions":
+        if api_type in ("openai-completions", "openai-responses"):
             async for item in self._stream_openai(
-                base_url, api_key, model_id, messages, max_tokens, temperature, top_p
+                base_url, api_key, model_id, messages, max_tokens, temperature, top_p,
+                use_responses_api=(api_type == "openai-responses"),
             ):
                 yield item
         elif api_type == "anthropic-messages":
@@ -133,6 +138,42 @@ class LLMAdapter:
                 yield item
         else:
             raise ValueError(f"Unsupported api_type: {api_type}")
+
+    # ── Internal: OpenAI Responses API ──────────────────────────
+
+    async def _test_openai_responses(
+        self, base_url: str, api_key: str, model: str
+    ) -> LLMTestResult:
+        start = time.monotonic()
+        url = f"{base_url.rstrip('/')}/responses"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        payload = {
+            "model": model,
+            "max_output_tokens": 1,
+            "input": [{"role": "user", "content": "hi"}],
+        }
+        resp = await self._client.post(url, json=payload, headers=headers)
+        latency = int((time.monotonic() - start) * 1000)
+        if resp.status_code == 200:
+            data = resp.json()
+            preview = ""
+            for item in data.get("output", []):
+                for c in item.get("content", []):
+                    if c.get("type") == "output_text":
+                        preview = c.get("text", "")
+                        break
+            return LLMTestResult(
+                success=True,
+                latency_ms=latency,
+                message="Connection successful",
+                response_preview=preview[:200] if preview else None,
+            )
+        return LLMTestResult(
+            success=False,
+            latency_ms=latency,
+            message=f"HTTP {resp.status_code}",
+            error={"status_code": resp.status_code, "body": resp.text[:500]},
+        )
 
     # ── Internal: OpenAI Compatible ─────────────────────────────
 
@@ -177,47 +218,86 @@ class LLMAdapter:
         max_tokens: int,
         temperature: float,
         top_p: float,
+        use_responses_api: bool = False,
     ) -> AsyncIterator[tuple[str, dict | None]]:
-        url = f"{base_url.rstrip('/')}/chat/completions"
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        payload = {
-            "model": model_id,
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "top_p": top_p,
-            "stream": True,
-            "stream_options": {"include_usage": True},
-        }
         usage: dict | None = None
-        async with self._client.stream(
-            "POST", url, json=payload, headers=headers, timeout=120.0
-        ) as response:
-            response.raise_for_status()
-            async for line in response.aiter_lines():
-                if not line.startswith("data: "):
-                    continue
-                data_str = line[6:].strip()
-                if data_str == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
-                # Extract usage from final chunk
-                if chunk.get("usage"):
-                    u = chunk["usage"]
-                    usage = {
-                        "input_tokens": u.get("prompt_tokens", 0),
-                        "output_tokens": u.get("completion_tokens", 0),
-                    }
-                choices = chunk.get("choices", [])
-                if choices:
-                    delta = choices[0].get("delta", {})
-                    content = delta.get("content", "")
-                    if content:
-                        yield content, None
-        # Yield final usage
+
+        if use_responses_api:
+            url = f"{base_url.rstrip('/')}/responses"
+            payload = {
+                "model": model_id,
+                "max_output_tokens": max_tokens,
+                "temperature": temperature,
+                "top_p": top_p,
+                "stream": True,
+                "input": [{"role": m["role"], "content": m["content"]} for m in messages],
+            }
+            async with self._client.stream(
+                "POST", url, json=payload, headers=headers, timeout=120.0
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    event_type = chunk.get("type", "")
+                    if event_type == "response.output_text.delta":
+                        text = chunk.get("delta", "")
+                        if text:
+                            yield text, None
+                    elif event_type == "response.completed":
+                        resp_obj = chunk.get("response", {})
+                        u = resp_obj.get("usage", {})
+                        if u:
+                            usage = {
+                                "input_tokens": u.get("input_tokens", 0),
+                                "output_tokens": u.get("output_tokens", 0),
+                            }
+        else:
+            url = f"{base_url.rstrip('/')}/chat/completions"
+            payload = {
+                "model": model_id,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "top_p": top_p,
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            }
+            async with self._client.stream(
+                "POST", url, json=payload, headers=headers, timeout=120.0
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if chunk.get("usage"):
+                        u = chunk["usage"]
+                        usage = {
+                            "input_tokens": u.get("prompt_tokens", 0),
+                            "output_tokens": u.get("completion_tokens", 0),
+                        }
+                    choices = chunk.get("choices", [])
+                    if choices:
+                        delta = choices[0].get("delta", {})
+                        content = delta.get("content", "")
+                        if content:
+                            yield content, None
+
         if usage:
             yield "", usage
 

@@ -5,9 +5,11 @@ from app.api.auth import router as auth_router
 from app.api.bridge import router as bridge_router
 from app.api.chat import router as chat_router
 from app.api.dashboard import router as dashboard_router
+from app.api.health_monitor import router as health_monitor_router
 from app.api.model_providers import router as model_providers_router
 from app.api.models import router as models_router
 from app.api.playground import router as playground_router
+from app.api.system_prompts import router as system_prompts_router
 from app.api.skills import router as skills_router
 from app.api.token_usage import router as token_usage_router
 from app.api.departments import router as departments_router
@@ -44,5 +46,7 @@ api.include_router(dashboard_router)
 api.include_router(skills_router)
 api.include_router(token_usage_router)
 api.include_router(model_providers_router)
+api.include_router(health_monitor_router)
 api.include_router(models_router)
 api.include_router(playground_router)
+api.include_router(system_prompts_router)

@@ -22,6 +22,7 @@ from app.models.openclaw_instance import OpenClawInstance
 from app.schemas.apikey import ApiKeyCreate
 from app.services import apikey_service
 from app.services import ecs_service as ecs_svc
+from app.services import model_service as model_svc
 from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
@@ -426,13 +427,16 @@ def generate_compose(
 def generate_openclaw_config(
     instance: OpenClawInstance,
     core_bridge_ws_url: str,
+    instance_models: list | None = None,
 ) -> dict:
-    """生成 openclaw.json 配置。"""
-    gateway_token = decrypt_credential(instance.gateway_token or "")
-    api_key = decrypt_credential(instance.api_key_encrypted or "")
-    inst_short = _short_id(instance.id)
+    """生成 openclaw.json 配置。
 
-    provider = (instance.model_provider or "").lower()
+    instance_models: list of InstanceModel ORM objects (with .model and .model.provider loaded).
+    When provided (and non-empty), uses the new multi-provider multi-model format.
+    Falls back to the legacy single-provider format when empty or None.
+    """
+    gateway_token = decrypt_credential(instance.gateway_token or "")
+    inst_short = _short_id(instance.id)
 
     config: dict = {
         "models": {"mode": "merge", "providers": {}},
@@ -477,17 +481,87 @@ def generate_openclaw_config(
         "commands": {"native": "auto", "nativeSkills": "auto"},
     }
 
-    if api_key and provider:
-        provider_cfg: dict = {"apiKey": api_key}
-        if provider not in BUILTIN_PROVIDERS:
-            provider_cfg["api"] = DEFAULT_CUSTOM_API
-        base_url = PROVIDER_BASE_URLS.get(provider) or (instance.endpoints or {}).get("model_base_url")
-        if base_url:
-            provider_cfg["baseUrl"] = base_url
-        model_id = (instance.model_name or "").split("/", 1)[-1] if "/" in (instance.model_name or "") else instance.model_name
-        if model_id:
-            provider_cfg["models"] = [{"id": model_id, "name": model_id}]
-        config["models"]["providers"][provider] = provider_cfg
+    if instance_models:
+        # New multi-provider multi-model format
+        providers_map: dict[str, dict] = {}
+        default_full_name: str | None = None
+
+        for im in instance_models:
+            model = im.model
+            if not model or not model.provider:
+                continue
+            provider = model.provider
+
+            # API Key priority: instance_level > provider_level
+            if im.api_key_encrypted:
+                api_key = decrypt_credential(im.api_key_encrypted)
+            elif provider.api_key_encrypted:
+                api_key = decrypt_credential(provider.api_key_encrypted)
+            else:
+                api_key = ""
+
+            provider_name = provider.name.lower()
+            if provider_name not in providers_map:
+                p_cfg: dict = {}
+                if api_key:
+                    p_cfg["apiKey"] = api_key
+                if provider.base_url:
+                    p_cfg["baseUrl"] = provider.base_url
+                if provider_name not in BUILTIN_PROVIDERS:
+                    p_cfg["api"] = provider.api_type or DEFAULT_CUSTOM_API
+                p_cfg["models"] = []
+                providers_map[provider_name] = p_cfg
+
+            model_entry: dict = {"id": model.model_id}
+            if model.display_name:
+                model_entry["name"] = model.display_name
+            if model.reasoning:
+                model_entry["reasoning"] = True
+            if model.input_modalities:
+                model_entry["input"] = model.input_modalities
+            if model.context_window:
+                model_entry["contextWindow"] = model.context_window
+            if model.max_tokens:
+                model_entry["maxTokens"] = model.max_tokens
+            cost: dict = {}
+            if model.cost_input is not None:
+                cost["input"] = float(model.cost_input)
+            if model.cost_output is not None:
+                cost["output"] = float(model.cost_output)
+            if model.cost_cache_read is not None:
+                cost["cacheRead"] = float(model.cost_cache_read)
+            if model.cost_cache_write is not None:
+                cost["cacheWrite"] = float(model.cost_cache_write)
+            if cost:
+                model_entry["cost"] = cost
+            providers_map[provider_name]["models"].append(model_entry)
+
+            if im.is_default:
+                default_full_name = f"{provider_name}/{model.model_id}"
+
+        config["models"]["providers"] = providers_map
+        if default_full_name:
+            config["agents"]["defaults"]["model"]["primary"] = default_full_name
+
+    else:
+        # Legacy single-provider fallback
+        api_key = decrypt_credential(instance.api_key_encrypted or "")
+        provider = (instance.model_provider or "").lower()
+        if api_key and provider:
+            provider_cfg: dict = {"apiKey": api_key}
+            if provider not in BUILTIN_PROVIDERS:
+                provider_cfg["api"] = DEFAULT_CUSTOM_API
+            base_url = PROVIDER_BASE_URLS.get(provider) or (instance.endpoints or {}).get("model_base_url")
+            if base_url:
+                provider_cfg["baseUrl"] = base_url
+            model_id = (
+                (instance.model_name or "").split("/", 1)[-1]
+                if "/" in (instance.model_name or "")
+                else instance.model_name
+            )
+            if model_id:
+                provider_cfg["models"] = [{"id": model_id, "name": model_id}]
+            config["models"]["providers"][provider] = provider_cfg
 
     return config
 
@@ -698,8 +772,9 @@ async def deploy_instance(
     else:
         core_url = _derive_core_url(app_settings.bridge_ws_url)
 
-    # 1. Generate configs
-    openclaw_config = generate_openclaw_config(instance, actual_bridge_url)
+    # 1. Generate configs — use instance_models if available (multi-provider)
+    im_list = await model_svc.get_instance_models(db, instance.id)
+    openclaw_config = generate_openclaw_config(instance, actual_bridge_url, im_list or None)
     config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
 
     # 2. Prepare directories and write config via SSH

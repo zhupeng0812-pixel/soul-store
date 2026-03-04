@@ -564,22 +564,6 @@ export interface ModelProviderCreate {
   config?: Record<string, any>
 }
 
-export interface ModelProviderResponse {
-  id: string
-  org_id: string | null
-  name: string
-  display_name: string
-  api_type: string
-  base_url: string
-  has_api_key: boolean
-  is_builtin: boolean
-  enabled: boolean
-  model_count: number
-  config: Record<string, any>
-  created_at: string
-  updated_at: string
-}
-
 export interface ModelCreate {
   model_id: string
   display_name: string
@@ -675,5 +659,51 @@ export interface PlaygroundMessageResponse {
   latency_ms: number | null
   first_token_ms: number | null
   error: string | null
+  cost_usd: number | null
   created_at: string
+}
+
+// ── Phase 9 Extras ───────────────────────────────────────
+
+export interface ModelProviderResponse {
+  id: string
+  org_id: string | null
+  name: string
+  display_name: string
+  api_type: string
+  base_url: string
+  has_api_key: boolean
+  is_builtin: boolean
+  enabled: boolean
+  model_count: number
+  config: Record<string, any>
+  last_check_at: string | null
+  last_check_ok: boolean | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ProviderHealthLog {
+  id: string
+  provider_id: string
+  success: boolean
+  latency_ms: number | null
+  error: string | null
+  checked_at: string
+}
+
+export interface ProbeAllResult {
+  probed: number
+  ok: number
+  fail: number
+}
+
+export interface SystemPromptTemplate {
+  id: string
+  name: string
+  content: string
+  org_id: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
 }

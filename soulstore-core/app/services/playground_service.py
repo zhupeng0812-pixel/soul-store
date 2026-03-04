@@ -98,6 +98,7 @@ async def create_message(
     latency_ms: int | None = None,
     first_token_ms: int | None = None,
     error: str | None = None,
+    cost_usd: float | None = None,
 ) -> ModelTestMessage:
     msg = ModelTestMessage(
         session_id=session_id,
@@ -108,6 +109,7 @@ async def create_message(
         latency_ms=latency_ms,
         first_token_ms=first_token_ms,
         error=error,
+        cost_usd=cost_usd,
     )
     db.add(msg)
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -17,6 +17,15 @@ import {
   NTabPane,
   NInput,
   NSelect,
+  NCheckbox,
+  NRadio,
+  NRadioGroup,
+  NCollapse,
+  NCollapseItem,
+  NDivider,
+  NModal,
+  NForm,
+  NFormItem,
   useMessage,
   useDialog,
 } from 'naive-ui'
@@ -31,7 +40,12 @@ import {
 } from '../../api/openclaw'
 import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
-import type { OpenClawInstanceResponse, SoulListResponse, DeployLogResponse } from '../../types'
+import { getInstanceModels, setInstanceModels, listModels } from '../../api/models'
+import { listProviders } from '../../api/modelProviders'
+import type {
+  OpenClawInstanceResponse, SoulListResponse, DeployLogResponse,
+  ModelResponse, ModelProviderResponse, InstanceModelResponse,
+} from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
@@ -69,6 +83,132 @@ const soulOptions = computed(() =>
 
 // Soul-changed redeploy prompt
 const soulChangedNeedRedeploy = ref(false)
+
+// ── Model Config Tab ─────────────────────────────────────────
+const instanceModels = ref<InstanceModelResponse[]>([])
+const catalogModels = ref<ModelResponse[]>([])
+const catalogProviders = ref<ModelProviderResponse[]>([])
+const modelsLoading = ref(false)
+const modelsSaving = ref(false)
+const showAddModelModal = ref(false)
+
+// Selected model IDs for adding
+const pendingChecked = ref<Set<string>>(new Set())
+const pendingDefault = ref<string>('')
+
+const modelsByProvider = computed(() => {
+  const map = new Map<string, { provider: ModelProviderResponse; models: ModelResponse[] }>()
+  for (const p of catalogProviders.value) {
+    map.set(p.id, { provider: p, models: [] })
+  }
+  for (const m of catalogModels.value) {
+    if (!m.enabled) continue
+    const entry = map.get(m.provider_id)
+    if (entry) entry.models.push(m)
+  }
+  return [...map.values()].filter((e) => e.models.length > 0)
+})
+
+const currentModelIds = computed(() => new Set(instanceModels.value.map((im) => im.model!.id)))
+
+const addablePending = computed(() =>
+  modelsByProvider.value.map(({ provider, models }) => ({
+    provider,
+    models: models.filter((m) => !currentModelIds.value.has(m.id)),
+  })).filter((g) => g.models.length > 0)
+)
+
+async function loadInstanceModels() {
+  modelsLoading.value = true
+  try {
+    instanceModels.value = await getInstanceModels(instanceId)
+  } catch { /* ignore */ }
+  finally { modelsLoading.value = false }
+}
+
+async function openAddModelModal() {
+  pendingChecked.value = new Set()
+  pendingDefault.value = ''
+  if (!catalogModels.value.length) {
+    const [models, providers] = await Promise.all([listModels({ enabled: true }), listProviders({ enabled: true })])
+    catalogModels.value = models
+    catalogProviders.value = providers
+  }
+  showAddModelModal.value = true
+}
+
+async function confirmAddModels() {
+  if (!pendingChecked.value.size) {
+    message.warning('请至少选择一个模型')
+    return
+  }
+  modelsSaving.value = true
+  try {
+    const existing = instanceModels.value.map((im) => ({
+      model_id: im.model!.id,
+      is_default: im.is_default,
+      api_key: null,
+      config: im.config || {},
+    }))
+    const added = [...pendingChecked.value].map((id, i) => ({
+      model_id: id,
+      is_default: pendingDefault.value === id,
+      api_key: null as string | null,
+      config: {},
+    }))
+    // If a new model is set as default, clear old defaults
+    const hasNewDefault = !!pendingDefault.value
+    const merged = [
+      ...existing.map((e) => ({ ...e, is_default: hasNewDefault ? false : e.is_default })),
+      ...added,
+    ]
+    instanceModels.value = await setInstanceModels(instanceId, { models: merged })
+    showAddModelModal.value = false
+    message.success('模型已添加')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    modelsSaving.value = false
+  }
+}
+
+async function removeModel(modelRecordId: string) {
+  modelsSaving.value = true
+  try {
+    const updated = instanceModels.value
+      .filter((im) => im.model!.id !== modelRecordId)
+      .map((im) => ({
+        model_id: im.model!.id,
+        is_default: im.is_default,
+        api_key: null as string | null,
+        config: im.config || {},
+      }))
+    instanceModels.value = await setInstanceModels(instanceId, { models: updated })
+    message.success('已移除')
+  } catch {
+    message.error('移除失败')
+  } finally {
+    modelsSaving.value = false
+  }
+}
+
+async function setDefaultModel(modelRecordId: string) {
+  modelsSaving.value = true
+  try {
+    const updated = instanceModels.value.map((im) => ({
+      model_id: im.model!.id,
+      is_default: im.model!.id === modelRecordId,
+      api_key: null as string | null,
+      config: im.config || {},
+    }))
+    instanceModels.value = await setInstanceModels(instanceId, { models: updated })
+    message.success('默认模型已更新，请重新部署生效')
+  } catch {
+    message.error('设置失败')
+  } finally {
+    modelsSaving.value = false
+  }
+}
 
 // Deploy logs
 const deployLogs = ref<DeployLogResponse[]>([])
@@ -345,6 +485,7 @@ onMounted(async () => {
     soulList.value = await listSouls({ limit: 200 })
   } catch { /* ignore */ }
   loadDeployLogs()
+  loadInstanceModels()
 })
 
 onUnmounted(() => {
@@ -443,7 +584,7 @@ onUnmounted(() => {
           </NButton>
         </NAlert>
 
-        <!-- Tabs: 概览 / 文件管理 / 容器日志 / 部署历史 -->
+        <!-- Tabs: 概览 / 模型配置 / 文件管理 / 容器日志 / 部署历史 -->
         <NTabs v-model:value="activeTab" type="line">
           <!-- Overview Tab -->
           <NTabPane name="overview" tab="概览">
@@ -532,6 +673,59 @@ onUnmounted(() => {
             </NCard>
           </NTabPane>
 
+          <!-- Model Config Tab -->
+          <NTabPane name="models" tab="模型配置">
+            <NCard title="当前模型配置" size="small">
+              <template #header-extra>
+                <NButton size="small" type="primary" @click="openAddModelModal">
+                  + 添加模型
+                </NButton>
+              </template>
+
+              <NSpin :show="modelsLoading">
+                <div v-if="!instanceModels.length" class="py-6 text-center text-gray-400">
+                  暂未配置模型，点击右上角添加
+                </div>
+                <div v-else class="space-y-2">
+                  <div
+                    v-for="im in instanceModels"
+                    :key="im.id"
+                    class="flex items-center justify-between rounded-lg border px-4 py-3"
+                  >
+                    <div class="flex items-center gap-3">
+                      <NTag v-if="im.is_default" type="primary" size="small">默认</NTag>
+                      <NTag v-if="im.has_api_key" type="success" size="small">自定义 Key</NTag>
+                      <span class="font-medium">{{ im.model?.display_name }}</span>
+                      <span class="text-xs text-gray-400">{{ im.model?.full_name }}</span>
+                    </div>
+                    <NSpace>
+                      <NButton
+                        v-if="!im.is_default"
+                        size="small"
+                        @click="setDefaultModel(im.model!.id)"
+                        :loading="modelsSaving"
+                      >
+                        设为默认
+                      </NButton>
+                      <NButton
+                        size="small"
+                        type="error"
+                        @click="removeModel(im.model!.id)"
+                        :loading="modelsSaving"
+                      >
+                        移除
+                      </NButton>
+                    </NSpace>
+                  </div>
+                </div>
+              </NSpin>
+            </NCard>
+
+            <NAlert type="info" class="mt-3" size="small">
+              修改模型配置后，需重新部署实例才能生效。
+            </NAlert>
+          </NTabPane>
+
           <!-- File Manager Tab -->
           <NTabPane name="files" tab="文件管理">
             <NCard title="soul-agent 文件管理">
@@ -604,4 +798,53 @@ onUnmounted(() => {
       </template>
     </NSpin>
   </div>
+
+  <!-- Add Model Modal -->
+  <NModal v-model:show="showAddModelModal" preset="card" title="从模型目录添加" style="width: 620px">
+    <div class="space-y-4 max-h-96 overflow-y-auto pr-1">
+      <div v-for="group in addablePending" :key="group.provider.id">
+        <div class="mb-1 text-sm font-semibold text-gray-600">{{ group.provider.display_name }}</div>
+        <div
+          v-for="m in group.models"
+          :key="m.id"
+          class="flex items-center gap-3 rounded px-3 py-2 hover:bg-gray-50 cursor-pointer"
+          @click="pendingChecked.has(m.id) ? pendingChecked.delete(m.id) : pendingChecked.add(m.id)"
+        >
+          <NCheckbox
+            :checked="pendingChecked.has(m.id)"
+            @update:checked="(v: boolean) => v ? pendingChecked.add(m.id) : pendingChecked.delete(m.id)"
+          />
+          <span class="flex-1 text-sm">{{ m.display_name }}</span>
+          <span class="text-xs text-gray-400">{{ m.model_id }}</span>
+          <NTag v-if="m.reasoning" size="small" type="warning">推理</NTag>
+        </div>
+      </div>
+      <div v-if="!addablePending.length" class="py-6 text-center text-gray-400">
+        所有可用模型均已添加
+      </div>
+    </div>
+    <NDivider v-if="pendingChecked.size > 0" />
+    <div v-if="pendingChecked.size > 0" class="space-y-2">
+      <div class="text-sm text-gray-600">设置默认模型（可选）：</div>
+      <NRadioGroup v-model:value="pendingDefault">
+        <div
+          v-for="id in [...pendingChecked]"
+          :key="id"
+          class="mb-1"
+        >
+          <NRadio :value="id">
+            {{ catalogModels.find((m) => m.id === id)?.display_name || id }}
+          </NRadio>
+        </div>
+      </NRadioGroup>
+    </div>
+    <template #footer>
+      <NSpace justify="end">
+        <NButton @click="showAddModelModal = false">取消</NButton>
+        <NButton type="primary" :loading="modelsSaving" @click="confirmAddModels">
+          添加 {{ pendingChecked.size }} 个模型
+        </NButton>
+      </NSpace>
+    </template>
+  </NModal>
 </template>

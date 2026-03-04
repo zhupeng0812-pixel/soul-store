@@ -204,6 +204,8 @@ async def send_message(
 
     # Start background LLM streaming task (skip in test mode to avoid DB lock contention)
     if not os.environ.get("SOULSTORE_TEST"):
+        cost_in = float(model_record.cost_input) if model_record.cost_input is not None else None
+        cost_out = float(model_record.cost_output) if model_record.cost_output is not None else None
         background_tasks.add_task(
             _run_llm_stream,
             session_id=session_id,
@@ -215,6 +217,8 @@ async def send_message(
             temperature=params.get("temperature", 0.7),
             max_tokens=params.get("max_tokens", 4096),
             top_p=params.get("top_p", 1.0),
+            cost_input_per_m=cost_in,
+            cost_output_per_m=cost_out,
         )
 
     return user_msg
@@ -230,6 +234,8 @@ async def _run_llm_stream(
     temperature: float,
     max_tokens: int,
     top_p: float,
+    cost_input_per_m: float | None = None,
+    cost_output_per_m: float | None = None,
 ) -> None:
     """Background task: call LLM, stream tokens via SSE, save assistant message."""
     sid = str(session_id)
@@ -277,6 +283,13 @@ async def _run_llm_stream(
 
     latency_ms = int((time.monotonic() - start) * 1000)
 
+    # Calculate cost
+    cost_usd: float | None = None
+    if usage and cost_input_per_m is not None and cost_output_per_m is not None:
+        inp = usage.get("input_tokens", 0) or 0
+        out = usage.get("output_tokens", 0) or 0
+        cost_usd = inp * cost_input_per_m / 1_000_000 + out * cost_output_per_m / 1_000_000
+
     # Save assistant message
     try:
         async with async_session() as db:
@@ -290,6 +303,7 @@ async def _run_llm_stream(
                 latency_ms=latency_ms,
                 first_token_ms=first_token_ms,
                 error=error_msg,
+                cost_usd=cost_usd,
             )
             await db.commit()
     except Exception:

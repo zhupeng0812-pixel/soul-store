@@ -644,3 +644,85 @@ class TestLLMAdapterUnit:
                 "bad-type", "http://x", "key", "model", [{"role": "user", "content": "hi"}]
             ):
                 pass
+
+    async def test_openai_responses_supported(self):
+        """openai-responses api_type 被支持"""
+        from app.services.llm_adapter import llm_adapter
+        result = await llm_adapter.test_connection(
+            "openai-responses", "http://unreachable.example.com/v1", "fake-key"
+        )
+        # 不管成功失败，只要不是 unsupported 错误即可
+        assert "unsupported" not in result.message.lower()
+
+
+# ─────────────────────────────────────────────────────────────────────
+#  Health Monitor API
+# ─────────────────────────────────────────────────────────────────────
+
+
+class TestHealthMonitor:
+    """供应商健康监控 API"""
+
+    async def test_get_health_logs_empty(self, client_with_auth: AsyncClient):
+        """新供应商无健康日志"""
+        r = await client_with_auth.get("/api/v1/model-providers")
+        assert r.status_code == 200
+        providers = r.json()
+        if providers:
+            pid = providers[0]["id"]
+            r2 = await client_with_auth.get(f"/api/v1/model-providers/{pid}/health-logs")
+            assert r2.status_code == 200
+            assert isinstance(r2.json(), list)
+
+    async def test_provider_has_health_fields(self, client_with_auth: AsyncClient):
+        """供应商响应包含 last_check_at 和 last_check_ok 字段"""
+        r = await client_with_auth.get("/api/v1/model-providers")
+        assert r.status_code == 200
+        for p in r.json():
+            assert "last_check_at" in p
+            assert "last_check_ok" in p
+
+
+# ─────────────────────────────────────────────────────────────────────
+#  System Prompt Templates
+# ─────────────────────────────────────────────────────────────────────
+
+
+class TestSystemPromptTemplates:
+    """System Prompt 模板库 API"""
+
+    async def test_list_templates_empty(self, client_with_auth: AsyncClient):
+        """初始无模板"""
+        r = await client_with_auth.get("/api/v1/system-prompt-templates")
+        assert r.status_code == 200
+        assert isinstance(r.json(), list)
+
+    async def test_create_and_delete_template(self, client_with_auth: AsyncClient):
+        """创建 + 删除模板"""
+        body = {"name": "Test template", "content": "You are a helpful assistant."}
+        r = await client_with_auth.post("/api/v1/system-prompt-templates", json=body)
+        assert r.status_code == 201, r.text
+        data = r.json()
+        assert data["name"] == body["name"]
+        assert data["content"] == body["content"]
+        tmpl_id = data["id"]
+
+        # Delete
+        r2 = await client_with_auth.delete(f"/api/v1/system-prompt-templates/{tmpl_id}")
+        assert r2.status_code == 204
+
+    async def test_update_template(self, client_with_auth: AsyncClient):
+        """更新模板"""
+        body = {"name": "Update test", "content": "Original content"}
+        r = await client_with_auth.post("/api/v1/system-prompt-templates", json=body)
+        assert r.status_code == 201
+        tmpl_id = r.json()["id"]
+
+        update = {"name": "Updated name", "content": "New content"}
+        r2 = await client_with_auth.put(f"/api/v1/system-prompt-templates/{tmpl_id}", json=update)
+        assert r2.status_code == 200
+        assert r2.json()["name"] == "Updated name"
+        assert r2.json()["content"] == "New content"
+
+        # Cleanup
+        await client_with_auth.delete(f"/api/v1/system-prompt-templates/{tmpl_id}")

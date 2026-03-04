@@ -40,6 +40,8 @@ def _provider_to_response(provider, model_count: int = 0) -> ModelProviderRespon
         enabled=provider.enabled,
         model_count=model_count,
         config=provider.config or {},
+        last_check_at=getattr(provider, "last_check_at", None),
+        last_check_ok=getattr(provider, "last_check_ok", None),
         created_at=provider.created_at,
         updated_at=provider.updated_at,
     )

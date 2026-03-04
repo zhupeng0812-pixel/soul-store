@@ -958,7 +958,7 @@ type PlaygroundSSEEvent =
 
 ## 实现总结（Phase 9 完成状态）
 
-> 记录时间：2026-03-04
+> 最后更新：2026-03-04（含后续建议全量实现）
 
 ### 已完成任务
 
@@ -966,49 +966,51 @@ type PlaygroundSSEEvent =
 
 | 任务 | 状态 | 实现文件 |
 |------|------|----------|
-| B1 SQLAlchemy 模型 | ✅ 完成 | `app/models/model_provider.py`（ModelProvider / Model / InstanceModel）<br>`app/models/model_test.py`（ModelTestSession / ModelTestMessage）|
+| B1 SQLAlchemy 模型 | ✅ 完成 | `app/models/model_provider.py`（ModelProvider / Model / InstanceModel）<br>`app/models/model_test.py`（ModelTestSession / ModelTestMessage）<br>`app/models/model_health.py`（ModelProviderHealthLog / SystemPromptTemplate）|
 | B2 Alembic 迁移 013 | ✅ 完成 | `alembic/versions/013_model_management.py`<br>建 5 张表 + 4 个内置供应商 + 8 个内置模型 + 历史实例迁移 |
+| B2+ Alembic 迁移 014 | ✅ 完成 | `alembic/versions/014_model_enhancements.py`<br>`model_provider_health_logs` + `system_prompt_templates` + `cost_usd` 列 + `last_check_at/ok` 列 |
 | B3 供应商 CRUD 服务 + API | ✅ 完成 | `app/services/model_provider_service.py`<br>`app/api/model_providers.py` |
 | B4 模型 CRUD 服务 + API | ✅ 完成 | `app/services/model_service.py`<br>`app/api/models.py` |
 | B5 实例模型关联 API | ✅ 完成 | `PUT/GET /api/v1/models/instances/{id}/models`<br>整体替换语义，含嵌套模型信息响应 |
-| B6 改造 openclaw.json 生成 | ⚠️ 部分 | 前端创建时已调用 `setInstanceModels` 写入关联表<br>**`deploy_service.generate_openclaw_config()` 尚未改造为多 provider 读取** |
+| B6 改造 openclaw.json 生成 | ✅ 完成 | `deploy_service.generate_openclaw_config()` 支持 `instance_models` 参数<br>多 provider 多 model 格式；fallback 到旧逻辑（向后兼容） |
 | B7 改造 OpenClaw 创建接口 | ✅ 完成 | 前端创建流程改为多模型选择并在创建后调用关联 API |
-| B8 LLMAdapter 适配层 | ✅ 完成 | `app/services/llm_adapter.py`<br>支持 OpenAI / Anthropic / Google / Ollama 四种协议<br>连通性测试 + 流式聊天 |
+| B8 LLMAdapter 适配层 | ✅ 完成 | `app/services/llm_adapter.py`<br>支持 OpenAI Chat Completions / OpenAI Responses / Anthropic / Google / Ollama 五种协议<br>连通性测试 + 流式聊天 |
 | B9 供应商/模型连通性测试 API | ✅ 完成 | `POST /model-providers/{id}/test`<br>`POST /model-providers/test-connection`<br>`POST /models/{id}/test`<br>`POST /models/test-completion` |
-| B10 Playground 数据模型 | ✅ 完成 | `model_test_sessions` + `model_test_messages` 两张表 |
-| B11 Playground 会话 CRUD + 发送消息 | ✅ 完成 | `app/services/playground_service.py`<br>`app/api/playground.py` |
+| B10 Playground 数据模型 | ✅ 完成 | `model_test_sessions` + `model_test_messages`（含 `cost_usd` 列） |
+| B11 Playground 会话 CRUD + 发送消息 | ✅ 完成 | `app/services/playground_service.py`<br>`app/api/playground.py`（含 cost_usd 自动计算） |
 | B12 Playground SSE 流式推送 | ✅ 完成 | `app/services/playground_sse.py`<br>基于 asyncio.Queue per-session 队列，25s keepalive |
 | B13 权限控制 | ✅ 完成 | 模型管理 CRUD 限 admin/superadmin；模型列表 + Playground 所有登录用户可用 |
-| B14 单元测试 | ✅ 完成 | `tests/test_phase9.py`，41 用例全部通过 |
+| B14 供应商健康监控 | ✅ 完成 | `app/services/health_monitor_service.py`<br>`app/api/health_monitor.py`<br>`POST /model-providers/{id}/probe`<br>`GET /model-providers/{id}/health-logs`<br>`POST /model-providers/probe-all` |
+| B15 System Prompt 模板库 | ✅ 完成 | `app/services/system_prompt_service.py`<br>`app/api/system_prompts.py`<br>全量 CRUD `/api/v1/system-prompt-templates` |
+| B16 单元测试 | ✅ 完成 | `tests/test_phase9.py`，**47 用例全部通过** |
 
 #### 前端（soul-ui）
 
 | 任务 | 状态 | 实现文件 |
 |------|------|----------|
-| F1 供应商管理页 | ✅ 完成 | `src/views/settings/ModelProviderListView.vue`<br>CRUD 表格 + 新增/编辑 Modal + 测试连接按钮 |
-| F2 模型目录管理页 | ✅ 完成 | `src/views/settings/ModelListView.vue`<br>按供应商分组折叠展示 + CRUD + 测试模型按钮 |
+| F1 供应商管理页 | ✅ 完成 | `src/views/settings/ModelProviderListView.vue`<br>CRUD + 健康状态图标 + 单点探测 + 批量探测按钮 |
+| F2 模型目录管理页 | ✅ 完成 | `src/views/settings/ModelListView.vue`<br>按供应商分组 + CRUD + 多维过滤（reasoning / modality / provider / 搜索） |
 | F3 实例创建 Step 2 改造 | ✅ 完成 | `src/views/openclaw/OpenClawCreateView.vue`<br>多选 + Radio 默认模型 + 实例级 API Key 输入 |
-| F4 实例详情模型配置 Tab | ❌ 未实现 | 规划中，未在本期开发 |
-| F5 API 客户端 + TypeScript 类型 | ✅ 完成 | `src/api/modelProviders.ts`<br>`src/api/models.ts`<br>`src/api/playground.ts`<br>`src/types/index.ts` |
+| F4 实例详情模型配置 Tab | ✅ 完成 | `src/views/openclaw/OpenClawDetailView.vue`<br>新增「模型配置」Tab：展示 / 添加 / 移除 / 设为默认 |
+| F5 API 客户端 + TypeScript 类型 | ✅ 完成 | `src/api/modelProviders.ts` / `models.ts` / `playground.ts`<br>`src/api/healthMonitor.ts` / `systemPrompts.ts`<br>`src/types/index.ts`（含所有新增类型） |
 | F6 Playground 页面 | ✅ 完成 | `src/views/playground/PlaygroundView.vue`<br>左右分栏、会话列表、参数面板、SSE 流式打字 |
-| F7 Playground SSE 客户端 + 停止生成 | ✅ 完成 | EventSource 订阅 + AbortController 停止，性能指标展示 |
+| F7 Playground 增强 | ✅ 完成 | 导出 MD、费用展示（cost_usd）、System Prompt 模板下拉、对比模式（双栏并排） |
 
-### 未完成 / 偏差项
+### 偏差 / 未完成项
 
 | 编号 | 描述 | 影响 |
 |------|------|------|
-| B6 | `deploy_service.generate_openclaw_config()` 仍读旧字段，未切换为从 `instance_models` 多 provider 生成 | 已创建的多模型实例部署时 openclaw.json 仍为旧格式（单 provider） |
-| F4 | 实例详情页无「模型配置 Tab」，已部署实例无法从 UI 修改模型关联 | 需通过 API 或重新创建 |
-| Bedrock | LLMAdapter 未实现 `bedrock-converse-stream` 协议 | AWS Bedrock 供应商目前仅能配置，不能连通测试 |
-| openai-responses | LLMAdapter 未实现 `openai-responses` 协议 | OpenAI Responses API 暂不支持 |
+| Bedrock | LLMAdapter 未实现 `bedrock-converse-stream`（AWS Bedrock）协议 | AWS Bedrock 供应商可配置但无法连通测试；需 `aioboto3` 依赖 + Sig V4 认证，复杂度高，延后处理 |
 
 ---
 
 ## 后续建议
 
+> ✅ 标注「已实现」的建议均已在本期 Phase 9 完成开发。
+
 ### 优先级 P0（核心功能补齐）
 
-#### 建议 1：完成 `generate_openclaw_config()` 多模型改造
+#### ✅ 建议 1：完成 `generate_openclaw_config()` 多模型改造（已实现）
 
 **背景**：`deploy_service.py` 的 `generate_openclaw_config()` 目前仍读取 `openclaw_instances.model_provider` 和 `model_name` 旧字段，未从 `instance_models` 多 provider 读取。
 
@@ -1040,7 +1042,7 @@ async def generate_openclaw_config(instance):
 
 ---
 
-#### 建议 2：实例详情模型配置 Tab（F4）
+#### ✅ 建议 2：实例详情模型配置 Tab（F4）（已实现）
 
 **背景**：当前用户创建实例后若需修改模型配置（增删模型、切换默认、更新 API Key），只能通过 API 操作，体验差。
 
@@ -1054,7 +1056,7 @@ async def generate_openclaw_config(instance):
 
 ### 优先级 P1（体验完善）
 
-#### 建议 3：Playground 对话导出
+#### ✅ 建议 3：Playground 对话导出（已实现）
 
 **背景**：用户在 Playground 测试完一段对话后，希望保存对话内容（用于 prompt 调优记录、分享给同事）。
 
@@ -1064,7 +1066,7 @@ async def generate_openclaw_config(instance):
 
 ---
 
-#### 建议 4：Playground System Prompt 模板库
+#### ✅ 建议 4：Playground System Prompt 模板库（已实现）
 
 **背景**：反复测试不同模型时，经常需要输入相同的 System Prompt（如"你是一个代码助手"）。
 
@@ -1075,7 +1077,7 @@ async def generate_openclaw_config(instance):
 
 ---
 
-#### 建议 5：模型搜索与对比增强
+#### ✅ 建议 5：模型搜索与过滤增强（已实现）
 
 **背景**：随着接入模型增多，模型目录页需要更强的过滤和对比能力。
 
@@ -1087,7 +1089,7 @@ async def generate_openclaw_config(instance):
 
 ### 优先级 P2（平台能力扩展）
 
-#### 建议 6：模型健康监控
+#### ✅ 建议 6：模型健康监控（已实现）
 
 **背景**：供应商 API 可用性随时变化（维护窗口、限流、网络抖动），需要主动监控。
 
@@ -1099,7 +1101,7 @@ async def generate_openclaw_config(instance):
 
 ---
 
-#### 建议 7：用量成本核算
+#### ✅ 建议 7：用量成本核算（已实现）
 
 **背景**：每条 Playground 消息已记录 `token_input / token_output`，结合模型 `cost_input / cost_output` 可计算费用。
 
@@ -1110,22 +1112,20 @@ async def generate_openclaw_config(instance):
 
 ---
 
-#### 建议 8：LLMAdapter 补全 Bedrock 与 openai-responses 协议
+#### ⚠️ 建议 8：LLMAdapter 补全协议（部分实现）
 
 **背景**：当前 `LLMAdapter` 未实现 `bedrock-converse-stream`（AWS Bedrock）和 `openai-responses`（OpenAI Responses API）两种协议。
 
-**Bedrock 实现要点**：
+**已完成**：`openai-responses` 协议（端点 `POST {base_url}/responses`，SSE 流式解析）已在 `llm_adapter.py` 中实现。
+
+**待实现**：`bedrock-converse-stream`（AWS Bedrock）协议：
 - 使用 `aioboto3` 调用 `bedrock-runtime.converse_stream()`
 - AWS Signature V4 认证（access_key + secret_key + region）
 - `api_key_encrypted` 字段改存 JSON：`{"access_key": "...", "secret_key": "...", "region": "us-east-1"}`
 
-**openai-responses 实现要点**：
-- 端点：`POST {base_url}/responses`，请求体含 `input` 数组而非 `messages`
-- 流式 SSE 格式与 Chat Completions 略有不同，需单独解析
-
 ---
 
-#### 建议 9：Playground 对比模式
+#### ✅ 建议 9：Playground 对比模式（已实现）
 
 **背景**：想直观对比不同模型在相同 prompt 下的输出质量、速度、token 消耗。
 

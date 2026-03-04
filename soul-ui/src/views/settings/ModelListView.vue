@@ -4,7 +4,7 @@ import {
   NDataTable, NButton, NCard, NModal, NForm, NFormItem, NInput,
   NInputNumber, NSwitch, NTag, NSpace, NPopconfirm, NSpin,
   NCollapse, NCollapseItem, NSelect,
-  useMessage,
+  useMessage, NTooltip,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { listProviders, createModel } from '../../api/modelProviders'
@@ -24,18 +24,61 @@ const breadcrumbItems = [
   { label: '模型管理' },
 ]
 
-// Group models by provider
+// Filters
+const filterReasoning = ref<boolean | null>(null)
+const filterModality = ref<string | null>(null)
+const filterProvider = ref<string | null>(null)
+const filterSearch = ref('')
+
+const reasoningOptions = [
+  { label: '全部', value: null },
+  { label: '推理模型', value: true },
+  { label: '非推理模型', value: false },
+]
+
+const modalityFilterOptions = computed(() => [
+  { label: '全部', value: null },
+  { label: 'text', value: 'text' },
+  { label: 'image', value: 'image' },
+  { label: 'audio', value: 'audio' },
+  { label: 'video', value: 'video' },
+])
+
+const providerOptions = computed(() => [
+  { label: '全部供应商', value: null },
+  ...providers.value.map(p => ({ label: p.display_name, value: p.id })),
+])
+
+const filteredModels = computed(() => {
+  return models.value.filter((m) => {
+    if (filterReasoning.value !== null && m.reasoning !== filterReasoning.value) return false
+    if (filterModality.value && !m.input_modalities.includes(filterModality.value)) return false
+    if (filterProvider.value && m.provider_id !== filterProvider.value) return false
+    if (filterSearch.value.trim()) {
+      const q = filterSearch.value.toLowerCase()
+      if (!m.display_name.toLowerCase().includes(q) && !m.model_id.toLowerCase().includes(q)) return false
+    }
+    return true
+  })
+})
+
+// Group models by provider (uses filtered models)
 const modelsByProvider = computed(() => {
   const map = new Map<string, ModelResponse[]>()
   for (const p of providers.value) {
     map.set(p.id, [])
   }
-  for (const m of models.value) {
+  for (const m of filteredModels.value) {
     const list = map.get(m.provider_id)
     if (list) list.push(m)
     else map.set(m.provider_id, [m])
   }
-  return map
+  // Only return providers that have models after filtering
+  const result = new Map<string, ModelResponse[]>()
+  for (const [k, v] of map.entries()) {
+    if (v.length > 0) result.set(k, v)
+  }
+  return result
 })
 
 // Add model modal
@@ -333,6 +376,39 @@ onMounted(load)
       <h2 class="text-lg font-semibold text-gray-800">模型管理</h2>
     </div>
 
+    <!-- Filter Bar -->
+    <NCard size="small">
+      <div class="flex flex-wrap items-center gap-3">
+        <NInput
+          v-model:value="filterSearch"
+          placeholder="搜索模型名称/ID"
+          clearable
+          style="width: 200px"
+        />
+        <NSelect
+          v-model:value="filterProvider"
+          :options="providerOptions"
+          placeholder="供应商"
+          clearable
+          style="width: 160px"
+        />
+        <NSelect
+          v-model:value="filterReasoning"
+          :options="reasoningOptions"
+          placeholder="推理"
+          style="width: 130px"
+        />
+        <NSelect
+          v-model:value="filterModality"
+          :options="modalityFilterOptions"
+          placeholder="输入模态"
+          clearable
+          style="width: 120px"
+        />
+        <span class="text-sm text-gray-500">共 {{ filteredModels.length }} 个模型</span>
+      </div>
+    </NCard>
+
     <NSpin :show="loading">
       <NCard v-if="providers.length === 0 && !loading">
         <p class="text-gray-500">暂无模型供应商，请先在「模型供应商」页面添加。</p>
@@ -340,7 +416,7 @@ onMounted(load)
 
       <NCollapse v-else :default-expanded-names="providers.map(p => p.id)">
         <NCollapseItem
-          v-for="prov in providers"
+          v-for="prov in providers.filter(p => modelsByProvider.has(p.id))"
           :key="prov.id"
           :name="prov.id"
         >

@@ -2,7 +2,7 @@
 import { ref, onMounted, h, reactive } from 'vue'
 import {
   NDataTable, NButton, NCard, NModal, NForm, NFormItem, NInput,
-  NSelect, NSwitch, NTag, NSpace, NPopconfirm, NSpin,
+  NSelect, NSwitch, NTag, NSpace, NPopconfirm, NSpin, NTooltip,
   useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
@@ -10,6 +10,7 @@ import {
   listProviders, createProvider, updateProvider, deleteProvider,
   testProvider, testProviderConnection,
 } from '../../api/modelProviders'
+import { probeProvider, probeAll } from '../../api/healthMonitor'
 import type { ModelProviderResponse, ModelProviderCreate, TestResult } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -156,6 +157,36 @@ async function handleDelete(id: string) {
   }
 }
 
+const probingId = ref<string | null>(null)
+const probingAll = ref(false)
+
+async function handleProbe(row: ModelProviderResponse) {
+  probingId.value = row.id
+  try {
+    const log = await probeProvider(row.id)
+    row.last_check_ok = log.success
+    row.last_check_at = log.checked_at
+    message.success(log.success ? `连接正常 (${log.latency_ms}ms)` : `连接失败: ${log.error || '未知'}`)
+  } catch {
+    message.error('探测失败')
+  } finally {
+    probingId.value = null
+  }
+}
+
+async function handleProbeAll() {
+  probingAll.value = true
+  try {
+    const r = await probeAll()
+    message.success(`已探测 ${r.probed} 个供应商：${r.ok} 正常 / ${r.fail} 异常`)
+    await load()
+  } catch {
+    message.error('批量探测失败')
+  } finally {
+    probingAll.value = false
+  }
+}
+
 async function handleToggleEnabled(row: ModelProviderResponse, enabled: boolean) {
   try {
     await updateProvider(row.id, { enabled })
@@ -207,18 +238,39 @@ const columns: DataTableColumns<ModelProviderResponse> = [
       }),
   },
   {
-    title: '创建时间',
-    key: 'created_at',
-    width: 170,
-    render: (r) => formatDate(r.created_at),
-    sorter: (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+    title: '健康',
+    key: 'health',
+    width: 90,
+    render: (row) => {
+      if (row.last_check_ok === null) {
+        return h(NTag, { size: 'small', type: 'default' }, () => '未检测')
+      }
+      const tooltip = row.last_check_at ? `上次检测: ${formatDate(row.last_check_at)}` : ''
+      return h(
+        NTooltip,
+        { trigger: 'hover' },
+        {
+          trigger: () => h(
+            NTag,
+            { size: 'small', type: row.last_check_ok ? 'success' : 'error' },
+            () => row.last_check_ok ? '● 正常' : '✕ 异常',
+          ),
+          default: () => tooltip,
+        },
+      )
+    },
   },
   {
     title: '操作',
     key: 'actions',
-    width: 160,
+    width: 200,
     render: (row) =>
       h(NSpace, { size: 'small' }, () => [
+        h(NButton, {
+          size: 'small',
+          loading: probingId.value === row.id,
+          onClick: () => handleProbe(row),
+        }, () => '探测'),
         h(NButton, { size: 'small', onClick: () => openEdit(row) }, () => '编辑'),
         row.is_builtin
           ? h(NButton, { size: 'small', disabled: true }, () => '内置')
@@ -252,7 +304,10 @@ onMounted(load)
 
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold text-gray-800">模型供应商</h2>
-      <NButton type="primary" @click="openCreate">添加供应商</NButton>
+      <NSpace>
+        <NButton :loading="probingAll" @click="handleProbeAll">批量健康检测</NButton>
+        <NButton type="primary" @click="openCreate">添加供应商</NButton>
+      </NSpace>
     </div>
 
     <NSpin :show="loading">
