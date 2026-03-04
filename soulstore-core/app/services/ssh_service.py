@@ -275,15 +275,26 @@ async def proxy_file_request(
     request_bytes = request_line.encode("utf-8") + body
 
     writer.write(request_bytes)
-    writer.write_eof()
+    # 不调用 write_eof()：HTTP/1.0 服务端根据 Content-Length 判断请求结束，
+    # 而 SSH channel 上发 EOF 会导致某些 HTTP 服务器提前关闭连接、返回空响应。
 
+    # 分块循环读取直到 EOF，避免 read(N) 只返回第一批到达的数据（TCP 分包问题）。
+    chunks: list[bytes] = []
     try:
-        raw_response: bytes = await asyncio.wait_for(reader.read(16 * 1024 * 1024), timeout=30)
-    except asyncio.TimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="soul-agent request timed out",
-        )
+        async with asyncio.timeout(30):
+            while True:
+                chunk = await reader.read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+    except TimeoutError:
+        if not chunks:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="soul-agent request timed out",
+            )
+    raw_response = b"".join(chunks)
+    logger.debug(f"[ssh_proxy] raw_response length={len(raw_response)} for {method} {path}")
 
     # Parse HTTP response
     if b"\r\n\r\n" in raw_response:

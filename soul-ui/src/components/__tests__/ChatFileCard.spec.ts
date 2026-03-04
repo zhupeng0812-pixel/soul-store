@@ -17,11 +17,17 @@ vi.mock('../../api/client', () => ({
 const mockBlob = new Blob(['fake-image-data'], { type: 'image/png' })
 const mockBlobUrl = 'blob:http://localhost/mock-uuid'
 
+function makeImageResponse(overrides: Partial<{ ok: boolean; contentType: string; blob: Blob }> = {}) {
+  const { ok = true, contentType = 'image/png', blob = mockBlob } = overrides
+  return {
+    ok,
+    headers: { get: (key: string) => (key === 'content-type' ? contentType : null) },
+    blob: () => Promise.resolve(blob),
+  }
+}
+
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-    ok: true,
-    blob: () => Promise.resolve(mockBlob),
-  }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeImageResponse()))
   vi.stubGlobal('URL', {
     createObjectURL: vi.fn(() => mockBlobUrl),
     revokeObjectURL: vi.fn(),
@@ -75,6 +81,16 @@ describe('ChatFileCard', () => {
 
   it('shows error placeholder when fetch fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')))
+    const wrapper = mount(ChatFileCard, {
+      props: { attachment: imageAttachment, instanceId: 'inst-1' },
+    })
+    await flushPromises()
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.text()).toContain('图片加载失败')
+  })
+
+  it('shows error when server returns non-image content-type (e.g. JSON error)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeImageResponse({ contentType: 'application/json' })))
     const wrapper = mount(ChatFileCard, {
       props: { attachment: imageAttachment, instanceId: 'inst-1' },
     })

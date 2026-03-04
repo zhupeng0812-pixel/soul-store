@@ -56,12 +56,34 @@ async function fetchBlobUrl() {
       },
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
+
+    const contentType = response.headers.get('content-type') || ''
+    // 若后端返回的不是图片（如 JSON 错误或 HTML），直接当作加载失败处理
+    if (!contentType.startsWith('image/') && contentType !== 'application/octet-stream') {
+      console.warn('[ChatFileCard] unexpected content-type:', contentType, 'url:', buildFileUrl())
+      throw new Error(`Non-image content-type: ${contentType}`)
+    }
+
     const blob = await response.blob()
+    if (blob.size === 0) throw new Error('Empty blob')
+
+    if (blobUrl.value) URL.revokeObjectURL(blobUrl.value)
     blobUrl.value = URL.createObjectURL(blob)
-  } catch {
+  } catch (e) {
+    console.error('[ChatFileCard] fetchBlobUrl failed:', e)
     imageError.value = true
   } finally {
     imageLoading.value = false
+  }
+}
+
+function onImgError() {
+  // blob URL 已存在但图片无法渲染（blob 内容非合法图片数据）
+  console.warn('[ChatFileCard] img element onerror, blobUrl:', blobUrl.value)
+  imageError.value = true
+  if (blobUrl.value) {
+    URL.revokeObjectURL(blobUrl.value)
+    blobUrl.value = null
   }
 }
 
@@ -121,6 +143,7 @@ async function downloadFile() {
       :src="blobUrl"
       :alt="attachment.name"
       class="block max-w-[240px] max-h-[180px] w-auto h-auto rounded-lg cursor-pointer"
+      @error="onImgError"
       @click="downloadFile"
     />
     <div class="text-xs mt-0.5 opacity-60">{{ attachment.name }}</div>
