@@ -300,7 +300,7 @@ onMounted(load)
         />
         <NSelect
           v-model:value="filterOrgId"
-          :options="[{ label: '全部组织', value: null }, ...orgOptions]"
+          :options="([{ label: '全部组织', value: null }] as any[]).concat(orgOptions)"
           clearable
           placeholder="按组织筛选"
           style="width: 160px"

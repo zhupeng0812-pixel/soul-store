@@ -18,6 +18,7 @@ import { getEcs, deleteEcs, ecsSshTest, ecsSshExec, batchUpdateSoulAgents } from
 import type { EcsResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import EcsStatsCard from '../../components/monitoring/EcsStatsCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,7 +32,7 @@ const execOutput = ref<{ stdout: string; stderr: string; exitCode: number; durat
 const execLoading = ref(false)
 
 const batchUpdateLoading = ref(false)
-const batchUpdateResult = ref<{ updated: number; failed: number; log: string } | null>(null)
+const batchUpdateResult = ref<{ updated: number; failed: number; log?: string; details?: string[] } | null>(null)
 
 const ecsId = computed(() => route.params.id as string)
 
@@ -109,7 +110,8 @@ function handleBatchUpdate() {
       batchUpdateResult.value = null
       try {
         batchUpdateResult.value = await batchUpdateSoulAgents(ecsId.value)
-        message.success(`已完成：${batchUpdateResult.value.updated} 成功，${batchUpdateResult.value.failed} 失败`)
+        const r = batchUpdateResult.value
+        message.success(`已完成：${r?.updated ?? 0} 成功，${r?.failed ?? 0} 失败`)
       } catch (e: unknown) {
         const err = e as { response?: { data?: { detail?: string } } }
         message.error(err.response?.data?.detail ?? '批量更新失败')
@@ -192,6 +194,9 @@ function handleDelete() {
             <NDescriptionsItem label="认证方式">{{ ecs.ssh.auth_type }}</NDescriptionsItem>
           </NDescriptions>
         </NCard>
+
+        <!-- 资源监控（F7-16） -->
+        <EcsStatsCard :ecs-id="ecsId" title="资源监控" class="mt-4" />
 
         <NCard class="mt-4" title="远程终端">
           <div class="space-y-2">

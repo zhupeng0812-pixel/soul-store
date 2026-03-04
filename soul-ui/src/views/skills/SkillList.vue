@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NInput,
@@ -9,7 +9,6 @@ import {
   NEmpty,
   NGrid,
   NGridItem,
-  NSpace,
   useMessage,
 } from 'naive-ui'
 import { listSkills, type SkillListItem } from '../../api/skills'
@@ -31,7 +30,8 @@ const breadcrumbItems = [
   { label: '技能库' },
 ]
 
-const categoryOptions = [
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const categoryOptions: any[] = [
   { label: '全部', value: null },
   { label: '🔧 工具', value: 'tool' },
   { label: '🧠 策略', value: 'strategy' },

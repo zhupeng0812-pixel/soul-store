@@ -74,8 +74,8 @@ describe('exportChatAsMarkdown', () => {
 
   it('handles null content gracefully', () => {
     const msgs: ChatMessageResponse[] = [{
-      ...sampleMessages[0],
-      content: null,
+      ...(sampleMessages[0] as ChatMessageResponse),
+      content: null as unknown as string,
     }]
     const result = exportChatAsMarkdown(msgs, { instanceName: 'T', sessionKey: 's' })
     expect(result).toBeDefined()

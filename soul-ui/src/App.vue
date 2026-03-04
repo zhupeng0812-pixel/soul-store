@@ -3,7 +3,7 @@ import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { NConfigProvider, NMessageProvider, NDialogProvider } from 'naive-ui'
 import { useAuthStore } from './stores/auth'
-import { onUnauthorized, onApiError } from './api/client'
+import { onUnauthorized } from './api/client'
 import NetworkStatusBanner from './components/layout/NetworkStatusBanner.vue'
 import AppMessageHandler from './components/layout/AppMessageHandler.vue'
 

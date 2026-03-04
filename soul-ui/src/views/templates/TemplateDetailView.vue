@@ -111,17 +111,17 @@ function handleCancelEdit() {
 function buildUpdatePayload(): TemplateUpdate {
   const f = editForm.value
   return {
-    name: f.name.trim() || undefined,
-    description: f.description.trim() || undefined,
-    category: f.category.trim() || undefined,
-    icon: f.icon.trim() || undefined,
-    soul: f.soul,
-    identity: f.identity,
-    user: f.user,
-    agents: f.agents,
-    bootstrap: f.bootstrap,
-    tools: f.tools,
-    heartbeat: f.heartbeat,
+    name: (f.name ?? '').trim() || undefined,
+    description: (f.description ?? '').trim() || undefined,
+    category: (f.category ?? '').trim() || undefined,
+    icon: (f.icon ?? '').trim() || undefined,
+    soul: f.soul ?? '',
+    identity: f.identity ?? '',
+    user: f.user ?? '',
+    agents: f.agents ?? '',
+    bootstrap: f.bootstrap ?? '',
+    tools: f.tools ?? '',
+    heartbeat: f.heartbeat ?? '',
   }
 }
 

@@ -8,7 +8,6 @@ import {
   NButton,
   NInput,
   NSelect,
-  NSpin,
   useMessage,
 } from 'naive-ui'
 import { listSouls, getSoul } from '../../api/souls'
@@ -71,7 +70,7 @@ async function onSelectBaseSoul(id: string | null) {
   if (!id) return
   try {
     const soul = await getSoul(id)
-    form.name = soul.name || form.name
+    form.name = soul.name ?? form.name ?? ''
     form.soul = soul.soul ?? ''
     form.identity = soul.identity ?? ''
     form.user = soul.user ?? ''
@@ -87,17 +86,17 @@ async function onSelectBaseSoul(id: string | null) {
 
 function buildPayload(): TemplateCreate {
   return {
-    name: form.name.trim() || '未命名模板',
-    description: form.description.trim() || undefined,
-    category: form.category.trim() || undefined,
-    icon: form.icon.trim() || undefined,
-    soul: form.soul,
-    identity: form.identity,
-    user: form.user,
-    agents: form.agents,
-    bootstrap: form.bootstrap,
-    tools: form.tools,
-    heartbeat: form.heartbeat,
+    name: (form.name ?? '').trim() || '未命名模板',
+    description: (form.description ?? '').trim() || undefined,
+    category: (form.category ?? '').trim() || undefined,
+    icon: (form.icon ?? '').trim() || undefined,
+    soul: form.soul ?? '',
+    identity: form.identity ?? '',
+    user: form.user ?? '',
+    agents: form.agents ?? '',
+    bootstrap: form.bootstrap ?? '',
+    tools: form.tools ?? '',
+    heartbeat: form.heartbeat ?? '',
   }
 }
 

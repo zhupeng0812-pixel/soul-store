@@ -124,7 +124,7 @@ async function submit() {
           <NInput v-model:value="form.ssh!.host" placeholder="IP 或域名" />
         </NFormItem>
         <NFormItem label="SSH 端口">
-          <NInput v-model:value="form.ssh!.port" type="number" />
+          <NInput v-model:value="(form.ssh! as any).port" />
         </NFormItem>
         <NFormItem label="SSH 用户名" required>
           <NInput v-model:value="form.ssh!.username" placeholder="root" />

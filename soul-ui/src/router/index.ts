@@ -43,7 +43,9 @@ const routes = [
       { path: 'skills/review', name: 'SkillReview', component: () => import('../views/skills/SkillReview.vue'), meta: { title: '审核队列' } },
       { path: 'skills/:id', name: 'SkillDetail', component: () => import('../views/skills/SkillDetail.vue'), meta: { title: '技能详情' } },
       { path: 'skills/:id/edit', name: 'SkillEdit', component: () => import('../views/skills/SkillEdit.vue'), meta: { title: '编辑技能' } },
-      { path: 'monitoring/tokens', name: 'TokenUsage', component: () => import('../views/monitoring/TokenUsageView.vue'), meta: { title: 'Token 统计' } },
+      { path: 'skills/review', name: 'SkillReview', component: () => import('../views/skills/SkillReview.vue'), meta: { title: '审核队列', adminOnly: true } },
+      { path: 'monitoring/tokens', name: 'TokenUsage', component: () => import('../views/monitoring/TokenUsageView.vue'), meta: { title: 'Token 统计', adminOnly: true } },
+      { path: 'settings/users', name: 'UserListAdmin', component: () => import('../views/settings/UserListView.vue'), meta: { title: '用户管理', adminOnly: true } },
     ],
   },
 ]
@@ -60,6 +62,17 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.requiresAuth && !hasToken) {
     return { path: '/login', query: { redirect: to.fullPath }, replace: true }
+  }
+  // admin-only 路由：已登录但非 admin 时跳转首页
+  if (to.meta.adminOnly && hasToken) {
+    // 延迟导入避免循环依赖
+    const { useAuthStore } = await import('../stores/auth')
+    const auth = useAuthStore()
+    const user = auth.user
+    const adminTypes: string[] = ['superadmin', 'admin']
+    if (!user || !adminTypes.includes(user.type)) {
+      return { path: '/', replace: true }
+    }
   }
   return true
 })

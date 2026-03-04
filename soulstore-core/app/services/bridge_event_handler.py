@@ -11,6 +11,7 @@ import uuid
 from app.db.database import async_session
 from app.services import chat_service
 from app.services import sse_manager
+from app.api.token_usage import record_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,22 @@ async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
             duration_ms=data.get("durationMs"),
             usage_json=data.get("usage"),
         )
+        # 写入 Token 用量记录（F7-15集成）
+        usage = data.get("usage") or {}
+        if isinstance(usage, dict) and (usage.get("inputTokens") or usage.get("promptTokens")):
+            prompt = usage.get("inputTokens") or usage.get("promptTokens") or 0
+            completion = usage.get("outputTokens") or usage.get("completionTokens") or 0
+            try:
+                await record_token_usage(
+                    db,
+                    instance_id=uuid.UUID(instance_id),
+                    model=data.get("model") or "unknown",
+                    session_key=session_key,
+                    prompt_tokens=int(prompt),
+                    completion_tokens=int(completion),
+                )
+            except Exception as e:
+                logger.warning(f"[event-handler] record_token_usage failed: {e}")
         await db.commit()
 
 

@@ -85,7 +85,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { NButton, NCard, NProgress, NSpin } from 'naive-ui'
-import { getEcsStats, type EcsResourceStats } from '@/api/monitoring'
+import { getEcsStats, type EcsResourceStats } from '../../api/monitoring'
 
 const props = defineProps<{
   ecsId: string

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { NCard, NTag, NButton, NSpace } from 'naive-ui'
+import { NCard, NTag, NButton } from 'naive-ui'
 import type { SkillListItem } from '../../api/skills'
 
 interface Props {

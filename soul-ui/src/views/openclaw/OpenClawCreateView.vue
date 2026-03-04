@@ -169,7 +169,7 @@ async function handleCreate(deploy: boolean) {
       model_provider: resolvedProvider.value,
       model_name: resolvedModelName.value,
       api_key: form.api_key || undefined,
-      model_base_url: isCustom.value ? form.custom_base_url || undefined : undefined,
+      ...(isCustom.value && form.custom_base_url ? { model_base_url: form.custom_base_url } : {}),
     })
     if (deploy) {
       try {

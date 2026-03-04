@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { NModal, NCard, NButton, NSpin, NEmpty, NSpace, useMessage } from 'naive-ui'
+import { NModal, NSpin, NEmpty, useMessage } from 'naive-ui'
 import { listSkills, installSkill, type SkillListItem } from '../../api/skills'
 import SkillCard from './SkillCard.vue'
 

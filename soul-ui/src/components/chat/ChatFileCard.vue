@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NButton, NIcon } from 'naive-ui'
+import { NButton } from 'naive-ui'
 import type { ChatAttachment } from '../../types'
 import { apiClient } from '../../api/client'
 

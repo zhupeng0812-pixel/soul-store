@@ -158,7 +158,7 @@ import {
   type TokenUsageByInstance,
   type TokenUsageRecord,
   type TokenUsageSummary,
-} from '@/api/monitoring'
+} from '../../api/monitoring'
 
 const days = ref(7)
 const dayOptions = [
@@ -180,8 +180,8 @@ const sortedDailyUsage = computed(() =>
 const maxDailyTokens = computed(() =>
   Math.max(...(sortedDailyUsage.value.map(d => d.total_tokens) || [1]), 1)
 )
-const modelBreakdownSorted = computed(() =>
-  Object.entries(summary.value?.model_breakdown ?? {}).sort((a, b) => b[1] - a[1])
+const modelBreakdownSorted = computed((): [string, number][] =>
+  (Object.entries(summary.value?.model_breakdown ?? {}) as [string, number][]).sort((a, b) => b[1] - a[1])
 )
 
 async function loadData() {
@@ -200,12 +200,12 @@ async function loadData() {
   }
 }
 
-const formatNumber = (n: number) =>
+const formatNumber = (n: number): string =>
   n >= 1000000 ? `${(n / 1000000).toFixed(1)}M`
   : n >= 1000 ? `${(n / 1000).toFixed(1)}K`
   : String(n)
 
-const formatDate = (s: string) => {
+const formatDate = (s: string): string => {
   const d = new Date(s)
   return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
 }

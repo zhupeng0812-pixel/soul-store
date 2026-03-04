@@ -75,13 +75,13 @@ async function handleFileChange(e: Event) {
 function parseFrontmatter(content: string) {
   try {
     const match = content.match(/^---\s*\n([\s\S]*?)\n---\s*\n/)
-    if (!match) return
+    if (!match || !match[1]) return
     // 简单解析 key: value
     const lines = match[1].split('\n')
     const meta: Record<string, unknown> = {}
     for (const line of lines) {
       const [k, ...rest] = line.split(':')
-      if (k && rest.length) {
+      if (k !== undefined && rest.length) {
         meta[k.trim()] = rest.join(':').trim()
       }
     }

@@ -101,16 +101,16 @@ async function runChecks() {
   // 1. SSH test
   try {
     const result = await ecsSshTest(ecsId)
-    checks.value[0].status = result.success ? 'pass' : 'fail'
-    checks.value[0].detail = result.message
+    checks.value[0]!.status = result.success ? 'pass' : 'fail'
+    checks.value[0]!.detail = result.message
     if (!result.success) {
       checks.value.slice(1).forEach((c) => { c.status = 'fail'; c.detail = 'SSH 连接失败，无法检测' })
       checking.value = false
       return
     }
   } catch {
-    checks.value[0].status = 'fail'
-    checks.value[0].detail = '测试请求异常'
+    checks.value[0]!.status = 'fail'
+    checks.value[0]!.detail = '测试请求异常'
     checks.value.slice(1).forEach((c) => { c.status = 'fail'; c.detail = 'SSH 连接失败' })
     checking.value = false
     return
@@ -120,30 +120,30 @@ async function runChecks() {
   try {
     const res = await ecsSshExec(ecsId, { command: 'docker --version', timeout: 10 })
     if (res.exit_code === 0) {
-      checks.value[1].status = 'pass'
-      checks.value[1].detail = res.stdout.trim()
+      checks.value[1]!.status = 'pass'
+      checks.value[1]!.detail = res.stdout.trim()
     } else {
-      checks.value[1].status = 'fail'
-      checks.value[1].detail = 'Docker 未安装'
+      checks.value[1]!.status = 'fail'
+      checks.value[1]!.detail = 'Docker 未安装'
     }
   } catch {
-    checks.value[1].status = 'fail'
-    checks.value[1].detail = '检测失败'
+    checks.value[1]!.status = 'fail'
+    checks.value[1]!.detail = '检测失败'
   }
 
   // 3. Docker running
   try {
     const res = await ecsSshExec(ecsId, { command: 'docker info --format "{{.ServerVersion}}"', timeout: 10 })
     if (res.exit_code === 0) {
-      checks.value[2].status = 'pass'
-      checks.value[2].detail = `v${res.stdout.trim()}`
+      checks.value[2]!.status = 'pass'
+      checks.value[2]!.detail = `v${res.stdout.trim()}`
     } else {
-      checks.value[2].status = 'fail'
-      checks.value[2].detail = res.stderr.trim() || 'Docker daemon 未运行'
+      checks.value[2]!.status = 'fail'
+      checks.value[2]!.detail = res.stderr.trim() || 'Docker daemon 未运行'
     }
   } catch {
-    checks.value[2].status = 'fail'
-    checks.value[2].detail = '检测失败'
+    checks.value[2]!.status = 'fail'
+    checks.value[2]!.detail = '检测失败'
   }
 
   // 4. Disk space
@@ -151,15 +151,15 @@ async function runChecks() {
     const res = await ecsSshExec(ecsId, { command: "df -BG / | tail -1 | awk '{print $4}'", timeout: 10 })
     if (res.exit_code === 0) {
       const gb = parseInt(res.stdout.replace('G', ''))
-      checks.value[3].status = gb >= 1 ? 'pass' : 'fail'
-      checks.value[3].detail = `可用 ${res.stdout.trim()}`
+      checks.value[3]!.status = gb >= 1 ? 'pass' : 'fail'
+      checks.value[3]!.detail = `可用 ${res.stdout.trim()}`
     } else {
-      checks.value[3].status = 'fail'
-      checks.value[3].detail = '检测失败'
+      checks.value[3]!.status = 'fail'
+      checks.value[3]!.detail = '检测失败'
     }
   } catch {
-    checks.value[3].status = 'fail'
-    checks.value[3].detail = '检测失败'
+    checks.value[3]!.status = 'fail'
+    checks.value[3]!.detail = '检测失败'
   }
 
   checking.value = false
@@ -229,7 +229,7 @@ async function submit() {
           <NInput v-model:value="form.ssh.host" placeholder="IP 或域名" />
         </NFormItem>
         <NFormItem label="SSH 端口">
-          <NInput v-model:value="form.ssh.port" type="number" placeholder="22" />
+          <NInput v-model:value="(form.ssh as any).port" placeholder="22" />
         </NFormItem>
         <NFormItem label="SSH 用户名" required>
           <NInput v-model:value="form.ssh.username" placeholder="如：root" />

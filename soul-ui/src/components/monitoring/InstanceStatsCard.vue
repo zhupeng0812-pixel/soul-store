@@ -36,7 +36,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { NCard, NSpin, NTag } from 'naive-ui'
-import { getInstanceStats, type InstanceResourceStats } from '@/api/monitoring'
+import { getInstanceStats, type InstanceResourceStats } from '../../api/monitoring'
 
 const props = defineProps<{
   instanceId: string
