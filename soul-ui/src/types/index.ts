@@ -551,3 +551,129 @@ export interface DeployLogResponse {
   started_at: string
   finished_at: string | null
 }
+
+// ── Phase 9: Model Management ──────────────────────────
+
+export interface ModelProviderCreate {
+  name: string
+  display_name: string
+  api_type: string
+  base_url: string
+  api_key?: string
+  enabled?: boolean
+  config?: Record<string, any>
+}
+
+export interface ModelProviderResponse {
+  id: string
+  org_id: string | null
+  name: string
+  display_name: string
+  api_type: string
+  base_url: string
+  has_api_key: boolean
+  is_builtin: boolean
+  enabled: boolean
+  model_count: number
+  config: Record<string, any>
+  created_at: string
+  updated_at: string
+}
+
+export interface ModelCreate {
+  model_id: string
+  display_name: string
+  description?: string
+  reasoning?: boolean
+  input_modalities?: string[]
+  output_modalities?: string[]
+  context_window?: number
+  max_tokens?: number
+  cost_input?: number
+  cost_output?: number
+  cost_cache_read?: number
+  cost_cache_write?: number
+  enabled?: boolean
+  sort_order?: number
+  config?: Record<string, any>
+}
+
+export interface ModelResponse {
+  id: string
+  provider_id: string
+  provider: { id: string; name: string; display_name: string } | null
+  model_id: string
+  display_name: string
+  description: string | null
+  full_name: string
+  reasoning: boolean
+  input_modalities: string[]
+  output_modalities: string[]
+  context_window: number | null
+  max_tokens: number | null
+  cost_input: number | null
+  cost_output: number | null
+  cost_cache_read: number | null
+  cost_cache_write: number | null
+  enabled: boolean
+  sort_order: number
+  config: Record<string, any>
+  created_at: string
+  updated_at: string
+}
+
+export interface InstanceModelItem {
+  model_id: string
+  is_default: boolean
+  api_key?: string | null
+  config?: Record<string, any>
+}
+
+export interface InstanceModelResponse {
+  id: string
+  model: ModelResponse | null
+  is_default: boolean
+  has_api_key: boolean
+  config: Record<string, any>
+  sort_order: number
+}
+
+export interface TestResult {
+  success: boolean
+  latency_ms: number
+  first_token_ms: number | null
+  message: string
+  response_preview: string | null
+  error: { code: string; detail: string } | null
+  tested_at: string
+}
+
+export interface PlaygroundSessionCreate {
+  model_id: string
+  title?: string
+  params?: Record<string, any>
+}
+
+export interface PlaygroundSessionResponse {
+  id: string
+  user_id: string
+  model: ModelResponse | null
+  title: string | null
+  params: Record<string, any>
+  message_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface PlaygroundMessageResponse {
+  id: string
+  session_id: string
+  role: string
+  content: string | null
+  token_input: number | null
+  token_output: number | null
+  latency_ms: number | null
+  first_token_ms: number | null
+  error: string | null
+  created_at: string
+}

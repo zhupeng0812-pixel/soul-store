@@ -1,0 +1,250 @@
+"""Model API endpoints."""
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.deps import get_current_user
+from app.db.database import get_db
+from app.models.user import User
+from app.schemas.model import (
+    InstanceModelResponse,
+    InstanceModelsSet,
+    ModelResponse,
+    ModelTestCompletionRequest,
+    ModelUpdate,
+    ProviderBrief,
+    TestResult,
+)
+from app.services import model_provider_service as provider_svc
+from app.services import model_service as model_svc
+from app.services.llm_adapter import llm_adapter
+from app.utils.crypto import decrypt_credential
+
+router = APIRouter(prefix="/models", tags=["models"])
+
+
+def _model_to_response(model) -> ModelResponse:
+    provider_brief = None
+    if model.provider:
+        provider_brief = ProviderBrief(
+            id=model.provider.id,
+            name=model.provider.name,
+            display_name=model.provider.display_name,
+        )
+    full_name = f"{model.provider.name}/{model.model_id}" if model.provider else model.model_id
+    return ModelResponse(
+        id=model.id,
+        provider_id=model.provider_id,
+        provider=provider_brief,
+        model_id=model.model_id,
+        display_name=model.display_name,
+        description=model.description,
+        full_name=full_name,
+        reasoning=model.reasoning,
+        input_modalities=model.input_modalities or ["text"],
+        output_modalities=model.output_modalities or ["text"],
+        context_window=model.context_window,
+        max_tokens=model.max_tokens,
+        cost_input=float(model.cost_input) if model.cost_input is not None else None,
+        cost_output=float(model.cost_output) if model.cost_output is not None else None,
+        cost_cache_read=float(model.cost_cache_read) if model.cost_cache_read is not None else None,
+        cost_cache_write=(
+            float(model.cost_cache_write) if model.cost_cache_write is not None else None
+        ),
+        enabled=model.enabled,
+        sort_order=model.sort_order,
+        config=model.config or {},
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+    )
+
+
+def _instance_model_to_response(im) -> InstanceModelResponse:
+    model_resp = None
+    if im.model:
+        model_resp = _model_to_response(im.model)
+    return InstanceModelResponse(
+        id=im.id,
+        model=model_resp,
+        is_default=im.is_default,
+        has_api_key=bool(im.api_key_encrypted),
+        config=im.config or {},
+        sort_order=im.sort_order,
+    )
+
+
+# ── Model CRUD ──────────────────────────────────────────────────
+
+
+@router.get("", response_model=list[ModelResponse])
+async def list_models(
+    enabled: bool | None = Query(None, description="Filter by enabled status"),
+    search: str | None = Query(None, description="Search by model_id or display_name"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    models = await model_svc.list_all_models(
+        db, enabled_only=enabled is True, search=search, org_id=org_id
+    )
+    return [_model_to_response(m) for m in models]
+
+
+@router.get("/{model_id}", response_model=ModelResponse)
+async def get_model(
+    model_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    model = await model_svc.get_model(db, model_id)
+    if not model:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
+    return _model_to_response(model)
+
+
+@router.put("/{model_id}", response_model=ModelResponse)
+async def update_model(
+    model_id: uuid.UUID,
+    body: ModelUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.type not in ("superadmin", "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+    model = await model_svc.get_model(db, model_id)
+    if not model:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
+    model = await model_svc.update_model(db, model, body)
+    model = await model_svc.get_model(db, model.id)
+    return _model_to_response(model)
+
+
+@router.delete("/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_model(
+    model_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.type not in ("superadmin", "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+    model = await model_svc.get_model(db, model_id)
+    if not model:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
+    await model_svc.delete_model(db, model)
+    return None
+
+
+# ── Model Test ──────────────────────────────────────────────────
+
+
+@router.post("/test-completion", response_model=TestResult)
+async def test_unsaved_model(
+    body: ModelTestCompletionRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Test a model with provided (unsaved) or provider-stored credentials."""
+    api_type = body.api_type
+    base_url = body.base_url
+    api_key = body.api_key or ""
+
+    # If provider_id is given, resolve credentials from the provider
+    if body.provider_id:
+        provider = await provider_svc.get_provider(db, body.provider_id)
+        if not provider:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found"
+            )
+        if not api_type:
+            api_type = provider.api_type
+        if not base_url:
+            base_url = provider.base_url
+        if not api_key and provider.api_key_encrypted:
+            api_key = decrypt_credential(provider.api_key_encrypted)
+
+    if not api_type or not base_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="api_type and base_url are required",
+        )
+
+    result = await llm_adapter.test_completion(api_type, base_url, api_key, body.model_id)
+    return TestResult(
+        success=result.success,
+        latency_ms=result.latency_ms,
+        first_token_ms=result.first_token_ms,
+        message=result.message,
+        response_preview=result.response_preview,
+        error=result.error,
+        tested_at=datetime.now(timezone.utc),
+    )
+
+
+@router.post("/{model_id}/test", response_model=TestResult)
+async def test_saved_model(
+    model_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Test a saved model using its provider's stored credentials."""
+    model = await model_svc.get_model(db, model_id)
+    if not model:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
+    provider = model.provider
+    if not provider:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Model has no provider"
+        )
+    api_key = ""
+    if provider.api_key_encrypted:
+        api_key = decrypt_credential(provider.api_key_encrypted)
+    result = await llm_adapter.test_completion(
+        provider.api_type, provider.base_url, api_key, model.model_id
+    )
+    return TestResult(
+        success=result.success,
+        latency_ms=result.latency_ms,
+        first_token_ms=result.first_token_ms,
+        message=result.message,
+        response_preview=result.response_preview,
+        error=result.error,
+        tested_at=datetime.now(timezone.utc),
+    )
+
+
+# ── Instance Models ─────────────────────────────────────────────
+
+
+@router.put(
+    "/instances/{instance_id}/models",
+    response_model=list[InstanceModelResponse],
+)
+async def set_instance_models(
+    instance_id: uuid.UUID,
+    body: InstanceModelsSet,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Replace all model bindings for an instance."""
+    if current_user.type not in ("superadmin", "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+    await model_svc.set_instance_models(db, instance_id, body.models)
+    records = await model_svc.get_instance_models(db, instance_id)
+    return [_instance_model_to_response(r) for r in records]
+
+
+@router.get(
+    "/instances/{instance_id}/models",
+    response_model=list[InstanceModelResponse],
+)
+async def get_instance_models(
+    instance_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get all model bindings for an instance."""
+    records = await model_svc.get_instance_models(db, instance_id)
+    return [_instance_model_to_response(r) for r in records]

@@ -953,3 +953,184 @@ type PlaygroundSSEEvent =
 - 模型版本管理：跟踪模型版本变更、弃用通知
 - Playground 对比模式：并排两个模型同时对话，直观对比输出质量和性能
 - Playground 预设 prompt 库：保存常用测试 prompt 模板，一键复用
+
+---
+
+## 实现总结（Phase 9 完成状态）
+
+> 记录时间：2026-03-04
+
+### 已完成任务
+
+#### 后端（soulstore-core）
+
+| 任务 | 状态 | 实现文件 |
+|------|------|----------|
+| B1 SQLAlchemy 模型 | ✅ 完成 | `app/models/model_provider.py`（ModelProvider / Model / InstanceModel）<br>`app/models/model_test.py`（ModelTestSession / ModelTestMessage）|
+| B2 Alembic 迁移 013 | ✅ 完成 | `alembic/versions/013_model_management.py`<br>建 5 张表 + 4 个内置供应商 + 8 个内置模型 + 历史实例迁移 |
+| B3 供应商 CRUD 服务 + API | ✅ 完成 | `app/services/model_provider_service.py`<br>`app/api/model_providers.py` |
+| B4 模型 CRUD 服务 + API | ✅ 完成 | `app/services/model_service.py`<br>`app/api/models.py` |
+| B5 实例模型关联 API | ✅ 完成 | `PUT/GET /api/v1/models/instances/{id}/models`<br>整体替换语义，含嵌套模型信息响应 |
+| B6 改造 openclaw.json 生成 | ⚠️ 部分 | 前端创建时已调用 `setInstanceModels` 写入关联表<br>**`deploy_service.generate_openclaw_config()` 尚未改造为多 provider 读取** |
+| B7 改造 OpenClaw 创建接口 | ✅ 完成 | 前端创建流程改为多模型选择并在创建后调用关联 API |
+| B8 LLMAdapter 适配层 | ✅ 完成 | `app/services/llm_adapter.py`<br>支持 OpenAI / Anthropic / Google / Ollama 四种协议<br>连通性测试 + 流式聊天 |
+| B9 供应商/模型连通性测试 API | ✅ 完成 | `POST /model-providers/{id}/test`<br>`POST /model-providers/test-connection`<br>`POST /models/{id}/test`<br>`POST /models/test-completion` |
+| B10 Playground 数据模型 | ✅ 完成 | `model_test_sessions` + `model_test_messages` 两张表 |
+| B11 Playground 会话 CRUD + 发送消息 | ✅ 完成 | `app/services/playground_service.py`<br>`app/api/playground.py` |
+| B12 Playground SSE 流式推送 | ✅ 完成 | `app/services/playground_sse.py`<br>基于 asyncio.Queue per-session 队列，25s keepalive |
+| B13 权限控制 | ✅ 完成 | 模型管理 CRUD 限 admin/superadmin；模型列表 + Playground 所有登录用户可用 |
+| B14 单元测试 | ✅ 完成 | `tests/test_phase9.py`，41 用例全部通过 |
+
+#### 前端（soul-ui）
+
+| 任务 | 状态 | 实现文件 |
+|------|------|----------|
+| F1 供应商管理页 | ✅ 完成 | `src/views/settings/ModelProviderListView.vue`<br>CRUD 表格 + 新增/编辑 Modal + 测试连接按钮 |
+| F2 模型目录管理页 | ✅ 完成 | `src/views/settings/ModelListView.vue`<br>按供应商分组折叠展示 + CRUD + 测试模型按钮 |
+| F3 实例创建 Step 2 改造 | ✅ 完成 | `src/views/openclaw/OpenClawCreateView.vue`<br>多选 + Radio 默认模型 + 实例级 API Key 输入 |
+| F4 实例详情模型配置 Tab | ❌ 未实现 | 规划中，未在本期开发 |
+| F5 API 客户端 + TypeScript 类型 | ✅ 完成 | `src/api/modelProviders.ts`<br>`src/api/models.ts`<br>`src/api/playground.ts`<br>`src/types/index.ts` |
+| F6 Playground 页面 | ✅ 完成 | `src/views/playground/PlaygroundView.vue`<br>左右分栏、会话列表、参数面板、SSE 流式打字 |
+| F7 Playground SSE 客户端 + 停止生成 | ✅ 完成 | EventSource 订阅 + AbortController 停止，性能指标展示 |
+
+### 未完成 / 偏差项
+
+| 编号 | 描述 | 影响 |
+|------|------|------|
+| B6 | `deploy_service.generate_openclaw_config()` 仍读旧字段，未切换为从 `instance_models` 多 provider 生成 | 已创建的多模型实例部署时 openclaw.json 仍为旧格式（单 provider） |
+| F4 | 实例详情页无「模型配置 Tab」，已部署实例无法从 UI 修改模型关联 | 需通过 API 或重新创建 |
+| Bedrock | LLMAdapter 未实现 `bedrock-converse-stream` 协议 | AWS Bedrock 供应商目前仅能配置，不能连通测试 |
+| openai-responses | LLMAdapter 未实现 `openai-responses` 协议 | OpenAI Responses API 暂不支持 |
+
+---
+
+## 后续建议
+
+### 优先级 P0（核心功能补齐）
+
+#### 建议 1：完成 `generate_openclaw_config()` 多模型改造
+
+**背景**：`deploy_service.py` 的 `generate_openclaw_config()` 目前仍读取 `openclaw_instances.model_provider` 和 `model_name` 旧字段，未从 `instance_models` 多 provider 读取。
+
+**改造要点**：
+```python
+# 伪代码
+async def generate_openclaw_config(instance):
+    # 1. 读 instance_models，按 provider 分组
+    im_list = await model_svc.get_instance_models(db, instance.id)
+    providers_map = {}  # provider_name -> {apiKey, baseUrl, api, models[]}
+    default_model_full_name = None
+
+    for im in im_list:
+        model = im.model
+        provider = model.provider
+        # API Key 优先级：instance_level > provider_level
+        api_key = decrypt_if_set(im.api_key_encrypted) or decrypt_if_set(provider.api_key_encrypted)
+        ...
+        if im.is_default:
+            default_model_full_name = f"{provider.name}/{model.model_id}"
+
+    # 2. 向后兼容：若 instance_models 为空，fallback 到旧字段
+    if not im_list:
+        return _legacy_generate(instance)
+    ...
+```
+
+**兼容策略**：`instance_models` 为空时 fallback 到旧逻辑，迁移脚本已为存量实例创建关联记录，因此升级后旧实例自动使用新逻辑。
+
+---
+
+#### 建议 2：实例详情模型配置 Tab（F4）
+
+**背景**：当前用户创建实例后若需修改模型配置（增删模型、切换默认、更新 API Key），只能通过 API 操作，体验差。
+
+**建议实现**：在 `OpenClawDetailView.vue` 增加「模型配置」Tab：
+- 展示当前关联模型列表（含 is_default、has_api_key 状态）
+- 支持「添加模型」（从模型目录多选）、「移除」、「设为默认」、「编辑实例级 API Key」
+- 保存时调用 `PUT /api/v1/models/instances/{id}/models`
+- 提示「配置已变更，是否重新生成 openclaw.json？」
+
+---
+
+### 优先级 P1（体验完善）
+
+#### 建议 3：Playground 对话导出
+
+**背景**：用户在 Playground 测试完一段对话后，希望保存对话内容（用于 prompt 调优记录、分享给同事）。
+
+**建议实现**：
+- 「导出」按钮 → 生成 Markdown 格式对话记录（含 system prompt、参数快照、每条消息及性能指标）
+- 可选：导出为 JSON（方便程序化处理）
+
+---
+
+#### 建议 4：Playground System Prompt 模板库
+
+**背景**：反复测试不同模型时，经常需要输入相同的 System Prompt（如"你是一个代码助手"）。
+
+**建议实现**：
+- 在 Playground 参数面板中增加「System Prompt 模板」下拉，从预设列表快速填入
+- 管理员可在设置中维护 System Prompt 模板库
+- 数据库新增 `system_prompt_templates` 表（`id, name, content, created_by`）
+
+---
+
+#### 建议 5：模型搜索与对比增强
+
+**背景**：随着接入模型增多，模型目录页需要更强的过滤和对比能力。
+
+**建议实现**：
+- 模型目录页增加多维过滤：按 `reasoning`、`input_modalities`、`context_window` 范围筛选
+- 增加「模型对比」视图：选 2-3 个模型并排展示所有字段差异（类似价格比较表）
+
+---
+
+### 优先级 P2（平台能力扩展）
+
+#### 建议 6：模型健康监控
+
+**背景**：供应商 API 可用性随时变化（维护窗口、限流、网络抖动），需要主动监控。
+
+**建议实现**：
+- 后台定时任务（每 15 分钟）对所有启用供应商执行连通性探测
+- 结果存入 `model_provider_health_logs` 表（`provider_id, checked_at, latency_ms, success, error`）
+- 供应商管理列表展示「可用性」小图标（近 24h 探测状态）
+- 不可用超过阈值时发告警通知（邮件 / Webhook）
+
+---
+
+#### 建议 7：用量成本核算
+
+**背景**：每条 Playground 消息已记录 `token_input / token_output`，结合模型 `cost_input / cost_output` 可计算费用。
+
+**建议实现**：
+- 在 `model_test_messages` 写入时计算 `cost_usd`（`token_input * cost_input / 1M + token_output * cost_output / 1M`）
+- Playground 会话详情显示本次会话累计费用
+- 管理员仪表板增加「模型费用统计」卡片：按用户/模型/时间维度汇总
+
+---
+
+#### 建议 8：LLMAdapter 补全 Bedrock 与 openai-responses 协议
+
+**背景**：当前 `LLMAdapter` 未实现 `bedrock-converse-stream`（AWS Bedrock）和 `openai-responses`（OpenAI Responses API）两种协议。
+
+**Bedrock 实现要点**：
+- 使用 `aioboto3` 调用 `bedrock-runtime.converse_stream()`
+- AWS Signature V4 认证（access_key + secret_key + region）
+- `api_key_encrypted` 字段改存 JSON：`{"access_key": "...", "secret_key": "...", "region": "us-east-1"}`
+
+**openai-responses 实现要点**：
+- 端点：`POST {base_url}/responses`，请求体含 `input` 数组而非 `messages`
+- 流式 SSE 格式与 Chat Completions 略有不同，需单独解析
+
+---
+
+#### 建议 9：Playground 对比模式
+
+**背景**：想直观对比不同模型在相同 prompt 下的输出质量、速度、token 消耗。
+
+**建议实现**：
+- 在 Playground 顶部增加「对比模式」Toggle
+- 开启后界面分左右两栏，各自选一个模型和会话
+- 发送消息时同时向两个模型发请求，并排展示输出
+- 底部显示两个模型的性能指标对比（耗时、tokens、费用）

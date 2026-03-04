@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, watch } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NSteps, NStep, NForm, NFormItem, NInput, NButton, NSpace, NCard,
-  NSelect, NRadioGroup, NRadio, NDescriptions, NDescriptionsItem,
-  NTag, NDivider, useMessage, useDialog,
+  NSelect, NRadio, NRadioGroup, NDescriptions, NDescriptionsItem,
+  NTag, NDivider, NCollapse, NCollapseItem, NCheckbox, NCheckboxGroup,
+  useMessage, useDialog,
 } from 'naive-ui'
 import { createOpenClawInstance, deployOpenClawInstance } from '../../api/openclaw'
 import { listEcs } from '../../api/ecs'
 import { listSouls } from '../../api/souls'
-import type { EcsListResponse, SoulListResponse } from '../../types'
+import { listModels } from '../../api/models'
+import { listProviders } from '../../api/modelProviders'
+import { setInstanceModels } from '../../api/models'
+import type {
+  EcsListResponse, SoulListResponse,
+  ModelResponse, ModelProviderResponse, InstanceModelItem,
+} from '../../types'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
@@ -29,6 +36,26 @@ const soulList = ref<SoulListResponse[]>([])
 const ecsOptions = ref<Array<{ label: string; value: string }>>([])
 const soulOptions = ref<Array<{ label: string; value: string }>>([])
 
+// Model catalog data
+const catalogModels = ref<ModelResponse[]>([])
+const catalogProviders = ref<ModelProviderResponse[]>([])
+
+// Group models by provider
+const modelsByProvider = computed(() => {
+  const map = new Map<string, ModelResponse[]>()
+  for (const p of catalogProviders.value) {
+    map.set(p.id, [])
+  }
+  for (const m of catalogModels.value) {
+    if (!m.enabled) continue
+    const list = map.get(m.provider_id)
+    if (list) list.push(m)
+    else map.set(m.provider_id, [m])
+  }
+  return map
+})
+
+// Hardcoded presets as fallback when no catalog models exist
 interface ProviderPreset {
   id: string
   name: string
@@ -77,10 +104,13 @@ const providerPresets: ProviderPreset[] = [
   },
 ]
 
+const hasCatalogModels = computed(() => catalogModels.value.some((m) => m.enabled))
+
 const form = reactive({
   name: '',
   ecs_id: '' as string,
   soul_id: null as string | null,
+  // Legacy fallback fields
   provider_mode: 'google' as string,
   custom_provider_id: '',
   custom_base_url: '',
@@ -88,13 +118,20 @@ const form = reactive({
   api_key: '',
 })
 
+// Catalog-based selection
+const selectedModelIds = ref<string[]>([])
+const defaultModelId = ref<string>('')
+const modelApiKeys = ref<Record<string, string>>({})
+const showApiKeyForModel = ref<Record<string, boolean>>({})
+
 const isCustom = computed(() => form.provider_mode === 'custom')
 
+// Legacy fallback computed values
 const activePreset = computed(() =>
   providerPresets.find((p) => p.id === form.provider_mode),
 )
 
-const modelOptions = computed(() => {
+const legacyModelOptions = computed(() => {
   if (isCustom.value) return []
   return (activePreset.value?.models || []).map((m) => ({
     label: m.name,
@@ -115,17 +152,6 @@ const resolvedModelName = computed(() => {
   return prov ? `${prov}/${mid}` : mid
 })
 
-watch(() => form.provider_mode, (newVal) => {
-  if (newVal !== 'custom') {
-    const preset = providerPresets.find((p) => p.id === newVal)
-    form.model_id = preset?.models[0]?.id || ''
-    form.custom_provider_id = ''
-    form.custom_base_url = ''
-  } else {
-    form.model_id = ''
-  }
-}, { immediate: true })
-
 const providerRadioOptions = computed(() => [
   ...providerPresets.map((p) => ({ label: p.name, value: p.id })),
   { label: '自定义', value: 'custom' },
@@ -133,6 +159,10 @@ const providerRadioOptions = computed(() => [
 
 const step1Valid = computed(() => form.name.trim() && form.ecs_id)
 const step2Valid = computed(() => {
+  if (hasCatalogModels.value) {
+    return selectedModelIds.value.length > 0 && !!defaultModelId.value
+  }
+  // Legacy fallback
   if (!form.model_id) return false
   if (isCustom.value && !form.custom_provider_id.trim()) return false
   if (isCustom.value && !form.custom_base_url.trim()) return false
@@ -142,35 +172,115 @@ const step2Valid = computed(() => {
 function selectedEcsName() {
   return ecsList.value.find((e) => e.id === form.ecs_id)?.name || form.ecs_id
 }
+
 function selectedSoulName() {
   if (!form.soul_id) return '未绑定'
   return soulList.value.find((s) => s.id === form.soul_id)?.name || form.soul_id
 }
 
+function getModelById(id: string): ModelResponse | undefined {
+  return catalogModels.value.find((m) => m.id === id)
+}
+
+function getDefaultModelDisplayName(): string {
+  if (hasCatalogModels.value) {
+    const m = getModelById(defaultModelId.value)
+    return m ? `${m.display_name} (${m.model_id})` : '—'
+  }
+  return resolvedModelName.value
+}
+
+function toggleModelSelection(modelId: string) {
+  const idx = selectedModelIds.value.indexOf(modelId)
+  if (idx >= 0) {
+    selectedModelIds.value.splice(idx, 1)
+    // If we removed the default, pick the first remaining
+    if (defaultModelId.value === modelId) {
+      defaultModelId.value = selectedModelIds.value[0] || ''
+    }
+  } else {
+    selectedModelIds.value.push(modelId)
+    // If this is the first selection, make it default
+    if (selectedModelIds.value.length === 1) {
+      defaultModelId.value = modelId
+    }
+  }
+}
+
+function toggleApiKeyField(modelId: string) {
+  showApiKeyForModel.value[modelId] = !showApiKeyForModel.value[modelId]
+}
+
 onMounted(async () => {
   try {
-    const [ecsData, soulData] = await Promise.all([listEcs(), listSouls()])
+    const [ecsData, soulData, modelData, providerData] = await Promise.all([
+      listEcs(),
+      listSouls(),
+      listModels({ enabled: true }).catch(() => [] as ModelResponse[]),
+      listProviders({ enabled: true }).catch(() => [] as ModelProviderResponse[]),
+    ])
     ecsList.value = ecsData
     soulList.value = soulData
+    catalogModels.value = modelData
+    catalogProviders.value = providerData
     ecsOptions.value = ecsData.map((e) => ({ label: `${e.name} (${e.region || '—'})`, value: e.id }))
     soulOptions.value = soulData.map((s) => ({ label: s.name, value: s.id }))
+
+    // Set legacy default
+    if (!hasCatalogModels.value) {
+      const preset = providerPresets.find((p) => p.id === form.provider_mode)
+      form.model_id = preset?.models[0]?.id || ''
+    }
   } catch {
-    message.error('加载 ECS / 灵魂列表失败')
+    message.error('加载数据失败')
   }
 })
 
 async function handleCreate(deploy: boolean) {
   loading.value = true
   try {
+    // Determine model_provider and model_name for backward compat
+    let modelProvider = ''
+    let modelName = ''
+    let apiKey: string | undefined
+
+    if (hasCatalogModels.value) {
+      const defaultModel = getModelById(defaultModelId.value)
+      if (defaultModel) {
+        const provider = catalogProviders.value.find((p) => p.id === defaultModel.provider_id)
+        modelProvider = provider?.name || ''
+        modelName = defaultModel.full_name || `${provider?.name || ''}/${defaultModel.model_id}`
+        apiKey = modelApiKeys.value[defaultModelId.value] || undefined
+      }
+    } else {
+      modelProvider = resolvedProvider.value
+      modelName = resolvedModelName.value
+      apiKey = form.api_key || undefined
+    }
+
     const created = await createOpenClawInstance({
       name: form.name,
       ecs_id: form.ecs_id,
       soul_id: form.soul_id,
-      model_provider: resolvedProvider.value,
-      model_name: resolvedModelName.value,
-      api_key: form.api_key || undefined,
-      ...(isCustom.value && form.custom_base_url ? { model_base_url: form.custom_base_url } : {}),
+      model_provider: modelProvider,
+      model_name: modelName,
+      api_key: apiKey,
     })
+
+    // If using catalog models, set instance models
+    if (hasCatalogModels.value && selectedModelIds.value.length > 0) {
+      try {
+        const items: InstanceModelItem[] = selectedModelIds.value.map((mid) => ({
+          model_id: mid,
+          is_default: mid === defaultModelId.value,
+          api_key: modelApiKeys.value[mid] || null,
+        }))
+        await setInstanceModels(created.id, { models: items })
+      } catch {
+        message.warning('实例已创建，但模型绑定失败，可在详情页重新配置')
+      }
+    }
+
     if (deploy) {
       try {
         await deployOpenClawInstance(created.id)
@@ -267,70 +377,169 @@ async function handleCreate(deploy: boolean) {
 
         <!-- Step 2: 模型配置 -->
         <div v-show="currentStep === 2">
-          <NForm label-placement="left" label-width="120">
-            <NFormItem label="模型提供商" required>
-              <NRadioGroup v-model:value="form.provider_mode">
-                <NSpace>
-                  <NRadio
-                    v-for="opt in providerRadioOptions"
-                    :key="opt.value"
-                    :value="opt.value"
-                  >
-                    {{ opt.label }}
-                  </NRadio>
-                </NSpace>
-              </NRadioGroup>
-            </NFormItem>
+          <!-- Catalog mode: models grouped by provider -->
+          <template v-if="hasCatalogModels">
+            <div class="mb-4">
+              <p class="mb-2 text-sm text-gray-500">
+                从模型目录中选择实例可用的模型，并指定默认模型。
+              </p>
+              <NCollapse :default-expanded-names="catalogProviders.map(p => p.id)">
+                <NCollapseItem
+                  v-for="prov in catalogProviders"
+                  :key="prov.id"
+                  :name="prov.id"
+                >
+                  <template #header>
+                    <div class="flex items-center gap-2">
+                      <span class="font-medium">{{ prov.display_name }}</span>
+                      <NTag size="small" :bordered="false">{{ prov.name }}</NTag>
+                    </div>
+                  </template>
 
-            <!-- Custom provider fields -->
-            <template v-if="isCustom">
-              <NFormItem label="Provider ID" required>
-                <NInput v-model:value="form.custom_provider_id" placeholder="如：moonshot、qwen、ollama" />
-              </NFormItem>
-              <NFormItem label="Base URL" required>
-                <NInput v-model:value="form.custom_base_url" placeholder="如：https://api.moonshot.cn/v1" />
-              </NFormItem>
-              <NFormItem label="Model ID" required>
-                <NInput v-model:value="form.model_id" placeholder="如：moonshot-v1-8k" />
-              </NFormItem>
-            </template>
+                  <div v-if="(modelsByProvider.get(prov.id) || []).length === 0" class="text-sm text-gray-400 py-2">
+                    暂无可用模型
+                  </div>
+                  <div v-else class="space-y-2">
+                    <div
+                      v-for="m in modelsByProvider.get(prov.id) || []"
+                      :key="m.id"
+                      class="flex items-center gap-3 rounded border px-3 py-2 transition-colors"
+                      :class="selectedModelIds.includes(m.id) ? 'border-blue-300 bg-blue-50' : 'border-gray-200 hover:border-gray-300'"
+                    >
+                      <NCheckbox
+                        :checked="selectedModelIds.includes(m.id)"
+                        @update:checked="() => toggleModelSelection(m.id)"
+                      />
+                      <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2">
+                          <span class="text-sm font-medium">{{ m.display_name }}</span>
+                          <code class="text-xs bg-gray-100 px-1 rounded">{{ m.model_id }}</code>
+                          <NTag v-if="m.reasoning" size="small" type="warning" :bordered="false">reasoning</NTag>
+                          <NTag v-if="m.input_modalities.includes('image')" size="small" type="info" :bordered="false">vision</NTag>
+                        </div>
+                        <div v-if="m.description" class="text-xs text-gray-400 truncate">{{ m.description }}</div>
+                      </div>
+                      <div class="flex items-center gap-2 shrink-0">
+                        <!-- Default radio -->
+                        <NRadioGroup
+                          v-if="selectedModelIds.includes(m.id)"
+                          :value="defaultModelId"
+                          @update:value="(v: string) => { defaultModelId = v }"
+                        >
+                          <NRadio :value="m.id" size="small">默认</NRadio>
+                        </NRadioGroup>
+                        <!-- API Key toggle -->
+                        <NButton
+                          v-if="selectedModelIds.includes(m.id)"
+                          text
+                          size="tiny"
+                          @click="toggleApiKeyField(m.id)"
+                        >
+                          {{ showApiKeyForModel[m.id] ? '收起 Key' : 'API Key' }}
+                        </NButton>
+                      </div>
+                    </div>
+                    <!-- API Key input, shown below the model row -->
+                    <div
+                      v-for="m in (modelsByProvider.get(prov.id) || []).filter(m => showApiKeyForModel[m.id] && selectedModelIds.includes(m.id))"
+                      :key="'key-' + m.id"
+                      class="ml-8 mb-1"
+                    >
+                      <NInput
+                        v-model:value="modelApiKeys[m.id]"
+                        type="password"
+                        show-password-on="click"
+                        size="small"
+                        :placeholder="`${m.display_name} 的 API Key（可选，留空使用供应商默认）`"
+                      />
+                    </div>
+                  </div>
+                </NCollapseItem>
+              </NCollapse>
 
-            <!-- Preset provider fields -->
-            <template v-else>
-              <NFormItem label="模型" required>
-                <NSelect
-                  v-model:value="form.model_id"
-                  :options="modelOptions"
-                  placeholder="选择模型"
-                />
-              </NFormItem>
-            </template>
-
-            <NFormItem label="API Key">
-              <div class="w-full">
-                <NInput
-                  v-model:value="form.api_key"
-                  type="password"
-                  show-password-on="click"
-                  placeholder="模型 API Key"
-                />
-                <div v-if="apiKeyUrl" class="mt-1 text-xs text-gray-400">
-                  获取地址：
-                  <a :href="apiKeyUrl" target="_blank" class="text-blue-500 hover:underline">
-                    {{ apiKeyUrl }}
-                  </a>
-                </div>
+              <div class="mt-3 text-sm text-gray-500">
+                已选择 <NTag size="small">{{ selectedModelIds.length }}</NTag> 个模型
+                <template v-if="defaultModelId">
+                  ，默认模型：<NTag size="small" type="primary">{{ getModelById(defaultModelId)?.display_name || '—' }}</NTag>
+                </template>
               </div>
-            </NFormItem>
-            <NFormItem>
-              <NSpace>
-                <NButton @click="currentStep = 1">上一步</NButton>
-                <NButton type="primary" :disabled="!step2Valid" @click="currentStep = 3">
-                  下一步
-                </NButton>
-              </NSpace>
-            </NFormItem>
-          </NForm>
+            </div>
+
+            <NSpace>
+              <NButton @click="currentStep = 1">上一步</NButton>
+              <NButton type="primary" :disabled="!step2Valid" @click="currentStep = 3">
+                下一步
+              </NButton>
+            </NSpace>
+          </template>
+
+          <!-- Legacy fallback: hardcoded presets -->
+          <template v-else>
+            <NForm label-placement="left" label-width="120">
+              <NFormItem label="模型提供商" required>
+                <NRadioGroup v-model:value="form.provider_mode">
+                  <NSpace>
+                    <NRadio
+                      v-for="opt in providerRadioOptions"
+                      :key="opt.value"
+                      :value="opt.value"
+                    >
+                      {{ opt.label }}
+                    </NRadio>
+                  </NSpace>
+                </NRadioGroup>
+              </NFormItem>
+
+              <!-- Custom provider fields -->
+              <template v-if="isCustom">
+                <NFormItem label="Provider ID" required>
+                  <NInput v-model:value="form.custom_provider_id" placeholder="如：moonshot、qwen、ollama" />
+                </NFormItem>
+                <NFormItem label="Base URL" required>
+                  <NInput v-model:value="form.custom_base_url" placeholder="如：https://api.moonshot.cn/v1" />
+                </NFormItem>
+                <NFormItem label="Model ID" required>
+                  <NInput v-model:value="form.model_id" placeholder="如：moonshot-v1-8k" />
+                </NFormItem>
+              </template>
+
+              <!-- Preset provider fields -->
+              <template v-else>
+                <NFormItem label="模型" required>
+                  <NSelect
+                    v-model:value="form.model_id"
+                    :options="legacyModelOptions"
+                    placeholder="选择模型"
+                  />
+                </NFormItem>
+              </template>
+
+              <NFormItem label="API Key">
+                <div class="w-full">
+                  <NInput
+                    v-model:value="form.api_key"
+                    type="password"
+                    show-password-on="click"
+                    placeholder="模型 API Key"
+                  />
+                  <div v-if="apiKeyUrl" class="mt-1 text-xs text-gray-400">
+                    获取地址：
+                    <a :href="apiKeyUrl" target="_blank" class="text-blue-500 hover:underline">
+                      {{ apiKeyUrl }}
+                    </a>
+                  </div>
+                </div>
+              </NFormItem>
+              <NFormItem>
+                <NSpace>
+                  <NButton @click="currentStep = 1">上一步</NButton>
+                  <NButton type="primary" :disabled="!step2Valid" @click="currentStep = 3">
+                    下一步
+                  </NButton>
+                </NSpace>
+              </NFormItem>
+            </NForm>
+          </template>
         </div>
 
         <!-- Step 3: 确认 -->
@@ -339,13 +548,23 @@ async function handleCreate(deploy: boolean) {
             <NDescriptionsItem label="实例名称">{{ form.name }}</NDescriptionsItem>
             <NDescriptionsItem label="ECS 节点">{{ selectedEcsName() }}</NDescriptionsItem>
             <NDescriptionsItem label="绑定灵魂">{{ selectedSoulName() }}</NDescriptionsItem>
-            <NDescriptionsItem label="模型提供商">
-              <NTag size="small">{{ resolvedProvider }}</NTag>
-            </NDescriptionsItem>
-            <NDescriptionsItem label="模型">{{ resolvedModelName }}</NDescriptionsItem>
-            <NDescriptionsItem label="API Key">
-              {{ form.api_key ? '已配置' : '未配置' }}
-            </NDescriptionsItem>
+            <template v-if="hasCatalogModels">
+              <NDescriptionsItem label="默认模型">
+                <NTag size="small" type="primary">{{ getDefaultModelDisplayName() }}</NTag>
+              </NDescriptionsItem>
+              <NDescriptionsItem label="已选模型数">
+                {{ selectedModelIds.length }} 个
+              </NDescriptionsItem>
+            </template>
+            <template v-else>
+              <NDescriptionsItem label="模型提供商">
+                <NTag size="small">{{ resolvedProvider }}</NTag>
+              </NDescriptionsItem>
+              <NDescriptionsItem label="模型">{{ resolvedModelName }}</NDescriptionsItem>
+              <NDescriptionsItem label="API Key">
+                {{ form.api_key ? '已配置' : '未配置' }}
+              </NDescriptionsItem>
+            </template>
           </NDescriptions>
 
           <NDivider />

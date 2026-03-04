@@ -45,6 +45,9 @@ const iconMap: Record<string, string> = {
   skills: '🧩',
   'skills-list': '📋',
   'skills-create': '➕',
+  'model-providers': '🔌',
+  'model-list': '🧠',
+  playground: '🧪',
   monitoring: '📈',
   'token-usage': '🪙',
   settings: '⚙️',
@@ -137,6 +140,12 @@ const menuOptions = computed(() => {
     ],
   })
   items.push({
+    label: '模型测试',
+    key: 'playground',
+    path: '/playground',
+    icon: renderIcon('playground'),
+  })
+  items.push({
     label: '监控',
     key: 'monitoring',
     icon: renderIcon('monitoring'),
@@ -167,6 +176,8 @@ const menuOptions = computed(() => {
         { label: '组织与部门', key: 'orgs', path: '/settings/orgs', icon: renderIcon('orgs') },
         { label: '角色', key: 'roles', path: '/settings/roles', icon: renderIcon('roles') },
         { label: 'API Key', key: 'apikeys', path: '/settings/apikeys', icon: renderIcon('apikeys') },
+        { label: '模型供应商', key: 'model-providers', path: '/settings/model-providers', icon: renderIcon('model-providers') },
+        { label: '模型管理', key: 'model-list', path: '/settings/models', icon: renderIcon('model-list') },
       ],
     })
   }
@@ -198,6 +209,9 @@ const keyToPath: Record<string, string> = {
   orgs: '/settings/orgs',
   roles: '/settings/roles',
   apikeys: '/settings/apikeys',
+  'model-providers': '/settings/model-providers',
+  'model-list': '/settings/models',
+  playground: '/playground',
   profile: '/profile',
 }
 
@@ -214,6 +228,9 @@ const activeKey = computed(() => {
   if (path.startsWith('/skills')) return path === '/skills' ? 'skills-list' : path === '/skills/new' ? 'skills-new' : 'skills'
   if (path.startsWith('/monitoring/tokens')) return 'token-usage'
   if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
+  if (path.startsWith('/settings/model-providers')) return 'model-providers'
+  if (path.startsWith('/settings/models')) return 'model-list'
+  if (path.startsWith('/playground')) return 'playground'
   if (path.startsWith('/settings/users')) return 'users'
   if (path.startsWith('/settings/orgs')) return 'orgs'
   if (path.startsWith('/settings/roles')) return 'roles'

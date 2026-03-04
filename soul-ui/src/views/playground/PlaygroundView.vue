@@ -1,0 +1,716 @@
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted, nextTick, watch, computed } from 'vue'
+import {
+  NButton, NInput, NInputNumber, NSlider, NSelect, NModal, NForm, NFormItem,
+  NCard, NSpace, NTag, NScrollbar, NEmpty, NSpin, NPopconfirm,
+  useMessage,
+} from 'naive-ui'
+import { Marked } from 'marked'
+import { markedHighlight } from 'marked-highlight'
+import hljs from 'highlight.js'
+import {
+  createPlaygroundSession, listPlaygroundSessions, deletePlaygroundSession,
+  getPlaygroundMessages, sendPlaygroundMessage,
+} from '../../api/playground'
+import { listModels } from '../../api/models'
+import { listProviders } from '../../api/modelProviders'
+import { apiClient, getAccessToken } from '../../api/client'
+import type {
+  PlaygroundSessionResponse, PlaygroundMessageResponse,
+  ModelResponse, ModelProviderResponse,
+} from '../../types'
+import { formatDate } from '../../utils/format'
+import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+
+const message = useMessage()
+
+const marked = new Marked(
+  markedHighlight({
+    emptyLangClass: 'hljs',
+    langPrefix: 'hljs language-',
+    highlight(code, lang) {
+      if (lang && hljs.getLanguage(lang)) {
+        return hljs.highlight(code, { language: lang }).value
+      }
+      return hljs.highlightAuto(code).value
+    },
+  }),
+)
+
+const breadcrumbItems = [
+  { label: '总览', path: '/' },
+  { label: '模型测试' },
+]
+
+// Data
+const sessions = ref<PlaygroundSessionResponse[]>([])
+const currentSession = ref<PlaygroundSessionResponse | null>(null)
+const messages_ = ref<PlaygroundMessageResponse[]>([])
+const models = ref<ModelResponse[]>([])
+const providers = ref<ModelProviderResponse[]>([])
+const loading = ref(true)
+const messagesLoading = ref(false)
+
+// Input
+const inputText = ref('')
+const sending = ref(false)
+const streamingContent = ref('')
+const isStreaming = ref(false)
+
+// SSE
+let abortController: AbortController | null = null
+
+// Params
+const params = ref({
+  system_prompt: '',
+  temperature: 0.7,
+  max_tokens: 4096,
+  top_p: 0.9,
+})
+
+// New session modal
+const showNewSession = ref(false)
+const newSessionModel = ref<string>('')
+const newSessionTitle = ref('')
+const newSessionLoading = ref(false)
+
+// Scroll ref
+const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
+
+// Grouped model options
+const modelOptions = computed(() => {
+  const provMap = new Map<string, string>()
+  for (const p of providers.value) {
+    provMap.set(p.id, p.display_name)
+  }
+  const groups: { type: 'group'; label: string; key: string; children: { label: string; value: string }[] }[] = []
+  const byProvider = new Map<string, ModelResponse[]>()
+  for (const m of models.value) {
+    if (!m.enabled) continue
+    const pid = m.provider_id
+    if (!byProvider.has(pid)) byProvider.set(pid, [])
+    byProvider.get(pid)!.push(m)
+  }
+  for (const [pid, modelList] of byProvider) {
+    groups.push({
+      type: 'group',
+      label: provMap.get(pid) || pid,
+      key: pid,
+      children: modelList.map((m) => ({
+        label: `${m.display_name} (${m.model_id})`,
+        value: m.id,
+      })),
+    })
+  }
+  return groups
+})
+
+function scrollToBottom() {
+  nextTick(() => {
+    scrollbarRef.value?.scrollTo({ top: 999999, behavior: 'smooth' })
+  })
+}
+
+// Load
+async function load() {
+  loading.value = true
+  try {
+    const [sessionList, modelList, providerList] = await Promise.all([
+      listPlaygroundSessions(),
+      listModels({ enabled: true }),
+      listProviders({ enabled: true }),
+    ])
+    sessions.value = sessionList
+    models.value = modelList
+    providers.value = providerList
+    if (sessionList.length > 0 && !currentSession.value) {
+      await selectSession(sessionList[0])
+    }
+  } catch {
+    message.error('加载数据失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function selectSession(session: PlaygroundSessionResponse) {
+  cleanupSSE()
+  currentSession.value = session
+  messagesLoading.value = true
+  streamingContent.value = ''
+  isStreaming.value = false
+  try {
+    messages_.value = await getPlaygroundMessages(session.id, { limit: 100 })
+    // Restore params from session
+    if (session.params) {
+      params.value.system_prompt = session.params.system_prompt || ''
+      params.value.temperature = session.params.temperature ?? 0.7
+      params.value.max_tokens = session.params.max_tokens ?? 4096
+      params.value.top_p = session.params.top_p ?? 0.9
+    }
+    scrollToBottom()
+  } catch {
+    message.error('加载消息失败')
+  } finally {
+    messagesLoading.value = false
+  }
+}
+
+// New session
+function openNewSession() {
+  newSessionModel.value = ''
+  newSessionTitle.value = ''
+  showNewSession.value = true
+}
+
+async function handleCreateSession() {
+  if (!newSessionModel.value) {
+    message.warning('请选择模型')
+    return
+  }
+  newSessionLoading.value = true
+  try {
+    const session = await createPlaygroundSession({
+      model_id: newSessionModel.value,
+      title: newSessionTitle.value || undefined,
+      params: { ...params.value },
+    })
+    sessions.value.unshift(session)
+    await selectSession(session)
+    showNewSession.value = false
+    message.success('会话已创建')
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } } }
+    message.error(err.response?.data?.detail ?? '创建失败')
+  } finally {
+    newSessionLoading.value = false
+  }
+}
+
+// Delete session
+async function handleDeleteSession(id: string) {
+  try {
+    await deletePlaygroundSession(id)
+    sessions.value = sessions.value.filter((s) => s.id !== id)
+    if (currentSession.value?.id === id) {
+      currentSession.value = sessions.value[0] || null
+      if (currentSession.value) {
+        await selectSession(currentSession.value)
+      } else {
+        messages_.value = []
+      }
+    }
+    message.success('已删除')
+  } catch {
+    message.error('删除失败')
+  }
+}
+
+// Send message
+async function handleSend() {
+  if (!inputText.value.trim() || !currentSession.value || sending.value) return
+
+  const text = inputText.value.trim()
+  inputText.value = ''
+  sending.value = true
+
+  // Add user message to UI immediately
+  const userMsg: PlaygroundMessageResponse = {
+    id: `temp-${Date.now()}`,
+    session_id: currentSession.value.id,
+    role: 'user',
+    content: text,
+    token_input: null,
+    token_output: null,
+    latency_ms: null,
+    first_token_ms: null,
+    error: null,
+    created_at: new Date().toISOString(),
+  }
+  messages_.value.push(userMsg)
+  scrollToBottom()
+
+  // Start SSE stream
+  streamingContent.value = ''
+  isStreaming.value = true
+
+  const sessionId = currentSession.value.id
+  const baseURL = (apiClient.defaults.baseURL as string | undefined) ?? ''
+  const token = getAccessToken()
+
+  const controller = new AbortController()
+  abortController = controller
+
+  try {
+    // First send the message via POST
+    const sentMsg = await sendPlaygroundMessage(sessionId, {
+      message: text,
+      params_override: { ...params.value },
+    })
+
+    // Update the temp user message with real data
+    const idx = messages_.value.findIndex((m) => m.id === userMsg.id)
+    if (idx >= 0) messages_.value[idx] = { ...userMsg, id: sentMsg.id }
+
+    // Now start SSE to receive the response
+    const streamUrl = `${baseURL}/api/v1/playground/sessions/${sessionId}/stream`
+
+    const resp = await fetch(streamUrl, {
+      signal: controller.signal,
+      headers: {
+        Authorization: token ? `Bearer ${token}` : '',
+      },
+    })
+
+    if (!resp.ok || !resp.body) {
+      const errorText = await resp.text().catch(() => '')
+      throw new Error(`HTTP ${resp.status}: ${errorText}`)
+    }
+
+    const reader = resp.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let currentEvent = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          const rawData = line.slice(5).trim()
+
+          if (currentEvent === 'token') {
+            try {
+              const parsed = JSON.parse(rawData)
+              streamingContent.value += parsed.delta ?? parsed.content ?? ''
+            } catch {
+              streamingContent.value += rawData
+            }
+            scrollToBottom()
+          } else if (currentEvent === 'message') {
+            try {
+              const parsed = JSON.parse(rawData) as PlaygroundMessageResponse
+              messages_.value.push(parsed)
+              streamingContent.value = ''
+              isStreaming.value = false
+            } catch {
+              // fallback: just add the content as a message
+              messages_.value.push({
+                id: `stream-${Date.now()}`,
+                session_id: sessionId,
+                role: 'assistant',
+                content: streamingContent.value || rawData,
+                token_input: null,
+                token_output: null,
+                latency_ms: null,
+                first_token_ms: null,
+                error: null,
+                created_at: new Date().toISOString(),
+              })
+              streamingContent.value = ''
+              isStreaming.value = false
+            }
+            scrollToBottom()
+          } else if (currentEvent === 'error') {
+            try {
+              const parsed = JSON.parse(rawData)
+              message.error(parsed.message || parsed.detail || '流式响应错误')
+            } catch {
+              message.error(rawData || '流式响应错误')
+            }
+            isStreaming.value = false
+            streamingContent.value = ''
+          } else if (currentEvent === 'done') {
+            // If we still have streaming content but didn't get a formal 'message' event,
+            // add it as an assistant message
+            if (streamingContent.value) {
+              messages_.value.push({
+                id: `stream-${Date.now()}`,
+                session_id: sessionId,
+                role: 'assistant',
+                content: streamingContent.value,
+                token_input: null,
+                token_output: null,
+                latency_ms: null,
+                first_token_ms: null,
+                error: null,
+                created_at: new Date().toISOString(),
+              })
+              streamingContent.value = ''
+            }
+            isStreaming.value = false
+            scrollToBottom()
+          }
+          currentEvent = ''
+        }
+      }
+    }
+
+    // Stream ended - if content remains, add it
+    if (streamingContent.value) {
+      messages_.value.push({
+        id: `stream-end-${Date.now()}`,
+        session_id: sessionId,
+        role: 'assistant',
+        content: streamingContent.value,
+        token_input: null,
+        token_output: null,
+        latency_ms: null,
+        first_token_ms: null,
+        error: null,
+        created_at: new Date().toISOString(),
+      })
+      streamingContent.value = ''
+    }
+    isStreaming.value = false
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') {
+      // User cancelled
+      isStreaming.value = false
+      return
+    }
+    message.error((e as Error).message || '发送失败')
+    isStreaming.value = false
+    streamingContent.value = ''
+  } finally {
+    sending.value = false
+    abortController = null
+    scrollToBottom()
+  }
+}
+
+function cleanupSSE() {
+  if (abortController) {
+    abortController.abort()
+    abortController = null
+  }
+  isStreaming.value = false
+  streamingContent.value = ''
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    handleSend()
+  }
+}
+
+function renderMarkdown(content: string): string {
+  try {
+    return marked.parse(content) as string
+  } catch {
+    return content
+  }
+}
+
+function getModelName(session: PlaygroundSessionResponse): string {
+  if (session.model) return session.model.display_name
+  return '未知模型'
+}
+
+function formatSessionTime(iso: string): string {
+  return formatDate(iso)
+}
+
+onMounted(load)
+
+onUnmounted(() => {
+  cleanupSSE()
+})
+</script>
+
+<template>
+  <div class="flex h-full flex-col">
+    <BreadcrumbNav :items="breadcrumbItems" />
+
+    <div class="flex flex-1 gap-4 overflow-hidden" style="height: calc(100vh - 130px)">
+      <!-- Left panel: sessions + params -->
+      <div class="flex w-80 shrink-0 flex-col gap-3 overflow-hidden">
+        <!-- Session list -->
+        <NCard size="small" class="flex-1 overflow-hidden">
+          <template #header>
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium">会话列表</span>
+              <NButton size="tiny" type="primary" @click="openNewSession">新建会话</NButton>
+            </div>
+          </template>
+
+          <NSpin :show="loading" class="h-full">
+            <NScrollbar style="max-height: calc(100vh - 420px)">
+              <div v-if="sessions.length === 0" class="py-8">
+                <NEmpty description="暂无会话" />
+              </div>
+              <div
+                v-for="s in sessions"
+                :key="s.id"
+                class="group flex cursor-pointer items-center justify-between rounded px-3 py-2 transition-colors"
+                :class="currentSession?.id === s.id ? 'bg-blue-50 text-blue-700' : 'hover:bg-gray-50'"
+                @click="selectSession(s)"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-sm font-medium">
+                    {{ s.title || getModelName(s) }}
+                  </div>
+                  <div class="flex items-center gap-2 text-xs text-gray-400">
+                    <span>{{ getModelName(s) }}</span>
+                    <span>{{ s.message_count }} 条</span>
+                  </div>
+                  <div class="text-xs text-gray-300">{{ formatSessionTime(s.created_at) }}</div>
+                </div>
+                <NPopconfirm
+                  @positive-click="handleDeleteSession(s.id)"
+                >
+                  <template #trigger>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      type="error"
+                      class="opacity-0 group-hover:opacity-100"
+                      @click.stop
+                    >
+                      删除
+                    </NButton>
+                  </template>
+                  确认删除此会话？
+                </NPopconfirm>
+              </div>
+            </NScrollbar>
+          </NSpin>
+        </NCard>
+
+        <!-- Params panel -->
+        <NCard size="small" title="参数设置" class="shrink-0">
+          <div class="space-y-3">
+            <div>
+              <label class="mb-1 block text-xs text-gray-500">System Prompt</label>
+              <NInput
+                v-model:value="params.system_prompt"
+                type="textarea"
+                :rows="3"
+                placeholder="系统提示词（可选）"
+                size="small"
+              />
+            </div>
+            <div>
+              <div class="flex items-center justify-between">
+                <label class="text-xs text-gray-500">Temperature</label>
+                <span class="text-xs text-gray-400">{{ params.temperature }}</span>
+              </div>
+              <NSlider
+                v-model:value="params.temperature"
+                :min="0"
+                :max="2"
+                :step="0.1"
+                :tooltip="false"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs text-gray-500">Max Tokens</label>
+              <NInputNumber
+                v-model:value="params.max_tokens"
+                :min="1"
+                :max="1000000"
+                size="small"
+                class="w-full"
+              />
+            </div>
+            <div>
+              <div class="flex items-center justify-between">
+                <label class="text-xs text-gray-500">Top P</label>
+                <span class="text-xs text-gray-400">{{ params.top_p }}</span>
+              </div>
+              <NSlider
+                v-model:value="params.top_p"
+                :min="0"
+                :max="1"
+                :step="0.05"
+                :tooltip="false"
+              />
+            </div>
+          </div>
+        </NCard>
+      </div>
+
+      <!-- Right panel: messages + input -->
+      <div class="flex flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white">
+        <!-- Header -->
+        <div class="flex items-center justify-between border-b border-gray-100 px-4 py-2">
+          <div v-if="currentSession" class="flex items-center gap-2">
+            <span class="font-medium">{{ currentSession.title || '模型测试' }}</span>
+            <NTag size="small" :bordered="false" type="info">
+              {{ getModelName(currentSession) }}
+            </NTag>
+          </div>
+          <span v-else class="text-gray-400">请选择或创建会话</span>
+        </div>
+
+        <!-- Messages -->
+        <div class="flex-1 overflow-hidden">
+          <NScrollbar ref="scrollbarRef" class="h-full">
+            <div class="space-y-4 p-4">
+              <NSpin v-if="messagesLoading" :show="true" class="py-8" />
+
+              <template v-else>
+                <div v-if="messages_.length === 0 && !isStreaming">
+                  <NEmpty description="发送消息开始测试" class="py-12" />
+                </div>
+
+                <div
+                  v-for="msg in messages_"
+                  :key="msg.id"
+                  class="flex gap-3"
+                  :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
+                >
+                  <div
+                    class="max-w-[80%] rounded-lg px-4 py-3"
+                    :class="msg.role === 'user'
+                      ? 'bg-blue-500 text-white'
+                      : 'bg-gray-100 text-gray-800'"
+                  >
+                    <div
+                      v-if="msg.role === 'assistant' && msg.content"
+                      class="prose prose-sm max-w-none"
+                      v-html="renderMarkdown(msg.content)"
+                    />
+                    <div v-else-if="msg.content" class="whitespace-pre-wrap text-sm">
+                      {{ msg.content }}
+                    </div>
+                    <div v-if="msg.error" class="mt-1 text-xs text-red-400">
+                      {{ msg.error }}
+                    </div>
+
+                    <!-- Stats bar for assistant messages -->
+                    <div
+                      v-if="msg.role === 'assistant' && (msg.latency_ms || msg.token_input || msg.token_output)"
+                      class="mt-2 flex flex-wrap gap-2 border-t border-gray-200 pt-1 text-xs text-gray-400"
+                    >
+                      <span v-if="msg.first_token_ms != null">
+                        TTFT: {{ msg.first_token_ms }}ms
+                      </span>
+                      <span v-if="msg.latency_ms != null">
+                        Latency: {{ msg.latency_ms }}ms
+                      </span>
+                      <span v-if="msg.token_input != null">
+                        In: {{ msg.token_input }}
+                      </span>
+                      <span v-if="msg.token_output != null">
+                        Out: {{ msg.token_output }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Streaming bubble -->
+                <div v-if="isStreaming && streamingContent" class="flex justify-start gap-3">
+                  <div class="max-w-[80%] rounded-lg bg-gray-100 px-4 py-3 text-gray-800">
+                    <div
+                      class="prose prose-sm max-w-none"
+                      v-html="renderMarkdown(streamingContent)"
+                    />
+                    <span class="inline-block h-4 w-1 animate-pulse bg-gray-400" />
+                  </div>
+                </div>
+
+                <!-- Typing indicator -->
+                <div v-if="isStreaming && !streamingContent" class="flex justify-start gap-3">
+                  <div class="rounded-lg bg-gray-100 px-4 py-3 text-gray-400">
+                    <span class="inline-flex gap-1">
+                      <span class="h-2 w-2 animate-bounce rounded-full bg-gray-400" style="animation-delay: 0s" />
+                      <span class="h-2 w-2 animate-bounce rounded-full bg-gray-400" style="animation-delay: 0.15s" />
+                      <span class="h-2 w-2 animate-bounce rounded-full bg-gray-400" style="animation-delay: 0.3s" />
+                    </span>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </NScrollbar>
+        </div>
+
+        <!-- Input area -->
+        <div class="border-t border-gray-100 px-4 py-3">
+          <div class="flex gap-2">
+            <NInput
+              v-model:value="inputText"
+              type="textarea"
+              :rows="2"
+              :autosize="{ minRows: 1, maxRows: 6 }"
+              placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+              :disabled="!currentSession || sending"
+              @keydown="handleKeydown"
+            />
+            <NButton
+              type="primary"
+              :loading="sending"
+              :disabled="!currentSession || !inputText.trim()"
+              style="align-self: flex-end"
+              @click="handleSend"
+            >
+              发送
+            </NButton>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- New Session Modal -->
+    <NModal
+      :show="showNewSession"
+      title="新建测试会话"
+      preset="card"
+      style="width: 480px"
+      :mask-closable="false"
+      @update:show="(v: boolean) => { showNewSession = v }"
+    >
+      <NForm label-placement="top">
+        <NFormItem label="选择模型" required>
+          <NSelect
+            v-model:value="newSessionModel"
+            :options="(modelOptions as any)"
+            placeholder="选择要测试的模型"
+            filterable
+          />
+        </NFormItem>
+        <NFormItem label="会话标题">
+          <NInput v-model:value="newSessionTitle" placeholder="可选，留空使用模型名称" />
+        </NFormItem>
+        <NFormItem>
+          <NButton
+            type="primary"
+            :loading="newSessionLoading"
+            :disabled="!newSessionModel"
+            @click="handleCreateSession"
+          >
+            创建
+          </NButton>
+        </NFormItem>
+      </NForm>
+    </NModal>
+  </div>
+</template>
+
+<style scoped>
+.prose :deep(pre) {
+  background-color: #1e1e2e;
+  color: #cdd6f4;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  overflow-x: auto;
+}
+.prose :deep(code) {
+  font-size: 0.85em;
+}
+.prose :deep(p) {
+  margin: 0.5em 0;
+}
+.prose :deep(ul),
+.prose :deep(ol) {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+</style>
