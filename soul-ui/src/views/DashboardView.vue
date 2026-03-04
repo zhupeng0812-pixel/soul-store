@@ -106,10 +106,10 @@ const activityTypeMap: Record<string, { label: string; type: 'default' | 'succes
               <template #prefix>
                 <span class="mr-1">🤖</span>
               </template>
+              <template #suffix>
+                <span class="text-xs text-gray-500 ml-1.5">在线 {{ stats?.instances_online ?? onlineInstances.length }}</span>
+              </template>
             </NStatistic>
-            <div class="mt-2 text-xs text-gray-500">
-              在线: {{ stats?.instances_online ?? onlineInstances.length }}
-            </div>
           </NCard>
         </NGi>
         <NGi>
