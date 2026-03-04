@@ -5,6 +5,7 @@ GET  /chat/stream   SSE 实时消息推送
 GET  /chat/messages  获取消息历史
 GET  /chat/sessions  获取会话列表
 """
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -152,6 +153,11 @@ async def list_messages(
     current_user: User = Depends(get_current_user),
 ):
     """获取聊天消息历史。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+
     messages = await chat_service.list_messages(
         db,
         instance_id=instance_id,
@@ -171,13 +177,18 @@ async def list_sessions(
     current_user: User = Depends(get_current_user),
 ):
     """获取会话列表。"""
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+
     sessions = await chat_service.list_sessions(
         db,
         instance_id=instance_id,
         limit=limit,
         offset=offset,
     )
-    return sessions
+    return [ChatSessionResponse.model_validate(s) for s in sessions]
 
 
 @router.delete("/sessions/{session_key}", status_code=status.HTTP_204_NO_CONTENT)

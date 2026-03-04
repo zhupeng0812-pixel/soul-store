@@ -37,10 +37,12 @@ import type {
 import { formatDate } from '../../utils/format'
 import { exportChatAsMarkdown, exportChatAsJson, triggerBrowserDownload } from '../../utils/chatExport'
 import { useResponsive } from '../../composables/useResponsive'
+import { useAuthStore } from '../../stores/auth'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
 
 const route = useRoute()
+const auth = useAuthStore()
 const router = useRouter()
 const message = useMessage()
 const { isMobile, isTablet } = useResponsive()
@@ -153,14 +155,18 @@ async function loadInstance() {
 }
 
 async function loadSessions() {
+  if (!auth.user) return
   try {
     sessions.value = await listChatSessions({ instance_id: instanceId })
     const first = sessions.value[0]
     if (first && !currentSessionKey.value) {
       currentSessionKey.value = first.session_key
     }
-  } catch {
-    // ignore
+  } catch (err: unknown) {
+    const ax = err as { response?: { status?: number; data?: { detail?: string } } }
+    if (ax.response?.status === 500 && ax.response?.data?.detail) {
+      message.error(`加载会话列表失败: ${ax.response.data.detail}`)
+    }
   }
 }
 
@@ -404,8 +410,9 @@ async function handleDeleteSession(sessionKey: string) {
     if (currentSessionKey.value === sessionKey) {
       handleNewSession()
       // 自动切到第一个会话
-      if (sessions.value.length > 0) {
-        currentSessionKey.value = sessions.value[0].session_key
+      const first = sessions.value[0]
+      if (first) {
+        currentSessionKey.value = first.session_key
       }
     }
     message.success('会话已删除')
@@ -575,11 +582,13 @@ function sessionTitle(s: ChatSessionResponse): string {
 onMounted(async () => {
   loading.value = true
   await loadInstance()
-  await loadSessions()
-  if (currentSessionKey.value) {
-    await loadMessages()
-    startSSE(currentSessionKey.value)
-    initialLoaded = true
+  if (auth.user) {
+    await loadSessions()
+    if (currentSessionKey.value) {
+      await loadMessages()
+      startSSE(currentSessionKey.value)
+      initialLoaded = true
+    }
   }
   loading.value = false
   nextTick(() => inputRef.value?.focus())
@@ -589,6 +598,22 @@ onUnmounted(() => {
   if (sseCleanup) sseCleanup()
   if (scrollThrottleTimer) clearTimeout(scrollThrottleTimer)
 })
+
+watch(
+  () => auth.user,
+  (user) => {
+    if (user && instanceId) {
+      loadSessions().then(() => {
+        if (currentSessionKey.value && !initialLoaded) {
+          loadMessages()
+          startSSE(currentSessionKey.value)
+          initialLoaded = true
+        }
+      })
+    }
+  },
+  { immediate: false },
+)
 
 watch(currentSessionKey, (key) => {
   if (key && initialLoaded) {

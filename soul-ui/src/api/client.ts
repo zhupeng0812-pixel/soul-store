@@ -57,6 +57,24 @@ async function doRefresh(): Promise<string> {
   return data.access_token
 }
 
+/**
+ * 页面刷新后主动恢复 access token（避免首次请求 401）。
+ * 有 refresh token 但没有 access token 时，先静默 refresh 一次。
+ */
+export async function ensureAccessToken(): Promise<boolean> {
+  if (getAccessToken()) return true
+  if (!getRefreshToken()) return false
+  try {
+    if (!refreshPromise) refreshPromise = doRefresh()
+    await refreshPromise
+    refreshPromise = null
+    return true
+  } catch {
+    refreshPromise = null
+    return false
+  }
+}
+
 // 401 回调
 let unauthorizedCallback: (() => void) | null = null
 

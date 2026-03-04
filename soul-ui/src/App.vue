@@ -3,7 +3,7 @@ import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { NConfigProvider, NMessageProvider, NDialogProvider } from 'naive-ui'
 import { useAuthStore } from './stores/auth'
-import { onUnauthorized } from './api/client'
+import { onUnauthorized, getRefreshToken, ensureAccessToken } from './api/client'
 import NetworkStatusBanner from './components/layout/NetworkStatusBanner.vue'
 import AppMessageHandler from './components/layout/AppMessageHandler.vue'
 
@@ -17,6 +17,11 @@ onUnauthorized(() => {
 
 onMounted(async () => {
   if (getRefreshToken() && !auth.user) {
+    const ok = await ensureAccessToken()
+    if (!ok) {
+      auth.logout()
+      return
+    }
     try {
       await auth.loadUser()
     } catch {
@@ -24,10 +29,6 @@ onMounted(async () => {
     }
   }
 })
-
-function getRefreshToken(): string | null {
-  return localStorage.getItem('soul_ui_refresh_token')
-}
 </script>
 
 <template>

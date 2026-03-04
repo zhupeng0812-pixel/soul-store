@@ -97,11 +97,11 @@ async def list_sessions(
     titles: dict[str, str | None] = {}
 
     if session_keys:
-        # 批量获取首条 user 消息
-        first_id_sub = (
+        # 批量获取首条 user 消息（按 created_at 最早，UUID 不支持 min()）
+        first_ts_sub = (
             select(
                 ChatMessage.session_key,
-                func.min(ChatMessage.id).label("first_id"),
+                func.min(ChatMessage.created_at).label("first_ts"),
             )
             .where(
                 and_(
@@ -115,12 +115,20 @@ async def list_sessions(
         )
         first_q = (
             select(ChatMessage.session_key, ChatMessage.content)
-            .join(first_id_sub, ChatMessage.id == first_id_sub.c.first_id)
+            .join(
+                first_ts_sub,
+                and_(
+                    ChatMessage.session_key == first_ts_sub.c.session_key,
+                    ChatMessage.created_at == first_ts_sub.c.first_ts,
+                ),
+            )
+            .where(ChatMessage.role == "user")
         )
         first_result = await db.execute(first_q)
         for fr in first_result.all():
-            content = fr.content or ""
-            first_messages[fr.session_key] = content[:60] if content else None
+            if fr.session_key not in first_messages:
+                content = fr.content or ""
+                first_messages[fr.session_key] = content[:60] if content else None
 
         # 批量获取自定义标题
         title_q = (
