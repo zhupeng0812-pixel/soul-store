@@ -38,6 +38,11 @@ const routes = [
       { path: 'settings/roles', name: 'RoleList', component: () => import('../views/settings/RoleListView.vue'), meta: { title: '角色权限' } },
       { path: 'settings/apikeys', name: 'ApiKeys', component: () => import('../views/settings/ApiKeyListView.vue'), meta: { title: 'API Key' } },
       { path: 'profile', name: 'Profile', component: () => import('../views/ProfileView.vue'), meta: { title: '个人设置' } },
+      { path: 'skills', name: 'SkillList', component: () => import('../views/skills/SkillList.vue'), meta: { title: '技能库' } },
+      { path: 'skills/new', name: 'SkillNew', component: () => import('../views/skills/SkillEdit.vue'), meta: { title: '上传技能' } },
+      { path: 'skills/review', name: 'SkillReview', component: () => import('../views/skills/SkillReview.vue'), meta: { title: '审核队列' } },
+      { path: 'skills/:id', name: 'SkillDetail', component: () => import('../views/skills/SkillDetail.vue'), meta: { title: '技能详情' } },
+      { path: 'skills/:id/edit', name: 'SkillEdit', component: () => import('../views/skills/SkillEdit.vue'), meta: { title: '编辑技能' } },
     ],
   },
 ]

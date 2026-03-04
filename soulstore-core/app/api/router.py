@@ -5,6 +5,7 @@ from app.api.auth import router as auth_router
 from app.api.bridge import router as bridge_router
 from app.api.chat import router as chat_router
 from app.api.dashboard import router as dashboard_router
+from app.api.skills import router as skills_router
 from app.api.departments import router as departments_router
 from app.api.ecs import router as ecs_router
 from app.api.openclaw_files import router as openclaw_files_router
@@ -36,3 +37,4 @@ api.include_router(bridge_router)
 api.include_router(chat_router)
 api.include_router(openclaw_files_router)
 api.include_router(dashboard_router)
+api.include_router(skills_router)

@@ -23,6 +23,7 @@ from app.models.chat import ChatMessage, AgentRun
 from app.models.possession import Possession
 from app.models.apikey import ApiKey
 from app.models.deploy_log import DeployLog
+from app.models.skill import Skill, InstanceSkill
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

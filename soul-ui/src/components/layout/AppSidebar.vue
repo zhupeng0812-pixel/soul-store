@@ -42,6 +42,9 @@ const iconMap: Record<string, string> = {
   'ecs-list': '📋',
   'ecs-create': '➕',
   chat: '💬',
+  skills: '🧩',
+  'skills-list': '📋',
+  'skills-create': '➕',
   settings: '⚙️',
   users: '👥',
   orgs: '🏢',
@@ -121,6 +124,16 @@ const menuOptions = computed(() => {
       icon: renderIcon('chat'),
     })
   }
+  items.push({
+    label: '技能库',
+    key: 'skills',
+    path: '/skills',
+    icon: renderIcon('skills'),
+    children: [
+      { label: '技能列表', key: 'skills-list', path: '/skills', icon: renderIcon('skills-list') },
+      { label: '上传技能', key: 'skills-new', path: '/skills/new', icon: renderIcon('skills-create') },
+    ],
+  })
   if (canAccessEcs(auth.user)) {
     items.push({
       label: 'ECS',

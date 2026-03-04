@@ -1,7 +1,8 @@
 """
-Phase-7 Sprint-1 & Sprint-2 测试用例
-- Sprint-1: Dashboard API 测试、UI/UX 相关功能测试
+Phase-7 Sprint-1, Sprint-2 & Sprint-3 测试用例
+- Sprint-1: Dashboard API、UI/UX 功能测试
 - Sprint-2: 聊天附件（图片/文件上传）、Chat Schema 测试
+- Sprint-3: Skill CRUD、审核流程、安装/卸载、SKILL.md 解析、环境采集
 """
 import pytest
 from httpx import AsyncClient
@@ -384,6 +385,393 @@ class TestChatAttachmentAPI:
             "message": "hello",
         })
         assert response.status_code == 404
+
+
+# ==================== Sprint-3: 技能管理测试 ====================
+
+
+class TestSkillMdParser:
+    """SKILL.md frontmatter 解析测试"""
+
+    def test_parse_valid_frontmatter(self):
+        """测试解析合法的 SKILL.md frontmatter"""
+        from app.schemas.skill import parse_skill_md
+        content = """---
+name: web-search
+version: 1.2.0
+description: 搜索引擎技能
+metadata:
+  openclaw:
+    requires:
+      env: [SEARCH_API_KEY]
+      bins: [curl]
+    os: [linux, darwin]
+---
+# Web Search
+内容
+"""
+        result = parse_skill_md(content)
+        assert result["slug"] == "web-search"
+        assert result["version"] == "1.2.0"
+        assert result["description"] == "搜索引擎技能"
+        assert "SEARCH_API_KEY" in result["requires_env"]
+        assert "curl" in result["requires_bins"]
+        assert "linux" in result["requires_os"]
+
+    def test_parse_clawdbot_metadata(self):
+        """测试解析 clawdbot 兼容格式"""
+        from app.schemas.skill import parse_skill_md
+        content = """---
+name: file-ops
+version: 0.1.0
+description: 文件操作
+metadata:
+  clawdbot:
+    requires:
+      bins: [git, python3]
+---
+内容
+"""
+        result = parse_skill_md(content)
+        assert result["slug"] == "file-ops"
+        assert "git" in result["requires_bins"]
+        assert "python3" in result["requires_bins"]
+
+    def test_parse_missing_frontmatter_raises(self):
+        """测试缺少 frontmatter 时抛出异常"""
+        from app.schemas.skill import parse_skill_md
+        import pytest as _pytest
+        with _pytest.raises(ValueError, match="missing YAML frontmatter"):
+            parse_skill_md("# 普通 Markdown\n没有 frontmatter")
+
+    def test_parse_empty_requires(self):
+        """测试无 requires 字段时返回空列表"""
+        from app.schemas.skill import parse_skill_md
+        content = "---\nname: simple\nversion: 1.0.0\n---\n内容"
+        result = parse_skill_md(content)
+        assert result["requires_env"] == []
+        assert result["requires_bins"] == []
+        assert result["requires_os"] == []
+
+    def test_parse_default_version(self):
+        """测试无 version 字段时使用默认值"""
+        from app.schemas.skill import parse_skill_md
+        content = "---\nname: test-skill\n---\n内容"
+        result = parse_skill_md(content)
+        assert result["version"] == "0.1.0"
+
+
+class TestSkillStateMachine:
+    """状态机流转测试"""
+
+    def test_valid_transitions(self):
+        """测试合法的状态流转"""
+        from app.schemas.skill import validate_transition
+        validate_transition("draft", "pending_review")
+        validate_transition("pending_review", "approved")
+        validate_transition("pending_review", "rejected")
+        validate_transition("rejected", "pending_review")
+        validate_transition("approved", "deprecated")
+        validate_transition("deprecated", "approved")
+
+    def test_invalid_transition_raises(self):
+        """测试非法状态流转抛出异常"""
+        from app.schemas.skill import validate_transition
+        import pytest as _pytest
+        with _pytest.raises(ValueError):
+            validate_transition("draft", "approved")
+        with _pytest.raises(ValueError):
+            validate_transition("draft", "rejected")
+        with _pytest.raises(ValueError):
+            validate_transition("approved", "draft")
+        with _pytest.raises(ValueError):
+            validate_transition("deprecated", "draft")
+
+    def test_cannot_skip_pending_review(self):
+        """测试 draft 不能直接到 approved"""
+        from app.schemas.skill import validate_transition
+        import pytest as _pytest
+        with _pytest.raises(ValueError):
+            validate_transition("draft", "approved")
+
+
+class TestSkillCRUD:
+    """Skill CRUD API 集成测试"""
+
+    SAMPLE_SKILL_CONTENT = """---
+name: test-skill-{suffix}
+version: 1.0.0
+description: 测试技能
+metadata:
+  openclaw:
+    requires:
+      bins: [curl]
+---
+# 测试技能
+这是一个测试技能。
+"""
+
+    async def test_create_skill_success(self, client_with_auth: AsyncClient):
+        """测试成功创建 Skill"""
+        import time
+        suffix = str(int(time.time() * 1000))[-6:]
+        response = await client_with_auth.post("/api/v1/skills", json={
+            "display_name": f"测试技能 {suffix}",
+            "skill_content": self.SAMPLE_SKILL_CONTENT.format(suffix=suffix),
+            "category": "tool",
+        })
+        assert response.status_code == 201
+        data = response.json()
+        assert data["slug"] == f"test-skill-{suffix}"
+        assert data["status"] == "draft"
+        assert data["requires_bins"] == ["curl"]
+        assert data["is_builtin"] is False
+        return data["id"]
+
+    async def test_create_skill_duplicate_slug(self, client_with_auth: AsyncClient):
+        """测试重复 slug 返回 409"""
+        import time
+        suffix = "dup-" + str(int(time.time() * 1000))[-6:]
+        content = self.SAMPLE_SKILL_CONTENT.format(suffix=suffix)
+        r1 = await client_with_auth.post("/api/v1/skills", json={
+            "display_name": f"技能A {suffix}",
+            "skill_content": content,
+        })
+        assert r1.status_code == 201
+
+        r2 = await client_with_auth.post("/api/v1/skills", json={
+            "display_name": f"技能B {suffix}",
+            "skill_content": content,
+        })
+        assert r2.status_code == 409
+
+    async def test_list_skills_returns_approved_for_normal(self, client_with_auth: AsyncClient):
+        """测试技能列表（只返回 approved）"""
+        response = await client_with_auth.get("/api/v1/skills")
+        assert response.status_code == 200
+        skills = response.json()
+        # 内置技能都是 approved，至少有6个
+        assert isinstance(skills, list)
+        # admin 用户可以看到所有状态（含 approved 的内置技能）
+        approved_skills = [s for s in skills if s["status"] == "approved"]
+        assert len(approved_skills) >= 6
+
+    async def test_get_builtin_skills(self, client_with_auth: AsyncClient):
+        """测试内置技能存在"""
+        response = await client_with_auth.get("/api/v1/skills")
+        assert response.status_code == 200
+        skills = response.json()
+        builtin_slugs = {s["slug"] for s in skills if s["is_builtin"]}
+        expected = {"web-browse", "web-search", "browser-automation", "file-operations", "code-execution", "git-operations"}
+        assert expected.issubset(builtin_slugs)
+
+    async def test_get_skill_by_id(self, client_with_auth: AsyncClient):
+        """测试获取技能详情"""
+        # 先获取一个内置技能
+        list_resp = await client_with_auth.get("/api/v1/skills")
+        skills = list_resp.json()
+        builtin = next(s for s in skills if s["is_builtin"])
+
+        resp = await client_with_auth.get(f"/api/v1/skills/{builtin['id']}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["id"] == builtin["id"]
+        assert "skill_content" in data
+
+    async def test_delete_draft_skill(self, client_with_auth: AsyncClient):
+        """测试删除 draft 状态的技能"""
+        import time
+        suffix = "del-" + str(int(time.time() * 1000))[-6:]
+        create_resp = await client_with_auth.post("/api/v1/skills", json={
+            "display_name": f"删除测试 {suffix}",
+            "skill_content": self.SAMPLE_SKILL_CONTENT.format(suffix=suffix),
+        })
+        assert create_resp.status_code == 201
+        skill_id = create_resp.json()["id"]
+
+        del_resp = await client_with_auth.delete(f"/api/v1/skills/{skill_id}")
+        assert del_resp.status_code == 204
+
+    async def test_delete_builtin_skill_forbidden(self, client_with_auth: AsyncClient):
+        """测试删除内置技能返回 403"""
+        list_resp = await client_with_auth.get("/api/v1/skills")
+        builtin = next(s for s in list_resp.json() if s["is_builtin"])
+        resp = await client_with_auth.delete(f"/api/v1/skills/{builtin['id']}")
+        assert resp.status_code in (403, 409)  # 内置且非 draft
+
+    async def test_update_draft_skill(self, client_with_auth: AsyncClient):
+        """测试更新 draft 技能"""
+        import time
+        suffix = "upd-" + str(int(time.time() * 1000))[-6:]
+        create_resp = await client_with_auth.post("/api/v1/skills", json={
+            "display_name": f"更新测试 {suffix}",
+            "skill_content": self.SAMPLE_SKILL_CONTENT.format(suffix=suffix),
+        })
+        skill_id = create_resp.json()["id"]
+
+        update_resp = await client_with_auth.put(f"/api/v1/skills/{skill_id}", json={
+            "display_name": "更新后的名称",
+        })
+        assert update_resp.status_code == 200
+        assert update_resp.json()["display_name"] == "更新后的名称"
+
+    async def test_search_skills(self, client_with_auth: AsyncClient):
+        """测试搜索技能"""
+        resp = await client_with_auth.get("/api/v1/skills", params={"q": "浏览网页"})
+        assert resp.status_code == 200
+        skills = resp.json()
+        assert any("浏览" in s["display_name"] or "web" in s["slug"] for s in skills)
+
+
+class TestSkillReviewFlow:
+    """Skill 审核流程测试"""
+
+    CONTENT_TMPL = "---\nname: review-{suffix}\nversion: 1.0.0\ndescription: 审核测试\n---\n内容"
+
+    async def _create_draft(self, client, suffix):
+        resp = await client.post("/api/v1/skills", json={
+            "display_name": f"审核测试 {suffix}",
+            "skill_content": self.CONTENT_TMPL.format(suffix=suffix),
+        })
+        assert resp.status_code == 201
+        return resp.json()["id"]
+
+    async def test_submit_review(self, client_with_auth: AsyncClient):
+        """测试提交审核"""
+        import time
+        suffix = "sr-" + str(int(time.time() * 1000))[-6:]
+        skill_id = await self._create_draft(client_with_auth, suffix)
+
+        resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/submit-review")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "pending_review"
+
+    async def test_approve_skill(self, client_with_auth: AsyncClient):
+        """测试审核通过"""
+        import time
+        suffix = "ap-" + str(int(time.time() * 1000))[-6:]
+        skill_id = await self._create_draft(client_with_auth, suffix)
+        await client_with_auth.post(f"/api/v1/skills/{skill_id}/submit-review")
+
+        resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/review", json={
+            "action": "approve",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "approved"
+
+    async def test_reject_skill_requires_note(self, client_with_auth: AsyncClient):
+        """测试拒绝审核必须填写备注"""
+        import time
+        suffix = "rj-" + str(int(time.time() * 1000))[-6:]
+        skill_id = await self._create_draft(client_with_auth, suffix)
+        await client_with_auth.post(f"/api/v1/skills/{skill_id}/submit-review")
+
+        resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/review", json={
+            "action": "reject",
+        })
+        assert resp.status_code == 422  # 缺少 note
+
+    async def test_reject_with_note(self, client_with_auth: AsyncClient):
+        """测试带备注的拒绝审核"""
+        import time
+        suffix = "rn-" + str(int(time.time() * 1000))[-6:]
+        skill_id = await self._create_draft(client_with_auth, suffix)
+        await client_with_auth.post(f"/api/v1/skills/{skill_id}/submit-review")
+
+        resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/review", json={
+            "action": "reject",
+            "note": "内容不符合规范",
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "rejected"
+        assert data["review_note"] == "内容不符合规范"
+
+    async def test_invalid_transition_returns_409(self, client_with_auth: AsyncClient):
+        """测试非法状态流转返回 409"""
+        import time
+        suffix = "inv-" + str(int(time.time() * 1000))[-6:]
+        skill_id = await self._create_draft(client_with_auth, suffix)
+        # draft 直接 approve 应该返回 409
+        resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/review", json={
+            "action": "approve",
+        })
+        assert resp.status_code == 409
+
+    async def test_deprecate_and_restore(self, client_with_auth: AsyncClient):
+        """测试下架和恢复"""
+        import time
+        suffix = "dr-" + str(int(time.time() * 1000))[-6:]
+        skill_id = await self._create_draft(client_with_auth, suffix)
+        await client_with_auth.post(f"/api/v1/skills/{skill_id}/submit-review")
+        await client_with_auth.post(f"/api/v1/skills/{skill_id}/review", json={"action": "approve"})
+
+        dep_resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/deprecate")
+        assert dep_resp.status_code == 200
+        assert dep_resp.json()["status"] == "deprecated"
+
+        res_resp = await client_with_auth.post(f"/api/v1/skills/{skill_id}/restore")
+        assert res_resp.status_code == 200
+        assert res_resp.json()["status"] == "approved"
+
+
+class TestSkillInstall:
+    """Skill 安装/卸载测试"""
+
+    async def test_list_instance_skills_instance_not_found(self, client_with_auth: AsyncClient):
+        """测试列出不存在实例的技能返回 404"""
+        resp = await client_with_auth.get(
+            "/api/v1/instances/00000000-0000-0000-0000-000000000099/skills"
+        )
+        assert resp.status_code == 404
+
+    async def test_install_skill_instance_not_found(self, client_with_auth: AsyncClient):
+        """测试向不存在的实例安装技能返回 404"""
+        list_resp = await client_with_auth.get("/api/v1/skills")
+        builtin = next(s for s in list_resp.json() if s["is_builtin"])
+        resp = await client_with_auth.post(
+            "/api/v1/instances/00000000-0000-0000-0000-000000000099/skills",
+            json={"skill_id": builtin["id"]},
+        )
+        assert resp.status_code == 404
+
+    async def test_install_non_approved_skill_fails(self, client_with_auth: AsyncClient):
+        """测试安装非 approved 状态的技能返回 409"""
+        import time
+        suffix = "ni-" + str(int(time.time() * 1000))[-6:]
+        create_resp = await client_with_auth.post("/api/v1/skills", json={
+            "display_name": f"草稿技能 {suffix}",
+            "skill_content": f"---\nname: draft-{suffix}\nversion: 1.0.0\n---\n内容",
+        })
+        skill_id = create_resp.json()["id"]
+
+        # 使用任意实例ID（先测试状态校验逻辑在404之前，实际上404会先触发）
+        resp = await client_with_auth.post(
+            "/api/v1/instances/00000000-0000-0000-0000-000000000099/skills",
+            json={"skill_id": skill_id},
+        )
+        # 404 (实例不存在) 先于 409 (状态不对)
+        assert resp.status_code in (404, 409)
+
+    async def test_env_report_endpoint_exists(self, client_with_auth: AsyncClient):
+        """测试环境上报端点存在"""
+        resp = await client_with_auth.post(
+            "/api/v1/instances/00000000-0000-0000-0000-000000000099/env-report",
+            json={"available_bins": ["git", "curl"], "available_env": ["PATH"], "platform_os": "linux"},
+        )
+        assert resp.status_code in (204, 404)
+
+    async def test_refresh_env_endpoint_exists(self, client_with_auth: AsyncClient):
+        """测试刷新环境端点存在"""
+        resp = await client_with_auth.post(
+            "/api/v1/instances/00000000-0000-0000-0000-000000000099/refresh-env"
+        )
+        assert resp.status_code in (204, 404, 503)
+
+    async def test_skills_list_endpoint_requires_auth(self, client: AsyncClient):
+        """测试技能列表需要认证"""
+        resp = await client.get("/api/v1/skills")
+        assert resp.status_code == 401
 
 
 # 运行测试

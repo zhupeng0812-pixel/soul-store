@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
-from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.shell import Shell
@@ -47,6 +47,17 @@ class OpenClawInstance(Shell):
         DateTime(timezone=True), nullable=True
     )
     soul_agent_status: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    # Shell 环境信息（Sidecar 采集上报）
+    available_bins: Mapped[list[str]] = mapped_column(
+        ARRAY(String(128)), nullable=False, default=list, server_default="{}"
+    )
+    available_env: Mapped[list[str]] = mapped_column(
+        ARRAY(String(128)), nullable=False, default=list, server_default="{}"
+    )
+    platform_os: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="linux", server_default="linux"
+    )
 
     __mapper_args__ = {
         "polymorphic_identity": "openclaw",
