@@ -311,6 +311,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
         last_message_at: new Date().toISOString(),
         first_message: text?.slice(0, 60) || null,
         title: null,
+        total_tokens: 0,
       }
       sessions.value = [newSession, ...sessions.value]
       startSSE(result.session_key)
@@ -572,6 +573,11 @@ function exportAsJson() {
   )
 }
 
+// 格式化 token 数量（超过 1000 显示 k）
+function fmtTokens(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+}
+
 // C3: 会话标题（优先自定义标题 > 首条消息 > session_key）
 function sessionTitle(s: ChatSessionResponse): string {
   if (s.title) return s.title
@@ -686,6 +692,11 @@ watch(currentSessionKey, (key) => {
               </div>
               <div class="mt-0.5 text-xs text-gray-400">
                 {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
+              </div>
+              <div v-if="s.total_tokens > 0" class="mt-0.5 text-xs text-gray-400">
+                <span title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">
+                  ~{{ fmtTokens(s.total_tokens) }} ctx
+                </span>
               </div>
             </template>
           </div>
@@ -937,6 +948,11 @@ watch(currentSessionKey, (key) => {
               </div>
               <div class="mt-0.5 text-xs text-gray-400">
                 {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
+              </div>
+              <div v-if="s.total_tokens > 0" class="mt-0.5 text-xs text-gray-400">
+                <span title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">
+                  ~{{ fmtTokens(s.total_tokens) }} ctx
+                </span>
               </div>
             </div>
             <NEmpty

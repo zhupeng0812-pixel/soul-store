@@ -65,6 +65,7 @@ class ChatSessionResponse(BaseModel):
     last_message_at: datetime | None = None
     first_message: str | None = None
     title: str | None = None
+    total_tokens: int = 0        # 基于消息字符数估算的 token 用量（chars/4），OpenClaw 不上报实际用量
 
 
 class ChatSessionUpdateRequest(BaseModel):

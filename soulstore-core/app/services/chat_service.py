@@ -144,6 +144,25 @@ async def list_sessions(
             if tr.title:
                 titles[tr.session_key] = tr.title
 
+    # 基于消息内容字符数估算 context token 用量（chars / 4 ≈ tokens）
+    # OpenClaw 不在 bridge 事件中上报 token 用量，故只能从消息文本估算
+    est_tokens: dict[str, int] = {}
+    if session_keys:
+        chars_q = (
+            select(
+                ChatMessage.session_key,
+                func.sum(func.coalesce(func.char_length(ChatMessage.content), 0)).label("total_chars"),
+            )
+            .where(
+                ChatMessage.instance_id == instance_id,
+                ChatMessage.session_key.in_(session_keys),
+            )
+            .group_by(ChatMessage.session_key)
+        )
+        chars_result = await db.execute(chars_q)
+        for cr in chars_result.all():
+            est_tokens[cr.session_key] = int((cr.total_chars or 0) // 4)
+
     return [
         {
             "session_key": r.session_key,
@@ -152,6 +171,7 @@ async def list_sessions(
             "last_message_at": r.last_message_at,
             "first_message": first_messages.get(r.session_key),
             "title": titles.get(r.session_key),
+            "total_tokens": est_tokens.get(r.session_key, 0),
         }
         for r in rows
     ]

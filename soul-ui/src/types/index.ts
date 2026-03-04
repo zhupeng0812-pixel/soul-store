@@ -439,6 +439,7 @@ export interface ChatSessionResponse {
   last_message_at: string | null
   first_message: string | null
   title: string | null
+  total_tokens: number
 }
 
 // Sync
