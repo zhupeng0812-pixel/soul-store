@@ -26,12 +26,12 @@ export async function deleteEcs(id: string): Promise<void> {
 }
 
 export async function ecsSshTest(id: string): Promise<SshTestResult> {
-  const { data } = await apiClient.post(`/api/v1/ecs/${id}/ssh-test`)
+  const { data } = await apiClient.post(`/api/v1/ecs/${id}/ssh/test`)
   return data
 }
 
 export async function ecsSshExec(id: string, req: SshExecRequest): Promise<SshExecResponse> {
-  const { data } = await apiClient.post(`/api/v1/ecs/${id}/ssh-exec`, req)
+  const { data } = await apiClient.post(`/api/v1/ecs/${id}/ssh/exec`, req)
   return data
 }
 
