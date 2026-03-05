@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { login as apiLogin, logout as apiLogout, fetchMe } from '../api/auth'
+import { login as apiLogin, dingtalkLogin as apiDingtalkLogin, logout as apiLogout, fetchMe } from '../api/auth'
 import { getRefreshToken, clearTokens } from '../api/client'
 import type { UserInfo } from '../types'
 
@@ -12,6 +12,11 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(username: string, password: string) {
     await apiLogin({ username, password })
+    await loadUser()
+  }
+
+  async function loginWithDingtalk(authCode: string) {
+    await apiDingtalkLogin(authCode)
     await loadUser()
   }
 
@@ -39,6 +44,7 @@ export const useAuthStore = defineStore('auth', () => {
     isLoggedIn,
     displayName,
     login,
+    loginWithDingtalk,
     logout,
     loadUser,
     initTokenFromStorage,

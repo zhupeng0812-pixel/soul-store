@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     # 留空时使用 monorepo 自动检测路径（{repo_root}/soul-agent）
     soul_agent_source_dir: str = str(_REPO_ROOT / "soul-agent")
 
+    # 钉钉 SSO 登录
+    dingtalk_app_key: str = ""           # 钉钉应用 AppKey (client_id)
+    dingtalk_app_secret: str = ""        # 钉钉应用 AppSecret (client_secret)
+    dingtalk_redirect_uri: str = ""      # 钉钉授权回调 URI
+    dingtalk_auto_register: bool = True  # 扫码时自动注册新用户
+
     model_config = {"env_prefix": "SOULSTORE_"}
 
 
