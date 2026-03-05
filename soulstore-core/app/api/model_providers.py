@@ -85,6 +85,24 @@ def _model_to_response(model) -> ModelResponse:
 
 # ── Provider CRUD ───────────────────────────────────────────────
 
+# 静态路径必须在 /{provider_id} 之前，否则 POST /test-connection 可能被误匹配导致 404
+@router.post("/test-connection", response_model=TestResult)
+async def test_unsaved_connection(
+    body: ProviderTestConnectionRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Test connectivity with provided (unsaved) credentials."""
+    result = await llm_adapter.test_connection(body.api_type, body.base_url, body.api_key)
+    return TestResult(
+        success=result.success,
+        latency_ms=result.latency_ms,
+        first_token_ms=result.first_token_ms,
+        message=result.message,
+        response_preview=result.response_preview,
+        error=result.error,
+        tested_at=datetime.now(timezone.utc),
+    )
+
 
 @router.post("", response_model=ModelProviderResponse, status_code=status.HTTP_201_CREATED)
 async def create_provider(
@@ -177,24 +195,6 @@ async def test_saved_provider(
     if provider.api_key_encrypted:
         api_key = decrypt_credential(provider.api_key_encrypted)
     result = await llm_adapter.test_connection(provider.api_type, provider.base_url, api_key)
-    return TestResult(
-        success=result.success,
-        latency_ms=result.latency_ms,
-        first_token_ms=result.first_token_ms,
-        message=result.message,
-        response_preview=result.response_preview,
-        error=result.error,
-        tested_at=datetime.now(timezone.utc),
-    )
-
-
-@router.post("/test-connection", response_model=TestResult)
-async def test_unsaved_connection(
-    body: ProviderTestConnectionRequest,
-    current_user: User = Depends(get_current_user),
-):
-    """Test connectivity with provided (unsaved) credentials."""
-    result = await llm_adapter.test_connection(body.api_type, body.base_url, body.api_key)
     return TestResult(
         success=result.success,
         latency_ms=result.latency_ms,

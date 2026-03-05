@@ -365,13 +365,27 @@ onMounted(load)
 
         <!-- Test result -->
         <NFormItem v-if="testResult" label="测试结果">
-          <NTag :type="testResult.success ? 'success' : 'error'" size="medium">
-            {{ testResult.success ? '连接成功' : '连接失败' }}
-            <template v-if="testResult.latency_ms"> ({{ testResult.latency_ms }}ms)</template>
-          </NTag>
-          <span v-if="testResult.message && !testResult.success" class="ml-2 text-sm text-red-500">
-            {{ testResult.message }}
-          </span>
+          <div style="display:flex; flex-direction:column; gap:4px; width:100%">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+              <NTag :type="testResult.success ? 'success' : 'error'" size="medium">
+                {{ testResult.success ? '连接成功' : '连接失败' }}
+                <template v-if="testResult.latency_ms"> ({{ testResult.latency_ms }}ms)</template>
+              </NTag>
+              <span v-if="testResult.message" :style="{ color: testResult.success ? '#18a058' : '#d03050', fontSize: '13px' }">
+                {{ testResult.message }}
+              </span>
+            </div>
+            <!-- 失败时展示详细错误体 -->
+            <div
+              v-if="!testResult.success && testResult.error"
+              style="background:#fff1f2; border:1px solid #ffd6d6; border-radius:4px; padding:6px 10px; font-size:12px; color:#d03050; word-break:break-all; white-space:pre-wrap; max-height:120px; overflow-y:auto"
+            >{{ JSON.stringify(testResult.error, null, 2) }}</div>
+            <!-- 成功时展示响应预览 -->
+            <div
+              v-if="testResult.success && testResult.response_preview"
+              style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:4px; padding:6px 10px; font-size:12px; color:#166534;"
+            >{{ testResult.response_preview }}</div>
+          </div>
         </NFormItem>
 
         <NFormItem>

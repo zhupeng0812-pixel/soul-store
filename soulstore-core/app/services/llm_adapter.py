@@ -40,16 +40,12 @@ class LLMAdapter:
         """Test provider connectivity with a minimal request."""
         start = time.monotonic()
         try:
-            if api_type == "openai-completions":
-                return await self._test_openai(base_url, api_key, model="gpt-4o-mini")
-            elif api_type == "openai-responses":
-                return await self._test_openai_responses(base_url, api_key, model="gpt-4o-mini")
+            if api_type in ("openai-completions", "openai-responses"):
+                return await self._test_openai_models(base_url, api_key)
             elif api_type == "anthropic-messages":
-                return await self._test_anthropic(
-                    base_url, api_key, model="claude-haiku-3-20250506"
-                )
+                return await self._test_anthropic_models(base_url, api_key)
             elif api_type == "google-generative-ai":
-                return await self._test_google(base_url, api_key, model="gemini-2.0-flash")
+                return await self._test_google_models(base_url, api_key)
             elif api_type == "ollama":
                 return await self._test_ollama(base_url)
             else:
@@ -138,6 +134,82 @@ class LLMAdapter:
                 yield item
         else:
             raise ValueError(f"Unsupported api_type: {api_type}")
+
+    # ── Internal: Lightweight Model-List Tests ──────────────────
+
+    async def _test_openai_models(self, base_url: str, api_key: str) -> LLMTestResult:
+        """Use GET /models to verify connectivity without needing a specific model name."""
+        start = time.monotonic()
+        url = f"{base_url.rstrip('/')}/models"
+        headers = {"Authorization": f"Bearer {api_key}"}
+        resp = await self._client.get(url, headers=headers)
+        latency = int((time.monotonic() - start) * 1000)
+        if resp.status_code == 200:
+            data = resp.json()
+            models = data.get("data", [])
+            model_names = [m.get("id", "") for m in models[:5]]
+            return LLMTestResult(
+                success=True,
+                latency_ms=latency,
+                message=f"Connection successful. Available models: {', '.join(model_names) or 'none'}",
+                response_preview=", ".join(model_names) or None,
+            )
+        return LLMTestResult(
+            success=False,
+            latency_ms=latency,
+            message=f"HTTP {resp.status_code}",
+            error={"status_code": resp.status_code, "body": resp.text[:500]},
+        )
+
+    async def _test_anthropic_models(self, base_url: str, api_key: str) -> LLMTestResult:
+        """Use GET /v1/models to verify Anthropic connectivity."""
+        start = time.monotonic()
+        url = f"{base_url.rstrip('/')}/v1/models"
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        resp = await self._client.get(url, headers=headers)
+        latency = int((time.monotonic() - start) * 1000)
+        if resp.status_code == 200:
+            data = resp.json()
+            models = data.get("data", [])
+            model_names = [m.get("id", "") for m in models[:5]]
+            return LLMTestResult(
+                success=True,
+                latency_ms=latency,
+                message=f"Connection successful. Available models: {', '.join(model_names) or 'none'}",
+                response_preview=", ".join(model_names) or None,
+            )
+        return LLMTestResult(
+            success=False,
+            latency_ms=latency,
+            message=f"HTTP {resp.status_code}",
+            error={"status_code": resp.status_code, "body": resp.text[:500]},
+        )
+
+    async def _test_google_models(self, base_url: str, api_key: str) -> LLMTestResult:
+        """Use GET /models to verify Google Generative AI connectivity."""
+        start = time.monotonic()
+        url = f"{base_url.rstrip('/')}/models?key={api_key}&pageSize=5"
+        resp = await self._client.get(url)
+        latency = int((time.monotonic() - start) * 1000)
+        if resp.status_code == 200:
+            data = resp.json()
+            models = data.get("models", [])
+            model_names = [m.get("name", "") for m in models[:5]]
+            return LLMTestResult(
+                success=True,
+                latency_ms=latency,
+                message=f"Connection successful. Available models: {', '.join(model_names) or 'none'}",
+                response_preview=", ".join(model_names) or None,
+            )
+        return LLMTestResult(
+            success=False,
+            latency_ms=latency,
+            message=f"HTTP {resp.status_code}",
+            error={"status_code": resp.status_code, "body": resp.text[:500]},
+        )
 
     # ── Internal: OpenAI Responses API ──────────────────────────
 
