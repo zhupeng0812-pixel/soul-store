@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,9 @@ import {
 } from 'react-native';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
-import { listShellFiles, deleteShellFile } from '../api/files';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
+import { listShellFiles, deleteShellFile, uploadShellFile } from '../api/files';
 import { useTheme } from '../contexts/ThemeContext';
 
 // 文件类型图标
@@ -76,6 +78,25 @@ function formatFileSize(bytes) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
+function sanitizeUploadName(filename = '') {
+  const trimmed = String(filename || '').trim();
+  if (!trimmed) {
+    return `file-${Date.now()}`;
+  }
+
+  return trimmed
+    .replace(/[\\/]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    || `file-${Date.now()}`;
+}
+
+function buildUploadPath(currentPath, filename) {
+  const safeName = sanitizeUploadName(filename);
+  return currentPath ? `${currentPath}/${safeName}` : safeName;
+}
+
 // 文件项组件
 function FileItem({ item, onPress, onLongPress, theme }) {
   const styles = createItemStyles(theme);
@@ -136,11 +157,15 @@ export default function FileBrowserScreen() {
   const [currentPath, setCurrentPath] = useState('');
   const [files, setFiles] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState(null);
 
   // 加载文件列表
-  const loadFiles = async (path = currentPath) => {
-    setIsLoading(true);
+  const loadFiles = useCallback(async (path = '', options = {}) => {
+    const { showLoading = true } = options;
+    if (showLoading) {
+      setIsLoading(true);
+    }
     setError(null);
     
     try {
@@ -165,14 +190,16 @@ export default function FileBrowserScreen() {
         text2: err.message || '无法获取文件列表',
       });
     } finally {
-      setIsLoading(false);
+      if (showLoading) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, [shellId]);
 
   // 首次加载
   useEffect(() => {
-    loadFiles();
-  }, []);
+    void loadFiles('');
+  }, [loadFiles, shellId]);
 
   // 导航到某个路径
   const navigateToPath = (path) => {
@@ -223,7 +250,7 @@ export default function FileBrowserScreen() {
                 type: 'success',
                 text1: '删除成功',
               });
-              loadFiles();
+              loadFiles(currentPath);
             } catch (err) {
               Toast.show({
                 type: 'error',
@@ -247,6 +274,111 @@ export default function FileBrowserScreen() {
     navigateToPath(parentPath);
   };
 
+  const uploadCandidates = useCallback(async (items) => {
+    if (!items.length) {
+      return;
+    }
+
+    setIsUploading(true);
+    let successCount = 0;
+
+    try {
+      for (const item of items) {
+        try {
+          const targetPath = buildUploadPath(currentPath, item.name);
+          await uploadShellFile(shellId, targetPath, item.sourceUri, {
+            contentType: item.mimeType || 'application/octet-stream',
+          });
+          successCount += 1;
+        } catch (err) {
+          Toast.show({
+            type: 'error',
+            text1: '上传失败',
+            text2: `${item.name || '文件'} 上传失败`,
+          });
+        }
+      }
+
+      if (successCount > 0) {
+        Toast.show({
+          type: 'success',
+          text1: `已上传 ${successCount} 个文件`,
+        });
+        await loadFiles(currentPath);
+      }
+    } finally {
+      setIsUploading(false);
+    }
+  }, [currentPath, loadFiles, shellId]);
+
+  const handlePickImages = useCallback(async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Toast.show({
+          type: 'info',
+          text1: '需要相册权限',
+          text2: '请先允许访问相册后再导入图片',
+        });
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        quality: 1,
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const imageItems = (result.assets || [])
+        .filter((asset) => asset.uri)
+        .map((asset) => ({
+          sourceUri: asset.uri,
+          name: asset.fileName || `image-${Date.now()}.jpg`,
+          mimeType: asset.mimeType || asset.type || 'image/jpeg',
+        }));
+
+      await uploadCandidates(imageItems);
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: '导入图片失败',
+        text2: err.message || '请稍后重试',
+      });
+    }
+  }, [uploadCandidates]);
+
+  const handlePickDocuments = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: true,
+        type: '*/*',
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const documentItems = (result.assets || []).map((asset) => ({
+        sourceUri: asset.uri,
+        name: asset.name || `file-${Date.now()}`,
+        mimeType: asset.mimeType || 'application/octet-stream',
+      }));
+
+      await uploadCandidates(documentItems);
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: '导入文件失败',
+        text2: err.message || '请稍后重试',
+      });
+    }
+  }, [uploadCandidates]);
+
   const styles = createStyles(theme);
   const pathParts = currentPath ? currentPath.split('/') : [];
 
@@ -258,6 +390,39 @@ export default function FileBrowserScreen() {
         onNavigate={navigateToPath}
         theme={theme}
       />
+
+      <View style={styles.toolbar}>
+        <TouchableOpacity
+          style={styles.toolbarPrimaryButton}
+          onPress={() => void handlePickImages()}
+          disabled={isUploading}
+        >
+          <Text style={styles.toolbarPrimaryButtonText}>+ 图片</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.toolbarSecondaryButton}
+          onPress={() => void handlePickDocuments()}
+          disabled={isUploading}
+        >
+          <Text style={styles.toolbarSecondaryButtonText}>+ 文件</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.toolbarSecondaryButton}
+          onPress={() => void loadFiles(currentPath)}
+          disabled={isUploading}
+        >
+          <Text style={styles.toolbarSecondaryButtonText}>刷新</Text>
+        </TouchableOpacity>
+      </View>
+
+      {isUploading ? (
+        <View style={styles.uploadingBar}>
+          <ActivityIndicator size="small" color={theme.colors.primary} />
+          <Text style={styles.uploadingText}>
+            正在上传到 {currentPath || '根目录'}
+          </Text>
+        </View>
+      ) : null}
       
       {/* 文件列表 */}
       {isLoading ? (
@@ -267,7 +432,7 @@ export default function FileBrowserScreen() {
       ) : error ? (
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={() => loadFiles()}>
+          <TouchableOpacity style={styles.retryButton} onPress={() => loadFiles(currentPath)}>
             <Text style={styles.retryButtonText}>重试</Text>
           </TouchableOpacity>
         </View>
@@ -287,7 +452,7 @@ export default function FileBrowserScreen() {
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyIcon}>📂</Text>
-              <Text style={styles.emptyText}>空文件夹</Text>
+              <Text style={styles.emptyText}>当前目录为空，可直接上传图片或文件</Text>
             </View>
           }
         />
@@ -312,6 +477,50 @@ const createStyles = (theme) => StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  toolbarPrimaryButton: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.primary,
+  },
+  toolbarPrimaryButtonText: {
+    ...theme.typography.bodySmall,
+    color: '#fff',
+    fontWeight: '700',
+  },
+  toolbarSecondaryButton: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  toolbarSecondaryButtonText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  uploadingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    backgroundColor: `${theme.colors.primary}10`,
+  },
+  uploadingText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
   },
   errorContainer: {
     flex: 1,

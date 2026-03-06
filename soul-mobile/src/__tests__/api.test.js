@@ -19,6 +19,7 @@ import {
   sendChatMessage,
   listChatMessages,
   listChatSessions,
+  updateChatSessionTitle,
 } from '../api/chat';
 
 import {
@@ -205,6 +206,22 @@ describe('Chat API', () => {
     });
 
     expect(result).toEqual(mockSessions);
+  });
+
+  test('updateChatSessionTitle should send patch request', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+    });
+
+    await updateChatSessionTitle('shell-1', 'session-1', '新的标题');
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/chat/sessions/session-1?instance_id=shell-1'),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ title: '新的标题' }),
+      })
+    );
   });
 });
 

@@ -33,6 +33,7 @@ import {
   listChatSessions,
   createChatStream,
   deleteChatSession,
+  updateChatSessionTitle,
 } from '../api/chat';
 import { getFileDownloadUrl, listShellFiles, uploadShellFile } from '../api/files';
 import { getOpenClawInstance, getShell } from '../api/shells';
@@ -55,6 +56,7 @@ const PENDING_REPLY_SYNC_DELAY = 2500;
 const MAX_PENDING_REPLY_SYNC_ATTEMPTS = 12;
 const MAX_IMAGE_ATTACHMENT_SIZE = 5 * 1024 * 1024;
 const MAX_FILE_ATTACHMENT_SIZE = 20 * 1024 * 1024;
+const SESSION_PAGE_SIZE = 20;
 
 function getFileIcon(filename, isDir) {
   if (isDir) return FILE_ICONS.folder;
@@ -154,6 +156,36 @@ function formatSessionTime(value) {
     return '';
   }
   return timestamp.format('MM-DD HH:mm');
+}
+
+function mergeSessionsByKey(previousSessions = [], nextSessions = []) {
+  const seen = new Set();
+  const merged = [];
+
+  for (const session of [...nextSessions, ...previousSessions]) {
+    if (!session?.session_key || seen.has(session.session_key)) {
+      continue;
+    }
+    seen.add(session.session_key);
+    merged.push(session);
+  }
+
+  return merged;
+}
+
+function matchesSessionQuery(session, query) {
+  const normalizedQuery = String(query || '').trim().toLowerCase();
+  if (!normalizedQuery) {
+    return true;
+  }
+
+  return [
+    session?.title,
+    session?.first_message,
+    session?.session_key,
+  ]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(normalizedQuery));
 }
 
 function isImageAttachment(attachment) {
@@ -454,7 +486,14 @@ export default function ChatScreen() {
   const [sessionKey, setSessionKey] = useState(null);
   const [isSessionDrawerVisible, setIsSessionDrawerVisible] = useState(false);
   const [isSessionListLoading, setIsSessionListLoading] = useState(false);
+  const [isLoadingMoreSessions, setIsLoadingMoreSessions] = useState(false);
   const [sessionListError, setSessionListError] = useState(null);
+  const [sessionSearchQuery, setSessionSearchQuery] = useState('');
+  const [sessionOffset, setSessionOffset] = useState(0);
+  const [hasMoreSessions, setHasMoreSessions] = useState(true);
+  const [renameSessionTarget, setRenameSessionTarget] = useState(null);
+  const [renameSessionTitle, setRenameSessionTitle] = useState('');
+  const [isRenamingSession, setIsRenamingSession] = useState(false);
   const [isFilesDrawerVisible, setIsFilesDrawerVisible] = useState(false);
   const [drawerPath, setDrawerPath] = useState('');
   const [drawerFiles, setDrawerFiles] = useState([]);
@@ -472,6 +511,8 @@ export default function ChatScreen() {
   const streamingMessageRef = useRef('');
   const pendingReplyRecoveryTimerRef = useRef(null);
   const messagesRef = useRef([]);
+  const sessionsRef = useRef([]);
+  const sessionKeyRef = useRef(null);
   const hasInitialScrollRef = useRef(false);
   const messageCountRef = useRef(0);
   const autoScrollEnabledRef = useRef(true);
@@ -482,6 +523,8 @@ export default function ChatScreen() {
   const drawerTranslateX = useRef(new Animated.Value(drawerWidth)).current;
   messageCountRef.current = messages.length;
   messagesRef.current = messages;
+  sessionsRef.current = sessions;
+  sessionKeyRef.current = sessionKey;
 
   const cleanupStream = useCallback(() => {
     if (streamCleanupRef.current) {
@@ -655,6 +698,17 @@ export default function ChatScreen() {
       useNativeDriver: true,
     }).start();
   }, [drawerWidth, sessionDrawerTranslateX]);
+
+  const closeRenameSessionModal = useCallback(() => {
+    setRenameSessionTarget(null);
+    setRenameSessionTitle('');
+    setIsRenamingSession(false);
+  }, []);
+
+  const openRenameSessionModal = useCallback((targetSession) => {
+    setRenameSessionTarget(targetSession);
+    setRenameSessionTitle(targetSession?.title || getSessionTitle(targetSession));
+  }, []);
 
   const closeFilesDrawer = useCallback(() => {
     Animated.timing(drawerTranslateX, {
@@ -982,55 +1036,77 @@ export default function ChatScreen() {
   ]);
 
   const refreshSessions = useCallback(async (options = {}) => {
-    const { showLoading = false, selectLatest = false } = options;
+    const {
+      showLoading = false,
+      selectLatest = false,
+      append = false,
+      offset = 0,
+    } = options;
 
     if (showLoading) {
       setIsSessionListLoading(true);
+    }
+    if (append) {
+      setIsLoadingMoreSessions(true);
     }
     setSessionListError(null);
 
     try {
       const nextSessions = await listChatSessions({
         instance_id: shellId,
-        limit: 20,
+        limit: SESSION_PAGE_SIZE,
+        offset,
       });
 
-      setSessions(nextSessions);
+      const resolvedSessions = append
+        ? mergeSessionsByKey(sessionsRef.current, nextSessions)
+        : nextSessions;
 
-      if (selectLatest) {
-        if (nextSessions.length > 0) {
-          await activateSession(nextSessions[0].session_key, { closeDrawer: false });
-        } else {
-          startNewSession({ closeDrawer: false });
-        }
-      } else if (sessionKey && !nextSessions.some((session) => session.session_key === sessionKey)) {
-        if (nextSessions.length > 0) {
-          await activateSession(nextSessions[0].session_key, { closeDrawer: false });
-        } else {
-          startNewSession({ closeDrawer: false });
+      setSessions(resolvedSessions);
+      setSessionOffset(offset + nextSessions.length);
+      setHasMoreSessions(nextSessions.length === SESSION_PAGE_SIZE);
+
+      if (!append) {
+        if (selectLatest) {
+          if (resolvedSessions.length > 0) {
+            await activateSession(resolvedSessions[0].session_key, { closeDrawer: false });
+          } else {
+            startNewSession({ closeDrawer: false });
+          }
+        } else if (
+          sessionKeyRef.current &&
+          !resolvedSessions.some((session) => session.session_key === sessionKeyRef.current)
+        ) {
+          if (resolvedSessions.length > 0) {
+            await activateSession(resolvedSessions[0].session_key, { closeDrawer: false });
+          } else {
+            startNewSession({ closeDrawer: false });
+          }
         }
       }
 
-      return nextSessions;
+      return resolvedSessions;
     } catch (error) {
       console.log('Refresh sessions error:', error);
       setSessionListError(error.message || '加载会话失败');
-      if (showLoading) {
+      if (showLoading || append) {
         Toast.show({
           type: 'error',
-          text1: '加载会话失败',
+          text1: append ? '加载更多失败' : '加载会话失败',
           text2: error.message || '请稍后重试',
         });
       }
-      return [];
+      return append ? sessionsRef.current : [];
     } finally {
       if (showLoading) {
         setIsSessionListLoading(false);
       }
+      if (append) {
+        setIsLoadingMoreSessions(false);
+      }
     }
   }, [
     activateSession,
-    sessionKey,
     shellId,
     startNewSession,
   ]);
@@ -1039,6 +1115,23 @@ export default function ChatScreen() {
   useEffect(() => {
     void refreshSessions({ showLoading: true, selectLatest: true });
   }, [refreshSessions]);
+
+  const loadMoreSessions = useCallback(async () => {
+    if (isSessionListLoading || isLoadingMoreSessions || !hasMoreSessions) {
+      return;
+    }
+
+    await refreshSessions({
+      append: true,
+      offset: sessionOffset,
+    });
+  }, [
+    hasMoreSessions,
+    isLoadingMoreSessions,
+    isSessionListLoading,
+    refreshSessions,
+    sessionOffset,
+  ]);
 
   const upsertSessionPreview = useCallback((targetSessionKey, contentPreview) => {
     setSessions((prev) => {
@@ -1094,6 +1187,49 @@ export default function ChatScreen() {
       ]
     );
   }, [refreshSessions, sessionKey, shellId, startNewSession]);
+
+  const handleRenameSession = useCallback(async () => {
+    const nextTitle = renameSessionTitle.trim();
+    if (!renameSessionTarget?.session_key) {
+      return;
+    }
+
+    if (!nextTitle) {
+      Toast.show({
+        type: 'error',
+        text1: '标题不能为空',
+      });
+      return;
+    }
+
+    setIsRenamingSession(true);
+
+    try {
+      await updateChatSessionTitle(shellId, renameSessionTarget.session_key, nextTitle);
+      setSessions((prev) => prev.map((session) => (
+        session.session_key === renameSessionTarget.session_key
+          ? { ...session, title: nextTitle }
+          : session
+      )));
+      closeRenameSessionModal();
+      Toast.show({
+        type: 'success',
+        text1: '会话标题已更新',
+      });
+    } catch (error) {
+      setIsRenamingSession(false);
+      Toast.show({
+        type: 'error',
+        text1: '修改失败',
+        text2: error.message || '请稍后重试',
+      });
+    }
+  }, [
+    closeRenameSessionModal,
+    renameSessionTarget,
+    renameSessionTitle,
+    shellId,
+  ]);
 
   const addUploadedAttachments = useCallback((attachments) => {
     setPendingAttachments((prev) => [...prev, ...attachments]);
@@ -1452,6 +1588,7 @@ export default function ChatScreen() {
   const headerStatus = getHeaderStatus(shell, shellType);
   const currentSession = sessions.find((session) => session.session_key === sessionKey) || null;
   const currentSessionTitle = getSessionTitle(currentSession);
+  const filteredSessions = sessions.filter((session) => matchesSessionQuery(session, sessionSearchQuery));
   const renderDrawerFileItem = ({ item }) => (
     <TouchableOpacity
       style={styles.drawerFileItem}
@@ -1525,15 +1662,55 @@ export default function ChatScreen() {
             </Text>
           </View>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.sessionDeleteButton}
-          onPress={() => handleDeleteSession(item)}
-          hitSlop={{ top: 10, left: 10, right: 10, bottom: 10 }}
-        >
-          <Text style={styles.sessionDeleteText}>🗑️</Text>
-        </TouchableOpacity>
+        <View style={styles.sessionActions}>
+          <TouchableOpacity
+            style={styles.sessionActionButton}
+            onPress={() => openRenameSessionModal(item)}
+            hitSlop={{ top: 10, left: 10, right: 10, bottom: 10 }}
+          >
+            <Text style={styles.sessionActionText}>✏️</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.sessionActionButton}
+            onPress={() => handleDeleteSession(item)}
+            hitSlop={{ top: 10, left: 10, right: 10, bottom: 10 }}
+          >
+            <Text style={styles.sessionActionText}>🗑️</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
+  };
+
+  const renderSessionFooter = () => {
+    if (isLoadingMoreSessions) {
+      return (
+        <View style={styles.sessionFooter}>
+          <ActivityIndicator size="small" color={theme.colors.primary} />
+          <Text style={styles.sessionFooterText}>加载更多会话中...</Text>
+        </View>
+      );
+    }
+
+    if (hasMoreSessions) {
+      return (
+        <View style={styles.sessionFooter}>
+          <TouchableOpacity style={styles.sessionMoreButton} onPress={() => void loadMoreSessions()}>
+            <Text style={styles.sessionMoreButtonText}>加载更多历史会话</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    if (sessions.length > 0) {
+      return (
+        <View style={styles.sessionFooter}>
+          <Text style={styles.sessionFooterText}>历史会话已全部加载</Text>
+        </View>
+      );
+    }
+
+    return null;
   };
 
   const renderMessageListEmpty = () => (
@@ -1685,6 +1862,21 @@ export default function ChatScreen() {
             </TouchableOpacity>
           </View>
 
+          <View style={styles.sessionSearchWrap}>
+            <TextInput
+              style={styles.sessionSearchInput}
+              value={sessionSearchQuery}
+              onChangeText={setSessionSearchQuery}
+              placeholder="搜索已加载会话标题或 session_key"
+              placeholderTextColor={theme.colors.textTertiary}
+              returnKeyType="search"
+            />
+            <Text style={styles.sessionSearchMeta}>
+              已加载 {sessions.length} 条
+              {sessionSearchQuery.trim() ? ` · 命中 ${filteredSessions.length} 条` : ''}
+            </Text>
+          </View>
+
           {isSessionListLoading ? (
             <View style={styles.drawerLoading}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -1702,19 +1894,78 @@ export default function ChatScreen() {
             </View>
           ) : (
             <FlatList
-              data={sessions}
+              data={filteredSessions}
               keyExtractor={(item) => item.session_key}
               renderItem={renderSessionItem}
               contentContainerStyle={styles.sessionListContent}
+              ListFooterComponent={renderSessionFooter}
               ListEmptyComponent={
                 <View style={styles.drawerEmpty}>
                   <Text style={styles.drawerEmptyIcon}>🗂️</Text>
-                  <Text style={styles.drawerEmptyText}>还没有历史会话</Text>
+                  <Text style={styles.drawerEmptyText}>
+                    {sessionSearchQuery.trim() ? '没有匹配的会话' : '还没有历史会话'}
+                  </Text>
                 </View>
               }
             />
           )}
         </Animated.View>
+      </View>
+    </Modal>
+  );
+
+  const renderRenameSessionModal = () => (
+    <Modal
+      transparent
+      visible={Boolean(renameSessionTarget)}
+      animationType="fade"
+      onRequestClose={closeRenameSessionModal}
+    >
+      <View style={styles.renameModal}>
+        <Pressable style={styles.renameModalOverlay} onPress={closeRenameSessionModal} />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.renameModalCenter}
+        >
+          <View style={styles.renamePanel}>
+            <Text style={styles.renameTitle}>修改会话标题</Text>
+            <Text style={styles.renameSubtitle} numberOfLines={2}>
+              {renameSessionTarget ? getSessionTitle(renameSessionTarget) : ''}
+            </Text>
+            <TextInput
+              style={styles.renameInput}
+              value={renameSessionTitle}
+              onChangeText={setRenameSessionTitle}
+              placeholder="输入新的会话标题"
+              placeholderTextColor={theme.colors.textTertiary}
+              maxLength={80}
+              autoFocus
+            />
+            <View style={styles.renameActions}>
+              <TouchableOpacity
+                style={styles.renameGhostButton}
+                onPress={closeRenameSessionModal}
+                disabled={isRenamingSession}
+              >
+                <Text style={styles.renameGhostButtonText}>取消</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.renamePrimaryButton,
+                  (isRenamingSession || !renameSessionTitle.trim()) && styles.renamePrimaryButtonDisabled,
+                ]}
+                onPress={() => void handleRenameSession()}
+                disabled={isRenamingSession || !renameSessionTitle.trim()}
+              >
+                {isRenamingSession ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.renamePrimaryButtonText}>保存</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -1943,6 +2194,7 @@ export default function ChatScreen() {
       {renderInput()}
 
       {renderSessionDrawer()}
+      {renderRenameSessionModal()}
       {renderFilesDrawer()}
       {renderImagePreview()}
     </KeyboardAvoidingView>
@@ -2344,6 +2596,28 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.text,
     fontWeight: '700',
   },
+  sessionSearchWrap: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  sessionSearchInput: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    backgroundColor: theme.colors.background,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.md,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  sessionSearchMeta: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.xs,
+  },
   drawerLoading: {
     flex: 1,
     alignItems: 'center',
@@ -2411,12 +2685,110 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.textSecondary,
     marginTop: 2,
   },
-  sessionDeleteButton: {
+  sessionActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  sessionActionButton: {
     paddingHorizontal: 4,
     paddingVertical: 4,
   },
-  sessionDeleteText: {
+  sessionActionText: {
     fontSize: 16,
+  },
+  sessionFooter: {
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+  },
+  sessionFooterText: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.xs,
+  },
+  sessionMoreButton: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  sessionMoreButtonText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  renameModal: {
+    flex: 1,
+  },
+  renameModalOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+  },
+  renameModalCenter: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.lg,
+  },
+  renamePanel: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.borderRadius.xl,
+    padding: theme.spacing.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  renameTitle: {
+    ...theme.typography.h3,
+    color: theme.colors.text,
+  },
+  renameSubtitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.xs,
+    marginBottom: theme.spacing.md,
+  },
+  renameInput: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    backgroundColor: theme.colors.background,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.md,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  renameActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  renameGhostButton: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  renameGhostButtonText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  renamePrimaryButton: {
+    minWidth: 88,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+  },
+  renamePrimaryButtonDisabled: {
+    opacity: 0.6,
+  },
+  renamePrimaryButtonText: {
+    ...theme.typography.bodySmall,
+    color: '#fff',
+    fontWeight: '700',
   },
   drawerFileItem: {
     flexDirection: 'row',
