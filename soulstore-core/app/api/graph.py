@@ -35,14 +35,27 @@ async def get_topology(
 @router.get("/org-tree", response_model=GraphResponse)
 async def get_org_tree(
     include_users: bool = Query(True, description="Include user nodes"),
+    org_id: uuid.UUID | None = Query(None, description="Organization ID (superadmin only)"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Return organization tree graph data (Org -> Department -> User)."""
-    if not current_user.org_id:
+    # Resolve which org to visualize
+    if org_id and current_user.type in ("superadmin", "admin"):
+        target_org_id = org_id
+    elif current_user.org_id:
+        target_org_id = current_user.org_id
+    else:
+        # Superadmin without org: pick the first available org
+        from sqlalchemy import select as sa_select
+        from app.models.organization import Organization
+        first_org = (await db.execute(sa_select(Organization).limit(1))).scalar_one_or_none()
+        target_org_id = first_org.id if first_org else None
+
+    if not target_org_id:
         return GraphResponse(nodes=[], edges=[])
     return await graph_service.get_org_tree(
         db,
-        org_id=current_user.org_id,
+        org_id=target_org_id,
         include_users=include_users,
     )

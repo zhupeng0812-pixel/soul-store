@@ -11,6 +11,7 @@ export async function getTopology(params?: {
 
 export async function getOrgTree(params?: {
   include_users?: boolean
+  org_id?: string
 }): Promise<GraphResponse> {
   const { data } = await apiClient.get<GraphResponse>('/api/v1/graph/org-tree', { params })
   return data

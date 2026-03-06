@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { ref, onMounted, markRaw } from 'vue'
+import { ref, onMounted, markRaw, computed } from 'vue'
 import { VueFlow, type Node, type Edge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
-import { NButton, NSpace, NSwitch, NSpin, NEmpty, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem, NTag } from 'naive-ui'
+import { NButton, NSpace, NSwitch, NSpin, NEmpty, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem, NTag, NSelect } from 'naive-ui'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 
 import { getOrgTree } from '../../api/graph'
+import { listOrgs } from '../../api/orgs'
+import { useAuthStore } from '../../stores/auth'
 import { applyDagreLayout } from './useGraphLayout'
 import UserNode from './components/nodes/UserNode.vue'
 import OrgNode from './components/nodes/OrgNode.vue'
@@ -22,6 +24,7 @@ const nodeTypes = {
   department: markRaw(DeptNode),
 }
 
+const authStore = useAuthStore()
 const nodes = ref<Node[]>([])
 const edges = ref<Edge[]>([])
 const loading = ref(false)
@@ -29,10 +32,36 @@ const includeUsers = ref(true)
 const selectedNode = ref<Node | null>(null)
 const drawerVisible = ref(false)
 
+// Org selector (for superadmin or users without org_id)
+const showOrgSelector = computed(
+  () => authStore.user?.type === 'superadmin' || !authStore.user?.org_id,
+)
+const orgOptions = ref<{ label: string; value: string }[]>([])
+const selectedOrgId = ref<string | null>(null)
+
+async function initOrgOptions() {
+  if (!showOrgSelector.value) return
+  try {
+    const orgs = await listOrgs()
+    orgOptions.value = orgs.map((o) => ({ label: o.name, value: o.id }))
+    if (orgOptions.value.length > 0 && !selectedOrgId.value) {
+      selectedOrgId.value = orgOptions.value[0].value
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function loadData() {
   loading.value = true
   try {
-    const resp = await getOrgTree({ include_users: includeUsers.value })
+    const params: { include_users: boolean; org_id?: string } = {
+      include_users: includeUsers.value,
+    }
+    if (showOrgSelector.value && selectedOrgId.value) {
+      params.org_id = selectedOrgId.value
+    }
+    const resp = await getOrgTree(params)
 
     const rawNodes: Node[] = resp.nodes.map((n) => ({
       id: n.id,
@@ -66,7 +95,10 @@ function onNodeClick(_event: any, node: Node) {
   drawerVisible.value = true
 }
 
-onMounted(() => loadData())
+onMounted(async () => {
+  await initOrgOptions()
+  loadData()
+})
 </script>
 
 <template>
@@ -74,6 +106,15 @@ onMounted(() => loadData())
     <div class="graph-toolbar">
       <NSpace align="center">
         <h3 style="margin: 0; font-size: 16px">组织架构图</h3>
+        <NSelect
+          v-if="showOrgSelector"
+          v-model:value="selectedOrgId"
+          :options="orgOptions"
+          size="small"
+          placeholder="选择组织"
+          style="width: 180px"
+          @update:value="loadData"
+        />
         <NSpace align="center" :size="4">
           <span style="font-size: 13px; color: #666">显示人员</span>
           <NSwitch v-model:value="includeUsers" size="small" @update:value="loadData" />
@@ -137,6 +178,11 @@ onMounted(() => loadData())
 .graph-container {
   flex: 1;
   position: relative;
+  min-height: 0;
+}
+.graph-container :deep(.n-spin-container),
+.graph-container :deep(.n-spin-content) {
+  height: 100%;
 }
 .graph-container :deep(.vue-flow) {
   width: 100%;

@@ -198,6 +198,11 @@ onMounted(() => loadData())
 .graph-container {
   flex: 1;
   position: relative;
+  min-height: 0;
+}
+.graph-container :deep(.n-spin-container),
+.graph-container :deep(.n-spin-content) {
+  height: 100%;
 }
 .graph-container :deep(.vue-flow) {
   width: 100%;
