@@ -704,6 +704,26 @@ export interface ProbeAllResult {
   fail: number
 }
 
+// Graph Visualization
+export interface GraphNode {
+  id: string
+  type: string
+  label: string
+  data: Record<string, any>
+}
+
+export interface GraphEdge {
+  id: string
+  source: string
+  target: string
+  type: string
+}
+
+export interface GraphResponse {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
 export interface SystemPromptTemplate {
   id: string
   name: string
