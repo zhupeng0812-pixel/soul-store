@@ -102,12 +102,12 @@ async function loadData(centerType?: string, centerId?: string) {
   }
 }
 
-function onNodeClick(_event: any, node: Node) {
+function onNodeClick({ node }: { node: Node }) {
   selectedNode.value = node
   drawerVisible.value = true
 }
 
-function onNodeDoubleClick(_event: any, node: Node) {
+function onNodeDoubleClick({ node }: { node: Node }) {
   // Focus mode: reload centered on this node
   const [type] = node.id.split('-')
   const id = node.id.substring(type.length + 1)

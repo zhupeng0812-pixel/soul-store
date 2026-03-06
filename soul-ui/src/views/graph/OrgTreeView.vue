@@ -90,7 +90,7 @@ async function loadData() {
   }
 }
 
-function onNodeClick(_event: any, node: Node) {
+function onNodeClick({ node }: { node: Node }) {
   selectedNode.value = node
   drawerVisible.value = true
 }
