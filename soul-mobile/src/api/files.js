@@ -132,16 +132,29 @@ export async function getShellFile(shellId, path, options = {}) {
 }
 
 // 上传/更新文件
-export async function putShellFile(shellId, path, content) {
+export async function putShellFile(shellId, path, content, options = {}) {
+  const { contentType } = options;
   const url = buildOpenClawFileUrl(shellId, path);
   await authorizedFetch(url, {
     method: 'PUT',
     headers: {
-      'Content-Type': typeof content === 'string'
+      'Content-Type': contentType || (typeof content === 'string'
         ? 'text/plain; charset=utf-8'
-        : 'application/octet-stream',
+        : 'application/octet-stream'),
     },
     body: content,
+  });
+}
+
+export async function uploadShellFile(shellId, path, fileUri, options = {}) {
+  const fileResponse = await fetch(fileUri);
+  if (!fileResponse.ok) {
+    throw new Error('读取本地文件失败');
+  }
+
+  const blob = await fileResponse.blob();
+  await putShellFile(shellId, path, blob, {
+    contentType: options.contentType || blob.type || 'application/octet-stream',
   });
 }
 

@@ -6,6 +6,7 @@ import {
   TextInput,
   TouchableOpacity,
   FlatList,
+  ScrollView,
   Modal,
   Pressable,
   StyleSheet,
@@ -15,19 +16,25 @@ import {
   ActivityIndicator,
   Keyboard,
   InteractionManager,
+  Image,
+  Alert,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import Markdown from 'react-native-markdown-display';
+import * as Clipboard from 'expo-clipboard';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   sendChatMessage, 
   listChatMessages, 
   listChatSessions,
   createChatStream,
+  deleteChatSession,
 } from '../api/chat';
-import { listShellFiles } from '../api/files';
+import { getFileDownloadUrl, listShellFiles, uploadShellFile } from '../api/files';
 import { getOpenClawInstance, getShell } from '../api/shells';
 import dayjs from 'dayjs';
 
@@ -46,6 +53,8 @@ const AUTO_SCROLL_THRESHOLD = 96;
 const STREAM_CONNECT_TIMEOUT = 1500;
 const PENDING_REPLY_SYNC_DELAY = 2500;
 const MAX_PENDING_REPLY_SYNC_ATTEMPTS = 12;
+const MAX_IMAGE_ATTACHMENT_SIZE = 5 * 1024 * 1024;
+const MAX_FILE_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 
 function getFileIcon(filename, isDir) {
   if (isDir) return FILE_ICONS.folder;
@@ -113,6 +122,7 @@ function normalizeChatMessage(message) {
     content: message.content,
     role: message.role,
     created_at: message.created_at,
+    attachments: message.attachments || [],
     ...(message.role === 'assistant' ? { status: 'done' } : {}),
   };
 }
@@ -126,6 +136,45 @@ function hasActiveAssistantTail(message) {
 
 function createClientSessionKey() {
   return `session-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getSessionTitle(session) {
+  if (!session) {
+    return '新会话';
+  }
+  return session.title || session.first_message || session.session_key;
+}
+
+function formatSessionTime(value) {
+  if (!value) {
+    return '';
+  }
+  const timestamp = dayjs(value);
+  if (!timestamp.isValid()) {
+    return '';
+  }
+  return timestamp.format('MM-DD HH:mm');
+}
+
+function isImageAttachment(attachment) {
+  return attachment?.type === 'image' || attachment?.mime_type?.startsWith('image/');
+}
+
+function sanitizeAttachmentName(filename = '') {
+  const trimmed = String(filename || '').trim();
+  if (!trimmed) {
+    return `attachment-${Date.now()}`;
+  }
+
+  return trimmed
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    || `attachment-${Date.now()}`;
+}
+
+function buildAttachmentUploadPath(filename) {
+  return `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeAttachmentName(filename)}`;
 }
 
 function getHeaderStatus(shell, shellType) {
@@ -263,12 +312,86 @@ function TypingIndicator({ styles }) {
   );
 }
 
-function MessageBubble({ message, isUser, theme }) {
+function ChatAttachmentCard({ attachment, shellId, onPress, theme }) {
+  const styles = createBubbleStyles(theme);
+  const [imageSource, setImageSource] = useState(() => (
+    attachment.preview_uri ? { uri: attachment.preview_uri } : null
+  ));
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function resolveImageSource() {
+      if (!isImageAttachment(attachment)) {
+        setImageSource(null);
+        return;
+      }
+
+      if (attachment.preview_uri) {
+        setImageSource({ uri: attachment.preview_uri });
+        return;
+      }
+
+      if (!attachment.path) {
+        setImageSource(null);
+        return;
+      }
+
+      try {
+        const remoteSource = await getFileDownloadUrl(shellId, attachment.path);
+        if (isMounted) {
+          setImageSource({
+            uri: remoteSource.url,
+            headers: remoteSource.headers,
+          });
+        }
+      } catch (error) {
+        if (isMounted) {
+          setImageSource(null);
+        }
+      }
+    }
+
+    void resolveImageSource();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [attachment, shellId]);
+
+  return (
+    <TouchableOpacity
+      style={styles.attachmentCard}
+      activeOpacity={0.78}
+      onPress={() => onPress?.(attachment, imageSource)}
+    >
+      {isImageAttachment(attachment) && imageSource ? (
+        <Image source={imageSource} style={styles.attachmentPreviewImage} resizeMode="cover" />
+      ) : (
+        <View style={styles.attachmentIconContainer}>
+          <Text style={styles.attachmentIcon}>{getFileIcon(attachment.name, false)}</Text>
+        </View>
+      )}
+      <View style={styles.attachmentContent}>
+        <Text style={styles.attachmentName} numberOfLines={1}>
+          {attachment.name}
+        </Text>
+        <Text style={styles.attachmentMeta} numberOfLines={1}>
+          {isImageAttachment(attachment) ? '图片' : '文件'}
+          {attachment.size ? ` · ${formatFileSize(attachment.size)}` : ''}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+function MessageBubble({ message, isUser, theme, shellId, onOpenAttachment }) {
   const styles = createBubbleStyles(theme);
   const senderLabel = isUser ? '你' : 'Soul';
   const avatarLabel = isUser ? '你' : 'AI';
   const shouldRenderMarkdown = !isUser && hasMarkdownSyntax(message.content || '');
   const isPending = !isUser && message.status === 'pending' && !message.content;
+  const attachments = message.attachments || [];
   
   return (
     <View style={styles.container}>
@@ -296,6 +419,19 @@ function MessageBubble({ message, isUser, theme }) {
               {message.content || ''}
             </Markdown>
           )}
+          {!isPending && attachments.length > 0 ? (
+            <View style={styles.attachmentList}>
+              {attachments.map((attachment, index) => (
+                <ChatAttachmentCard
+                  key={`${attachment.path || attachment.name}-${index}`}
+                  attachment={attachment}
+                  shellId={shellId}
+                  onPress={onOpenAttachment}
+                  theme={theme}
+                />
+              ))}
+            </View>
+          ) : null}
         </View>
       </View>
     </View>
@@ -314,14 +450,22 @@ export default function ChatScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [shell, setShell] = useState(null);
+  const [sessions, setSessions] = useState([]);
   const [sessionKey, setSessionKey] = useState(null);
+  const [isSessionDrawerVisible, setIsSessionDrawerVisible] = useState(false);
+  const [isSessionListLoading, setIsSessionListLoading] = useState(false);
+  const [sessionListError, setSessionListError] = useState(null);
   const [isFilesDrawerVisible, setIsFilesDrawerVisible] = useState(false);
   const [drawerPath, setDrawerPath] = useState('');
   const [drawerFiles, setDrawerFiles] = useState([]);
   const [isDrawerLoading, setIsDrawerLoading] = useState(false);
   const [drawerError, setDrawerError] = useState(null);
+  const [pendingAttachments, setPendingAttachments] = useState([]);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [imagePreview, setImagePreview] = useState(null);
   const [composerHeight, setComposerHeight] = useState(88);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [isMessageListLoading, setIsMessageListLoading] = useState(true);
   
   const flatListRef = useRef(null);
   const streamCleanupRef = useRef(null);
@@ -334,6 +478,7 @@ export default function ChatScreen() {
   const manualScrollLockRef = useRef(false);
   const isUserDraggingRef = useRef(false);
   const drawerWidth = Math.min(Dimensions.get('window').width * 0.82, 360);
+  const sessionDrawerTranslateX = useRef(new Animated.Value(-drawerWidth)).current;
   const drawerTranslateX = useRef(new Animated.Value(drawerWidth)).current;
   messageCountRef.current = messages.length;
   messagesRef.current = messages;
@@ -484,6 +629,33 @@ export default function ChatScreen() {
     }
   }, [drawerPath, shellId]);
 
+  const resetChatViewport = useCallback(() => {
+    hasInitialScrollRef.current = false;
+    autoScrollEnabledRef.current = true;
+    manualScrollLockRef.current = false;
+    isUserDraggingRef.current = false;
+  }, []);
+
+  const closeSessionDrawer = useCallback(() => {
+    Animated.timing(sessionDrawerTranslateX, {
+      toValue: -drawerWidth,
+      duration: 180,
+      useNativeDriver: true,
+    }).start(() => {
+      setIsSessionDrawerVisible(false);
+    });
+  }, [drawerWidth, sessionDrawerTranslateX]);
+
+  const openSessionDrawer = useCallback(() => {
+    setIsSessionDrawerVisible(true);
+    sessionDrawerTranslateX.setValue(-drawerWidth);
+    Animated.timing(sessionDrawerTranslateX, {
+      toValue: 0,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
+  }, [drawerWidth, sessionDrawerTranslateX]);
+
   const closeFilesDrawer = useCallback(() => {
     Animated.timing(drawerTranslateX, {
       toValue: drawerWidth,
@@ -558,43 +730,6 @@ export default function ChatScreen() {
     }
     loadShell();
   }, [shellId, shellType]);
-
-  // 加载历史消息
-  useEffect(() => {
-    async function loadMessages() {
-      try {
-        hasInitialScrollRef.current = false;
-        autoScrollEnabledRef.current = true;
-        manualScrollLockRef.current = false;
-        clearPendingReplyRecovery();
-        const sessions = await listChatSessions({ 
-          instance_id: shellId,
-          limit: 10,
-        });
-        
-        if (sessions.length > 0) {
-          // 使用最新的会话
-          const latestSession = sessions[0];
-          setSessionKey(latestSession.session_key);
-          
-          const messagesData = await listChatMessages({
-            instance_id: shellId,
-            session_key: latestSession.session_key,
-            limit: 50,
-          });
-
-          setMessages(messagesData.map(normalizeChatMessage));
-        } else {
-          setSessionKey(null);
-          setMessages([]);
-        }
-      } catch (error) {
-        console.log('Load messages error:', error);
-      }
-    }
-    
-    loadMessages();
-  }, [shellId]);
 
   // 清理 SSE 连接
   useEffect(() => {
@@ -700,6 +835,21 @@ export default function ChatScreen() {
 
             setIsStreaming(false);
             setIsLoading(false);
+            setSessions((prev) => {
+              const existing = prev.find((session) => session.session_key === resolvedSessionKey);
+              if (!existing) {
+                return prev;
+              }
+
+              return [
+                {
+                  ...existing,
+                  message_count: existing.message_count + 1,
+                  last_message_at: new Date().toISOString(),
+                },
+                ...prev.filter((session) => session.session_key !== resolvedSessionKey),
+              ];
+            });
             settle(true);
             cleanupStream();
           },
@@ -752,9 +902,422 @@ export default function ChatScreen() {
     updateLastAssistantMessage,
   ]);
 
+  const startNewSession = useCallback((options = {}) => {
+    const { closeDrawer = true } = options;
+
+    cleanupStream();
+    clearPendingReplyRecovery();
+    resetChatViewport();
+    streamingMessageRef.current = '';
+    setSessionKey(null);
+    setMessages([]);
+    setInputText('');
+    setPendingAttachments([]);
+    setIsStreaming(false);
+    setIsLoading(false);
+    setIsMessageListLoading(false);
+
+    if (closeDrawer) {
+      closeSessionDrawer();
+    }
+  }, [
+    cleanupStream,
+    clearPendingReplyRecovery,
+    closeSessionDrawer,
+    resetChatViewport,
+  ]);
+
+  const activateSession = useCallback(async (targetSessionKey, options = {}) => {
+    const { closeDrawer = true } = options;
+
+    if (!targetSessionKey) {
+      startNewSession({ closeDrawer });
+      return;
+    }
+
+    cleanupStream();
+    clearPendingReplyRecovery();
+    resetChatViewport();
+    streamingMessageRef.current = '';
+    setIsStreaming(false);
+    setIsLoading(false);
+    setSessionKey(targetSessionKey);
+    setMessages([]);
+    setInputText('');
+    setPendingAttachments([]);
+    setIsMessageListLoading(true);
+
+    if (closeDrawer) {
+      closeSessionDrawer();
+    }
+
+    try {
+      const messagesData = await listChatMessages({
+        instance_id: shellId,
+        session_key: targetSessionKey,
+        limit: 50,
+      });
+
+      setMessages(messagesData.map(normalizeChatMessage));
+      setIsMessageListLoading(false);
+      await openChatStream(targetSessionKey);
+    } catch (error) {
+      console.log('Activate session error:', error);
+      Toast.show({
+        type: 'error',
+        text1: '加载会话失败',
+        text2: error.message || '无法获取聊天记录',
+      });
+    } finally {
+      setIsMessageListLoading(false);
+    }
+  }, [
+    cleanupStream,
+    clearPendingReplyRecovery,
+    closeSessionDrawer,
+    openChatStream,
+    resetChatViewport,
+    shellId,
+    startNewSession,
+  ]);
+
+  const refreshSessions = useCallback(async (options = {}) => {
+    const { showLoading = false, selectLatest = false } = options;
+
+    if (showLoading) {
+      setIsSessionListLoading(true);
+    }
+    setSessionListError(null);
+
+    try {
+      const nextSessions = await listChatSessions({
+        instance_id: shellId,
+        limit: 20,
+      });
+
+      setSessions(nextSessions);
+
+      if (selectLatest) {
+        if (nextSessions.length > 0) {
+          await activateSession(nextSessions[0].session_key, { closeDrawer: false });
+        } else {
+          startNewSession({ closeDrawer: false });
+        }
+      } else if (sessionKey && !nextSessions.some((session) => session.session_key === sessionKey)) {
+        if (nextSessions.length > 0) {
+          await activateSession(nextSessions[0].session_key, { closeDrawer: false });
+        } else {
+          startNewSession({ closeDrawer: false });
+        }
+      }
+
+      return nextSessions;
+    } catch (error) {
+      console.log('Refresh sessions error:', error);
+      setSessionListError(error.message || '加载会话失败');
+      if (showLoading) {
+        Toast.show({
+          type: 'error',
+          text1: '加载会话失败',
+          text2: error.message || '请稍后重试',
+        });
+      }
+      return [];
+    } finally {
+      if (showLoading) {
+        setIsSessionListLoading(false);
+      }
+    }
+  }, [
+    activateSession,
+    sessionKey,
+    shellId,
+    startNewSession,
+  ]);
+
+  // 加载会话和初始消息
+  useEffect(() => {
+    void refreshSessions({ showLoading: true, selectLatest: true });
+  }, [refreshSessions]);
+
+  const upsertSessionPreview = useCallback((targetSessionKey, contentPreview) => {
+    setSessions((prev) => {
+      const existing = prev.find((session) => session.session_key === targetSessionKey);
+      const nextSession = {
+        session_key: targetSessionKey,
+        instance_id: shellId,
+        message_count: (existing?.message_count || 0) + 1,
+        last_message_at: new Date().toISOString(),
+        first_message: existing?.first_message || (contentPreview ? contentPreview.slice(0, 60) : null),
+        title: existing?.title || null,
+        total_tokens: existing?.total_tokens || 0,
+      };
+
+      return [nextSession, ...prev.filter((session) => session.session_key !== targetSessionKey)];
+    });
+  }, [shellId]);
+
+  const handleDeleteSession = useCallback((targetSession) => {
+    Alert.alert(
+      '删除会话',
+      `确定删除“${getSessionTitle(targetSession)}”吗？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '删除',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteChatSession(shellId, targetSession.session_key);
+              setSessions((prev) => prev.filter((session) => session.session_key !== targetSession.session_key));
+
+              if (sessionKey === targetSession.session_key) {
+                const nextSessions = await refreshSessions({ showLoading: false });
+                if (nextSessions.length === 0) {
+                  startNewSession({ closeDrawer: false });
+                }
+              }
+
+              Toast.show({
+                type: 'success',
+                text1: '会话已删除',
+              });
+            } catch (error) {
+              Toast.show({
+                type: 'error',
+                text1: '删除失败',
+                text2: error.message || '请稍后重试',
+              });
+            }
+          },
+        },
+      ]
+    );
+  }, [refreshSessions, sessionKey, shellId, startNewSession]);
+
+  const addUploadedAttachments = useCallback((attachments) => {
+    setPendingAttachments((prev) => [...prev, ...attachments]);
+  }, []);
+
+  const uploadAttachmentCandidates = useCallback(async (items) => {
+    if (!items.length) {
+      return;
+    }
+
+    setIsUploadingAttachment(true);
+
+    try {
+      const uploadedAttachments = [];
+
+      for (const item of items) {
+        try {
+          const isImage = item.mimeType?.startsWith('image/');
+          const size = item.size || 0;
+          const maxSize = isImage ? MAX_IMAGE_ATTACHMENT_SIZE : MAX_FILE_ATTACHMENT_SIZE;
+
+          if (size > maxSize) {
+            Toast.show({
+              type: 'error',
+              text1: isImage ? '图片过大' : '文件过大',
+              text2: isImage ? '图片大小不能超过 5MB' : '文件大小不能超过 20MB',
+            });
+            continue;
+          }
+
+          if (!item.sourceUri) {
+            Toast.show({
+              type: 'error',
+              text1: '文件读取失败',
+              text2: `${item.name || '附件'} 缺少可读取路径`,
+            });
+            continue;
+          }
+
+          const uploadPath = buildAttachmentUploadPath(item.name);
+          await uploadShellFile(shellId, uploadPath, item.sourceUri, {
+            contentType: item.mimeType || 'application/octet-stream',
+          });
+
+          uploadedAttachments.push({
+            type: isImage ? 'image' : 'file',
+            path: uploadPath,
+            name: item.name,
+            size,
+            mime_type: item.mimeType || null,
+            preview_uri: item.previewUri || item.sourceUri,
+          });
+        } catch (error) {
+          Toast.show({
+            type: 'error',
+            text1: '上传失败',
+            text2: `${item.name || '附件'} 上传失败`,
+          });
+        }
+      }
+
+      addUploadedAttachments(uploadedAttachments);
+    } finally {
+      setIsUploadingAttachment(false);
+    }
+  }, [addUploadedAttachments, shellId]);
+
+  const handlePickImages = useCallback(async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Toast.show({
+          type: 'info',
+          text1: '需要相册权限',
+          text2: '请先允许访问相册后再导入图片',
+        });
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        quality: 1,
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const imageItems = (result.assets || [])
+        .filter((asset) => asset.uri)
+        .map((asset) => ({
+          sourceUri: asset.uri,
+          previewUri: asset.uri,
+          name: asset.fileName || `image-${Date.now()}.jpg`,
+          size: asset.fileSize || 0,
+          mimeType: asset.type || 'image/jpeg',
+        }));
+
+      await uploadAttachmentCandidates(imageItems);
+    } catch (error) {
+      Toast.show({
+        type: 'error',
+        text1: '导入图片失败',
+        text2: error.message || '请稍后重试',
+      });
+    }
+  }, [uploadAttachmentCandidates]);
+
+  const handlePickDocuments = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: true,
+        type: '*/*',
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const documentItems = (result.assets || []).map((file) => ({
+        sourceUri: file.uri,
+        previewUri: null,
+        name: file.name || `file-${Date.now()}`,
+        size: file.size || 0,
+        mimeType: file.mimeType || 'application/octet-stream',
+      }));
+
+      await uploadAttachmentCandidates(documentItems);
+    } catch (error) {
+      Toast.show({
+        type: 'error',
+        text1: '导入文件失败',
+        text2: error.message || '请稍后重试',
+      });
+    }
+  }, [uploadAttachmentCandidates]);
+
+  const handlePasteImage = useCallback(async () => {
+    try {
+      const hasImage = await Clipboard.hasImageAsync();
+      if (!hasImage) {
+        Toast.show({
+          type: 'info',
+          text1: '剪贴板没有图片',
+        });
+        return;
+      }
+
+      const clipboardImage = await Clipboard.getImageAsync({ format: 'png' });
+      if (!clipboardImage?.data) {
+        Toast.show({
+          type: 'error',
+          text1: '读取剪贴板失败',
+        });
+        return;
+      }
+
+      const base64Payload = clipboardImage.data.split(',')[1] || '';
+      const estimatedSize = Math.floor((base64Payload.length * 3) / 4);
+
+      await uploadAttachmentCandidates([
+        {
+          sourceUri: clipboardImage.data,
+          previewUri: clipboardImage.data,
+          name: `clipboard-${Date.now()}.png`,
+          size: estimatedSize,
+          mimeType: 'image/png',
+        },
+      ]);
+    } catch (error) {
+      Toast.show({
+        type: 'error',
+        text1: '粘贴图片失败',
+        text2: error.message || '当前设备不支持从剪贴板读取图片',
+      });
+    }
+  }, [uploadAttachmentCandidates]);
+
+  const handleRemovePendingAttachment = useCallback((index) => {
+    setPendingAttachments((prev) => prev.filter((_, itemIndex) => itemIndex !== index));
+  }, []);
+
+  const handleOpenAttachment = useCallback(async (attachment, resolvedImageSource) => {
+    if (isImageAttachment(attachment)) {
+      if (resolvedImageSource?.uri) {
+        setImagePreview({
+          name: attachment.name,
+          source: resolvedImageSource,
+        });
+        return;
+      }
+
+      try {
+        const remoteSource = await getFileDownloadUrl(shellId, attachment.path);
+        setImagePreview({
+          name: attachment.name,
+          source: {
+            uri: remoteSource.url,
+            headers: remoteSource.headers,
+          },
+        });
+      } catch (error) {
+        Toast.show({
+          type: 'error',
+          text1: '预览失败',
+          text2: error.message || '无法加载图片',
+        });
+      }
+      return;
+    }
+
+    navigation.navigate('FileViewer', {
+      shellId,
+      filePath: attachment.path,
+      fileName: attachment.name,
+      fileSize: attachment.size,
+    });
+  }, [navigation, shellId]);
+
   // 发送消息
   const handleSend = useCallback(async () => {
-    if (!inputText.trim() || isStreaming) return;
+    if ((!inputText.trim() && pendingAttachments.length === 0) || isStreaming || isUploadingAttachment) return;
 
     if (shellType && shellType !== 'openclaw') {
       Toast.show({
@@ -766,17 +1329,23 @@ export default function ChatScreen() {
     }
     
     const userMessage = inputText.trim();
+    const attachments = [...pendingAttachments];
+    const attachmentPayload = attachments.map(({ preview_uri, ...attachment }) => attachment);
+    const outboundContent = userMessage || '（发送了附件）';
     setInputText('');
+    setPendingAttachments([]);
     autoScrollEnabledRef.current = true;
     manualScrollLockRef.current = false;
     clearPendingReplyRecovery();
     
     // 添加用户消息到列表
+    const optimisticUserMessageId = `user-${Date.now()}`;
     const newUserMessage = {
-      id: `user-${Date.now()}`,
-      content: userMessage,
+      id: optimisticUserMessageId,
+      content: outboundContent,
       role: 'user',
       created_at: new Date().toISOString(),
+      attachments,
     };
     
     setMessages(prev => [...prev, newUserMessage]);
@@ -805,11 +1374,13 @@ export default function ChatScreen() {
 
       const sendResult = await sendChatMessage({
         instance_id: shellId,
-        message: userMessage,
+        message: outboundContent,
         session_key: activeSessionKey,
+        attachments: attachmentPayload,
       });
 
       setSessionKey(sendResult.session_key || activeSessionKey);
+      upsertSessionPreview(sendResult.session_key || activeSessionKey, outboundContent);
       setIsLoading(false);
       schedulePendingReplyRecovery(sendResult.session_key || activeSessionKey);
       
@@ -818,6 +1389,9 @@ export default function ChatScreen() {
       clearPendingReplyRecovery();
       setIsLoading(false);
       setIsStreaming(false);
+      setMessages((prev) => prev.filter((message) => message.id !== optimisticUserMessageId));
+      setInputText(userMessage);
+      setPendingAttachments(attachments);
       updateLastAssistantMessage(() => null);
       Toast.show({
         type: 'error',
@@ -830,11 +1404,14 @@ export default function ChatScreen() {
     clearPendingReplyRecovery,
     inputText,
     isStreaming,
+    isUploadingAttachment,
     openChatStream,
+    pendingAttachments,
     schedulePendingReplyRecovery,
     sessionKey,
     shellId,
     shellType,
+    upsertSessionPreview,
     updateLastAssistantMessage,
   ]);
 
@@ -873,6 +1450,8 @@ export default function ChatScreen() {
 
   const styles = createStyles(theme);
   const headerStatus = getHeaderStatus(shell, shellType);
+  const currentSession = sessions.find((session) => session.session_key === sessionKey) || null;
+  const currentSessionTitle = getSessionTitle(currentSession);
   const renderDrawerFileItem = ({ item }) => (
     <TouchableOpacity
       style={styles.drawerFileItem}
@@ -892,6 +1471,90 @@ export default function ChatScreen() {
     </TouchableOpacity>
   );
 
+  const renderPendingAttachment = (attachment, index) => (
+    <View
+      key={`${attachment.path || attachment.name}-${index}`}
+      style={styles.pendingAttachmentCard}
+    >
+      {isImageAttachment(attachment) && attachment.preview_uri ? (
+        <Image
+          source={{ uri: attachment.preview_uri }}
+          style={styles.pendingAttachmentImage}
+          resizeMode="cover"
+        />
+      ) : (
+        <View style={styles.pendingAttachmentIconWrap}>
+          <Text style={styles.pendingAttachmentIcon}>{getFileIcon(attachment.name, false)}</Text>
+        </View>
+      )}
+      <View style={styles.pendingAttachmentInfo}>
+        <Text style={styles.pendingAttachmentName} numberOfLines={1}>
+          {attachment.name}
+        </Text>
+        <Text style={styles.pendingAttachmentMeta} numberOfLines={1}>
+          {isImageAttachment(attachment) ? '图片' : '文件'}
+          {attachment.size ? ` · ${formatFileSize(attachment.size)}` : ''}
+        </Text>
+      </View>
+      <TouchableOpacity
+        style={styles.pendingAttachmentRemove}
+        onPress={() => handleRemovePendingAttachment(index)}
+      >
+        <Text style={styles.pendingAttachmentRemoveText}>✕</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderSessionItem = ({ item }) => {
+    const isActive = item.session_key === sessionKey;
+
+    return (
+      <View style={[styles.sessionItem, isActive && styles.sessionItemActive]}>
+        <TouchableOpacity
+          style={styles.sessionItemMain}
+          onPress={() => activateSession(item.session_key)}
+          activeOpacity={0.72}
+        >
+          <View style={styles.sessionItemContent}>
+            <Text style={styles.sessionItemTitle} numberOfLines={1}>
+              {getSessionTitle(item)}
+            </Text>
+            <Text style={styles.sessionItemMeta} numberOfLines={1}>
+              {formatSessionTime(item.last_message_at) || '暂无时间'}
+              {item.message_count ? ` · ${item.message_count} 条消息` : ''}
+            </Text>
+          </View>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.sessionDeleteButton}
+          onPress={() => handleDeleteSession(item)}
+          hitSlop={{ top: 10, left: 10, right: 10, bottom: 10 }}
+        >
+          <Text style={styles.sessionDeleteText}>🗑️</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  const renderMessageListEmpty = () => (
+    <View style={styles.emptyMessages}>
+      {isMessageListLoading ? (
+        <>
+          <ActivityIndicator size="small" color={theme.colors.primary} />
+          <Text style={styles.emptyMessagesTitle}>加载会话中...</Text>
+        </>
+      ) : (
+        <>
+          <Text style={styles.emptyMessagesIcon}>💬</Text>
+          <Text style={styles.emptyMessagesTitle}>新会话已创建</Text>
+          <Text style={styles.emptyMessagesSubtitle}>
+            发送一条消息，或先导入图片和文件
+          </Text>
+        </>
+      )}
+    </View>
+  );
+
   // 渲染输入区域
   const renderInput = () => (
     <View
@@ -906,26 +1569,67 @@ export default function ChatScreen() {
         setComposerHeight(event.nativeEvent.layout.height);
       }}
     >
+      <View style={styles.composerToolbar}>
+        <TouchableOpacity
+          style={styles.toolButton}
+          onPress={handlePickImages}
+          disabled={isUploadingAttachment || isStreaming}
+        >
+          <Text style={styles.toolButtonIcon}>🖼️</Text>
+          <Text style={styles.toolButtonLabel}>图片</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.toolButton}
+          onPress={handlePickDocuments}
+          disabled={isUploadingAttachment || isStreaming}
+        >
+          <Text style={styles.toolButtonIcon}>📎</Text>
+          <Text style={styles.toolButtonLabel}>文件</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.toolButton}
+          onPress={handlePasteImage}
+          disabled={isUploadingAttachment || isStreaming}
+        >
+          <Text style={styles.toolButtonIcon}>📋</Text>
+          <Text style={styles.toolButtonLabel}>粘贴</Text>
+        </TouchableOpacity>
+        {isUploadingAttachment ? (
+          <View style={styles.toolStatus}>
+            <ActivityIndicator size="small" color={theme.colors.primary} />
+            <Text style={styles.toolStatusText}>上传中...</Text>
+          </View>
+        ) : null}
+      </View>
+      {pendingAttachments.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pendingAttachmentsRow}
+        >
+          {pendingAttachments.map(renderPendingAttachment)}
+        </ScrollView>
+      ) : null}
       <View style={styles.inputContainer}>
         <TextInput
           style={styles.input}
           value={inputText}
           onChangeText={setInputText}
-          placeholder="输入消息..."
+          placeholder={pendingAttachments.length > 0 ? '输入说明或直接发送附件...' : '输入消息...'}
           placeholderTextColor={theme.colors.textTertiary}
           multiline
           maxLength={4000}
-          editable={!isStreaming}
+          editable={!isStreaming && !isUploadingAttachment}
           textAlignVertical="top"
           blurOnSubmit={false}
         />
         <TouchableOpacity
           style={[
             styles.sendButton,
-            (!inputText.trim() || isStreaming) && styles.sendButtonDisabled,
+            ((!inputText.trim() && pendingAttachments.length === 0) || isStreaming || isUploadingAttachment) && styles.sendButtonDisabled,
           ]}
           onPress={handleSend}
-          disabled={!inputText.trim() || isStreaming}
+          disabled={(!inputText.trim() && pendingAttachments.length === 0) || isStreaming || isUploadingAttachment}
         >
           {isLoading ? (
             <ActivityIndicator size="small" color="#fff" />
@@ -935,6 +1639,113 @@ export default function ChatScreen() {
         </TouchableOpacity>
       </View>
     </View>
+  );
+
+  const renderSessionDrawer = () => (
+    <Modal
+      transparent
+      visible={isSessionDrawerVisible}
+      animationType="none"
+      onRequestClose={closeSessionDrawer}
+    >
+      <View style={[styles.drawerModal, styles.sessionDrawerModal]}>
+        <Pressable style={styles.drawerOverlay} onPress={closeSessionDrawer} />
+        <Animated.View
+          style={[
+            styles.sessionDrawerPanel,
+            {
+              width: drawerWidth,
+              backgroundColor: theme.colors.surface,
+              borderRightColor: theme.colors.border,
+              transform: [{ translateX: sessionDrawerTranslateX }],
+            },
+          ]}
+        >
+          <View style={styles.drawerHeader}>
+            <View style={styles.drawerHeaderText}>
+              <Text style={styles.drawerTitle}>聊天会话</Text>
+              <Text style={styles.drawerPath} numberOfLines={2}>
+                {currentSessionTitle}
+              </Text>
+            </View>
+            <TouchableOpacity style={styles.drawerCloseButton} onPress={closeSessionDrawer}>
+              <Text style={styles.drawerCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.sessionToolbar}>
+            <TouchableOpacity style={styles.sessionNewButton} onPress={() => startNewSession()}>
+              <Text style={styles.sessionNewButtonText}>+ 新建会话</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.sessionRefreshButton}
+              onPress={() => void refreshSessions({ showLoading: true })}
+            >
+              <Text style={styles.sessionRefreshButtonText}>刷新</Text>
+            </TouchableOpacity>
+          </View>
+
+          {isSessionListLoading ? (
+            <View style={styles.drawerLoading}>
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text style={styles.drawerLoadingText}>加载会话中...</Text>
+            </View>
+          ) : sessionListError ? (
+            <View style={styles.drawerError}>
+              <Text style={styles.drawerErrorText}>{sessionListError}</Text>
+              <TouchableOpacity
+                style={styles.drawerRetryButton}
+                onPress={() => void refreshSessions({ showLoading: true })}
+              >
+                <Text style={styles.drawerRetryButtonText}>重试</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={sessions}
+              keyExtractor={(item) => item.session_key}
+              renderItem={renderSessionItem}
+              contentContainerStyle={styles.sessionListContent}
+              ListEmptyComponent={
+                <View style={styles.drawerEmpty}>
+                  <Text style={styles.drawerEmptyIcon}>🗂️</Text>
+                  <Text style={styles.drawerEmptyText}>还没有历史会话</Text>
+                </View>
+              }
+            />
+          )}
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+
+  const renderImagePreview = () => (
+    <Modal
+      transparent
+      visible={Boolean(imagePreview)}
+      animationType="fade"
+      onRequestClose={() => setImagePreview(null)}
+    >
+      <View style={styles.imagePreviewModal}>
+        <Pressable style={styles.imagePreviewOverlay} onPress={() => setImagePreview(null)} />
+        <View style={styles.imagePreviewPanel}>
+          <View style={styles.imagePreviewHeader}>
+            <Text style={styles.imagePreviewTitle} numberOfLines={1}>
+              {imagePreview?.name || '图片预览'}
+            </Text>
+            <TouchableOpacity
+              style={styles.imagePreviewClose}
+              onPress={() => setImagePreview(null)}
+            >
+              <Text style={styles.imagePreviewCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+          {imagePreview?.source ? (
+            <Image source={imagePreview.source} style={styles.imagePreviewImage} resizeMode="contain" />
+          ) : null}
+        </View>
+      </View>
+    </Modal>
   );
 
   const renderFilesDrawer = () => (
@@ -1057,10 +1868,18 @@ export default function ChatScreen() {
               </View>
             )}
           </View>
-          <TouchableOpacity style={styles.headerActionButton} onPress={openFilesDrawer}>
-            <Text style={styles.headerActionIcon}>📁</Text>
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity style={styles.headerActionButton} onPress={openSessionDrawer}>
+              <Text style={styles.headerActionIcon}>🗂️</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.headerActionButton} onPress={openFilesDrawer}>
+              <Text style={styles.headerActionIcon}>📁</Text>
+            </TouchableOpacity>
+          </View>
         </View>
+        <Text style={styles.headerSessionText} numberOfLines={1}>
+          {currentSessionTitle}
+        </Text>
       </View>
 
       {/* 消息列表 */}
@@ -1074,6 +1893,8 @@ export default function ChatScreen() {
             message={item}
             isUser={item.role === 'user'}
             theme={theme}
+            shellId={shellId}
+            onOpenAttachment={handleOpenAttachment}
           />
         )}
         style={styles.messagesList}
@@ -1115,12 +1936,15 @@ export default function ChatScreen() {
             scrollToBottom(false);
           }
         }}
+        ListEmptyComponent={renderMessageListEmpty}
       />
 
       {/* 输入区域 */}
       {renderInput()}
 
+      {renderSessionDrawer()}
       {renderFilesDrawer()}
+      {renderImagePreview()}
     </KeyboardAvoidingView>
   );
 }
@@ -1212,8 +2036,19 @@ const createStyles = (theme) => StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: theme.colors.surfaceVariant,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
   headerActionIcon: {
     fontSize: 20,
+  },
+  headerSessionText: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.sm,
+    marginLeft: 48,
   },
   messagesList: {
     flex: 1,
@@ -1221,6 +2056,30 @@ const createStyles = (theme) => StyleSheet.create({
   messagesContainer: {
     paddingHorizontal: theme.spacing.md,
     paddingTop: theme.spacing.sm,
+    flexGrow: 1,
+  },
+  emptyMessages: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: theme.spacing.xl * 2,
+    paddingHorizontal: theme.spacing.lg,
+  },
+  emptyMessagesIcon: {
+    fontSize: 44,
+    marginBottom: theme.spacing.sm,
+  },
+  emptyMessagesTitle: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    fontWeight: '700',
+    marginTop: theme.spacing.sm,
+  },
+  emptyMessagesSubtitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    textAlign: 'center',
+    marginTop: theme.spacing.xs,
   },
   inputShell: {
     backgroundColor: theme.colors.surface,
@@ -1228,6 +2087,101 @@ const createStyles = (theme) => StyleSheet.create({
     borderTopColor: theme.colors.border,
     paddingHorizontal: theme.spacing.md,
     paddingTop: theme.spacing.sm,
+  },
+  composerToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
+  },
+  toolButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  toolButtonIcon: {
+    fontSize: 14,
+    marginRight: 6,
+  },
+  toolButtonLabel: {
+    ...theme.typography.caption,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  toolStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 'auto',
+  },
+  toolStatusText: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginLeft: 6,
+  },
+  pendingAttachmentsRow: {
+    paddingBottom: theme.spacing.sm,
+  },
+  pendingAttachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: 220,
+    marginRight: theme.spacing.sm,
+    padding: theme.spacing.sm,
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.background,
+  },
+  pendingAttachmentImage: {
+    width: 44,
+    height: 44,
+    borderRadius: theme.borderRadius.md,
+    marginRight: theme.spacing.sm,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  pendingAttachmentIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: theme.borderRadius.md,
+    marginRight: theme.spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  pendingAttachmentIcon: {
+    fontSize: 20,
+  },
+  pendingAttachmentInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  pendingAttachmentName: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  pendingAttachmentMeta: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  pendingAttachmentRemove: {
+    marginLeft: theme.spacing.xs,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  pendingAttachmentRemoveText: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
   },
   inputContainer: {
     flexDirection: 'row',
@@ -1271,6 +2225,9 @@ const createStyles = (theme) => StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
   },
+  sessionDrawerModal: {
+    justifyContent: 'flex-start',
+  },
   drawerOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(17, 24, 39, 0.28)',
@@ -1281,6 +2238,16 @@ const createStyles = (theme) => StyleSheet.create({
     borderLeftWidth: 1,
     shadowColor: '#000',
     shadowOffset: { width: -4, height: 0 },
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  sessionDrawerPanel: {
+    flex: 1,
+    maxWidth: 360,
+    borderRightWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 4, height: 0 },
     shadowOpacity: 0.15,
     shadowRadius: 10,
     elevation: 8,
@@ -1345,6 +2312,38 @@ const createStyles = (theme) => StyleSheet.create({
   drawerToolbarTextDisabled: {
     color: theme.colors.textTertiary,
   },
+  sessionToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    gap: theme.spacing.sm,
+  },
+  sessionNewButton: {
+    flex: 1,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.primary,
+  },
+  sessionNewButtonText: {
+    color: '#fff',
+    textAlign: 'center',
+    fontWeight: '700',
+  },
+  sessionRefreshButton: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  sessionRefreshButtonText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
   drawerLoading: {
     flex: 1,
     alignItems: 'center',
@@ -1379,6 +2378,45 @@ const createStyles = (theme) => StyleSheet.create({
   },
   drawerListContent: {
     paddingBottom: theme.spacing.xl,
+  },
+  sessionListContent: {
+    paddingBottom: theme.spacing.xl,
+  },
+  sessionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  sessionItemActive: {
+    backgroundColor: `${theme.colors.primary}12`,
+  },
+  sessionItemMain: {
+    flex: 1,
+  },
+  sessionItemContent: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: theme.spacing.sm,
+  },
+  sessionItemTitle: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  sessionItemMeta: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  sessionDeleteButton: {
+    paddingHorizontal: 4,
+    paddingVertical: 4,
+  },
+  sessionDeleteText: {
+    fontSize: 16,
   },
   drawerFileItem: {
     flexDirection: 'row',
@@ -1421,6 +2459,54 @@ const createStyles = (theme) => StyleSheet.create({
   drawerEmptyText: {
     ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
+  },
+  imagePreviewModal: {
+    flex: 1,
+    backgroundColor: 'rgba(3, 7, 18, 0.82)',
+    justifyContent: 'center',
+    padding: theme.spacing.lg,
+  },
+  imagePreviewOverlay: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  imagePreviewPanel: {
+    borderRadius: theme.borderRadius.xl,
+    backgroundColor: theme.colors.surface,
+    overflow: 'hidden',
+    maxHeight: '86%',
+  },
+  imagePreviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  imagePreviewTitle: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    fontWeight: '700',
+    flex: 1,
+    paddingRight: theme.spacing.md,
+  },
+  imagePreviewClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  imagePreviewCloseText: {
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
+  },
+  imagePreviewImage: {
+    width: '100%',
+    minHeight: 240,
+    maxHeight: 520,
+    backgroundColor: theme.colors.background,
   },
 });
 
@@ -1498,6 +2584,52 @@ const createBubbleStyles = (theme) => StyleSheet.create({
     fontSize: theme.typography.body.fontSize,
     lineHeight: 22,
     flexShrink: 1,
+  },
+  attachmentList: {
+    marginTop: theme.spacing.sm,
+    gap: theme.spacing.sm,
+  },
+  attachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: theme.spacing.sm,
+    borderRadius: theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.background,
+  },
+  attachmentPreviewImage: {
+    width: 56,
+    height: 56,
+    borderRadius: theme.borderRadius.md,
+    marginRight: theme.spacing.sm,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  attachmentIconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: theme.borderRadius.md,
+    marginRight: theme.spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  attachmentIcon: {
+    fontSize: 24,
+  },
+  attachmentContent: {
+    flex: 1,
+    minWidth: 0,
+  },
+  attachmentName: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  attachmentMeta: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
   },
   typingIndicator: {
     flexDirection: 'row',

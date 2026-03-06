@@ -29,6 +29,13 @@
     "web": {},
     "plugins": [
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许 Soul Mobile 访问相册以导入聊天图片"
+        }
+      ],
+      "expo-document-picker",
+      [
         "expo-secure-store",
         {
           "faceIDPermission": "允许 SoulStore 使用 Face ID 来保护您的登录凭证"
