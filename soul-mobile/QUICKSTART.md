@@ -40,12 +40,16 @@ npm install
 
 ```bash
 cp .env.example .env
-# 编辑 .env 文件，设置 API 地址
+# 编辑 .env 文件，设置同机服务器地址
 ```
 
 示例 `.env`:
 ```
-EXPO_PUBLIC_API_URL=http://localhost:8000
+EXPO_PUBLIC_SERVER_URL=http://192.168.x.x:5174
+EXPO_PUBLIC_API_PORT=8000
+
+# 或者直接写死 API 地址
+# EXPO_PUBLIC_API_URL=http://192.168.x.x:8000
 ```
 
 ### 2.3 启动开发服务器
@@ -113,7 +117,7 @@ cd ios && pod install && cd ..
 
 ### 6.3 API 连接失败
 
-- 检查 `.env` 中的 `EXPO_PUBLIC_API_URL`
+- 检查 `.env` 中的 `EXPO_PUBLIC_SERVER_URL` 或 `EXPO_PUBLIC_API_URL`
 - 确保 SoulStore Core 服务已启动
 - 检查网络连接和防火墙设置
 
@@ -123,6 +127,10 @@ cd ios && pod install && cd ..
 - iOS Simulator: `http://localhost:8000`
 - Android Emulator: `http://10.0.2.2:8000`
 - 真机: 使用电脑 IP 地址 `http://192.168.x.x:8000`
+
+推荐做法:
+- 真机和同机部署时，优先配置 `EXPO_PUBLIC_SERVER_URL=http://<前端IP>:5174`
+- 移动端会自动复用同一个 IP，并通过 `EXPO_PUBLIC_API_PORT` 访问后端
 
 ## 7. 生产构建
 

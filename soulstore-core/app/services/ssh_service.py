@@ -4,7 +4,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import asyncssh
 from fastapi import HTTPException, status
@@ -268,8 +268,12 @@ async def proxy_file_request(
     if extra_headers:
         headers.update(extra_headers)
 
-    # 请求行中的 path 需做 URL 编码，否则中文等非 ASCII 会导致下游 400
-    path_encoded = quote(path, safe="/")
+    # 请求行中的 path 需做 URL 编码，否则中文等非 ASCII 会导致下游 400。
+    # 若包含 query string，只编码路径部分，保留查询参数语义。
+    parsed = urlsplit(path)
+    path_encoded = quote(parsed.path or "/", safe="/")
+    if parsed.query:
+        path_encoded = f"{path_encoded}?{parsed.query}"
     header_lines = "\r\n".join(f"{k}: {v}" for k, v in headers.items())
     request_line = f"{method.upper()} {path_encoded} HTTP/1.0\r\n{header_lines}\r\n\r\n"
     request_bytes = request_line.encode("utf-8") + body

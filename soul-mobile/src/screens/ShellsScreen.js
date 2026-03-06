@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
-  FlatList,
+  SectionList,
   TouchableOpacity,
   StyleSheet,
   RefreshControl,
@@ -12,6 +12,12 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
 import { listShells, listOpenClawInstances } from '../api/shells';
 import { useTheme } from '../contexts/ThemeContext';
+import {
+  SHELL_GROUPS,
+  compareShells,
+  getShellAvailability,
+  getShellGroup,
+} from '../utils/shellAvailability';
 
 // Shell 类型图标映射
 const SHELL_TYPE_ICONS = {
@@ -46,9 +52,7 @@ function ShellCard({ shell, onPress, theme }) {
   const statusText = DEPLOY_STATUS_TEXT[shell.deploy_status] || shell.deploy_status;
   const icon = SHELL_TYPE_ICONS[shell.shell_type] || '💻';
   
-  // 获取健康状态
-  const healthStatus = shell.health?.status || 'unknown';
-  const isHealthy = healthStatus === 'online' || healthStatus === 'healthy';
+  const availability = getShellAvailability(shell);
   
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.7}>
@@ -76,10 +80,10 @@ function ShellCard({ shell, onPress, theme }) {
         <View style={styles.healthIndicator}>
           <View style={[
             styles.healthDot,
-            { backgroundColor: isHealthy ? '#10b981' : '#ef4444' }
+            { backgroundColor: availability.color }
           ]} />
           <Text style={styles.healthText}>
-            {isHealthy ? '健康' : healthStatus}
+            {availability.label}
           </Text>
         </View>
         
@@ -163,6 +167,15 @@ export default function ShellsScreen() {
 
   // 点击 Shell 卡片
   const handleShellPress = (shell) => {
+    if (shell.shell_type !== 'openclaw') {
+      Toast.show({
+        type: 'info',
+        text1: '暂不支持聊天',
+        text2: '移动端当前仅支持 OpenClaw 实例聊天',
+      });
+      return;
+    }
+
     navigation.navigate('Chat', { 
       shellId: shell.id,
       shellName: shell.name,
@@ -171,6 +184,15 @@ export default function ShellsScreen() {
   };
 
   const styles = createStyles(theme);
+  const sections = SHELL_GROUPS
+    .map((group) => ({
+      title: group.title,
+      key: group.key,
+      data: shells
+        .filter((shell) => getShellGroup(shell) === group.key)
+        .sort(compareShells),
+    }))
+    .filter((section) => section.data.length > 0);
 
   // 渲染空状态
   const renderEmpty = () => (
@@ -195,8 +217,8 @@ export default function ShellsScreen() {
 
   return (
     <View style={styles.container}>
-      <FlatList
-        data={shells}
+      <SectionList
+        sections={sections}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
           <ShellCard
@@ -204,6 +226,12 @@ export default function ShellsScreen() {
             theme={theme}
             onPress={() => handleShellPress(item)}
           />
+        )}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            <Text style={styles.sectionCount}>{section.data.length}</Text>
+          </View>
         )}
         contentContainerStyle={styles.listContent}
         refreshControl={
@@ -236,6 +264,24 @@ const createStyles = (theme) => StyleSheet.create({
   },
   listContent: {
     padding: theme.spacing.md,
+    paddingBottom: theme.spacing.xl,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.sm,
+  },
+  sectionTitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  sectionCount: {
+    ...theme.typography.caption,
+    color: theme.colors.textTertiary,
   },
   emptyContainer: {
     flex: 1,

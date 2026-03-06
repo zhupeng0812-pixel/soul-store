@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   TextInput,
   Alert,
+  Platform,
 } from 'react-native';
 import { useRoute } from '@react-navigation/native';
 import Markdown from 'react-native-markdown-display';
@@ -17,6 +18,9 @@ import { useTheme } from '../contexts/ThemeContext';
 
 // 判断文件是否为文本文件
 function isTextFile(filename) {
+  if (typeof filename !== 'string' || !filename.trim()) {
+    return false;
+  }
   const textExts = [
     'txt', 'md', 'json', 'yaml', 'yml', 'xml', 'csv',
     'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'go', 'rs', 'c', 'cpp', 'h', 'hpp',
@@ -31,11 +35,14 @@ function isTextFile(filename) {
 
 // 判断文件是否为 Markdown
 function isMarkdownFile(filename) {
-  return filename.toLowerCase().endsWith('.md');
+  return typeof filename === 'string' && filename.toLowerCase().endsWith('.md');
 }
 
 // 判断文件是否为代码文件
 function isCodeFile(filename) {
+  if (typeof filename !== 'string' || !filename.trim()) {
+    return false;
+  }
   const codeExts = [
     'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'go', 'rs', 'c', 'cpp', 'h', 'hpp',
     'html', 'css', 'scss', 'sass', 'less',
@@ -49,6 +56,10 @@ export default function FileViewerScreen() {
   const { theme } = useTheme();
   const route = useRoute();
   const { shellId, filePath, fileName, fileSize } = route.params || {};
+  const resolvedFileName = typeof fileName === 'string' && fileName.trim()
+    ? fileName
+    : (typeof filePath === 'string' && filePath.trim() ? filePath.split('/').pop() || filePath : '');
+  const displayFileName = resolvedFileName || '未命名文件';
   
   const [content, setContent] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -67,8 +78,12 @@ export default function FileViewerScreen() {
     setError(null);
     
     try {
+      if (!shellId || !filePath) {
+        throw new Error('文件参数缺失');
+      }
+
       // 检查文件类型
-      const canEdit = isTextFile(fileName);
+      const canEdit = isTextFile(resolvedFileName);
       setIsText(canEdit);
       
       if (!canEdit) {
@@ -104,6 +119,9 @@ export default function FileViewerScreen() {
     setIsSaving(true);
     
     try {
+      if (!shellId || !filePath) {
+        throw new Error('文件参数缺失');
+      }
       await putShellFile(shellId, filePath, content);
       Toast.show({
         type: 'success',
@@ -171,7 +189,7 @@ export default function FileViewerScreen() {
         <Text style={styles.binaryIcon}>📎</Text>
         <Text style={styles.binaryTitle}>二进制文件</Text>
         <Text style={styles.binarySubtitle}>
-          {fileName}
+          {displayFileName}
         </Text>
         <Text style={styles.binarySize}>
           大小: {fileSize ? (fileSize / 1024).toFixed(2) + ' KB' : '未知'}
@@ -229,7 +247,7 @@ export default function FileViewerScreen() {
         />
       ) : (
         <ScrollView style={styles.content}>
-          {isMarkdownFile(fileName) ? (
+          {isMarkdownFile(resolvedFileName) ? (
             <Markdown
               style={markdownStyles(theme)}
             >

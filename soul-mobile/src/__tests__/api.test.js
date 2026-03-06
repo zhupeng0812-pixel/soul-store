@@ -34,7 +34,16 @@ import apiClient, {
 } from '../api/client';
 
 // Mock 依赖
-jest.mock('expo-secure-store');
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(),
+  setItem: jest.fn(),
+  removeItem: jest.fn(),
+}));
 jest.mock('react-native-toast-message');
 
 // Mock axios
@@ -206,17 +215,75 @@ describe('Files API', () => {
 
   test('listShellFiles should return file list', async () => {
     const mockFiles = {
-      paths: ['workspace'],
       entries: [
-        { name: 'SOUL.md', path: 'workspace/SOUL.md', is_dir: false, size: 1024 },
-        { name: 'memory', path: 'workspace/memory', is_dir: true },
+        { name: 'SOUL.md', type: 'file', size: 1024 },
+        { name: 'memory', type: 'dir' },
       ],
     };
-    apiClient.get = jest.fn().mockResolvedValue({ data: mockFiles });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue(mockFiles),
+      headers: {
+        get: jest.fn().mockReturnValue('application/json'),
+      },
+    });
 
     const result = await listShellFiles('shell-1', 'workspace');
 
-    expect(apiClient.get).toHaveBeenCalledWith('/shells/shell-1/files/workspace');
-    expect(result).toEqual(mockFiles);
+    expect(global.fetch).toHaveBeenCalled();
+    expect(result).toEqual({
+      ...mockFiles,
+      entries: [
+        { name: 'SOUL.md', path: 'SOUL.md', is_dir: false, size: 1024, type: 'file' },
+        { name: 'memory', path: 'memory', is_dir: true, size: null, type: 'dir' },
+      ],
+    });
+  });
+
+  test('listShellFiles should refresh token and retry once on 401', async () => {
+    const SecureStore = require('expo-secure-store');
+    const axios = require('axios');
+    const mockFiles = {
+      entries: [
+        { name: 'workspace', type: 'dir' },
+      ],
+    };
+
+    SecureStore.getItemAsync.mockImplementation(async (key) => {
+      if (key === 'soul_access_token') return 'expired-token';
+      if (key === 'soul_refresh_token') return 'refresh-token';
+      return null;
+    });
+    axios.post.mockResolvedValue({
+      data: {
+        access_token: 'fresh-token',
+        refresh_token: 'fresh-refresh-token',
+      },
+    });
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue(mockFiles),
+        headers: {
+          get: jest.fn().mockReturnValue('application/json'),
+        },
+      });
+
+    const result = await listShellFiles('shell-1', 'workspace');
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer expired-token');
+    expect(global.fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh-token');
+    expect(result).toEqual({
+      ...mockFiles,
+      entries: [
+        { name: 'workspace', path: 'workspace', is_dir: true, size: null, type: 'dir' },
+      ],
+    });
   });
 });

@@ -17,7 +17,7 @@ import { APP_CONFIG, API_BASE_URL } from '../constants/config';
 
 export default function LoginScreen() {
   const { theme } = useTheme();
-  const { login, loginWithDingtalk } = useAuth();
+  const { login } = useAuth();
   
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -176,10 +176,11 @@ export default function LoginScreen() {
               <Text style={styles.qrText}>请使用钉钉扫码登录</Text>
             </View>
             <TouchableOpacity
-              style={styles.dingtalkButton}
+              style={[styles.dingtalkButton, styles.dingtalkButtonDisabled]}
               onPress={handleDingtalkLogin}
+              disabled
             >
-              <Text style={styles.dingtalkButtonText}>打开钉钉扫码</Text>
+              <Text style={styles.dingtalkButtonText}>开发中</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -323,6 +324,9 @@ const createStyles = (theme) => StyleSheet.create({
     paddingVertical: theme.spacing.md,
     paddingHorizontal: theme.spacing.xl,
     borderRadius: theme.borderRadius.md,
+  },
+  dingtalkButtonDisabled: {
+    opacity: 0.6,
   },
   dingtalkButtonText: {
     color: '#fff',

@@ -3,12 +3,16 @@
  */
 
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
-import { AuthProvider } from '../contexts/AuthContext';
+import { Text, View } from 'react-native';
+import { render, waitFor } from '@testing-library/react-native';
 import { ThemeProvider } from '../contexts/ThemeContext';
 
 // Mock 依赖
-jest.mock('expo-secure-store');
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
+}));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(),
   getItem: jest.fn(),
@@ -16,25 +20,14 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('react-native-toast-message');
 
-// 包装组件以提供上下文
-const renderWithProviders = (component) => {
-  return render(
-    <ThemeProvider>
-      <AuthProvider>
-        {component}
-      </AuthProvider>
-    </ThemeProvider>
-  );
-};
-
 describe('Context Providers', () => {
-  test('ThemeProvider should provide theme context', () => {
+  test('ThemeProvider should provide theme context', async () => {
     const TestComponent = () => {
-      const { theme, isDark } = require('../contexts/ThemeContext').useTheme();
+      const { isDark } = require('../contexts/ThemeContext').useTheme();
       return (
-        <test name="theme-container">
-          <test name="isDark">{isDark.toString()}</test>
-        </test>
+        <View testID="theme-container">
+          <Text testID="isDark">{isDark.toString()}</Text>
+        </View>
       );
     };
 
@@ -44,7 +37,10 @@ describe('Context Providers', () => {
       </ThemeProvider>
     );
 
-    expect(getByTestId('isDark').children[0]).toBeDefined();
+    await waitFor(() => {
+      expect(getByTestId('theme-container')).toBeTruthy();
+      expect(getByTestId('isDark').props.children).toBeDefined();
+    });
   });
 });
 

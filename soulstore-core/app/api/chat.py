@@ -126,9 +126,10 @@ async def chat_stream(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
 
     async def event_generator():
-        # Send initial connection confirmation
+        subscription = sse_manager.register(str(instance_id), session_key)
+        # 先注册订阅，再发送连接确认，避免首个 token 落在未订阅窗口内。
         yield "event: connected\ndata: {}\n\n"
-        async for chunk in sse_manager.subscribe(str(instance_id), session_key):
+        async for chunk in sse_manager.stream_queue(str(instance_id), session_key, subscription):
             if request is not None and await request.is_disconnected():
                 break
             yield chunk

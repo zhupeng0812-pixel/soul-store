@@ -1,6 +1,7 @@
 """File relay API: proxy HTTP requests to soul-agent sidecar containers via SSH direct-tcpip."""
 import json
 import uuid
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
@@ -48,6 +49,8 @@ async def _get_instance_and_port(
 async def get_instance_files(
     instance_id: uuid.UUID,
     path: str = "",
+    download: bool = False,
+    stat: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -55,6 +58,11 @@ async def get_instance_files(
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     instance, host_port, container_name = await _get_instance_and_port(db, instance_id, org_id)
     file_path = f"/files/{path}" if path else "/files"
+    query = urlencode(
+        {k: "true" for k, v in {"download": download, "stat": stat}.items() if v}
+    )
+    if query:
+        file_path = f"{file_path}?{query}"
 
     status_code, content_type, body = await ssh_service.proxy_file_request(
         db,

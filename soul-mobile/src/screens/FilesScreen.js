@@ -12,29 +12,16 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
 import { listOpenClawInstances } from '../api/shells';
 import { useTheme } from '../contexts/ThemeContext';
+import {
+  canAccessShellFiles,
+  compareShellsByAvailability,
+  getShellAvailability,
+} from '../utils/shellAvailability';
 
 // OpenClaw 实例卡片组件
 function InstanceCard({ instance, onPress, theme }) {
   const styles = createCardStyles(theme);
-  
-  // 部署状态颜色
-  const statusColors = {
-    pending: '#f59e0b',
-    configuring: '#3b82f6',
-    deployed: '#10b981',
-    failed: '#ef4444',
-    stopped: '#6b7280',
-  };
-  
-  const statusText = {
-    pending: '待部署',
-    configuring: '配置中',
-    deployed: '运行中',
-    failed: '部署失败',
-    stopped: '已停止',
-  };
-  
-  const statusColor = statusColors[instance.deploy_status] || theme.colors.textSecondary;
+  const availability = getShellAvailability({ shell_type: 'openclaw', ...instance });
   
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.7}>
@@ -51,10 +38,10 @@ function InstanceCard({ instance, onPress, theme }) {
       </View>
       
       <View style={styles.footer}>
-        <View style={[styles.statusBadge, { backgroundColor: `${statusColor}20` }]}>
-          <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-          <Text style={[styles.statusText, { color: statusColor }]}>
-            {statusText[instance.deploy_status] || instance.deploy_status}
+        <View style={[styles.statusBadge, { backgroundColor: `${availability.color}20` }]}>
+          <View style={[styles.statusDot, { backgroundColor: availability.color }]} />
+          <Text style={[styles.statusText, { color: availability.color }]}>
+            {availability.label}
           </Text>
         </View>
         
@@ -82,10 +69,13 @@ export default function FilesScreen() {
     
     try {
       const data = await listOpenClawInstances();
-      // 只显示已部署或运行中的实例
-      const activeInstances = data.filter(
-        inst => inst.deploy_status === 'deployed' || inst.deploy_status === 'configuring'
-      );
+      const normalizedInstances = data.map((inst) => ({
+        shell_type: 'openclaw',
+        ...inst,
+      }));
+      const activeInstances = normalizedInstances
+        .filter((inst) => canAccessShellFiles(inst))
+        .sort(compareShellsByAvailability);
       setInstances(activeInstances);
     } catch (error) {
       console.log('Load instances error:', error);
@@ -103,13 +93,13 @@ export default function FilesScreen() {
   // 首次加载
   useEffect(() => {
     loadInstances(true);
-  }, []);
+  }, [loadInstances]);
 
   // 页面聚焦时刷新
   useFocusEffect(
     useCallback(() => {
       loadInstances();
-    }, [])
+    }, [loadInstances])
   );
 
   // 下拉刷新
@@ -145,7 +135,7 @@ export default function FilesScreen() {
       <Text style={styles.emptyIcon}>🌀</Text>
       <Text style={styles.emptyTitle}>暂无可用实例</Text>
       <Text style={styles.emptySubtitle}>
-        没有运行中的 OpenClaw 实例
+        没有可访问文件的 OpenClaw 实例
       </Text>
     </View>
   );

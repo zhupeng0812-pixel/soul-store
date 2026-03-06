@@ -4,7 +4,7 @@
     "slug": "soul-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": null,
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "splash": {
       "backgroundColor": "#6366f1"
@@ -18,7 +18,11 @@
       "buildNumber": "1.0.0"
     },
     "android": {
-      "adaptiveIcon": null,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#6366f1"
+      },
+      "softwareKeyboardLayoutMode": "resize",
       "package": "com.soulstore.mobile",
       "versionCode": 1
     },
@@ -31,10 +35,6 @@
         }
       ]
     ],
-    "extra": {
-      "eas": {
-        "projectId": "soul-mobile-project"
-      }
-    }
+    "extra": {}
   }
 }

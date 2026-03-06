@@ -74,7 +74,7 @@ export async function deleteChatSession(instanceId, sessionKey) {
 export async function updateChatSessionTitle(instanceId, sessionKey, title) {
   const token = await getAccessToken();
   const encodedSessionKey = encodeURIComponent(sessionKey);
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}`, {
+  const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -93,10 +93,69 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
   const { onConnected, onToken, onMessage, onError, onReconnecting } = callbacks;
   
   let aborted = false;
-  let controller = null;
+  let request = null;
   let reconnectTimer = null;
   let retryCount = 0;
   const MAX_RETRIES = 5;
+  let buffer = '';
+  let lastProcessedIndex = 0;
+  let currentEvent = '';
+
+  function processChunk(chunk) {
+    if (!chunk) {
+      return;
+    }
+
+    buffer += chunk.replace(/\r\n/g, '\n');
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const line of lines) {
+      if (!line) {
+        currentEvent = '';
+        continue;
+      }
+
+      if (line.startsWith(':')) {
+        continue;
+      }
+
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+        continue;
+      }
+
+      if (!line.startsWith('data:')) {
+        continue;
+      }
+
+      const rawData = line.slice(5).trim();
+
+      try {
+        if (currentEvent === 'connected') {
+          retryCount = 0;
+          onConnected?.();
+        } else if (currentEvent === 'chat.token') {
+          const parsed = JSON.parse(rawData);
+          onToken?.(parsed.delta ?? parsed.content ?? rawData);
+        } else if (currentEvent === 'chat.message') {
+          const parsed = JSON.parse(rawData);
+          onMessage?.(parsed);
+        } else if (currentEvent === 'chat.error') {
+          const parsed = JSON.parse(rawData);
+          onError?.(parsed.message ?? parsed.detail ?? rawData, { type: 'chat' });
+        }
+      } catch (e) {
+        if (currentEvent === 'chat.token') {
+          onToken?.(rawData);
+        } else if (currentEvent === 'chat.error') {
+          onError?.(rawData, { type: 'chat' });
+        }
+      }
+
+      currentEvent = '';
+    }
+  }
   
   async function connect() {
     if (aborted) return;
@@ -108,74 +167,73 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
         session_key: sessionKey 
       });
       const url = `${API_BASE_URL}/api/v1/chat/stream?${params.toString()}`;
-      
-      controller = new AbortController();
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-      
-      if (!response.ok || !response.body) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      
-      // 连接成功
-      retryCount = 0;
-      onConnected?.();
-      
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let currentEvent = '';
-      
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            const rawData = line.slice(5).trim();
-            
-            try {
-              if (currentEvent === 'connected') {
-                // 连接确认
-              } else if (currentEvent === 'chat.token') {
-                const parsed = JSON.parse(rawData);
-                onToken?.(parsed.delta ?? parsed.content ?? rawData);
-              } else if (currentEvent === 'chat.message') {
-                const parsed = JSON.parse(rawData);
-                onMessage?.(parsed);
-              } else if (currentEvent === 'chat.error') {
-                const parsed = JSON.parse(rawData);
-                onError?.(parsed.message ?? parsed.detail ?? rawData);
-              }
-            } catch (e) {
-              // 解析失败，返回原始数据
-              if (currentEvent === 'chat.token') {
-                onToken?.(rawData);
-              }
-            }
-            currentEvent = '';
+      buffer = '';
+      currentEvent = '';
+      lastProcessedIndex = 0;
+
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        request = xhr;
+
+        xhr.open('GET', url, true);
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.setRequestHeader('Accept', 'text/event-stream');
+
+        xhr.onreadystatechange = () => {
+          if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED && xhr.status >= 400) {
+            reject(new Error(`HTTP ${xhr.status}`));
           }
-        }
-      }
-      
-      // 流正常结束，尝试重连
+
+          if (xhr.readyState === XMLHttpRequest.DONE) {
+            if (aborted) {
+              resolve();
+              return;
+            }
+
+            if (xhr.status >= 200 && xhr.status < 300) {
+              const remaining = xhr.responseText?.slice(lastProcessedIndex) || '';
+              processChunk(remaining);
+              lastProcessedIndex = xhr.responseText?.length || lastProcessedIndex;
+              resolve();
+              return;
+            }
+
+            reject(new Error(`HTTP ${xhr.status || 0}`));
+          }
+        };
+
+        xhr.onprogress = () => {
+          const nextText = xhr.responseText?.slice(lastProcessedIndex) || '';
+          if (!nextText) {
+            return;
+          }
+
+          lastProcessedIndex = xhr.responseText.length;
+          processChunk(nextText);
+        };
+
+        xhr.onerror = () => {
+          reject(new Error('连接失败'));
+        };
+
+        xhr.ontimeout = () => {
+          reject(new Error('连接超时'));
+        };
+
+        xhr.onabort = () => {
+          resolve();
+        };
+
+        xhr.send();
+      });
+
       if (!aborted) {
         scheduleReconnect();
       }
     } catch (error) {
       if (error.name === 'AbortError') return;
       
-      onError?.(error.message ?? '连接失败');
+      onError?.(error.message ?? '连接失败', { type: 'transport' });
       
       if (!aborted) {
         scheduleReconnect();
@@ -203,6 +261,9 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
   return function cleanup() {
     aborted = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (controller) controller.abort();
+    if (request) {
+      request.abort();
+      request = null;
+    }
   };
 }

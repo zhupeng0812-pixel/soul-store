@@ -22,30 +22,46 @@ def _key(instance_id: str, session_key: str) -> tuple[str, str]:
     return (instance_id, session_key)
 
 
-async def subscribe(instance_id: str, session_key: str) -> AsyncIterator[str]:
-    """订阅 SSE 事件流。生成器返回 SSE 格式字符串。"""
+def register(instance_id: str, session_key: str) -> asyncio.Queue:
+    """注册 SSE 订阅者并返回该订阅的队列。"""
     q: asyncio.Queue = asyncio.Queue(maxsize=200)
     k = _key(instance_id, session_key)
     _subscribers.setdefault(k, []).append(q)
     logger.debug(f"[sse] subscribed {k}")
+    return q
+
+
+def unregister(instance_id: str, session_key: str, q: asyncio.Queue) -> None:
+    """注销 SSE 订阅者。"""
+    k = _key(instance_id, session_key)
+    queues = _subscribers.get(k, [])
+    if q in queues:
+        queues.remove(q)
+    if not queues:
+        _subscribers.pop(k, None)
+    logger.debug(f"[sse] unsubscribed {k}")
+
+
+async def stream_queue(instance_id: str, session_key: str, q: asyncio.Queue) -> AsyncIterator[str]:
+    """消费指定队列中的 SSE 事件。"""
     try:
         while True:
             try:
                 data = await asyncio.wait_for(q.get(), timeout=25)
                 if data is None:
-                    # 关闭信号
                     break
                 yield data
             except asyncio.TimeoutError:
-                # 发送 keepalive 注释行
                 yield ": keepalive\n\n"
     finally:
-        queues = _subscribers.get(k, [])
-        if q in queues:
-            queues.remove(q)
-        if not queues:
-            _subscribers.pop(k, None)
-        logger.debug(f"[sse] unsubscribed {k}")
+        unregister(instance_id, session_key, q)
+
+
+async def subscribe(instance_id: str, session_key: str) -> AsyncIterator[str]:
+    """订阅 SSE 事件流。生成器返回 SSE 格式字符串。"""
+    q = register(instance_id, session_key)
+    async for chunk in stream_queue(instance_id, session_key, q):
+        yield chunk
 
 
 async def publish(instance_id: str, session_key: str, event: str, data: dict) -> None:
