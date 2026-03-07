@@ -10,6 +10,7 @@ updated: 2026-03-07
 related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
+  - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
 ---
@@ -45,6 +46,8 @@ Sprint D 关注的是“能否把前面三轮能力收成一个可交付产品�
 2. 多人协作权限模型
 3. 本地智能体注册为云端实例
 4. 技能市场商业化
+5. 本地 MCP 执行链路
+6. `PDF` 交接包导出
 
 ## 需求拆解
 
@@ -52,7 +55,7 @@ Sprint D 关注的是“能否把前面三轮能力收成一个可交付产品�
 
 功能要求：
 
-1. 展示官方技能、组织技能和当前实例已安装技能
+1. 展示官方技能、组织技能和当前远程实例已安装技能
 2. 技能卡片需展示：
    - 名称
    - 描述
@@ -60,7 +63,7 @@ Sprint D 关注的是“能否把前面三轮能力收成一个可交付产品�
    - 版本
    - 依赖要求
    - 风险级别
-3. 支持安装、卸载、启用、禁用
+3. 支持安装、卸载、启用、禁用远程实例技能
 4. 对依赖不满足的技能，给出明确原因
 
 前后端协议：

@@ -10,6 +10,7 @@ updated: 2026-03-07
 related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
+  - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
 ---
@@ -79,9 +80,16 @@ Sprint A 必须解决“桌面客户端能不能作为一个稳定工作台启�
    - `workspace_type`
    - `shell_binding_type`
    - `local_root_path`
+   - `remote_instance_id`
+   - `remote_root_path`
+   - `server_origin`
+   - `account_id`
+   - `material_root`
+   - `output_root`
    - `favorite`
    - `last_opened_at`
    - `created_at`
+   - `updated_at`
 2. 支持“打开本地目录作为工作区”
 3. 支持“最近工作区”列表，并按本地临时 / 本地 Shell / 远程 Shell 分组
 4. 支持“资料区 / 输出区”本地映射配置
@@ -92,6 +100,7 @@ Sprint A 必须解决“桌面客户端能不能作为一个稳定工作台启�
 2. `workspace_id` 由客户端生成并稳定持久化
 3. 输出区默认使用工作区内固定子目录，如 `outputs/`
 4. Sprint A 必须先建立统一工作区对象模型，为后续本地 Shell 和远程 Shell 工作区复用
+5. 即使 Sprint A 尚未正式接入远程工作区，远程字段也必须预埋，不允许后续再改主对象结构
 
 ### A-03 文件树与预览
 

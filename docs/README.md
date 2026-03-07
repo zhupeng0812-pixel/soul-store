@@ -28,6 +28,8 @@
 - 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
 - 桌面端交互设计基线：`docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md`
+- 桌面端技术可行性分析：`docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md`
+- 桌面端本地 Shell 持久化与记忆模型：`docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md`
 - Phase 1–6 总结：`docs/summary/release-1.0-foundation-summary-20260303.md`
 
 ## 归档说明

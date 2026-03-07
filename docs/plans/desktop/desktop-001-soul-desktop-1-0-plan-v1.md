@@ -9,6 +9,8 @@ created: 2026-03-07
 updated: 2026-03-07
 related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
+  - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
+  - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
@@ -32,6 +34,7 @@ related_docs:
 4. 给出各 sprint 的交互闭环和关键实现方案，便于后续继续拆任务
 
 交互基线以 [desktop-001-soul-desktop-interaction-plan-v1.md](./desktop-001-soul-desktop-interaction-plan-v1.md) 为准，尤其是“工作区 = 智能体容器”“远程实例 = 远程 Shell 工作区”“不做应用级本地/远程模式切换”这三条。
+技术可行性与框架选型以 [desktop-001-soul-desktop-technical-feasibility-plan-v1.md](./desktop-001-soul-desktop-technical-feasibility-plan-v1.md) 为准，尤其是本地 Runtime、文件支持矩阵和 ask / plan / agent 统一事件协议。
 
 ## 规划基线
 
@@ -42,6 +45,16 @@ related_docs:
 3. 本地工作区采用“本地独立 Runtime 进程”方案，不将 Agent 逻辑直接塞入 Renderer
 4. 本地长任务在 `1.0` 不要求关闭应用后继续运行；远程长任务由云端实例承载
 5. 企业策略下发、桌面专属配置同步、多人实时协作均不作为 `1.0.0` 阻塞项
+
+## 1.0 冻结边界
+
+当前版本已冻结以下结论，后续 Sprint 默认以此为准，不再反复讨论：
+
+1. 本地工作区负责完整任务可视化；远程 Shell 工作区在 `1.0.0` 只承诺消息流、连接状态、最近结果与日志摘要
+2. 技能中心优先接入云端 `skills` 与实例技能；本地 MCP 与本地命令型扩展延后到 `1.0.x / 1.1`
+3. 交接包首发只做 `Markdown + 文件夹`；`PDF` 导出降级到 `1.0.x`
+4. 本地 Shell 工作区只做本地身份与记忆模型，不做注册成云端 `Shell` 的完整生命周期
+5. 本地 Runtime 事件协议为前端的主协议；远程事件在 `1.0.0` 只要求映射其可得子集
 
 ## 交付批次
 
@@ -60,10 +73,10 @@ related_docs:
 | --- | --- | --- | --- | --- |
 | D10-01 工作区与文件管理 | 主实现 | 增强 | 远程工作区接入 | 收口 |
 | D10-02 智能体共创会话 | 会话壳与草稿 | 主实现 | 远程会话接入 | 收口 |
-| D10-03 任务执行与可控操作 | 交互预埋 | 主实现 | 远程任务映射 | 收口 |
+| D10-03 任务执行与可控操作 | 交互预埋 | 本地任务可视化主实现 | 远程信息流映射 | 收口 |
 | D10-04 远程协作模式 | 预留入口 | 不做 | 主实现 | 收口 |
 | D10-05 本地工作区与本地 Shell | 配置壳 | 主实现 | 不做 | 收口 |
-| D10-06 技能与 MCP | 入口占位 | 本地能力模型 | 远程数据接线 | 主实现 |
+| D10-06 技能中心与扩展能力接入 | 入口占位 | 不做本地 MCP | 远程数据接线 | 远程技能主实现 |
 | D10-07 账号与设置 | 主实现 | 增强 | 云端联动 | 收口 |
 | D10-08 协作交接 | 不做 | 本地导出基础 | 云端结果回写 | 主实现 |
 | D10-09 安全与审计 | 本地权限基线 | 本地动作确认 | 云端权限复用 | 主实现 |
@@ -107,6 +120,78 @@ related_docs:
 2. SSE：远程聊天流式返回
 3. 认证：`JWT access token + refresh token`
 4. 权限：完全复用服务端组织边界和资源归属规则
+
+## 规范对象模型附录
+
+桌面端 `1.0` 的正式对象模型至少收口以下 5 个对象。Sprint A 起不得再各模块自定义私有版本。
+
+### Workspace
+
+| 字段 | 说明 |
+| --- | --- |
+| `workspace_id` | 客户端稳定主键 |
+| `name` | 工作区名称 |
+| `workspace_type` | `local_temp / local_shell / remote_shell` |
+| `shell_binding_type` | `none / local / remote` |
+| `local_root_path` | 本地工作区根目录；远程工作区为空 |
+| `remote_instance_id` | 远程实例 ID；仅远程工作区必填 |
+| `remote_root_path` | 远程工作区根路径 |
+| `server_origin` | 远程 API 基地址或环境标识 |
+| `account_id` | 关联账号标识，多账号预留 |
+| `material_root` | 资料区相对路径 |
+| `output_root` | 输出区相对路径 |
+| `favorite` | 是否固定 |
+| `last_opened_at` | 最近打开时间 |
+| `created_at / updated_at` | 创建与更新时间 |
+
+### Shell Binding
+
+| 字段 | 说明 |
+| --- | --- |
+| `binding_id` | 绑定对象 ID |
+| `binding_type` | `none / local / remote` |
+| `shell_name` | 本地 Shell 名称或远程实例展示名 |
+| `shell_identity_ref` | 本地 Shell 身份引用或远程实例引用 |
+| `memory_policy` | `none / local_persistent / remote_managed` |
+| `org_id` | 远程实例所属组织；本地为空 |
+
+### Session
+
+| 字段 | 说明 |
+| --- | --- |
+| `session_id` | 桌面端会话 ID |
+| `workspace_id` | 所属工作区 |
+| `backend_session_key` | 远程会话 key；本地为空 |
+| `title` | 会话标题 |
+| `mode` | `ask / plan / agent` |
+| `model_profile_id` | 本地模型配置引用或远程模型快照引用 |
+| `context_refs` | 当前绑定的文件、目录、快照 |
+| `created_at / updated_at` | 创建与更新时间 |
+
+### Run
+
+| 字段 | 说明 |
+| --- | --- |
+| `run_id` | 单次任务执行 ID |
+| `session_id` | 所属会话 |
+| `origin` | `local / remote` |
+| `mode` | `ask / plan / agent` |
+| `state` | `created / planning / waiting_for_approval / running / completed / failed / cancelled` |
+| `last_event_id` | 最近处理事件 ID |
+| `resume_ref` | 本地恢复索引或远程结果入口 |
+| `created_at / updated_at` | 创建与更新时间 |
+
+### Artifact
+
+| 字段 | 说明 |
+| --- | --- |
+| `artifact_id` | 产物 ID |
+| `workspace_id` | 所属工作区 |
+| `run_id` | 关联执行 |
+| `artifact_type` | `file / summary / handoff / note` |
+| `storage_kind` | `local / remote / cache` |
+| `path_or_ref` | 文件路径或远程引用 |
+| `created_at` | 产出时间 |
 
 ## 平台 API 依赖与缺口
 
@@ -234,10 +319,11 @@ related_docs:
 3. 本地智能体注册成云端 `Shell` 的完整生命周期
 4. `docx / xlsx / pptx` 的深度编辑器
 5. 桌面端专属商业化插件市场
+6. 本地 MCP 执行链路与本地命令型扩展
+7. `PDF` 形式的交接包导出
 
-## 进入开发前需要锁定的决策
+## 进入开发前仍需锁定的决策
 
 1. `Electron` 是否作为正式技术基线冻结
-2. 本地 Runtime 是否复用现有 Python Agent 能力
-3. `docx / xlsx / pptx` 在 `1.0.0` 的最小预览策略
-4. 客户端日志、崩溃上报和自动更新的分发方案
+2. `docx / xlsx / pptx` 在 `1.0.0` 的最小预览策略
+3. 客户端日志、崩溃上报和自动更新的分发方案

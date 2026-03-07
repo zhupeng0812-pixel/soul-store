@@ -10,6 +10,7 @@ updated: 2026-03-07
 related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
+  - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
 ---
@@ -30,7 +31,8 @@ Sprint C 要解决的是“桌面端如何成为 `soulstore-core` 的正式客�
 3. 浏览远程工作区文件
 4. 上传本地资料到远程工作区
 5. 在远程 Shell 工作区中聊天并消费 SSE 流
-6. 在权限不足、实例离线、文件访问失败时得到明确反馈
+6. 看到明确的连接状态、最近结果入口与日志摘要
+7. 在权限不足、实例离线、文件访问失败时得到明确反馈
 
 ## 范围边界
 
@@ -48,6 +50,7 @@ Sprint C 要解决的是“桌面端如何成为 `soulstore-core` 的正式客�
 2. 企业策略下发
 3. 多人协作
 4. 本地智能体注册为云端 `Shell`
+5. 远程完整步骤流回放与远程审批流
 
 ## 需求拆解
 
@@ -128,7 +131,8 @@ Sprint C 要解决的是“桌面端如何成为 `soulstore-core` 的正式客�
 1. 支持远程会话列表、会话历史、发送消息、流式回复
 2. 支持上传附件后作为远程会话附件发送
 3. 支持重命名远程会话
-4. 远程消息区 UI 复用 Sprint B 的消息与事件容器
+4. 远程消息区 UI 复用 Sprint B 的消息容器和运行状态区域
+5. `1.0.0` 只要求展示消息流、连接状态、错误上下文、最近结果入口，不要求服务端输出本地等价的 `tool.*` 事件
 
 前后端协议：
 
@@ -145,7 +149,8 @@ Sprint C 要解决的是“桌面端如何成为 `soulstore-core` 的正式客�
 
 1. 远程附件 `path` 必须是远程工作区相对路径
 2. 远程聊天流优先消费 SSE 原始事件，再映射到桌面端消息流 UI
-3. `1.0` 不要求服务端输出完整任务步骤事件，桌面端只对消息、错误、连接状态做统一映射
+3. `1.0` 不要求服务端输出完整任务步骤事件，桌面端只对消息、错误、连接状态、最近结果入口做统一映射
+4. 远程 UI 不伪造本地 `tool.proposed / tool.completed` 等细粒度步骤事件
 
 ### C-05 权限与异常边界
 
@@ -200,7 +205,7 @@ Sprint C 重点是桌面端与 `soulstore-core` 的正式协议收口。
 
 1. 做统一 `Cloud Adapter` 层，屏蔽 token 刷新、错误码转换、SSE 管理
 2. 做统一“远程工作区适配器”，让 UI 不感知底层是本地路径还是远程 API
-3. 远程聊天不单独做新页面，直接复用 Sprint B 的会话容器
+3. 远程聊天不单独做新页面，直接复用 Sprint B 的会话容器，但只消费远程可得的信息流子集
 4. `1.0` 远程 Shell 工作区只使用平台现有 API，不额外要求 sidecar 暴露外网接口
 
 ## Exit Criteria
@@ -211,7 +216,8 @@ Sprint C 结束时必须满足：
 2. 用户可看到自己有权限的远程 Shell 工作区
 3. 用户可浏览远程工作区并上传下载文件
 4. 用户可在远程 Shell 工作区中聊天并稳定接收 SSE 消息
-5. 权限不足、实例离线、token 过期等异常有清晰反馈
+5. 用户可看到连接状态、最近结果入口和日志摘要
+6. 权限不足、实例离线、token 过期等异常有清晰反馈
 
 ## 上游依赖与风险
 

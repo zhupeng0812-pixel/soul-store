@@ -62,7 +62,7 @@ related_docs:
 │  ┌────┐  │  ┌─────────┐ ┌─────────┐   │  ┌──────────┐  │
 │  │ 🏠 │  │  │ 标签页 A │ │ 标签页 B │   │  │ 属性/会话   │  │
 │  │ 📁 │  │  ├─────────┴─┴─────────┤   │  │ 技能/预览   │  │
-│  │ 💬 │  │  │                      │   │  │ 执行记录   │  │
+│  │ 🛠️ │  │  │                      │   │  │ 执行记录   │  │
 │  │ ⚙️ │  │  │    工作区/文件/聊天    │   │  └──────────┘  │
 │  └────┘  │  │                      │   │                │
 │          │  └──────────────────────┘   │                │
@@ -92,7 +92,7 @@ interface LayoutConfig {
   sidebar: {
     width: number;        // 默认 240px，范围 200-400px
     collapsed: boolean;   // 是否收起（仅显示图标）
-    activeSection: 'home' | 'workspace' | 'chat' | 'skills' | 'settings';
+    activeSection: 'home' | 'workspace' | 'skills' | 'settings';
   };
   rightPanel: {
     width: number;        // 默认 320px，范围 280-480px
@@ -791,7 +791,7 @@ interface MessageRendering {
    │                                         │
    │ [预览交接说明]                          │
    │                                         │
-   │ 格式：○ 压缩包  ○ PDF报告  ● 两者        │
+   │ 格式：● Markdown + 文件夹                │
    │                                         │
    │         [取消]        [创建交接包]       │
    └─────────────────────────────────────────┘

@@ -10,6 +10,8 @@ updated: 2026-03-07
 related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
+  - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
+  - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
 ---
@@ -85,6 +87,7 @@ Sprint B 必须让桌面端从“文件工作台”升级到“能和智能体�
 
 1. “注册为 Shell”是工作区升级，不是新建第二个工作区
 2. 本地 Shell 的记忆与配置优先本地持久化，不等待云端对象模型
+3. 本地 Shell 的持久化、克隆、降级和记忆文件结构以 `desktop-001-local-shell-persistence-and-memory-plan-v1.md` 为准
 
 ### B-02 本地模型接入
 
@@ -112,23 +115,31 @@ Sprint B 必须让桌面端从“文件工作台”升级到“能和智能体�
 功能要求：
 
 1. 本地 Runtime 必须输出结构化事件流，而不是只输出最终文本
-2. 事件至少分为：
-   - `message.started`
+2. 首版事件协议统一按 `run / message / tool / artifact` 四类对象命名
+3. 事件至少分为：
+   - `run.created`
+   - `run.mode_selected`
+   - `run.planning_started`
+   - `run.plan_ready`
    - `message.delta`
    - `message.completed`
-   - `action.proposed`
-   - `action.confirmed`
-   - `action.rejected`
-   - `action.running`
-   - `action.completed`
-   - `action.failed`
-3. Renderer 根据事件流驱动右侧任务面板和消息区状态
-4. 对写文件、删除文件、覆盖文件动作，必须先产生 `action.proposed`
+   - `tool.proposed`
+   - `tool.approved`
+   - `tool.rejected`
+   - `tool.started`
+   - `tool.completed`
+   - `tool.failed`
+   - `artifact.created`
+   - `run.completed`
+   - `run.failed`
+4. Renderer 根据事件流驱动右侧任务面板和消息区状态
+5. 对写文件、删除文件、覆盖文件动作，必须先产生 `tool.proposed`
 
 关键实现方案：
 
-1. 统一本地 Runtime 事件协议，为 Sprint C 的远程消息映射预留相同 UI 通道
+1. 统一本地 Runtime 事件协议，作为前端主协议；Sprint C 的远程消息仅映射其子集
 2. `1.0` 不做真正检查点恢复，只保留任务上下文、错误原因和最近结果
+3. 本地任务可视化是 `1.0` 的主闭环，不以远程服务端是否输出结构化步骤事件为前提
 
 ### B-04 文件写入与结果落盘
 
@@ -145,7 +156,7 @@ Sprint B 必须让桌面端从“文件工作台”升级到“能和智能体�
 
 1. 首次授权本地工作区目录时，要明确告知可访问范围
 2. 本地 Runtime 默认只有当前工作区访问权
-3. 外部网络访问和自定义工具能力先默认关闭
+3. 外部网络访问、本地 MCP 和自定义工具能力先默认关闭；`1.0.0` 不接入本地 MCP 执行链路
 4. 危险动作必须由用户确认
 
 ## 客户端内协议
@@ -157,22 +168,25 @@ Sprint B 重点定义 `Renderer <-> Local Runtime` 协议。
 | 协议名 | 请求内容 | 说明 |
 | --- | --- | --- |
 | `runtime.session.create` | `workspace_id + model_profile_id + title` | 创建本地会话 |
-| `runtime.chat.send` | `conversation_id + message + context_refs` | 发送消息 |
-| `runtime.action.respond` | `action_id + approve/reject + extra_args` | 响应待确认动作 |
-| `runtime.task.cancel` | `task_id` | 取消当前任务 |
+| `runtime.run.start` | `session_id + mode + message + context_refs` | 发起 ask / plan / agent 执行 |
+| `runtime.tool.respond` | `run_id + tool_call_id + approve/reject + extra_args` | 响应待确认工具动作 |
+| `runtime.run.cancel` | `run_id` | 取消当前执行 |
 | `runtime.model.test` | 模型配置 | 测试连通性 |
 
 ### 事件类协议
 
 | 事件名 | 关键字段 | 用途 |
 | --- | --- | --- |
-| `session.updated` | `conversation_id` | 会话元数据变更 |
-| `message.delta` | `conversation_id + text` | 流式输出 |
-| `action.proposed` | `action_id + action_type + summary + target` | 等待用户确认 |
-| `action.running` | `action_id + progress` | 执行中 |
-| `action.completed` | `action_id + result` | 完成 |
-| `action.failed` | `action_id + error` | 失败 |
-| `task.completed` | `task_id + artifact_refs` | 任务结束 |
+| `session.updated` | `session_id` | 会话元数据变更 |
+| `run.created` | `run_id + mode` | 执行已创建 |
+| `run.plan_ready` | `run_id + plan_summary` | Plan 结果就绪 |
+| `message.delta` | `run_id + text` | 流式输出 |
+| `tool.proposed` | `run_id + tool_call_id + summary + target` | 等待用户确认 |
+| `tool.started` | `run_id + tool_call_id + progress` | 执行中 |
+| `tool.completed` | `run_id + tool_call_id + result` | 完成 |
+| `tool.failed` | `run_id + tool_call_id + error` | 失败 |
+| `artifact.created` | `run_id + artifact_refs` | 新产物生成 |
+| `run.completed` | `run_id + artifact_refs` | 任务结束 |
 
 ## 前后端协议
 
@@ -212,6 +226,7 @@ Sprint B 默认不依赖 `soulstore-core` 完成本地共创闭环。若用户�
 3. 本地工具边界先收窄到工作区文件读写，不提前打开系统级操作
 4. 本地长任务不做后台 daemon，只做状态恢复和结果恢复
 5. 本地 Shell 先作为本地持久化身份实现，不提前耦合云端注册链路
+6. 本地任务执行区是 `1.0` 唯一需要完整步骤可视化的实现，不把远程消息流强拉成同等协议能力
 
 ## Exit Criteria
 
