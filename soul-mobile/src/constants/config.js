@@ -1,7 +1,23 @@
+import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
 function normalizeUrl(value) {
   return typeof value === 'string' ? value.trim().replace(/\/$/, '') : '';
+}
+
+function normalizePort(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function getExpoExtra() {
+  return Constants?.expoConfig?.extra
+    || Constants?.manifest?.extra
+    || Constants?.manifest2?.extra
+    || {};
 }
 
 function getExpoDevServerOrigin() {
@@ -33,7 +49,10 @@ function deriveApiUrl(serverUrl) {
 
   try {
     const parsed = new URL(normalized);
-    const apiPort = normalizeUrl(process.env.EXPO_PUBLIC_API_PORT) || '8000';
+    const extra = getExpoExtra();
+    const apiPort = normalizePort(extra.soulstoreCoreApiPort)
+      || normalizePort(process.env.EXPO_PUBLIC_API_PORT)
+      || '8000';
     parsed.port = apiPort;
     parsed.pathname = '';
     parsed.search = '';
@@ -47,13 +66,22 @@ function deriveApiUrl(serverUrl) {
 const configuredApiUrl = normalizeUrl(process.env.EXPO_PUBLIC_API_URL);
 const configuredServerUrl = normalizeUrl(process.env.EXPO_PUBLIC_SERVER_URL);
 const inferredServerUrl = getExpoDevServerOrigin();
+const primaryServerUrl = Platform.OS === 'web'
+  ? (inferredServerUrl || configuredServerUrl)
+  : (configuredServerUrl || inferredServerUrl);
+const secondaryServerUrl = Platform.OS === 'web'
+  ? configuredServerUrl
+  : inferredServerUrl;
 
 // API 配置
-// 优先使用显式 API 地址；未配置时，自动复用当前前端/Expo 所在主机 IP，并切到 API 端口。
+// 优先使用显式 API 地址。
+// Web 端优先复用当前浏览器页面的 host；原生端优先复用 EXPO_PUBLIC_SERVER_URL / Expo 主机。
+// 二者都会将端口切到 soulstore-core 当前配置的端口。
+// 若拿不到 core 端口，最后才回退到 EXPO_PUBLIC_API_PORT / 8000。
 export const API_BASE_URL =
   configuredApiUrl ||
-  deriveApiUrl(configuredServerUrl) ||
-  deriveApiUrl(inferredServerUrl) ||
+  deriveApiUrl(primaryServerUrl) ||
+  deriveApiUrl(secondaryServerUrl) ||
   'http://127.0.0.1:8000';
 
 // 应用配置

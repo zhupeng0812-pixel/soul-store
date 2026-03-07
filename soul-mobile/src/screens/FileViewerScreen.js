@@ -5,16 +5,18 @@ import {
   ScrollView,
   StyleSheet,
   ActivityIndicator,
-  TouchableOpacity,
   TextInput,
   Alert,
   Platform,
 } from 'react-native';
 import { useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Markdown from 'react-native-markdown-display';
 import Toast from 'react-native-toast-message';
 import { getShellFile, putShellFile } from '../api/files';
 import { useTheme } from '../contexts/ThemeContext';
+import { FeedbackCard, SurfaceCard } from '../components/ui/Cards';
+import { PillButton, StatusBadge } from '../components/ui/Actions';
 
 // 判断文件是否为文本文件
 function isTextFile(filename) {
@@ -54,6 +56,7 @@ function isCodeFile(filename) {
 
 export default function FileViewerScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const route = useRoute();
   const { shellId, filePath, fileName, fileSize } = route.params || {};
   const resolvedFileName = typeof fileName === 'string' && fileName.trim()
@@ -164,8 +167,10 @@ export default function FileViewerScreen() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.loadingText}>加载中...</Text>
+        <FeedbackCard theme={theme}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.loadingText}>正在读取文件内容…</Text>
+        </FeedbackCard>
       </View>
     );
   }
@@ -174,10 +179,10 @@ export default function FileViewerScreen() {
   if (error) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>{error}</Text>
-        <TouchableOpacity style={styles.retryButton} onPress={loadFile}>
-          <Text style={styles.retryButtonText}>重试</Text>
-        </TouchableOpacity>
+        <FeedbackCard theme={theme}>
+          <Text style={styles.errorText}>{error}</Text>
+          <PillButton label="重试" onPress={loadFile} theme={theme} variant="primary" />
+        </FeedbackCard>
       </View>
     );
   }
@@ -186,55 +191,81 @@ export default function FileViewerScreen() {
   if (!isText) {
     return (
       <View style={styles.binaryContainer}>
-        <Text style={styles.binaryIcon}>📎</Text>
-        <Text style={styles.binaryTitle}>二进制文件</Text>
-        <Text style={styles.binarySubtitle}>
-          {displayFileName}
-        </Text>
-        <Text style={styles.binarySize}>
-          大小: {fileSize ? (fileSize / 1024).toFixed(2) + ' KB' : '未知'}
-        </Text>
+        <FeedbackCard theme={theme}>
+          <Text style={styles.binaryIcon}>📎</Text>
+          <Text style={styles.binaryTitle}>二进制文件</Text>
+          <Text style={styles.binarySubtitle}>
+            {displayFileName}
+          </Text>
+          <Text style={styles.binarySize}>
+            大小: {fileSize ? (fileSize / 1024).toFixed(2) + ' KB' : '未知'}
+          </Text>
+        </FeedbackCard>
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-      {/* 工具栏 */}
-      <View style={styles.toolbar}>
-        {isEditing ? (
-          <>
-            <TouchableOpacity 
-              style={[styles.toolbarButton, styles.cancelButton]} 
-              onPress={handleCancel}
-            >
-              <Text style={styles.toolbarButtonText}>取消</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={[styles.toolbarButton, styles.saveButton]} 
-              onPress={handleSave}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={[styles.toolbarButtonText, styles.saveButtonText]}>
-                  保存
-                </Text>
-              )}
-            </TouchableOpacity>
-          </>
-        ) : (
-          <TouchableOpacity 
-            style={styles.toolbarButton}
-            onPress={() => setIsEditing(true)}
-          >
-            <Text style={styles.toolbarButtonText}>编辑</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+      <SurfaceCard theme={theme} style={[styles.headerCard, { marginTop: insets.top + theme.spacing.md }]} padding="md">
+        <View style={styles.headerTop}>
+          <View style={styles.headerIconWrap}>
+            <Text style={styles.headerIcon}>📄</Text>
+          </View>
+          <View style={styles.headerCopy}>
+            <Text style={styles.headerTitle} numberOfLines={1}>{displayFileName}</Text>
+            <Text style={styles.headerSubtitle} numberOfLines={2}>
+              {filePath || '未知路径'}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.infoRow}>
+          <StatusBadge
+            label={isMarkdownFile(resolvedFileName) ? 'Markdown' : isCodeFile(resolvedFileName) ? '代码文件' : '文本文件'}
+            theme={theme}
+            showDot={false}
+            style={styles.infoBadge}
+          />
+          <StatusBadge
+            label={fileSize ? `${(fileSize / 1024).toFixed(1)} KB` : '大小未知'}
+            theme={theme}
+            showDot={false}
+            style={styles.infoBadge}
+          />
+          <StatusBadge
+            label={isEditing ? '编辑中' : '只读'}
+            theme={theme}
+            color={isEditing ? theme.colors.primary : undefined}
+            showDot={false}
+            style={styles.infoBadge}
+          />
+        </View>
 
-      {/* 文件内容 */}
+        <View style={styles.toolbar}>
+          {isEditing ? (
+            <>
+              <PillButton
+                label="取消"
+                onPress={handleCancel}
+                theme={theme}
+                variant="ghost"
+              />
+              <PillButton
+                label="保存"
+                onPress={handleSave}
+                disabled={isSaving}
+                loading={isSaving}
+                theme={theme}
+                variant="primary"
+                style={styles.toolbarButton}
+              />
+            </>
+          ) : (
+            <PillButton label="编辑" onPress={() => setIsEditing(true)} theme={theme} />
+          )}
+        </View>
+      </SurfaceCard>
+
       {isEditing ? (
         <TextInput
           style={styles.editor}
@@ -246,17 +277,19 @@ export default function FileViewerScreen() {
           autoCorrect={false}
         />
       ) : (
-        <ScrollView style={styles.content}>
-          {isMarkdownFile(resolvedFileName) ? (
-            <Markdown
-              style={markdownStyles(theme)}
-            >
-              {content}
-            </Markdown>
-          ) : (
-            <Text style={styles.plainText}>{content}</Text>
-          )}
-        </ScrollView>
+        <SurfaceCard theme={theme} style={styles.contentCard} contentStyle={styles.contentCardInner} padding="none">
+          <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
+            {isMarkdownFile(resolvedFileName) ? (
+              <Markdown
+                style={markdownStyles(theme)}
+              >
+                {content}
+              </Markdown>
+            ) : (
+              <Text style={styles.plainText}>{content}</Text>
+            )}
+          </ScrollView>
+        </SurfaceCard>
       )}
     </View>
   );
@@ -265,13 +298,14 @@ export default function FileViewerScreen() {
 const createStyles = (theme) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.background,
+    backgroundColor: theme.colors.surface,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: theme.colors.background,
+    backgroundColor: theme.colors.surface,
+    padding: theme.spacing.lg,
   },
   loadingText: {
     marginTop: theme.spacing.md,
@@ -282,7 +316,7 @@ const createStyles = (theme) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: theme.spacing.lg,
-    backgroundColor: theme.colors.background,
+    backgroundColor: theme.colors.surface,
   },
   errorText: {
     ...theme.typography.body,
@@ -290,22 +324,12 @@ const createStyles = (theme) => StyleSheet.create({
     textAlign: 'center',
     marginBottom: theme.spacing.md,
   },
-  retryButton: {
-    backgroundColor: theme.colors.primary,
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.md,
-    borderRadius: theme.borderRadius.md,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
   binaryContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: theme.spacing.lg,
-    backgroundColor: theme.colors.background,
+    backgroundColor: theme.colors.surface,
   },
   binaryIcon: {
     fontSize: 80,
@@ -325,44 +349,80 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.bodySmall,
     color: theme.colors.textTertiary,
   },
+  headerCard: {
+    marginHorizontal: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  headerIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+    marginRight: theme.spacing.md,
+  },
+  headerIcon: {
+    fontSize: 22,
+  },
+  headerCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  headerTitle: {
+    ...theme.typography.h3,
+    color: theme.colors.text,
+  },
+  headerSubtitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    marginTop: 4,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: theme.spacing.md,
+  },
+  infoBadge: {
+    marginRight: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
+  },
   toolbar: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    padding: theme.spacing.md,
-    backgroundColor: theme.colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
+    marginTop: theme.spacing.sm,
   },
   toolbarButton: {
-    backgroundColor: theme.colors.surfaceVariant,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
     marginLeft: theme.spacing.sm,
-    minWidth: 60,
-    alignItems: 'center',
   },
-  cancelButton: {
-    backgroundColor: theme.colors.border,
+  contentCard: {
+    flex: 1,
+    marginHorizontal: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+    overflow: 'hidden',
   },
-  saveButton: {
-    backgroundColor: theme.colors.primary,
-  },
-  toolbarButtonText: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.text,
-    fontWeight: '600',
-  },
-  saveButtonText: {
-    color: '#fff',
+  contentCardInner: {
+    flex: 1,
   },
   content: {
     flex: 1,
+  },
+  contentInner: {
     padding: theme.spacing.md,
   },
   editor: {
     flex: 1,
+    marginHorizontal: theme.spacing.md,
+    marginBottom: theme.spacing.md,
     padding: theme.spacing.md,
+    borderRadius: theme.borderRadius.xl || theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.background,
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.text,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',

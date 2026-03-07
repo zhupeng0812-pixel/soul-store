@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Text, View, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 
 // Screens
@@ -14,10 +15,21 @@ const Tab = createBottomTabNavigator();
 function TabIcon({ icon, label, focused, theme }) {
   return (
     <View style={styles.tabItem}>
-      <Text style={[styles.icon, { color: focused ? theme.colors.primary : theme.colors.textTertiary }]}>
-        {icon}
-      </Text>
-      <Text style={[styles.label, { color: focused ? theme.colors.primary : theme.colors.textTertiary }]}>
+      <View style={[
+        styles.iconWrap,
+        {
+          backgroundColor: focused ? `${theme.colors.primary}18` : 'transparent',
+          borderColor: focused ? `${theme.colors.primary}32` : 'transparent',
+        },
+      ]}>
+        <Text style={[styles.icon, { color: focused ? theme.colors.primary : theme.colors.textTertiary }]}>
+          {icon}
+        </Text>
+      </View>
+      <Text style={[
+        styles.label,
+        { color: focused ? theme.colors.primary : theme.colors.textTertiary },
+      ]}>
         {label}
       </Text>
     </View>
@@ -26,20 +38,35 @@ function TabIcon({ icon, label, focused, theme }) {
 
 export default function MainTabs() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: true,
         tabBarStyle: {
-          backgroundColor: theme.colors.surface,
-          borderTopColor: theme.colors.border,
+          backgroundColor: theme.colors.background,
+          borderTopColor: 'transparent',
           borderTopWidth: 1,
-          paddingBottom: 8,
-          paddingTop: 8,
-          height: 64,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          borderRadius: 24,
+          marginHorizontal: 16,
+          marginBottom: Math.max(insets.bottom, 12),
+          paddingBottom: Math.max(insets.bottom, 10),
+          paddingTop: 10,
+          height: 72 + Math.max(insets.bottom - 4, 0),
+          shadowColor: '#0f172a',
+          shadowOffset: { width: 0, height: 12 },
+          shadowOpacity: 0.08,
+          shadowRadius: 24,
+          elevation: 6,
         },
         tabBarShowLabel: false,
+        tabBarItemStyle: {
+          paddingVertical: 4,
+        },
       }}
     >
       <Tab.Screen
@@ -48,8 +75,8 @@ export default function MainTabs() {
         options={{
           tabBarIcon: ({ focused }) => (
             <TabIcon
-              icon="💻"
-              label="Shells"
+              icon="💬"
+              label="聊天"
               focused={focused}
               theme={theme}
             />
@@ -62,7 +89,7 @@ export default function MainTabs() {
         options={{
           tabBarIcon: ({ focused }) => (
             <TabIcon
-              icon="📁"
+              icon="🗂️"
               label="文件"
               focused={focused}
               theme={theme}
@@ -93,11 +120,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iconWrap: {
+    minWidth: 46,
+    height: 34,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    marginBottom: 4,
+  },
   icon: {
-    fontSize: 24,
-    marginBottom: 2,
+    fontSize: 18,
   },
   label: {
     fontSize: 11,
+    fontWeight: '700',
   },
 });

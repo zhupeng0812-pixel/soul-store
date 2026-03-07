@@ -10,13 +10,16 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { APP_CONFIG, API_BASE_URL } from '../constants/config';
+import { SurfaceCard } from '../components/ui/Cards';
 
 export default function LoginScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const { login } = useAuth();
   
   const [username, setUsername] = useState('');
@@ -82,114 +85,136 @@ export default function LoginScreen() {
       style={styles.container}
     >
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: insets.top + theme.spacing.lg,
+            paddingBottom: theme.spacing.xl * 2,
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        {/* Logo */}
-        <View style={styles.logoContainer}>
-          <View style={styles.logo}>
-            <Text style={styles.logoText}>🌀</Text>
+        <SurfaceCard theme={theme} style={styles.heroCard}>
+          <View style={styles.logoContainer}>
+            <View style={styles.logo}>
+              <Text style={styles.logoText}>🌀</Text>
+            </View>
+            <Text style={styles.appName}>SoulStore</Text>
+            <Text style={styles.appSubtitle}>AI 灵魂管理平台</Text>
           </View>
-          <Text style={styles.appName}>SoulStore</Text>
-          <Text style={styles.appSubtitle}>AI 灵魂管理平台</Text>
-        </View>
-
-        {/* Tab Switcher */}
-        <View style={styles.tabContainer}>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === 'password' && styles.activeTab]}
-            onPress={() => setActiveTab('password')}
-          >
-            <Text style={[
-              styles.tabText,
-              activeTab === 'password' && styles.activeTabText
-            ]}>
-              账号密码
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === 'dingtalk' && styles.activeTab]}
-            onPress={() => setActiveTab('dingtalk')}
-          >
-            <Text style={[
-              styles.tabText,
-              activeTab === 'dingtalk' && styles.activeTabText
-            ]}>
-              钉钉登录
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Login Form */}
-        {activeTab === 'password' ? (
-          <View style={styles.form}>
-            <View style={styles.inputContainer}>
-              <Text style={styles.inputLabel}>用户名</Text>
-              <TextInput
-                style={styles.input}
-                value={username}
-                onChangeText={setUsername}
-                placeholder="请输入用户名"
-                placeholderTextColor={theme.colors.textTertiary}
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!isLoading}
-              />
+          <View style={styles.heroPills}>
+            <View style={styles.heroPill}>
+              <Text style={styles.heroPillLabel}>环境</Text>
+              <Text style={styles.heroPillValue}>移动端</Text>
             </View>
-
-            <View style={styles.inputContainer}>
-              <Text style={styles.inputLabel}>密码</Text>
-              <TextInput
-                style={styles.input}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="请输入密码"
-                placeholderTextColor={theme.colors.textTertiary}
-                secureTextEntry
-                editable={!isLoading}
-              />
+            <View style={styles.heroPill}>
+              <Text style={styles.heroPillLabel}>认证</Text>
+              <Text style={styles.heroPillValue}>账号 / 钉钉</Text>
             </View>
+            <View style={styles.heroPill}>
+              <Text style={styles.heroPillLabel}>API</Text>
+              <Text style={styles.heroPillValue} numberOfLines={1}>{API_BASE_URL.replace(/^https?:\/\//, '')}</Text>
+            </View>
+          </View>
+        </SurfaceCard>
 
+        <SurfaceCard theme={theme} style={styles.authCard}>
+          <View style={styles.tabContainer}>
             <TouchableOpacity
-              style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
-              onPress={handleLogin}
-              disabled={isLoading}
+              style={[styles.tab, activeTab === 'password' && styles.activeTab]}
+              onPress={() => setActiveTab('password')}
             >
-              {isLoading ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.loginButtonText}>登录</Text>
-              )}
+              <Text style={[
+                styles.tabText,
+                activeTab === 'password' && styles.activeTabText
+              ]}>
+                账号密码
+              </Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === 'dingtalk' && styles.activeTab]}
+              onPress={() => setActiveTab('dingtalk')}
+            >
+              <Text style={[
+                styles.tabText,
+                activeTab === 'dingtalk' && styles.activeTabText
+              ]}>
+                钉钉登录
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-            {/* Debug Info */}
-            {debugInfo ? (
-              <View style={styles.debugContainer}>
-                <Text style={styles.debugText}>{debugInfo}</Text>
+          {activeTab === 'password' ? (
+            <View style={styles.form}>
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputLabel}>用户名</Text>
+                <TextInput
+                  style={styles.input}
+                  value={username}
+                  onChangeText={setUsername}
+                  placeholder="请输入用户名"
+                  placeholderTextColor={theme.colors.textTertiary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isLoading}
+                />
               </View>
-            ) : null}
-          </View>
-        ) : (
-          <View style={styles.dingtalkContainer}>
-            <View style={styles.qrPlaceholder}>
-              <Text style={styles.qrIcon}>📱</Text>
-              <Text style={styles.qrText}>请使用钉钉扫码登录</Text>
-            </View>
-            <TouchableOpacity
-              style={[styles.dingtalkButton, styles.dingtalkButtonDisabled]}
-              onPress={handleDingtalkLogin}
-              disabled
-            >
-              <Text style={styles.dingtalkButtonText}>开发中</Text>
-            </TouchableOpacity>
-          </View>
-        )}
 
-        {/* Footer */}
-        <Text style={styles.footer}>
-          {APP_CONFIG.name} v{APP_CONFIG.version}
-          {'\n'}API: {API_BASE_URL}
-        </Text>
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputLabel}>密码</Text>
+                <TextInput
+                  style={styles.input}
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="请输入密码"
+                  placeholderTextColor={theme.colors.textTertiary}
+                  secureTextEntry
+                  editable={!isLoading}
+                />
+              </View>
+
+              <TouchableOpacity
+                style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
+                onPress={handleLogin}
+                disabled={isLoading}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.loginButtonText}>登录</Text>
+                )}
+              </TouchableOpacity>
+
+              {debugInfo ? (
+                <View style={styles.debugContainer}>
+                  <Text style={styles.debugText}>{debugInfo}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <View style={styles.dingtalkContainer}>
+              <View style={styles.qrPlaceholder}>
+                <Text style={styles.qrIcon}>📱</Text>
+                <Text style={styles.qrText}>请使用钉钉扫码登录</Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.dingtalkButton, styles.dingtalkButtonDisabled]}
+                onPress={handleDingtalkLogin}
+                disabled
+              >
+                <Text style={styles.dingtalkButtonText}>开发中</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </SurfaceCard>
+
+        <SurfaceCard theme={theme} style={styles.footerCard}>
+          <Text style={styles.footer}>
+            {APP_CONFIG.name} v{APP_CONFIG.version}
+            {'\n'}API: {API_BASE_URL}
+          </Text>
+        </SurfaceCard>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -202,12 +227,14 @@ const createStyles = (theme) => StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: 'center',
     padding: theme.spacing.lg,
+  },
+  heroCard: {
+    marginBottom: theme.spacing.lg,
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: theme.spacing.xl * 2,
+    marginBottom: theme.spacing.lg,
   },
   logo: {
     width: 80,
@@ -230,20 +257,47 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
   },
+  heroPills: {
+    flexDirection: 'row',
+  },
+  heroPill: {
+    flex: 1,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.lg,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    marginRight: theme.spacing.sm,
+  },
+  heroPillLabel: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+  },
+  heroPillValue: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+  authCard: {
+    width: '100%',
+  },
   tabContainer: {
     flexDirection: 'row',
     marginBottom: theme.spacing.lg,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.borderRadius.lg,
+    padding: 4,
   },
   tab: {
     flex: 1,
-    paddingVertical: theme.spacing.md,
+    paddingVertical: theme.spacing.sm + 2,
     alignItems: 'center',
+    borderRadius: theme.borderRadius.md,
   },
   activeTab: {
-    borderBottomWidth: 2,
-    borderBottomColor: theme.colors.primary,
+    backgroundColor: `${theme.colors.primary}14`,
   },
   tabText: {
     ...theme.typography.body,
@@ -301,6 +355,7 @@ const createStyles = (theme) => StyleSheet.create({
   },
   dingtalkContainer: {
     alignItems: 'center',
+    paddingVertical: theme.spacing.sm,
   },
   qrPlaceholder: {
     width: 200,
@@ -333,10 +388,12 @@ const createStyles = (theme) => StyleSheet.create({
     fontSize: theme.typography.body.fontSize,
     fontWeight: '600',
   },
+  footerCard: {
+    marginTop: theme.spacing.lg,
+  },
   footer: {
     ...theme.typography.caption,
     color: theme.colors.textTertiary,
     textAlign: 'center',
-    marginTop: theme.spacing.xl * 2,
   },
 });

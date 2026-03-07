@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,47 +9,50 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
+
 import { listOpenClawInstances } from '../api/shells';
 import { useTheme } from '../contexts/ThemeContext';
+import { FeedbackCard, MetricPill, SurfaceCard } from '../components/ui/Cards';
+import { StatusBadge } from '../components/ui/Actions';
 import {
   canAccessShellFiles,
   compareShellsByAvailability,
   getShellAvailability,
 } from '../utils/shellAvailability';
 
-// OpenClaw 实例卡片组件
 function InstanceCard({ instance, onPress, theme }) {
   const styles = createCardStyles(theme);
   const availability = getShellAvailability({ shell_type: 'openclaw', ...instance });
-  
+
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.7}>
+    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.82}>
       <View style={styles.header}>
-        <Text style={styles.icon}>🌀</Text>
-        <View style={styles.info}>
+        <View style={styles.iconWrap}>
+          <Text style={styles.icon}>🗂️</Text>
+        </View>
+        <View style={styles.copy}>
           <Text style={styles.name} numberOfLines={1}>
             {instance.name}
           </Text>
-          <Text style={styles.model}>
-            {instance.model_provider} / {instance.model_name}
+          <Text style={styles.meta} numberOfLines={1}>
+            {instance.model_provider || 'Provider 未知'} / {instance.model_name || 'Model 未知'}
           </Text>
         </View>
+        <StatusBadge
+          label={availability.label}
+          theme={theme}
+          color={availability.color}
+          style={styles.statusBadge}
+        />
       </View>
-      
+
       <View style={styles.footer}>
-        <View style={[styles.statusBadge, { backgroundColor: `${availability.color}20` }]}>
-          <View style={[styles.statusDot, { backgroundColor: availability.color }]} />
-          <Text style={[styles.statusText, { color: availability.color }]}>
-            {availability.label}
-          </Text>
-        </View>
-        
-        {instance.bridge_connected && (
-          <View style={styles.bridgeBadge}>
-            <Text style={styles.bridgeText}>Bridge ✓</Text>
-          </View>
-        )}
+        <Text style={styles.footerHint}>
+          {instance.bridge_connected ? 'Bridge 已连接，可直接浏览文件' : 'Bridge 离线，但仍可通过中继访问'}
+        </Text>
+        <Text style={styles.footerAction}>进入目录 ›</Text>
       </View>
     </TouchableOpacity>
   );
@@ -57,24 +60,26 @@ function InstanceCard({ instance, onPress, theme }) {
 
 export default function FilesScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  
+
   const [instances, setInstances] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // 加载 OpenClaw 实例
   const loadInstances = useCallback(async (showLoading = false) => {
-    if (showLoading) setIsLoading(true);
-    
+    if (showLoading) {
+      setIsLoading(true);
+    }
+
     try {
       const data = await listOpenClawInstances();
-      const normalizedInstances = data.map((inst) => ({
+      const normalizedInstances = data.map((instance) => ({
         shell_type: 'openclaw',
-        ...inst,
+        ...instance,
       }));
       const activeInstances = normalizedInstances
-        .filter((inst) => canAccessShellFiles(inst))
+        .filter((instance) => canAccessShellFiles(instance))
         .sort(compareShellsByAvailability);
       setInstances(activeInstances);
     } catch (error) {
@@ -90,25 +95,21 @@ export default function FilesScreen() {
     }
   }, []);
 
-  // 首次加载
   useEffect(() => {
     loadInstances(true);
   }, [loadInstances]);
 
-  // 页面聚焦时刷新
   useFocusEffect(
     useCallback(() => {
       loadInstances();
     }, [loadInstances])
   );
 
-  // 下拉刷新
   const handleRefresh = () => {
     setIsRefreshing(true);
     loadInstances();
   };
 
-  // 点击实例进入文件浏览器
   const handleInstancePress = (instance) => {
     navigation.navigate('FileBrowser', {
       shellId: instance.id,
@@ -117,35 +118,54 @@ export default function FilesScreen() {
   };
 
   const styles = createStyles(theme);
+  const metrics = useMemo(() => {
+    const connected = instances.filter((instance) => instance.bridge_connected).length;
 
-  // 渲染说明文本
+    return {
+      total: instances.length,
+      connected,
+      accessible: instances.length,
+    };
+  }, [instances]);
+
   const renderHeader = () => (
-    <View style={styles.headerInfo}>
-      <Text style={styles.headerIcon}>📂</Text>
-      <Text style={styles.headerTitle}>文件管理</Text>
-      <Text style={styles.headerSubtitle}>
-        选择一个 OpenClaw 实例来浏览和管理文件
-      </Text>
-    </View>
+    <SurfaceCard theme={theme} style={styles.heroCard}>
+      <View style={styles.heroTop}>
+        <View style={styles.heroIconWrap}>
+          <Text style={styles.heroIcon}>🧭</Text>
+        </View>
+        <View style={styles.heroCopy}>
+          <Text style={styles.heroTitle}>文件工作区</Text>
+          <Text style={styles.heroSubtitle}>
+            在这里快速进入 OpenClaw 实例目录，查看、上传和管理会话相关文件。
+          </Text>
+        </View>
+      </View>
+      <View style={styles.metricRow}>
+        <MetricPill label="可访问实例" value={String(metrics.accessible)} theme={theme} accentColor={theme.colors.primary} style={styles.metricPill} />
+        <MetricPill label="Bridge 在线" value={String(metrics.connected)} theme={theme} accentColor={theme.colors.success} style={styles.metricPill} />
+        <MetricPill label="全部目录" value={String(metrics.total)} theme={theme} />
+      </View>
+    </SurfaceCard>
   );
 
-  // 渲染空状态
   const renderEmpty = () => (
-    <View style={styles.emptyContainer}>
-      <Text style={styles.emptyIcon}>🌀</Text>
-      <Text style={styles.emptyTitle}>暂无可用实例</Text>
+    <SurfaceCard theme={theme} style={styles.emptyCard}>
+      <Text style={styles.emptyIcon}>🗃️</Text>
+      <Text style={styles.emptyTitle}>暂无可访问实例</Text>
       <Text style={styles.emptySubtitle}>
-        没有可访问文件的 OpenClaw 实例
+        只有可访问文件的 OpenClaw 实例会显示在这里，请先检查部署与 Bridge 状态。
       </Text>
-    </View>
+    </SurfaceCard>
   );
 
-  // 渲染加载状态
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.loadingText}>加载中...</Text>
+        <FeedbackCard theme={theme}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.loadingText}>正在同步文件实例…</Text>
+        </FeedbackCard>
       </View>
     );
   }
@@ -162,16 +182,24 @@ export default function FilesScreen() {
             onPress={() => handleInstancePress(item)}
           />
         )}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingTop: insets.top + theme.spacing.md,
+            paddingBottom: theme.spacing.xl * 2,
+          },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
             colors={[theme.colors.primary]}
+            tintColor={theme.colors.primary}
           />
         }
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
+        showsVerticalScrollIndicator={false}
       />
     </View>
   );
@@ -187,39 +215,60 @@ const createStyles = (theme) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: theme.colors.surface,
+    padding: theme.spacing.lg,
   },
   loadingText: {
-    marginTop: theme.spacing.md,
-    color: theme.colors.textSecondary,
-  },
-  listContent: {
-    padding: theme.spacing.md,
-  },
-  headerInfo: {
-    alignItems: 'center',
-    paddingVertical: theme.spacing.lg,
-    marginBottom: theme.spacing.md,
-  },
-  headerIcon: {
-    fontSize: 48,
-    marginBottom: theme.spacing.sm,
-  },
-  headerTitle: {
-    ...theme.typography.h2,
-    color: theme.colors.text,
-    marginBottom: theme.spacing.xs,
-  },
-  headerSubtitle: {
     ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
-    textAlign: 'center',
+    marginTop: theme.spacing.md,
   },
-  emptyContainer: {
+  listContent: {
+    paddingHorizontal: theme.spacing.md,
+  },
+  heroCard: {
+    marginBottom: theme.spacing.lg,
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  heroIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
     alignItems: 'center',
-    paddingVertical: theme.spacing.xl * 2,
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+    marginRight: theme.spacing.md,
+  },
+  heroIcon: {
+    fontSize: 24,
+  },
+  heroCopy: {
+    flex: 1,
+  },
+  heroTitle: {
+    ...theme.typography.h3,
+    color: theme.colors.text,
+  },
+  heroSubtitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.xs,
+    lineHeight: 20,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    marginTop: theme.spacing.md,
+  },
+  metricPill: {
+    marginRight: theme.spacing.sm,
+  },
+  emptyCard: {
+    alignItems: 'center',
   },
   emptyIcon: {
-    fontSize: 60,
+    fontSize: 56,
     marginBottom: theme.spacing.md,
   },
   emptyTitle: {
@@ -230,13 +279,16 @@ const createStyles = (theme) => StyleSheet.create({
   emptySubtitle: {
     ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
+    lineHeight: 20,
+    textAlign: 'center',
   },
 });
+
 
 const createCardStyles = (theme) => StyleSheet.create({
   card: {
     backgroundColor: theme.colors.background,
-    borderRadius: theme.borderRadius.lg,
+    borderRadius: theme.borderRadius.xl,
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
     borderWidth: 1,
@@ -245,55 +297,54 @@ const createCardStyles = (theme) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: theme.spacing.md,
   },
-  icon: {
-    fontSize: 32,
+  iconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
     marginRight: theme.spacing.md,
   },
-  info: {
+  icon: {
+    fontSize: 24,
+  },
+  copy: {
     flex: 1,
+    minWidth: 0,
   },
   name: {
     ...theme.typography.body,
-    fontWeight: '600',
     color: theme.colors.text,
-    marginBottom: 2,
+    fontWeight: '700',
   },
-  model: {
+  meta: {
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
+    marginTop: 4,
+  },
+  statusBadge: {
+    marginLeft: theme.spacing.sm,
   },
   footer: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    paddingTop: theme.spacing.sm,
+    marginTop: theme.spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
   },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.borderRadius.sm,
-    marginRight: theme.spacing.sm,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 4,
-  },
-  statusText: {
+  footerHint: {
     ...theme.typography.caption,
-    fontWeight: '500',
+    color: theme.colors.textSecondary,
+    flex: 1,
+    paddingRight: theme.spacing.md,
   },
-  bridgeBadge: {
-    backgroundColor: `${theme.colors.success}20`,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 2,
-    borderRadius: theme.borderRadius.sm,
-  },
-  bridgeText: {
-    ...theme.typography.caption,
-    color: theme.colors.success,
+  footerAction: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.primary,
+    fontWeight: '700',
   },
 });

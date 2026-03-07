@@ -72,7 +72,7 @@
       "@testing-library/jest-native/extend-expect"
     ],
     "transformIgnorePatterns": [
-      "node_modules/(?!((react-native|@react-native|@react-native-async-storage|expo|@expo|expo-modules-core|react-native-markdown-display|react-native-toast-message|react-native-vector-icons)/))"
+      "node_modules/(?!((react-native|@react-native|@react-native-async-storage|expo|expo-constants|@expo|expo-modules-core|react-native-markdown-display|react-native-toast-message|react-native-vector-icons)/))"
     ]
   },
   "private": true

@@ -27,6 +27,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../contexts/ThemeContext';
+import { IconButton, PillButton, StatusBadge } from '../components/ui/Actions';
 import {
   sendChatMessage, 
   listChatMessages, 
@@ -564,7 +565,7 @@ export default function ChatScreen() {
   }, []);
 
   const syncSessionMessages = useCallback(async (
-    targetSessionKey = sessionKey,
+    targetSessionKey = sessionKeyRef.current,
     options = {},
   ) => {
     const { preservePendingTail = false } = options;
@@ -603,7 +604,7 @@ export default function ChatScreen() {
       console.log('Sync messages error:', error);
       return null;
     }
-  }, [sessionKey, shellId]);
+  }, [shellId]);
 
   const schedulePendingReplyRecovery = useCallback((targetSessionKey, attempt = 0) => {
     clearPendingReplyRecovery();
@@ -963,6 +964,7 @@ export default function ChatScreen() {
     clearPendingReplyRecovery();
     resetChatViewport();
     streamingMessageRef.current = '';
+    sessionKeyRef.current = null;
     setSessionKey(null);
     setMessages([]);
     setInputText('');
@@ -995,6 +997,7 @@ export default function ChatScreen() {
     streamingMessageRef.current = '';
     setIsStreaming(false);
     setIsLoading(false);
+    sessionKeyRef.current = targetSessionKey;
     setSessionKey(targetSessionKey);
     setMessages([]);
     setInputText('');
@@ -1455,6 +1458,15 @@ export default function ChatScreen() {
   const handleSend = useCallback(async () => {
     if ((!inputText.trim() && pendingAttachments.length === 0) || isStreaming || isUploadingAttachment) return;
 
+    if (isMessageListLoading) {
+      Toast.show({
+        type: 'info',
+        text1: '会话切换中',
+        text2: '请等待历史消息加载完成后再发送',
+      });
+      return;
+    }
+
     if (shellType && shellType !== 'openclaw') {
       Toast.show({
         type: 'error',
@@ -1489,8 +1501,10 @@ export default function ChatScreen() {
     streamingMessageRef.current = '';
     
     try {
-      const activeSessionKey = sessionKey || createClientSessionKey();
-      if (!sessionKey) {
+      const currentSessionKey = sessionKeyRef.current;
+      const activeSessionKey = currentSessionKey || createClientSessionKey();
+      if (!currentSessionKey) {
+        sessionKeyRef.current = activeSessionKey;
         setSessionKey(activeSessionKey);
       }
 
@@ -1515,10 +1529,12 @@ export default function ChatScreen() {
         attachments: attachmentPayload,
       });
 
-      setSessionKey(sendResult.session_key || activeSessionKey);
-      upsertSessionPreview(sendResult.session_key || activeSessionKey, outboundContent);
+      const resolvedSessionKey = sendResult.session_key || activeSessionKey;
+      sessionKeyRef.current = resolvedSessionKey;
+      setSessionKey(resolvedSessionKey);
+      upsertSessionPreview(resolvedSessionKey, outboundContent);
       setIsLoading(false);
-      schedulePendingReplyRecovery(sendResult.session_key || activeSessionKey);
+      schedulePendingReplyRecovery(resolvedSessionKey);
       
     } catch (error) {
       cleanupStream();
@@ -1544,9 +1560,9 @@ export default function ChatScreen() {
     openChatStream,
     pendingAttachments,
     schedulePendingReplyRecovery,
-    sessionKey,
     shellId,
     shellType,
+    isMessageListLoading,
     upsertSessionPreview,
     updateLastAssistantMessage,
   ]);
@@ -1695,9 +1711,11 @@ export default function ChatScreen() {
     if (hasMoreSessions) {
       return (
         <View style={styles.sessionFooter}>
-          <TouchableOpacity style={styles.sessionMoreButton} onPress={() => void loadMoreSessions()}>
-            <Text style={styles.sessionMoreButtonText}>加载更多历史会话</Text>
-          </TouchableOpacity>
+          <PillButton
+            label="加载更多历史会话"
+            onPress={() => void loadMoreSessions()}
+            theme={theme}
+          />
         </View>
       );
     }
@@ -1747,30 +1765,30 @@ export default function ChatScreen() {
       }}
     >
       <View style={styles.composerToolbar}>
-        <TouchableOpacity
-          style={styles.toolButton}
+        <PillButton
+          icon="🖼️"
+          label="图片"
           onPress={handlePickImages}
           disabled={isUploadingAttachment || isStreaming}
-        >
-          <Text style={styles.toolButtonIcon}>🖼️</Text>
-          <Text style={styles.toolButtonLabel}>图片</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.toolButton}
+          theme={theme}
+          size="sm"
+        />
+        <PillButton
+          icon="📎"
+          label="文件"
           onPress={handlePickDocuments}
           disabled={isUploadingAttachment || isStreaming}
-        >
-          <Text style={styles.toolButtonIcon}>📎</Text>
-          <Text style={styles.toolButtonLabel}>文件</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.toolButton}
+          theme={theme}
+          size="sm"
+        />
+        <PillButton
+          icon="📋"
+          label="粘贴"
           onPress={handlePasteImage}
           disabled={isUploadingAttachment || isStreaming}
-        >
-          <Text style={styles.toolButtonIcon}>📋</Text>
-          <Text style={styles.toolButtonLabel}>粘贴</Text>
-        </TouchableOpacity>
+          theme={theme}
+          size="sm"
+        />
         {isUploadingAttachment ? (
           <View style={styles.toolStatus}>
             <ActivityIndicator size="small" color={theme.colors.primary} />
@@ -1845,21 +1863,28 @@ export default function ChatScreen() {
                 {currentSessionTitle}
               </Text>
             </View>
-            <TouchableOpacity style={styles.drawerCloseButton} onPress={closeSessionDrawer}>
-              <Text style={styles.drawerCloseText}>✕</Text>
-            </TouchableOpacity>
+            <IconButton
+              icon="✕"
+              onPress={closeSessionDrawer}
+              theme={theme}
+              size={32}
+              iconStyle={styles.drawerCloseIcon}
+            />
           </View>
 
           <View style={styles.sessionToolbar}>
-            <TouchableOpacity style={styles.sessionNewButton} onPress={() => startNewSession()}>
-              <Text style={styles.sessionNewButtonText}>+ 新建会话</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.sessionRefreshButton}
+            <PillButton
+              label="+ 新建会话"
+              onPress={() => startNewSession()}
+              theme={theme}
+              variant="primary"
+              fullWidth
+            />
+            <PillButton
+              label="刷新"
               onPress={() => void refreshSessions({ showLoading: true })}
-            >
-              <Text style={styles.sessionRefreshButtonText}>刷新</Text>
-            </TouchableOpacity>
+              theme={theme}
+            />
           </View>
 
           <View style={styles.sessionSearchWrap}>
@@ -1885,12 +1910,12 @@ export default function ChatScreen() {
           ) : sessionListError ? (
             <View style={styles.drawerError}>
               <Text style={styles.drawerErrorText}>{sessionListError}</Text>
-              <TouchableOpacity
-                style={styles.drawerRetryButton}
+              <PillButton
+                label="重试"
                 onPress={() => void refreshSessions({ showLoading: true })}
-              >
-                <Text style={styles.drawerRetryButtonText}>重试</Text>
-              </TouchableOpacity>
+                theme={theme}
+                variant="primary"
+              />
             </View>
           ) : (
             <FlatList
@@ -2026,32 +2051,29 @@ export default function ChatScreen() {
                 {drawerPath || '根目录'}
               </Text>
             </View>
-            <TouchableOpacity style={styles.drawerCloseButton} onPress={closeFilesDrawer}>
-              <Text style={styles.drawerCloseText}>✕</Text>
-            </TouchableOpacity>
+            <IconButton
+              icon="✕"
+              onPress={closeFilesDrawer}
+              theme={theme}
+              size={32}
+              iconStyle={styles.drawerCloseIcon}
+            />
           </View>
 
           <View style={styles.drawerToolbar}>
-            <TouchableOpacity style={styles.drawerToolbarButton} onPress={() => loadDrawerFiles('')}>
-              <Text style={styles.drawerToolbarText}>根目录</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[
-                styles.drawerToolbarButton,
-                !drawerPath && styles.drawerToolbarButtonDisabled,
-              ]}
+            <PillButton
+              label="根目录"
+              onPress={() => loadDrawerFiles('')}
+              theme={theme}
+              size="sm"
+            />
+            <PillButton
+              label="上级"
               onPress={handleDrawerBack}
               disabled={!drawerPath}
-            >
-              <Text
-                style={[
-                  styles.drawerToolbarText,
-                  !drawerPath && styles.drawerToolbarTextDisabled,
-                ]}
-              >
-                上级
-              </Text>
-            </TouchableOpacity>
+              theme={theme}
+              size="sm"
+            />
           </View>
 
           {isDrawerLoading ? (
@@ -2062,12 +2084,12 @@ export default function ChatScreen() {
           ) : drawerError ? (
             <View style={styles.drawerError}>
               <Text style={styles.drawerErrorText}>{drawerError}</Text>
-              <TouchableOpacity
-                style={styles.drawerRetryButton}
+              <PillButton
+                label="重试"
                 onPress={() => loadDrawerFiles(drawerPath)}
-              >
-                <Text style={styles.drawerRetryButtonText}>重试</Text>
-              </TouchableOpacity>
+                theme={theme}
+                variant="primary"
+              />
             </View>
           ) : (
             <FlatList
@@ -2097,9 +2119,13 @@ export default function ChatScreen() {
       {/* 顶部 Shell 信息 */}
       <View style={[styles.header, { paddingTop: insets.top + theme.spacing.xs }]}>
         <View style={styles.headerTop}>
-          <TouchableOpacity style={styles.headerNavButton} onPress={handleGoBack}>
-            <Text style={styles.headerNavIcon}>‹</Text>
-          </TouchableOpacity>
+          <IconButton
+            icon="‹"
+            onPress={handleGoBack}
+            theme={theme}
+            style={styles.headerNavButton}
+            iconStyle={styles.headerNavIcon}
+          />
           <View style={styles.headerMain}>
             <View style={styles.headerChatBadge}>
               <Text style={styles.headerChatIcon}>💬</Text>
@@ -2108,24 +2134,18 @@ export default function ChatScreen() {
               {shellName || '当前会话'}
             </Text>
             {shell && (
-              <View style={styles.headerStatusBadge}>
-                <View style={[
-                  styles.statusIndicator,
-                  { backgroundColor: headerStatus.color }
-                ]} />
-                <Text style={styles.headerStatusText} numberOfLines={1}>
-                  {headerStatus.text}
-                </Text>
-              </View>
+              <StatusBadge
+                label={headerStatus.text}
+                theme={theme}
+                color={headerStatus.color}
+                style={styles.headerStatusBadge}
+                textStyle={styles.headerStatusText}
+              />
             )}
           </View>
           <View style={styles.headerActions}>
-            <TouchableOpacity style={styles.headerActionButton} onPress={openSessionDrawer}>
-              <Text style={styles.headerActionIcon}>🗂️</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.headerActionButton} onPress={openFilesDrawer}>
-              <Text style={styles.headerActionIcon}>📁</Text>
-            </TouchableOpacity>
+            <IconButton icon="🗂️" onPress={openSessionDrawer} theme={theme} />
+            <IconButton icon="📁" onPress={openFilesDrawer} theme={theme} />
           </View>
         </View>
         <Text style={styles.headerSessionText} numberOfLines={1}>
@@ -2219,13 +2239,7 @@ const createStyles = (theme) => StyleSheet.create({
     justifyContent: 'space-between',
   },
   headerNavButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginRight: theme.spacing.xs,
-    backgroundColor: theme.colors.surfaceVariant,
   },
   headerNavIcon: {
     fontSize: 28,
@@ -2258,43 +2272,17 @@ const createStyles = (theme) => StyleSheet.create({
     flexShrink: 1,
   },
   headerStatusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
     maxWidth: '48%',
     marginLeft: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.background,
-  },
-  statusIndicator: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 6,
   },
   headerStatusText: {
     ...theme.typography.caption,
-    color: theme.colors.textSecondary,
     flexShrink: 1,
-  },
-  headerActionButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surfaceVariant,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
-  },
-  headerActionIcon: {
-    fontSize: 20,
   },
   headerSessionText: {
     ...theme.typography.caption,
@@ -2346,23 +2334,6 @@ const createStyles = (theme) => StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
     marginBottom: theme.spacing.sm,
-  },
-  toolButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: theme.colors.surfaceVariant,
-  },
-  toolButtonIcon: {
-    fontSize: 14,
-    marginRight: 6,
-  },
-  toolButtonLabel: {
-    ...theme.typography.caption,
-    color: theme.colors.text,
-    fontWeight: '700',
   },
   toolStatus: {
     flexDirection: 'row',
@@ -2526,18 +2497,9 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.textSecondary,
     marginTop: theme.spacing.xs,
   },
-  drawerCloseButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surfaceVariant,
-  },
-  drawerCloseText: {
-    color: theme.colors.textSecondary,
+  drawerCloseIcon: {
     fontSize: 16,
-    fontWeight: '600',
+    lineHeight: 16,
   },
   drawerToolbar: {
     flexDirection: 'row',
@@ -2547,23 +2509,6 @@ const createStyles = (theme) => StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
   },
-  drawerToolbarButton: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surfaceVariant,
-  },
-  drawerToolbarButtonDisabled: {
-    opacity: 0.5,
-  },
-  drawerToolbarText: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.text,
-    fontWeight: '600',
-  },
-  drawerToolbarTextDisabled: {
-    color: theme.colors.textTertiary,
-  },
   sessionToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2572,29 +2517,6 @@ const createStyles = (theme) => StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
     gap: theme.spacing.sm,
-  },
-  sessionNewButton: {
-    flex: 1,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.primary,
-  },
-  sessionNewButtonText: {
-    color: '#fff',
-    textAlign: 'center',
-    fontWeight: '700',
-  },
-  sessionRefreshButton: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surfaceVariant,
-  },
-  sessionRefreshButtonText: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.text,
-    fontWeight: '700',
   },
   sessionSearchWrap: {
     paddingHorizontal: theme.spacing.md,
@@ -2639,16 +2561,6 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.error,
     textAlign: 'center',
     marginBottom: theme.spacing.md,
-  },
-  drawerRetryButton: {
-    backgroundColor: theme.colors.primary,
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-  },
-  drawerRetryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
   },
   drawerListContent: {
     paddingBottom: theme.spacing.xl,
@@ -2706,17 +2618,6 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
     marginTop: theme.spacing.xs,
-  },
-  sessionMoreButton: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surfaceVariant,
-  },
-  sessionMoreButtonText: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.text,
-    fontWeight: '700',
   },
   renameModal: {
     flex: 1,

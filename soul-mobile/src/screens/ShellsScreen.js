@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,9 +9,13 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
+
 import { listShells, listOpenClawInstances } from '../api/shells';
 import { useTheme } from '../contexts/ThemeContext';
+import { FeedbackCard, MetricPill, SurfaceCard } from '../components/ui/Cards';
+import { StatusBadge } from '../components/ui/Actions';
 import {
   SHELL_GROUPS,
   compareShells,
@@ -19,23 +23,20 @@ import {
   getShellGroup,
 } from '../utils/shellAvailability';
 
-// Shell 类型图标映射
 const SHELL_TYPE_ICONS = {
   openclaw: '🌀',
   nanobot: '🤖',
   generic: '💻',
 };
 
-// 部署状态颜色
 const DEPLOY_STATUS_COLORS = {
-  pending: '#f59e0b',     // 橙色
-  configuring: '#3b82f6', // 蓝色
-  deployed: '#10b981',    // 绿色
-  failed: '#ef4444',      // 红色
-  stopped: '#6b7280',     // 灰色
+  pending: '#f59e0b',
+  configuring: '#3b82f6',
+  deployed: '#10b981',
+  failed: '#ef4444',
+  stopped: '#6b7280',
 };
 
-// 部署状态文本
 const DEPLOY_STATUS_TEXT = {
   pending: '待部署',
   configuring: '配置中',
@@ -44,60 +45,69 @@ const DEPLOY_STATUS_TEXT = {
   stopped: '已停止',
 };
 
-// Shell 卡片组件
 function ShellCard({ shell, onPress, theme }) {
   const styles = createCardStyles(theme);
-  
   const statusColor = DEPLOY_STATUS_COLORS[shell.deploy_status] || theme.colors.textSecondary;
-  const statusText = DEPLOY_STATUS_TEXT[shell.deploy_status] || shell.deploy_status;
+  const statusText = DEPLOY_STATUS_TEXT[shell.deploy_status] || shell.deploy_status || '状态未知';
   const icon = SHELL_TYPE_ICONS[shell.shell_type] || '💻';
-  
   const availability = getShellAvailability(shell);
-  
+  const canChat = shell.shell_type === 'openclaw';
+
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.7}>
+    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.82}>
       <View style={styles.header}>
-        <View style={styles.iconContainer}>
+        <View style={styles.iconWrap}>
           <Text style={styles.icon}>{icon}</Text>
         </View>
         <View style={styles.info}>
           <Text style={styles.name} numberOfLines={1}>
             {shell.name}
           </Text>
-          <Text style={styles.type}>
-            {shell.shell_type} · {shell.agent_type}
+          <Text style={styles.meta} numberOfLines={1}>
+            {shell.shell_type} · {shell.agent_type || '未指定代理'}
           </Text>
         </View>
-        <View style={[styles.statusBadge, { backgroundColor: `${statusColor}20` }]}>
-          <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-          <Text style={[styles.statusText, { color: statusColor }]}>
-            {statusText}
-          </Text>
-        </View>
+        <StatusBadge
+          label={statusText}
+          theme={theme}
+          color={statusColor}
+          style={styles.deployBadge}
+        />
       </View>
-      
+
+      <View style={styles.statRow}>
+        <StatusBadge
+          label={availability.label}
+          theme={theme}
+          color={availability.color}
+          style={styles.statChip}
+        />
+        {shell.bridge_connected ? (
+          <StatusBadge
+            label="Bridge 在线"
+            theme={theme}
+            color={theme.colors.success}
+            showDot={false}
+            style={styles.statChip}
+          />
+        ) : null}
+        {shell.soul_id ? (
+          <StatusBadge
+            label="已绑定灵魂"
+            theme={theme}
+            showDot={false}
+            style={styles.statChip}
+          />
+        ) : null}
+      </View>
+
       <View style={styles.footer}>
-        <View style={styles.healthIndicator}>
-          <View style={[
-            styles.healthDot,
-            { backgroundColor: availability.color }
-          ]} />
-          <Text style={styles.healthText}>
-            {availability.label}
-          </Text>
-        </View>
-        
-        {shell.bridge_connected && (
-          <View style={styles.bridgeBadge}>
-            <Text style={styles.bridgeText}>Bridge ✓</Text>
-          </View>
-        )}
-        
-        {shell.soul_id && (
-          <View style={styles.soulBadge}>
-            <Text style={styles.soulText}>已绑定灵魂</Text>
-          </View>
-        )}
+        <Text style={styles.footerHint}>
+          {canChat ? '点击进入聊天与文件上下文' : '当前移动端仅展示状态'}
+        </Text>
+        <Text style={[styles.footerAction, !canChat && styles.footerActionMuted]}>
+          {canChat ? '进入会话 ›' : '暂不可聊'}
+        </Text>
       </View>
     </TouchableOpacity>
   );
@@ -105,41 +115,37 @@ function ShellCard({ shell, onPress, theme }) {
 
 export default function ShellsScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  
+
   const [shells, setShells] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // 加载 Shells 数据
   const loadShells = useCallback(async (showLoading = false) => {
-    if (showLoading) setIsLoading(true);
-    
+    if (showLoading) {
+      setIsLoading(true);
+    }
+
     try {
-      // 获取基础 shells 列表
       const shellsData = await listShells();
-      
-      // 如果是 openclaw 类型，获取更详细的信息
       const openclawData = await listOpenClawInstances();
-      
-      // 合并数据
-      const mergedData = shellsData.map(shell => {
+
+      const mergedData = shellsData.map((shell) => {
         if (shell.shell_type === 'openclaw') {
-          const openclawDetail = openclawData.find(
-            o => o.id === shell.id
-          );
+          const openclawDetail = openclawData.find((instance) => instance.id === shell.id);
           return { ...shell, ...openclawDetail };
         }
         return shell;
       });
-      
+
       setShells(mergedData);
     } catch (error) {
       console.log('Load shells error:', error);
       Toast.show({
         type: 'error',
         text1: '加载失败',
-        text2: error.message || '无法获取 Shells 列表',
+        text2: error.message || '无法获取 Shell 列表',
       });
     } finally {
       setIsLoading(false);
@@ -147,25 +153,21 @@ export default function ShellsScreen() {
     }
   }, []);
 
-  // 首次加载
   useEffect(() => {
     loadShells(true);
-  }, []);
+  }, [loadShells]);
 
-  // 页面聚焦时刷新
   useFocusEffect(
     useCallback(() => {
       loadShells();
-    }, [])
+    }, [loadShells])
   );
 
-  // 下拉刷新
   const handleRefresh = () => {
     setIsRefreshing(true);
     loadShells();
   };
 
-  // 点击 Shell 卡片
   const handleShellPress = (shell) => {
     if (shell.shell_type !== 'openclaw') {
       Toast.show({
@@ -176,7 +178,7 @@ export default function ShellsScreen() {
       return;
     }
 
-    navigation.navigate('Chat', { 
+    navigation.navigate('Chat', {
       shellId: shell.id,
       shellName: shell.name,
       shellType: shell.shell_type,
@@ -184,33 +186,67 @@ export default function ShellsScreen() {
   };
 
   const styles = createStyles(theme);
-  const sections = SHELL_GROUPS
-    .map((group) => ({
-      title: group.title,
-      key: group.key,
-      data: shells
-        .filter((shell) => getShellGroup(shell) === group.key)
-        .sort(compareShells),
-    }))
-    .filter((section) => section.data.length > 0);
+  const sections = useMemo(() => (
+    SHELL_GROUPS
+      .map((group) => ({
+        title: group.title,
+        key: group.key,
+        data: shells
+          .filter((shell) => getShellGroup(shell) === group.key)
+          .sort(compareShells),
+      }))
+      .filter((section) => section.data.length > 0)
+  ), [shells]);
 
-  // 渲染空状态
-  const renderEmpty = () => (
-    <View style={styles.emptyContainer}>
-      <Text style={styles.emptyIcon}>💻</Text>
-      <Text style={styles.emptyTitle}>暂无 Shell</Text>
-      <Text style={styles.emptySubtitle}>
-        您还没有创建任何 Shell 实例
-      </Text>
-    </View>
+  const shellMetrics = useMemo(() => {
+    const online = shells.filter((shell) => getShellAvailability(shell).group === 'online').length;
+    const openclaw = shells.filter((shell) => shell.shell_type === 'openclaw').length;
+
+    return {
+      total: shells.length,
+      online,
+      openclaw,
+    };
+  }, [shells]);
+
+  const renderHeader = () => (
+    <SurfaceCard theme={theme} style={styles.heroCard}>
+      <View style={styles.heroTop}>
+        <View style={styles.heroIconWrap}>
+          <Text style={styles.heroIcon}>🛰️</Text>
+        </View>
+        <View style={styles.heroCopy}>
+          <Text style={styles.heroTitle}>会话入口</Text>
+          <Text style={styles.heroSubtitle}>
+            选择一个可用实例进入移动端聊天，状态与排序会优先体现可连接性。
+          </Text>
+        </View>
+      </View>
+      <View style={styles.metricRow}>
+        <MetricPill label="全部实例" value={String(shellMetrics.total)} theme={theme} style={styles.metricPill} />
+        <MetricPill label="在线可聊" value={String(shellMetrics.online)} theme={theme} accentColor={theme.colors.success} style={styles.metricPill} />
+        <MetricPill label="OpenClaw" value={String(shellMetrics.openclaw)} theme={theme} accentColor={theme.colors.primary} />
+      </View>
+    </SurfaceCard>
   );
 
-  // 渲染加载状态
+  const renderEmpty = () => (
+    <SurfaceCard theme={theme} style={styles.emptyCard}>
+      <Text style={styles.emptyIcon}>🪐</Text>
+      <Text style={styles.emptyTitle}>还没有可用实例</Text>
+      <Text style={styles.emptySubtitle}>
+        创建或部署一个 Shell 后，它会出现在这里并按可用状态分组。
+      </Text>
+    </SurfaceCard>
+  );
+
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.loadingText}>加载中...</Text>
+        <FeedbackCard theme={theme}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.loadingText}>正在同步实例列表…</Text>
+        </FeedbackCard>
       </View>
     );
   }
@@ -230,18 +266,30 @@ export default function ShellsScreen() {
         renderSectionHeader={({ section }) => (
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>{section.title}</Text>
-            <Text style={styles.sectionCount}>{section.data.length}</Text>
+            <View style={styles.sectionCountBadge}>
+              <Text style={styles.sectionCount}>{section.data.length}</Text>
+            </View>
           </View>
         )}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingTop: insets.top + theme.spacing.md,
+            paddingBottom: theme.spacing.xl * 2,
+          },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
             colors={[theme.colors.primary]}
+            tintColor={theme.colors.primary}
           />
         }
+        stickySectionHeadersEnabled={false}
+        ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
+        showsVerticalScrollIndicator={false}
       />
     </View>
   );
@@ -257,21 +305,60 @@ const createStyles = (theme) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: theme.colors.surface,
+    padding: theme.spacing.lg,
   },
   loadingText: {
-    marginTop: theme.spacing.md,
+    ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
+    marginTop: theme.spacing.md,
   },
   listContent: {
-    padding: theme.spacing.md,
-    paddingBottom: theme.spacing.xl,
+    paddingHorizontal: theme.spacing.md,
+  },
+  heroCard: {
+    marginBottom: theme.spacing.lg,
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  heroIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+    marginRight: theme.spacing.md,
+  },
+  heroIcon: {
+    fontSize: 24,
+  },
+  heroCopy: {
+    flex: 1,
+  },
+  heroTitle: {
+    ...theme.typography.h3,
+    color: theme.colors.text,
+  },
+  heroSubtitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.xs,
+    lineHeight: 20,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    marginTop: theme.spacing.md,
+  },
+  metricPill: {
+    marginRight: theme.spacing.sm,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: theme.spacing.sm,
-    paddingBottom: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
   },
   sectionTitle: {
     ...theme.typography.bodySmall,
@@ -279,18 +366,24 @@ const createStyles = (theme) => StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
   },
+  sectionCountBadge: {
+    minWidth: 28,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 4,
+    borderRadius: 999,
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+  },
   sectionCount: {
     ...theme.typography.caption,
-    color: theme.colors.textTertiary,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
   },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  emptyCard: {
     alignItems: 'center',
-    paddingVertical: theme.spacing.xl * 2,
   },
   emptyIcon: {
-    fontSize: 60,
+    fontSize: 56,
     marginBottom: theme.spacing.md,
   },
   emptyTitle: {
@@ -301,13 +394,16 @@ const createStyles = (theme) => StyleSheet.create({
   emptySubtitle: {
     ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
+    lineHeight: 20,
+    textAlign: 'center',
   },
 });
+
 
 const createCardStyles = (theme) => StyleSheet.create({
   card: {
     backgroundColor: theme.colors.background,
-    borderRadius: theme.borderRadius.lg,
+    borderRadius: theme.borderRadius.xl,
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
     borderWidth: 1,
@@ -316,15 +412,14 @@ const createCardStyles = (theme) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: theme.spacing.md,
   },
-  iconContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: theme.borderRadius.md,
+  iconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
     backgroundColor: theme.colors.surfaceVariant,
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
     marginRight: theme.spacing.md,
   },
   icon: {
@@ -332,73 +427,51 @@ const createCardStyles = (theme) => StyleSheet.create({
   },
   info: {
     flex: 1,
+    minWidth: 0,
   },
   name: {
     ...theme.typography.body,
-    fontWeight: '600',
     color: theme.colors.text,
-    marginBottom: 2,
+    fontWeight: '700',
   },
-  type: {
+  meta: {
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
+    marginTop: 4,
     textTransform: 'uppercase',
   },
-  statusBadge: {
+  deployBadge: {
+    marginLeft: theme.spacing.sm,
+  },
+  statRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.borderRadius.sm,
+    flexWrap: 'wrap',
+    marginTop: theme.spacing.md,
   },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 4,
-  },
-  statusText: {
-    ...theme.typography.caption,
-    fontWeight: '500',
+  statChip: {
+    marginRight: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
   },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: theme.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
   },
-  healthIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginRight: theme.spacing.md,
-  },
-  healthDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 4,
-  },
-  healthText: {
+  footerHint: {
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
+    flex: 1,
+    paddingRight: theme.spacing.md,
   },
-  bridgeBadge: {
-    backgroundColor: `${theme.colors.success}20`,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 2,
-    borderRadius: theme.borderRadius.sm,
-    marginRight: theme.spacing.sm,
+  footerAction: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.primary,
+    fontWeight: '700',
   },
-  bridgeText: {
-    ...theme.typography.caption,
-    color: theme.colors.success,
-  },
-  soulBadge: {
-    backgroundColor: `${theme.colors.secondary}20`,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 2,
-    borderRadius: theme.borderRadius.sm,
-  },
-  soulText: {
-    ...theme.typography.caption,
-    color: theme.colors.secondary,
+  footerActionMuted: {
+    color: theme.colors.textTertiary,
   },
 });
