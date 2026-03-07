@@ -244,7 +244,7 @@
 
 ### Sprint 3（1.5 周）：V1-03 + V1-04 技能管理
 
-> 详细设计见 `docs/drafts/prd-skills.md`，以下为实现拆分。
+> 详细设计见 `docs/drafts/legacy/legacy-001-skills-management-draft-legacy-20260303.md`，以下为实现拆分。
 
 ---
 
@@ -886,7 +886,7 @@ Sprint 5（0.5 周）: 收尾
 
 ---
 
-## 八、与 summary-20260303.md 的对应
+## 八、与 release-1.0-foundation-summary-20260303.md 的对应
 
 | Summary 需求 ID | Phase 7 需求 | 状态 |
 |-----------------|-------------|------|

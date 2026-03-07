@@ -3,7 +3,7 @@
 > **日期**：2026-03-04
 > **版本**：v2.0
 > **范围**：Phase 7–9 阶段回顾 + 当前系统能力全景 + Phase 10 MVP 1.0 发版规划（面向 100 名内测用户）
-> **前置**：[Phase 1–6 总结](./summary-20260303.md)
+> **前置**：[Phase 1–6 总结](./release-1.0-foundation-summary-20260303.md)
 
 ---
 
@@ -336,11 +336,11 @@ Sprint 4（1 周）：体验升级 + 收尾
 
 | 文档 | 说明 |
 |------|------|
-| `docs/summary/summary-20260303.md` | Phase 1–6 总结 + V1.0 原始规划 |
-| `docs/summary/summary-20260304.md` | Phase 7–9 总结 + Phase 10 MVP 发版规划（本文） |
-| `docs/phase-7-技能管理和核心功能完善.md` | Phase 7 需求详细设计（19 个需求） |
-| `docs/phase-7-sprint-[1-5]-report.md` | Phase 7 各 Sprint 实现报告 |
-| `docs/phase-8-聊天体验升级.md` | Phase 8 需求与实现（14 项） |
-| `docs/phase-9-模型管理.md` | Phase 9 完整设计与实现（核心 + 9 建议） |
-| `docs/phase-9-test-report.md` | Phase 9 测试报告（47 项 + 56 步手动测试） |
-| `docs/helps/模型协议说明.md` | LLM 协议对照参考 |
+| `docs/summary/release-1.0-foundation-summary-20260303.md` | Phase 1–6 总结 + V1.0 原始规划 |
+| `docs/summary/release-1.0-mvp-gap-summary-20260304.md` | Phase 7–9 总结 + Phase 10 MVP 发版规划（本文） |
+| `docs/archives/requirements/legacy-phase-7-skill-management-core-improvements-requirement.md` | Phase 7 需求详细设计（19 个需求） |
+| `docs/archives/summary/legacy-phase-7-sprint-{1..5}-implementation-summary.md` | Phase 7 各 Sprint 实现报告 |
+| `docs/archives/requirements/legacy-phase-8-chat-experience-upgrade-requirement.md` | Phase 8 需求与实现（14 项） |
+| `docs/archives/requirements/legacy-phase-9-model-management-requirement.md` | Phase 9 完整设计与实现（核心 + 9 建议） |
+| `docs/archives/tests/legacy-phase-9-model-management-test-report.md` | Phase 9 测试报告（47 项 + 56 步手动测试） |
+| `docs/helps/openclaw-model-protocol-reference.md` | LLM 协议对照参考 |

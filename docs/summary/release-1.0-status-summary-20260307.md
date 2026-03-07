@@ -2,7 +2,7 @@
 
 > 日期：2026-03-07
 > 范围：`docs/` 全量阅读，并结合仓库目录与核心代码骨架做交叉核对
-> MVP 口径：以 `docs/summary/summary-20260304.md` 中定义的“面向 100 名内测用户的 MVP 1.0”作为评估基准
+> MVP 口径：以 `docs/summary/release-1.0-mvp-gap-summary-20260304.md` 中定义的“面向 100 名内测用户的 MVP 1.0”作为评估基准
 
 ---
 
@@ -10,7 +10,7 @@
 
 截至 2026 年 3 月 7 日，SoulStore 已经不是“功能不够”的阶段，而是明显进入了“**功能相对丰富，但发版级产品化能力不足**”的阶段。
 
-从文档演进看，`archives/` 中的 Phase 1–9 已完成，且 `docs/archives/phase-10-数据可视化.md` 说明数据关系图也已于 2026-03-06 落地。也就是说，**浏览器端核心业务能力已经超过最初功能型 MVP**，当前真正阻塞 MVP 1.0 发版的，主要不是 Soul / Shell / ECS / Chat / Skill / Model 这些业务能力，而是：
+从文档演进看，`archives/` 中的 Phase 1–9 已完成，且 `docs/archives/requirements/legacy-phase-10-data-visualization-requirement.md` 说明数据关系图也已于 2026-03-06 落地。也就是说，**浏览器端核心业务能力已经超过最初功能型 MVP**，当前真正阻塞 MVP 1.0 发版的，主要不是 Soul / Shell / ECS / Chat / Skill / Model 这些业务能力，而是：
 
 1. 用户自助入驻
 2. 生产级部署方案
@@ -63,15 +63,15 @@
 | Soul Mobile | 03-06 PRD 认为“尚未达到稳定 MVP”，03-07 总结更新为 Alpha 可持续测试 |
 | 数据可视化 | 03-05 还是 Draft，03-06 已归档完成 |
 | 数字员工三层记忆 / 宪法 / SkillHub 演进 | 需求已提炼，但仍属下一代能力 |
-| Soul Desktop | `docs/drafts/prd-soul-desktop.md` 仍为空文件，说明桌面端尚未真正启动 |
+| Soul Desktop | `docs/drafts/desktop/desktop-001-soul-desktop-draft-legacy-20260306.md` 仍为空文件，说明桌面端尚未真正启动 |
 
 ### 2.3 帮助文档与历史文档的状态
 
 `docs/helps/` 和部分历史归档有明显的“阶段性分析”特征，价值很高，但存在时效性问题：
 
-- `docs/helps/openclaw-deploy.md` 仍保留 Phase 2/3 期间“双部署路径分叉”的历史分析，适合作为背景材料，不适合直接当成最新部署说明。
-- `docs/helps/sse-principle.md`、`docs/helps/模型协议说明.md`、`docs/helps/uv-python依赖管理.md` 属于稳定技术说明，可持续复用。
-- `docs/issues/ISS-001-chat-image-display-401.md` 说明最近仍在做线上质量修复，且修复已经深入到前后端协同层。
+- `docs/helps/openclaw-deploy-analysis.md` 仍保留 Phase 2/3 期间“双部署路径分叉”的历史分析，适合作为背景材料，不适合直接当成最新部署说明。
+- `docs/helps/sse-principle.md`、`docs/helps/openclaw-model-protocol-reference.md`、`docs/helps/uv-python-dependency-management.md` 属于稳定技术说明，可持续复用。
+- `docs/issues/iss-001-chat-image-display-401.md` 说明最近仍在做线上质量修复，且修复已经深入到前后端协同层。
 
 ---
 
@@ -100,7 +100,7 @@
 通过文档和仓库交叉看，当前仍然缺少典型的发版基础设施：
 
 - 根目录 `docker-compose.yml` 目前只包含 PostgreSQL，本质上还是本地开发辅助，而不是完整平台部署方案。
-- `soulstore-core/app/main.py` 的 `/health` 目前只返回 `status` 和 `bridge_connections`，距离 `summary-20260304.md` 里要求的 DB / Redis / Bridge / SSH 连接池健康检查还有明显差距。
+- `soulstore-core/app/main.py` 的 `/health` 目前只返回 `status` 和 `bridge_connections`，距离 `docs/summary/release-1.0-mvp-gap-summary-20260304.md` 里要求的 DB / Redis / Bridge / SSH 连接池健康检查还有明显差距。
 - 文档里反复强调的邀请注册、平台告警、审计日志、通知中心、配额治理，在归档文档中都还没有“已完成”记录。
 
 所以当前的真实状态是：
@@ -127,12 +127,12 @@
 
 ## 四、MVP 1.0 还差哪些需求
 
-这里统一按 `docs/summary/summary-20260304.md` 的定义来判断，而不是按“Phase 编号”判断。
+这里统一按 `docs/summary/release-1.0-mvp-gap-summary-20260304.md` 的定义来判断，而不是按“Phase 编号”判断。
 
 原因很重要：
 
-- `summary-20260304.md` 仍把“Phase 10”定义为 MVP 1.0 发版准备
-- 但 `docs/archives/phase-10-数据可视化.md` 已经在 2026-03-06 把“Phase 10”用作一个已完成功能阶段
+- `release-1.0-mvp-gap-summary-20260304.md` 仍把“Phase 10”定义为 MVP 1.0 发版准备
+- 但 `docs/archives/requirements/legacy-phase-10-data-visualization-requirement.md` 已经在 2026-03-06 把“Phase 10”用作一个已完成功能阶段
 
 因此，**MVP 1.0 应视为一个“发版目标集合”，而不是再继续沿用 Phase 10 这个编号。**
 
@@ -206,8 +206,8 @@
 
 否则现在这种情况会持续制造混乱：
 
-- `summary-20260304.md` 里的 Phase 10 = MVP 发版准备
-- `archives/phase-10-数据可视化.md` 里的 Phase 10 = 已完成功能阶段
+- `release-1.0-mvp-gap-summary-20260304.md` 里的 Phase 10 = MVP 发版准备
+- `docs/archives/requirements/legacy-phase-10-data-visualization-requirement.md` 里的 Phase 10 = 已完成功能阶段
 
 这已经冲突了。
 
@@ -257,7 +257,7 @@
 1. 给 `docs/` 增加总索引，区分 `archived / active / draft / historical-help`
 2. 把 `Phase 10` 的命名冲突解决掉
 3. 明确哪些帮助文档是“历史分析”，哪些是“当前操作手册”
-4. 补齐 `docs/drafts/prd-soul-desktop.md`，或者明确标注“暂未启动”
+4. 补齐 `docs/drafts/desktop/desktop-001-soul-desktop-draft-legacy-20260306.md`，或者明确标注“暂未启动”
 5. 针对已进入代码但未进入归档的能力（如钉钉 SSO 相关预留/实现），补一个状态说明，避免“代码先走、文档失真”
 
 ---

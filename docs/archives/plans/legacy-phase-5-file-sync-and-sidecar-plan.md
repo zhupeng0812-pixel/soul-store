@@ -4,7 +4,7 @@
 > Phase 5 目标：让平台从"只读展示"升级为"可编辑管理"，并通过 soul-agent sidecar 建立持续的双向灵魂同步闭环。
 >
 > **实施状态（2026-03-02）**：P0 全部完成，P1 完成 5/6（S3 审核 UI 后端已实现，前端 diff UI 待 Phase 6）。
-> 详见 [phase-5-测试总结和建议.md](./phase-5-测试总结和建议.md)。
+> 详见 [../tests/legacy-phase-5-file-sync-test-summary.md](./../tests/legacy-phase-5-file-sync-test-summary.md)。
 
 ---
 
@@ -20,8 +20,8 @@
 | A2 | soul-agent sidecar 集成到 deploy compose | P0 | Phase 4 §13.2 S2 |
 | A3 | soul-agent daemon 模式（周期 pull + fswatch push） | P0 | Phase 4 §13.2 |
 | A4 | Core 新增心跳 API | P0 | Phase 4 §13.2 |
-| F1 | OpenClaw 实例增加文件管理标签页（浏览） | P0 | phase-5-文件同步.md |
-| F2 | OpenClaw 实例文件管理支持编辑操作 | P0 | phase-5-文件同步.md |
+| F1 | OpenClaw 实例增加文件管理标签页（浏览） | P0 | legacy-phase-5-file-sync-and-sidecar-plan.md |
+| F2 | OpenClaw 实例文件管理支持编辑操作 | P0 | legacy-phase-5-file-sync-and-sidecar-plan.md |
 | S1 | SoulSyncEvent 数据模型（审计日志） | P1 | Phase 4 §13.4 S7 |
 | S2 | 反向同步策略配置（always/confirm/never） | P1 | Phase 4 §13.3 S5 |
 | S3 | UI 运行时变更审核界面（diff + 确认） | P1 | Phase 4 §13.3 S6 |

@@ -1,0 +1,29 @@
+# Docs Index
+
+当前 `docs/` 已按“草稿 -> 需求 -> 计划 -> 测试 -> 总结 -> 归档”的流程重整。
+
+## 目录
+
+- `drafts/`: 预研、探索、草稿
+- `requirements/`: 当前有效需求文档
+- `plans/`: 当前有效实施计划
+- `tests/`: 当前有效测试计划和测试报告
+- `summary/`: 当前阶段或版本总结
+- `archives/`: 历史归档，已按 `requirements / plans / tests / summary` 细分
+- `issues/`: 问题和缺陷分析
+- `helps/`: 操作手册、技术说明、文档规范
+- `pmm/`: 产品/商业规划资料
+- `aliyun-ecs/`: 阿里云 ECS 参考资料与 SDK 示例
+
+## 当前建议入口
+
+- 文档规范：`docs/helps/documentation-process-spec.md`
+- 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
+- MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
+- Phase 1–6 总结：`docs/summary/release-1.0-foundation-summary-20260303.md`
+
+## 归档说明
+
+- 历史 `phase-*` 文档已迁入 `docs/archives/` 并改为 `legacy-phase-*` 命名
+- 后续新增文档不再使用 `phase-*` 命名
+- 新开发主题请先创建 `work_id`，再按规范建文档链路

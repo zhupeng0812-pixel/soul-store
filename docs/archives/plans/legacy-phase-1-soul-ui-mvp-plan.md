@@ -1,7 +1,7 @@
 # Phase 1 MVP — Soul-UI 界面功能详细设计
 
 **版本**: v0.1  
-**依据**: [phase-1-mvp.md](./phase-1-mvp.md) 总体规划、soulstore-core 已实现 API  
+**依据**: [legacy-phase-1-platform-mvp-plan.md](./legacy-phase-1-platform-mvp-plan.md) 总体规划、soulstore-core 已实现 API  
 **目标**: 为 soul-ui（Vue 3 Web 管理界面）提供分页面、分模块的详细需求、功能设计与技术选型/架构说明，便于直接进入开发与联调。
 
 ---
@@ -793,7 +793,7 @@ export interface SshExecResponse {
 ## 九、交付物与验收参考
 
 - **交付**：soul-ui 源码（Vite + Vue 3 + TS）、可运行 `npm run dev` 与 `npm run build`，环境变量文档。
-- **验收**：与 [phase-1-mvp.md 第八章 MVP 验收标准](./phase-1-mvp.md#八mvp-验收标准) 对应：模板列表与创建灵魂、灵魂详情与编辑、壳列表与在线状态、壳文件浏览/上传/删除、用户登录与权限、用户/组织/角色管理、API Key 管理等场景均通过 Soul-UI 可完成操作。
+- **验收**：与 [legacy-phase-1-platform-mvp-plan.md 第八章 MVP 验收标准](./legacy-phase-1-platform-mvp-plan.md#八mvp-验收标准) 对应：模板列表与创建灵魂、灵魂详情与编辑、壳列表与在线状态、壳文件浏览/上传/删除、用户登录与权限、用户/组织/角色管理、API Key 管理等场景均通过 Soul-UI 可完成操作。
 
 ---
 
@@ -861,4 +861,4 @@ export interface SshExecResponse {
 
 ---
 
-本文档与 phase-1-mvp.md、phase-1-mvp-ecs.md、soulstore-core 实际 API 保持同步；若 Core 后续增删改端点，本设计需同步更新。
+本文档与 legacy-phase-1-platform-mvp-plan.md、legacy-phase-1-ecs-mvp-plan.md、soulstore-core 实际 API 保持同步；若 Core 后续增删改端点，本设计需同步更新。

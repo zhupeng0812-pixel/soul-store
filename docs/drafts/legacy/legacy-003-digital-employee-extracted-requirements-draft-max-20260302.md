@@ -1,6 +1,6 @@
 # SoulStore 产品需求提炼
 
-> **来源**：docs/max/ 原始需求文档（国仪量子数字员工框架 V2.0、三层记忆系统需求文档 V1.0、20260302 补充说明）
+> **来源**：`docs/drafts/legacy/legacy-005-digital-employee-framework-draft-max-20260302.md`、`docs/drafts/legacy/legacy-004-digital-employee-memory-system-draft-max-20260302.md`、`docs/drafts/legacy/legacy-002-digital-employee-notes-draft-max-20260302.md`
 > **提炼日期**：2026-03-02
 > **对应项目**：SoulStore（soul-store 仓库）
 
@@ -197,7 +197,7 @@ Bridge 聊天消息已存储在 Core DB（`chat_messages` 表），但未写入 
 不同岗位员工只能看到权限内的技能（如研发可用 FMEA，销售可用 CRM 分析）。
 
 **SoulStore 现状**：
-Phase 7 已列入规划（参见 phase-6-完善体验.md §四），当前单用户场景暂不需要。
+Phase 7 已列入规划（参见 `docs/archives/requirements/legacy-phase-6-experience-improvements-requirement.md` §四），当前单用户场景暂不需要。
 
 **需求描述**（为 Phase 7 做详细规格）：
 - 用户模型增加 `roles` 字段（字符串数组，如 `["rd", "quality"]`）

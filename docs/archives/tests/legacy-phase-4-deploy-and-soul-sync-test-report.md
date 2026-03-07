@@ -194,4 +194,4 @@
 | `souls.py` (API) | 修改 | PUT/PATCH 触发灵魂同步 |
 | `seed.py` | 新增 | 8 个角色模板数据 |
 | `.env.example` | 新增 | 环境变量配置模板 |
-| `phase-4-部署和灵魂同步.md` | 新增 | Phase 4 规划文档 |
+| `../plans/legacy-phase-4-deploy-and-soul-sync-plan.md` | 新增 | Phase 4 规划文档 |

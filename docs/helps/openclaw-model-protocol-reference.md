@@ -100,5 +100,5 @@
 
 ## 参考
 
-- 数据模型与枚举定义：`docs/phase-9-模型管理.md`（M1. model_providers 表，api_type 枚举）
+- 数据模型与枚举定义：`docs/archives/requirements/legacy-phase-9-model-management-requirement.md`（M1. model_providers 表，api_type 枚举）
 - 默认协议与内置供应商：`soulstore-core/app/services/deploy_service.py`（`DEFAULT_CUSTOM_API`、`BUILTIN_PROVIDERS`）

@@ -2,7 +2,7 @@
 
 **版本**: v0.1  
 **日期**: 2026-02-28  
-**依据**: [phase-1-mvp.md](./phase-1-mvp.md)、[phase-1-soul-agent.md](./phase-1-soul-agent.md)  
+**依据**: [legacy-phase-1-platform-mvp-plan.md](./legacy-phase-1-platform-mvp-plan.md)、[legacy-phase-1-soul-agent-plan.md](./legacy-phase-1-soul-agent-plan.md)  
 **状态**: 设计中
 
 ---
@@ -155,7 +155,7 @@ SSH 密码和私钥属于敏感信息，存储策略：
 
 ### 2.4 与 Shell 模型的关系
 
-Shell 模型已有 `source` 和 `provision` 字段（见 phase-1-mvp.md），当 ECS 注册为壳时：
+Shell 模型已有 `source` 和 `provision` 字段（见 legacy-phase-1-platform-mvp-plan.md），当 ECS 注册为壳时：
 
 ```json
 {
@@ -1030,7 +1030,7 @@ export const ecsApi = {
 
 | 文档 | 说明 |
 |------|------|
-| `docs/phase-1-mvp.md` | Phase 1 总体架构、Shell 数据模型、API、项目结构 |
-| `docs/phase-1-soul-agent.md` | Soul-Agent 设计、init 注册壳流程 |
-| `docs/phase-1-mvp-soul-ui.md` | Soul-UI 页面设计、壳模块 UI |
-| `docs/phase-1-总结与规划.md` | 完成情况与下一步规划 |
+| `docs/archives/plans/legacy-phase-1-platform-mvp-plan.md` | Phase 1 总体架构、Shell 数据模型、API、项目结构 |
+| `docs/archives/plans/legacy-phase-1-soul-agent-plan.md` | Soul-Agent 设计、init 注册壳流程 |
+| `docs/archives/plans/legacy-phase-1-soul-ui-mvp-plan.md` | Soul-UI 页面设计、壳模块 UI |
+| `docs/archives/summary/legacy-phase-1-summary-and-next-steps.md` | 完成情况与下一步规划 |

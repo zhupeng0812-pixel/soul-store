@@ -283,7 +283,7 @@ soul-agent/
 
 ## 十、参考
 
-- `docs/phase-1-mvp.md`：架构、Soul-Agent 小节、同步流程、项目结构。
-- `docs/phase-1-mvp-ecs.md`：ECS 资源池设计，Soul-Agent 在 ECS 上的安装与初始化流程。
-- `docs/phase-1-总结与规划.md`：Core/UI 完成情况与 Soul-Agent 在整体中的位置。
+- `docs/archives/plans/legacy-phase-1-platform-mvp-plan.md`：架构、Soul-Agent 小节、同步流程、项目结构。
+- `docs/archives/plans/legacy-phase-1-ecs-mvp-plan.md`：ECS 资源池设计，Soul-Agent 在 ECS 上的安装与初始化流程。
+- `docs/archives/summary/legacy-phase-1-summary-and-next-steps.md`：Core/UI 完成情况与 Soul-Agent 在整体中的位置。
 - soulstore-core：`app/api/`、`app/schemas/sync.py`、`app/services/sync_service.py`、`app/api/shell_files.py`。

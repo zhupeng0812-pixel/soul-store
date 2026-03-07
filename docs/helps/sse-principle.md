@@ -209,4 +209,4 @@ es.close(); // 不再重连，释放连接
 | 事件来源 | `bridge_event_handler` 收 Bridge 帧后 `publish(..., "chat.token"|"chat.message", ...)` |
 | 重连与历史 | 前端 EventSource 自动重连；历史通过 `GET /chat/messages` 补全 |
 
-更细的接口与事件类型见 [Phase 6 完善体验 - F6-01 附录](phase-6-完善体验.md)。
+更细的接口与事件类型见 [Phase 6 完善体验 - F6-01 附录](../archives/requirements/legacy-phase-6-experience-improvements-requirement.md)。

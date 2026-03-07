@@ -958,8 +958,8 @@ Soul-Agent                     SoulStore Core
 ```
 soul-store/
 ├── docs/                          # 项目文档
-│   ├── 产品规划报告.md
-│   └── phase-1-mvp.md
+│   ├── pmm/product-strategy-report-20260225.md
+│   └── archives/plans/legacy-phase-1-platform-mvp-plan.md
 │
 ├── soulstore-core/                # API Server（Python / FastAPI）
 │   ├── app/

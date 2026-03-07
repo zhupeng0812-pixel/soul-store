@@ -130,7 +130,7 @@
 - SSH 远程命令执行（`POST /api/v1/ecs/:id/ssh/exec`）
 - ECS ↔ Shell 双向关联（`ecs.shell_id` 与 `shell.provision.ecs_id`）
 - 新增权限：`ecs:create/read/update/delete/exec`
-- 详见：`docs/phase-1-mvp-ecs.md`
+- 详见：`docs/archives/plans/legacy-phase-1-ecs-mvp-plan.md`
 
 **UI 侧**：
 - ECS 列表页（清单管理、壳注册状态展示、筛选搜索）
@@ -138,7 +138,7 @@
 - ECS 创建页（分步表单：基本信息→网络硬件→SSH 配置→标签）
 - ECS 编辑功能
 - 侧边栏增加 ECS 导航
-- 详见：`docs/phase-1-mvp-ecs.md` 第六章、`docs/phase-1-mvp-soul-ui.md` 5.6 节
+- 详见：`docs/archives/plans/legacy-phase-1-ecs-mvp-plan.md` 第六章、`docs/archives/plans/legacy-phase-1-soul-ui-mvp-plan.md` 5.6 节
 
 #### 4.1.2 Soul-Agent 开发（P0）
 
@@ -147,7 +147,7 @@
 - 实现 OpenClaw 适配器（SOUL.md、IDENTITY.md 等与 Core 灵魂模型互转）
 - 实现壳文件服务（REST File API、沙箱 root_paths）
 - 本地 SQLite 缓存与文件监听（watchfiles），支撑离线与同步
-- 详见：`docs/phase-1-soul-agent.md`
+- 详见：`docs/archives/plans/legacy-phase-1-soul-agent-plan.md`
 
 #### 4.1.3 端到端验证
 
@@ -182,7 +182,7 @@
 
 ### 4.4 文档与工程
 
-- 保持 `docs/phase-1-mvp.md`、`docs/phase-1-mvp-soul-ui.md`、`docs/phase-1-mvp-ecs.md` 与实现一致
+- 保持 `docs/archives/plans/legacy-phase-1-platform-mvp-plan.md`、`docs/archives/plans/legacy-phase-1-soul-ui-mvp-plan.md`、`docs/archives/plans/legacy-phase-1-ecs-mvp-plan.md` 与实现一致
 - 补充 API 使用示例与 Soul-Agent 安装/配置说明（含 API Key 创建与 `soul-agent login`）
 - 补充 ECS 管理操作手册（录入→测试→安装 Agent→注册为壳）
 
@@ -212,9 +212,9 @@
 
 | 文档 | 说明 |
 |------|------|
-| `docs/phase-1-mvp.md` | Phase 1 架构、模块、API、数据模型（含 ECS）、同步、项目结构、8 周计划 |
-| `docs/phase-1-mvp-soul-ui.md` | Soul-UI 技术栈、页面行为、路由、与 Core 的对接（含 ECS 页面设计） |
-| `docs/phase-1-mvp-ecs.md` | ECS 资源管理完整设计：数据模型、API、SSH、UI、安全、实现计划 |
-| `docs/phase-1-soul-agent.md` | Soul-Agent 功能与设计、CLI、File API、适配器、与 ECS 的关系 |
-| `docs/产品规划报告.md` | 产品愿景、路线图、竞品与风险 |
-| `docs/phase-1-总结与规划.md` | 本文：Core/UI 总结、ECS 管理规划、Soul-Agent 规划、下一步优先级 |
+| `docs/archives/plans/legacy-phase-1-platform-mvp-plan.md` | Phase 1 架构、模块、API、数据模型（含 ECS）、同步、项目结构、8 周计划 |
+| `docs/archives/plans/legacy-phase-1-soul-ui-mvp-plan.md` | Soul-UI 技术栈、页面行为、路由、与 Core 的对接（含 ECS 页面设计） |
+| `docs/archives/plans/legacy-phase-1-ecs-mvp-plan.md` | ECS 资源管理完整设计：数据模型、API、SSH、UI、安全、实现计划 |
+| `docs/archives/plans/legacy-phase-1-soul-agent-plan.md` | Soul-Agent 功能与设计、CLI、File API、适配器、与 ECS 的关系 |
+| `docs/pmm/product-strategy-report-20260225.md` | 产品愿景、路线图、竞品与风险 |
+| `docs/archives/summary/legacy-phase-1-summary-and-next-steps.md` | 本文：Core/UI 总结、ECS 管理规划、Soul-Agent 规划、下一步优先级 |

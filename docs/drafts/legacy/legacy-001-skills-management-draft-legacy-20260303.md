@@ -36,7 +36,7 @@ OpenClaw 生态中，ClawHub 已托管 5,700+ 社区 Skill，但其"先发布后
 
 ## 2. 行业调研摘要
 
-> 完整调研见 `docs/summary/summary-20260303.md` § 5.3.1
+> 完整调研见 `docs/summary/release-1.0-foundation-summary-20260303.md` § 5.3.1
 
 | 维度 | ClawHub (OpenClaw) | Dify Plugin | Coze Skill |
 |------|-------------------|-------------|------------|

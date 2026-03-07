@@ -50,7 +50,11 @@ docs/
 ├── plans/          # 开发计划、迭代计划、实施方案（新增）
 ├── tests/          # 测试计划、测试报告、验收记录（新增）
 ├── summary/        # 阶段总结、版本总结、里程碑总结（沿用现目录）
-├── archives/       # 已归档历史文档，只保留最终版本
+├── archives/
+│   ├── requirements/  # 已归档需求/设计
+│   ├── plans/         # 已归档实施方案
+│   ├── tests/         # 已归档测试文档
+│   └── summary/       # 已归档阶段总结
 ├── issues/         # 问题分析、事故、线上缺陷
 ├── helps/          # 参考说明、操作手册、技术知识
 ├── mobile/         # 独立产品线或子项目文档
@@ -65,7 +69,7 @@ docs/
 - `plans/`：存放工程落地方案，不放泛讨论
 - `tests/`：存放测试计划和测试结果，不放实现说明
 - `summary/`：存放阶段/版本/主题总结，不放需求和测试正文
-- `archives/`：只存最终归档结果，不继续在里面做日常增量编辑
+- `archives/`：只存最终归档结果，不继续在里面做日常增量编辑；建议按 `requirements / plans / tests / summary` 继续细分
 
 ### 3.2 与现有仓库兼容的规则
 
@@ -216,12 +220,36 @@ Draft -> Requirement -> Plan -> Test -> Summary -> Archive
 | `sec` | 安全、权限、审计 |
 | `data` | 数据、统计、可视化 |
 | `exp` | 预研/实验性主题 |
+| `legacy` | 历史迁移文档专用 track |
 
 规则：
 
 - `work_id` 一经创建不得修改
 - 一个 `work_id` 只能对应一个主题
 - 所有过程文档都要复用同一个 `work_id`
+
+### 6.2 历史归档命名
+
+对于已经完成迁移的历史阶段文档，允许保留 `legacy-phase-*` 命名，以避免人为制造新的语义歧义。
+
+推荐格式：
+
+```text
+legacy-phase-<n>-<slug>-<doc_type>.md
+```
+
+示例：
+
+```text
+legacy-phase-6-experience-improvements-requirement.md
+legacy-phase-7-sprint-1-test-report.md
+legacy-phase-1-summary-and-next-steps.md
+```
+
+说明：
+
+- `legacy-phase-*` 只用于历史归档
+- 新增文档不得继续使用 `phase-*` 命名
 
 ---
 
@@ -531,7 +559,7 @@ related_code:
 
 针对当前 SoulStore 仓库，建议立即执行以下规则：
 
-1. 保留 `docs/archives/phase-*` 作为历史归档，不再继续新增新的 `phase-*` 命名
+1. 历史归档统一迁移到 `docs/archives/{requirements|plans|tests|summary}/legacy-phase-*`，不再继续新增新的 `phase-*` 命名
 2. 后续发布主线统一使用 `release-1.0`、`release-1.1` 一类口径
 3. 新功能从现在开始按 `drafts -> requirements -> plans -> tests -> summary` 建链
 4. `docs/summary/summary-YYYYMMDD.md` 这类无主题名的文件不再继续新增

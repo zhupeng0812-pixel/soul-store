@@ -752,13 +752,13 @@ TeamTask:
 
 | 文档 | 说明 |
 |------|------|
-| `docs/产品规划报告.md` | 产品愿景、路线图、竞品与风险 |
-| `docs/phase-1-总结与规划.md` | Phase 1 Core/UI 总结、ECS/Agent 规划 |
-| `docs/phase-2-规划.md` | OpenClaw 部署 + Bridge 通信 + 聊天 |
-| `docs/phase-3-完整链路规划.md` | 全链路闭环 + Stepper 向导 + 模型选择 |
-| `docs/phase-4-部署和灵魂同步.md` | 灵魂注入 + 环境变量配置化 + 模板 |
-| `docs/phase-5-文件同步.md` | 详情编辑 + sidecar + 文件管理 + 同步策略 |
-| `docs/phase-6-完善体验.md` | SSE + 连接池 + 部署日志 + soul.sync |
-| `docs/phase-7-技能管理和核心功能完善.md` | Phase 7 需求细化（19 个需求 + 实现方案） |
-| `docs/drafts/prd-skills.md` | 技能管理系统 PRD |
-| `docs/summary/summary-20260303.md` | 本文 |
+| `docs/pmm/product-strategy-report-20260225.md` | 产品愿景、路线图、竞品与风险 |
+| `docs/archives/summary/legacy-phase-1-summary-and-next-steps.md` | Phase 1 Core/UI 总结、ECS/Agent 规划 |
+| `docs/archives/plans/legacy-phase-2-openclaw-bridge-plan.md` | OpenClaw 部署 + Bridge 通信 + 聊天 |
+| `docs/archives/plans/legacy-phase-3-full-chain-plan.md` | 全链路闭环 + Stepper 向导 + 模型选择 |
+| `docs/archives/plans/legacy-phase-4-deploy-and-soul-sync-plan.md` | 灵魂注入 + 环境变量配置化 + 模板 |
+| `docs/archives/plans/legacy-phase-5-file-sync-and-sidecar-plan.md` | 详情编辑 + sidecar + 文件管理 + 同步策略 |
+| `docs/archives/requirements/legacy-phase-6-experience-improvements-requirement.md` | SSE + 连接池 + 部署日志 + soul.sync |
+| `docs/archives/requirements/legacy-phase-7-skill-management-core-improvements-requirement.md` | Phase 7 需求细化（19 个需求 + 实现方案） |
+| `docs/drafts/legacy/legacy-001-skills-management-draft-legacy-20260303.md` | 技能管理系统 PRD |
+| `docs/summary/release-1.0-foundation-summary-20260303.md` | 本文 |
