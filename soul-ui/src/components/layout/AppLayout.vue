@@ -29,9 +29,9 @@ onMounted(() => {
       <AppHeader />
       <main class="flex-1 p-4 sm:p-6 overflow-auto">
         <DashboardSkeleton v-if="isLoading" />
-        <router-view v-else v-slot="{ Component }">
+        <router-view v-else :key="$route.fullPath" v-slot="{ Component, route }">
           <transition name="fade" mode="out-in">
-            <component :is="Component" />
+            <component :is="Component" :key="route.fullPath" />
           </transition>
         </router-view>
       </main>

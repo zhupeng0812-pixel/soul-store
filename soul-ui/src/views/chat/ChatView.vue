@@ -60,7 +60,7 @@ const marked = new Marked(
   }),
 )
 
-const instanceId = route.params.instanceId as string
+const instanceId = computed(() => String(route.params.instanceId ?? ''))
 const instance = ref<OpenClawInstanceResponse | null>(null)
 const messages = ref<ChatMessageResponse[]>([])
 const sessions = ref<ChatSessionResponse[]>([])
@@ -105,7 +105,7 @@ let initialLoaded = false
 const breadcrumbItems = computed(() => [
   { label: '总览', path: '/' },
   { label: 'OpenClaw 实例', path: '/openclaw' },
-  { label: instance.value?.name ?? '...', path: `/openclaw/${instanceId}` },
+  { label: instance.value?.name ?? '...', path: `/openclaw/${instanceId.value}` },
   { label: '聊天' },
 ])
 
@@ -155,17 +155,20 @@ function scrollToBottom(force = false) {
 }
 
 async function loadInstance() {
+  const id = instanceId.value
+  if (!id) return
   try {
-    instance.value = await getOpenClawInstance(instanceId)
+    instance.value = await getOpenClawInstance(id)
   } catch {
     message.error('加载实例信息失败')
   }
 }
 
 async function loadSessions() {
-  if (!auth.user) return
+  const id = instanceId.value
+  if (!auth.user || !id) return
   try {
-    sessions.value = await listChatSessions({ instance_id: instanceId })
+    sessions.value = await listChatSessions({ instance_id: id })
     const first = sessions.value[0]
     if (first && !currentSessionKey.value) {
       currentSessionKey.value = first.session_key
@@ -179,10 +182,11 @@ async function loadSessions() {
 }
 
 async function loadMessages() {
+  const id = instanceId.value
   if (!currentSessionKey.value) return
   try {
     const result = await listChatMessages({
-      instance_id: instanceId,
+      instance_id: id,
       session_key: currentSessionKey.value,
       limit: PAGE_SIZE,
     })
@@ -196,13 +200,14 @@ async function loadMessages() {
 
 // C2: 加载更早消息
 async function loadOlderMessages() {
+  const id = instanceId.value
   if (!currentSessionKey.value || loadingMore.value || !hasMoreMessages.value) return
   if (messages.value.length === 0) return
 
   loadingMore.value = true
   try {
     const all = await listChatMessages({
-      instance_id: instanceId,
+      instance_id: id,
       session_key: currentSessionKey.value,
       limit: messages.value.length + PAGE_SIZE,
     })
@@ -227,13 +232,14 @@ function handleScroll(e: Event) {
 }
 
 function startSSE(sessionKey: string) {
+  const id = instanceId.value
   if (sseCleanup) {
     sseCleanup()
     sseCleanup = null
   }
   streamingBubble.value = ''
   sseReconnecting.value = false
-  sseCleanup = openChatStream(instanceId, sessionKey, {
+  sseCleanup = openChatStream(id, sessionKey, {
     onConnected() {
       streamingBubble.value = ''
       sseReconnecting.value = false
@@ -248,7 +254,7 @@ function startSSE(sessionKey: string) {
       if (!(last && last.role === 'assistant' && last.content === content)) {
         messages.value.push({
           id: `sse-${Date.now()}`,
-          instance_id: instanceId,
+          instance_id: id,
           session_key: sessionKey,
           role: 'assistant',
           content,
@@ -286,6 +292,7 @@ function startSSE(sessionKey: string) {
 }
 
 async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[], retryMsgId?: string) {
+  const id = instanceId.value
   const text = retryText ?? inputText.value.trim()
   const attachments = retryAttachments ?? [...pendingAttachments.value]
   if (!text && attachments.length === 0) return
@@ -293,7 +300,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
   sending.value = true
   try {
     const result = await sendChatMessage({
-      instance_id: instanceId,
+      instance_id: id,
       message: text || '（发送了附件）',
       session_key: currentSessionKey.value || undefined,
       attachments: attachments,
@@ -314,7 +321,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       currentSessionKey.value = result.session_key
       const newSession: ChatSessionResponse = {
         session_key: result.session_key,
-        instance_id: instanceId,
+        instance_id: id,
         message_count: 1,
         last_message_at: new Date().toISOString(),
         first_message: text?.slice(0, 60) || null,
@@ -333,7 +340,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
 
     messages.value.push({
       id: result.message_id,
-      instance_id: instanceId,
+      instance_id: id,
       session_key: result.session_key,
       role: 'user',
       content: text || '（发送了附件）',
@@ -360,7 +367,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       failedMessages.value.set(failId, { text, attachments })
       messages.value.push({
         id: failId,
-        instance_id: instanceId,
+        instance_id: id,
         session_key: currentSessionKey.value || '',
         role: 'user',
         content: text || '（发送了附件）',
@@ -413,8 +420,9 @@ function handleKeydown(e: KeyboardEvent) {
 
 // ===== C13: 会话删除 =====
 async function handleDeleteSession(sessionKey: string) {
+  const id = instanceId.value
   try {
-    await deleteChatSession({ instance_id: instanceId, session_key: sessionKey })
+    await deleteChatSession({ instance_id: id, session_key: sessionKey })
     sessions.value = sessions.value.filter((s) => s.session_key !== sessionKey)
     if (currentSessionKey.value === sessionKey) {
       handleNewSession()
@@ -437,13 +445,14 @@ function startEditTitle(s: ChatSessionResponse) {
 }
 
 async function saveTitle(sessionKey: string) {
+  const id = instanceId.value
   const title = editingTitle.value.trim()
   if (!title) {
     editingSessionKey.value = null
     return
   }
   try {
-    await updateChatSessionTitle({ instance_id: instanceId, session_key: sessionKey, title })
+    await updateChatSessionTitle({ instance_id: id, session_key: sessionKey, title })
     const session = sessions.value.find((s) => s.session_key === sessionKey)
     if (session) session.title = title
   } catch {
@@ -459,6 +468,7 @@ function cancelEditTitle() {
 // ===== 附件上传 =====
 
 async function uploadFileAsAttachment(file: File) {
+  const id = instanceId.value
   const MAX_IMAGE = 5 * 1024 * 1024
   const MAX_FILE = 20 * 1024 * 1024
   const isImage = file.type.startsWith('image/')
@@ -475,7 +485,7 @@ async function uploadFileAsAttachment(file: File) {
   const ext = file.name.split('.').pop() || ''
   const uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
   const uploadPath = `uploads/${uniqueName}`
-  await uploadOpenClawFile(instanceId, uploadPath, file)
+  await uploadOpenClawFile(id, uploadPath, file)
   pendingAttachments.value.push({
     type: isImage ? 'image' : 'file',
     path: uploadPath,
@@ -562,16 +572,18 @@ function handleExport(key: string) {
 }
 
 function exportAsMarkdown() {
-  const instanceName = instance.value?.name ?? instanceId
+  const currentInstanceId = instanceId.value
+  const instanceName = instance.value?.name ?? currentInstanceId
   const sessionKey = currentSessionKey.value ?? 'unknown'
   const content = exportChatAsMarkdown(messages.value, { instanceName, sessionKey })
   triggerBrowserDownload(content, `chat-${sessionKey}-${Date.now()}.md`, 'text/markdown')
 }
 
 function exportAsJson() {
+  const currentInstanceId = instanceId.value
   const content = exportChatAsJson(messages.value, {
-    instanceId,
-    instanceName: instance.value?.name ?? instanceId,
+    instanceId: currentInstanceId,
+    instanceName: instance.value?.name ?? currentInstanceId,
     sessionKey: currentSessionKey.value,
   })
   triggerBrowserDownload(
@@ -593,7 +605,23 @@ function sessionTitle(s: ChatSessionResponse): string {
   return s.session_key
 }
 
-onMounted(async () => {
+async function resetAndLoadChat() {
+  if (sseCleanup) {
+    sseCleanup()
+    sseCleanup = null
+  }
+  instance.value = null
+  messages.value = []
+  sessions.value = []
+  currentSessionKey.value = null
+  waitingReply.value = false
+  streamingBubble.value = ''
+  sseReconnecting.value = false
+  pendingAttachments.value = []
+  failedMessages.value.clear()
+  loadingMore.value = false
+  hasMoreMessages.value = true
+  initialLoaded = false
   loading.value = true
   await loadInstance()
   if (auth.user) {
@@ -606,6 +634,10 @@ onMounted(async () => {
   }
   loading.value = false
   nextTick(() => inputRef.value?.focus())
+}
+
+onMounted(() => {
+  resetAndLoadChat()
 })
 
 onUnmounted(() => {
@@ -613,10 +645,16 @@ onUnmounted(() => {
   if (scrollThrottleTimer) clearTimeout(scrollThrottleTimer)
 })
 
+watch(instanceId, (nextId, prevId) => {
+  if (nextId && nextId !== prevId) {
+    resetAndLoadChat()
+  }
+})
+
 watch(
   () => auth.user,
   (user) => {
-    if (user && instanceId) {
+    if (user && instanceId.value) {
       loadSessions().then(() => {
         if (currentSessionKey.value && !initialLoaded) {
           loadMessages()
