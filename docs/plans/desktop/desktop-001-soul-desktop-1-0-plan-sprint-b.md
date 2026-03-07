@@ -1,0 +1,213 @@
+---
+id: desktop-001
+title: Soul Desktop 1.0 Sprint B Plan
+type: plan
+status: draft
+track: desktop
+owner: damon
+created: 2026-03-07
+updated: 2026-03-07
+related_docs:
+  - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
+  - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
+  - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
+---
+
+# Soul Desktop 1.0 Sprint B 计划
+
+> 迭代定位：`Sprint B / Alpha Co-Creation`
+> 目标：完成本地模式 MVP 和本地共创闭环
+
+## Sprint 目标
+
+Sprint B 必须让桌面端从“文件工作台”升级到“能和智能体一起工作的桌面客户端”。
+
+本 sprint 完成后，用户应能够：
+
+1. 在本地工作区中发起会话
+2. 选择本地或兼容模型接口
+3. 让智能体读取选中的文件并生成内容
+4. 看到动作步骤流和敏感操作确认
+5. 将结果保存回工作区
+
+## 范围边界
+
+### 纳入范围
+
+1. D10-02 智能体共创会话
+2. D10-03 任务执行与可控操作
+3. D10-05 本地模式 MVP
+4. D10-01 的结果落盘增强
+
+### 不纳入范围
+
+1. 云端实例与远程聊天
+2. 远程日志和远程文件
+3. 云端技能目录
+4. 本地智能体注册为云端 `Shell`
+5. 关闭应用后继续运行的本地后台任务
+
+## 需求拆解
+
+### B-01 本地会话模型
+
+功能要求：
+
+1. 一个工作区下支持多个本地会话
+2. 每个会话至少包含：
+   - `conversation_id`
+   - `workspace_id`
+   - `title`
+   - `mode=local`
+   - `model_profile_id`
+   - `context_refs`
+   - `created_at / updated_at`
+3. 支持重命名会话
+4. 支持固定文件到当前会话上下文
+
+关键实现方案：
+
+1. 会话元数据保存在本地存储
+2. 消息内容与任务事件分开存储，避免未来远程模式耦合
+
+### B-02 本地模型接入
+
+功能要求：
+
+1. 至少支持两类接入：
+   - 本地模型服务
+   - OpenAI 兼容接口
+2. 用户可创建多个模型配置
+3. 每个配置至少包含：
+   - `provider_type`
+   - `base_url`
+   - `model_name`
+   - `api_key_ref`
+   - `temperature`
+4. 模型连通性需要有单独的检测动作
+
+交互要求：
+
+1. 模型配置失败时，错误要落到当前配置项，不要只弹全局 toast
+2. 未配置模型时，聊天输入区显示明确引导
+
+### B-03 任务事件流
+
+功能要求：
+
+1. 本地 Runtime 必须输出结构化事件流，而不是只输出最终文本
+2. 事件至少分为：
+   - `message.started`
+   - `message.delta`
+   - `message.completed`
+   - `action.proposed`
+   - `action.confirmed`
+   - `action.rejected`
+   - `action.running`
+   - `action.completed`
+   - `action.failed`
+3. Renderer 根据事件流驱动右侧任务面板和消息区状态
+4. 对写文件、删除文件、覆盖文件动作，必须先产生 `action.proposed`
+
+关键实现方案：
+
+1. 统一本地 Runtime 事件协议，为 Sprint C 的远程消息映射预留相同 UI 通道
+2. `1.0` 不做真正检查点恢复，只保留任务上下文、错误原因和最近结果
+
+### B-04 文件写入与结果落盘
+
+功能要求：
+
+1. 智能体产物需支持“保存为新文件”和“覆盖已有文件”两种操作
+2. 覆盖已有文件前必须展示差异摘要或变更说明
+3. 支持将单次会话结果归档到 `outputs/` 子目录
+4. 保存后，文件树和预览区自动刷新
+
+### B-05 本地模式安全边界
+
+功能要求：
+
+1. 首次授权工作区目录时，要明确告知可访问范围
+2. 本地 Runtime 默认只有当前工作区访问权
+3. 外部网络访问和自定义工具能力先默认关闭
+4. 危险动作必须由用户确认
+
+## 客户端内协议
+
+Sprint B 重点定义 `Renderer <-> Local Runtime` 协议。
+
+### 请求类协议
+
+| 协议名 | 请求内容 | 说明 |
+| --- | --- | --- |
+| `runtime.session.create` | `workspace_id + model_profile_id + title` | 创建本地会话 |
+| `runtime.chat.send` | `conversation_id + message + context_refs` | 发送消息 |
+| `runtime.action.respond` | `action_id + approve/reject + extra_args` | 响应待确认动作 |
+| `runtime.task.cancel` | `task_id` | 取消当前任务 |
+| `runtime.model.test` | 模型配置 | 测试连通性 |
+
+### 事件类协议
+
+| 事件名 | 关键字段 | 用途 |
+| --- | --- | --- |
+| `session.updated` | `conversation_id` | 会话元数据变更 |
+| `message.delta` | `conversation_id + text` | 流式输出 |
+| `action.proposed` | `action_id + action_type + summary + target` | 等待用户确认 |
+| `action.running` | `action_id + progress` | 执行中 |
+| `action.completed` | `action_id + result` | 完成 |
+| `action.failed` | `action_id + error` | 失败 |
+| `task.completed` | `task_id + artifact_refs` | 任务结束 |
+
+## 前后端协议
+
+Sprint B 默认不依赖 `soulstore-core` 完成本地共创闭环。若用户已登录，仅允许做以下轻联动：
+
+1. 读取当前用户信息用于设置页展示
+2. 保持 access token 刷新能力
+
+说明：
+
+1. 本地模式 MVP 不等待云端 API 扩展
+2. 会话摘要、固定消息、任务标签均由客户端本地实现
+
+## 关键交互流
+
+### 本地共创主路径
+
+1. 用户打开工作区
+2. 选择一个模型配置
+3. 把文件拖入会话上下文
+4. 输入任务目标
+5. Runtime 返回流式消息和动作提议
+6. 用户确认写文件
+7. 结果保存到 `outputs/` 或指定位置
+
+### 文件覆盖确认
+
+1. 智能体提出覆盖某文件
+2. 任务面板显示目标路径、摘要和影响范围
+3. 用户选择确认、另存为或取消
+4. 确认后执行写入并刷新预览
+
+## 关键实现方案
+
+1. 本地 Runtime 独立进程化，避免模型调用阻塞 UI
+2. 事件流优先于结果式接口，桌面端 UI 只认统一事件，不直接认模型返回
+3. 本地工具边界先收窄到工作区文件读写，不提前打开系统级操作
+4. 本地长任务不做后台 daemon，只做状态恢复和结果恢复
+
+## Exit Criteria
+
+Sprint B 结束时必须满足：
+
+1. 本地模式可直接使用
+2. 用户可在本地工作区完成聊天、读取文件、生成结果、写回文件
+3. 写入和覆盖动作有确认边界
+4. 本地会话和结果可在重启后恢复
+
+## 上游依赖与风险
+
+1. 本地 Runtime 若能力边界失控，会直接拖累 1.0 范围
+2. 模型配置若没有检测与错误分层，非程序员用户无法排障
+3. 若事件流协议设计不稳，Sprint C 远程模式会重复重构消息区
+
