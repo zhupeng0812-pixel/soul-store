@@ -8,6 +8,7 @@ owner: damon
 created: 2026-03-07
 updated: 2026-03-07
 related_docs:
+  - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
@@ -91,7 +92,7 @@ Sprint D 关注的是“能否把前面三轮能力收成一个可交付产品�
    - 结果产物清单
    - 下一步建议
 3. 支持导出为 `Markdown + 文件夹`
-4. 远程模式下可选择把摘要或结果回写到远程工作区
+4. 在远程 Shell 工作区下可选择把摘要或结果回写到远程工作区
 
 关键实现方案：
 
@@ -129,7 +130,7 @@ Sprint D 关注的是“能否把前面三轮能力收成一个可交付产品�
 
 1. 更新提示不能在任务执行过程中强制打断
 2. 诊断导出入口放在设置页和错误态页面双入口
-3. onboarding 应同时覆盖本地模式和远程模式
+3. onboarding 应同时覆盖本地临时工作区、本地 Shell 工作区和远程 Shell 工作区
 
 ## 前后端协议
 
@@ -184,4 +185,3 @@ Sprint D 结束时必须满足：
 1. 技能依赖校验若信息不完整，桌面端无法做清晰提示
 2. 若交接包结构不稳定，后续共享模型难以复用
 3. 如果更新和诊断最后才补，会拖累整个 1.0 收尾
-

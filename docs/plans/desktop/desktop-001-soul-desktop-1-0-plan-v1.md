@@ -8,6 +8,7 @@ owner: damon
 created: 2026-03-07
 updated: 2026-03-07
 related_docs:
+  - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
@@ -30,13 +31,15 @@ related_docs:
 3. 列出可复用 API、需要扩展的能力和应延期的需求
 4. 给出各 sprint 的交互闭环和关键实现方案，便于后续继续拆任务
 
+交互基线以 [desktop-001-soul-desktop-interaction-plan-v1.md](./desktop-001-soul-desktop-interaction-plan-v1.md) 为准，尤其是“工作区 = 智能体容器”“远程实例 = 远程 Shell 工作区”“不做应用级本地/远程模式切换”这三条。
+
 ## 规划基线
 
 为保证 sprint 可拆分，本文采用以下基线假设：
 
 1. 桌面壳以 `Electron + Vue 3` 作为当前规划基线
-2. 远程模式统一走 `Desktop -> soulstore-core API -> soul-agent sidecar`，`1.0` 不做桌面端直连 sidecar
-3. 本地模式采用“本地独立 Runtime 进程”方案，不将 Agent 逻辑直接塞入 Renderer
+2. 远程 Shell 工作区统一走 `Desktop -> soulstore-core API -> soul-agent sidecar`，`1.0` 不做桌面端直连 sidecar
+3. 本地工作区采用“本地独立 Runtime 进程”方案，不将 Agent 逻辑直接塞入 Renderer
 4. 本地长任务在 `1.0` 不要求关闭应用后继续运行；远程长任务由云端实例承载
 5. 企业策略下发、桌面专属配置同步、多人实时协作均不作为 `1.0.0` 阻塞项
 
@@ -47,8 +50,8 @@ related_docs:
 | 批次 | Sprint | 定位 | 主要目标 |
 | --- | --- | --- | --- |
 | Batch 1 | Sprint A | Alpha 基础壳 | 建立桌面应用壳、工作区、文件、设置、安装恢复闭环 |
-| Batch 1 | Sprint B | Alpha 共创闭环 | 完成本地会话、任务执行、结果落盘、本地模式 MVP |
-| Batch 2 | Sprint C | Beta 云端集成 | 接入登录、远程实例、远程文件、远程聊天与权限边界 |
+| Batch 1 | Sprint B | Alpha 共创闭环 | 完成本地临时工作区、本地 Shell 工作区与本地会话闭环 |
+| Batch 2 | Sprint C | Beta 云端集成 | 接入登录、远程 Shell 工作区、远程文件、远程聊天与权限边界 |
 | Batch 2 | Sprint D | Beta 产品化 | 接入技能中心、交接导出、安全审计、更新与诊断收口 |
 
 ## 模块与 Sprint 映射
@@ -59,7 +62,7 @@ related_docs:
 | D10-02 智能体共创会话 | 会话壳与草稿 | 主实现 | 远程会话接入 | 收口 |
 | D10-03 任务执行与可控操作 | 交互预埋 | 主实现 | 远程任务映射 | 收口 |
 | D10-04 远程协作模式 | 预留入口 | 不做 | 主实现 | 收口 |
-| D10-05 本地模式 | 配置壳 | 主实现 | 不做 | 收口 |
+| D10-05 本地工作区与本地 Shell | 配置壳 | 主实现 | 不做 | 收口 |
 | D10-06 技能与 MCP | 入口占位 | 本地能力模型 | 远程数据接线 | 主实现 |
 | D10-07 账号与设置 | 主实现 | 增强 | 云端联动 | 收口 |
 | D10-08 协作交接 | 不做 | 本地导出基础 | 云端结果回写 | 主实现 |
@@ -113,13 +116,13 @@ related_docs:
 | --- | --- | --- | --- |
 | 登录与刷新 | `POST /auth/login` `POST /auth/refresh` `GET /auth/me` | 直接复用 | 云端登录、会话恢复、当前用户信息 |
 | 个人信息 | `GET /users/me` `PATCH /users/me` | 直接复用 | 个人资料与基础设置 |
-| 实例列表与详情 | `GET /shells/openclaw/list` `GET /shells/openclaw/{id}` | 直接复用 | 远程实例选择与详情展示 |
-| 实例日志 | `GET /shells/openclaw/{id}/logs` | 直接复用 | 远程模式日志摘要 |
+| 实例列表与详情 | `GET /shells/openclaw/list` `GET /shells/openclaw/{id}` | 直接复用 | 远程 Shell 工作区选择与详情展示 |
+| 实例日志 | `GET /shells/openclaw/{id}/logs` | 直接复用 | 远程 Shell 工作区日志摘要 |
 | 远程文件 | `GET/PUT/POST/PATCH/DELETE /openclaw/{instance_id}/files...` | 直接复用 | 列目录、读文件、写文件、建目录、移动、删除 |
 | 聊天 | `POST /chat/send` `GET /chat/stream` `GET /chat/messages` `GET /chat/sessions` | 直接复用 | 远程会话与流式消息 |
 | 会话标题 | `PATCH /chat/sessions/{session_key}` | 直接复用 | 远程会话重命名 |
 | 技能目录 | `GET /skills` `GET /skills/{id}` | 直接复用 | 云端技能浏览 |
-| 实例技能 | `GET/POST/PATCH/DELETE /instances/{instance_id}/skills...` | 直接复用 | 给远程实例安装或开关技能 |
+| 实例技能 | `GET/POST/PATCH/DELETE /instances/{instance_id}/skills...` | 直接复用 | 给远程 Shell 工作区对应实例安装或开关技能 |
 
 ### 需要客户端本地实现的能力
 
@@ -128,7 +131,7 @@ related_docs:
 1. 工作区元数据：最近工作区、固定状态、资料区与输出区映射
 2. 会话固定消息、任务摘要、阶段总结
 3. 本地导出交接包
-4. 本地模式的模型配置、任务历史和结果恢复
+4. 本地工作区的模型配置、任务历史和结果恢复
 5. 本地能力授权记录
 
 ### 需要扩展但不阻塞 1.0.0 的能力
@@ -154,9 +157,9 @@ related_docs:
 4. 错误提示要区分：
    - 权限不足
    - 网络异常
-   - 远程实例离线
+   - 远程 Shell 工作区离线
    - 本地 Runtime 异常
-5. 普通用户在远程模式只能看到自己有权限访问的实例、会话和文件
+5. 普通用户在远程 Shell 工作区下只能看到自己有权限访问的实例、会话和文件
 
 ## Sprint 交付概览
 
@@ -180,7 +183,7 @@ related_docs:
 
 目标：
 
-- 完成本地共创闭环和本地模式 MVP
+- 完成本地工作区闭环和本地 Shell MVP
 
 关键交付：
 
@@ -195,12 +198,12 @@ related_docs:
 
 目标：
 
-- 打通云端登录、远程实例、远程文件、远程聊天
+- 打通云端登录、远程 Shell 工作区、远程文件、远程聊天
 
 关键交付：
 
 1. JWT 登录与刷新
-2. 远程实例列表与详情
+2. 远程 Shell 工作区列表与详情
 3. 远程文件访问适配
 4. 远程会话与 SSE 消息流
 5. 权限与异常边界
@@ -238,4 +241,3 @@ related_docs:
 2. 本地 Runtime 是否复用现有 Python Agent 能力
 3. `docx / xlsx / pptx` 在 `1.0.0` 的最小预览策略
 4. 客户端日志、崩溃上报和自动更新的分发方案
-

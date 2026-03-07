@@ -8,6 +8,7 @@ owner: damon
 created: 2026-03-07
 updated: 2026-03-07
 related_docs:
+  - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
@@ -54,7 +55,7 @@ Sprint A 必须解决“桌面客户端能不能作为一个稳定工作台启�
 
 功能要求：
 
-1. 桌面端提供首页、工作区、设置三大一级区域
+1. 桌面端提供首页、工作区、技能、设置四大一级区域
 2. 首页展示最近工作区、最近打开时间和恢复入口
 3. 工作区页面固定为三栏结构：
    - 左侧：工作区与文件树
@@ -65,7 +66,7 @@ Sprint A 必须解决“桌面客户端能不能作为一个稳定工作台启�
 交互要求：
 
 1. 首次启动默认进入 onboarding，引导创建或打开第一个工作区
-2. 未配置账号时，不阻塞本地模式入口
+2. 未配置账号时，不阻塞本地临时工作区入口
 3. 应用主导航不出现后台管理型术语
 
 ### A-02 工作区模型
@@ -75,12 +76,14 @@ Sprint A 必须解决“桌面客户端能不能作为一个稳定工作台启�
 1. 工作区对象至少包含：
    - `workspace_id`
    - `name`
+   - `workspace_type`
+   - `shell_binding_type`
    - `local_root_path`
    - `favorite`
    - `last_opened_at`
    - `created_at`
 2. 支持“打开本地目录作为工作区”
-3. 支持“最近工作区”列表
+3. 支持“最近工作区”列表，并按本地临时 / 本地 Shell / 远程 Shell 分组
 4. 支持“资料区 / 输出区”本地映射配置
 
 关键实现方案：
@@ -88,6 +91,7 @@ Sprint A 必须解决“桌面客户端能不能作为一个稳定工作台启�
 1. 工作区元数据保存在客户端本地存储，不依赖云端
 2. `workspace_id` 由客户端生成并稳定持久化
 3. 输出区默认使用工作区内固定子目录，如 `outputs/`
+4. Sprint A 必须先建立统一工作区对象模型，为后续本地 Shell 和远程 Shell 工作区复用
 
 ### A-03 文件树与预览
 
@@ -157,7 +161,7 @@ Sprint A 对 `soulstore-core` 只做弱依赖预埋，不要求正式接入业�
 说明：
 
 1. Sprint A 的账号页只做“可登录、可退出、可显示当前用户”能力
-2. 云端状态不阻塞本地工作区使用
+2. 云端状态不阻塞本地临时工作区和本地 Shell 工作区使用
 
 ## 关键交互流
 
@@ -165,7 +169,7 @@ Sprint A 对 `soulstore-core` 只做弱依赖预埋，不要求正式接入业�
 
 1. 启动应用
 2. 进入 onboarding
-3. 选择“打开本地目录”或“稍后登录云端”
+3. 选择“新建临时工作区”“新建本地 Shell 工作区”或“稍后打开远程 Shell 工作区”
 4. 创建工作区
 5. 落到工作区页面
 
@@ -205,4 +209,3 @@ Sprint A 结束时必须满足：
 1. 若桌面壳技术路线未冻结，Sprint A 产物会被反复重写
 2. 若文件预览能力设计过重，会拖慢整个 1.0 节奏
 3. 若工作区模型没有统一抽象，Sprint C 接远程工作区时会再次重构
-
