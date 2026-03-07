@@ -25,6 +25,7 @@
 - 权限设计：`docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md`
 - 权限矩阵：`docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
+- 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
 - Phase 1–6 总结：`docs/summary/release-1.0-foundation-summary-20260303.md`
 
 ## 归档说明
