@@ -369,6 +369,7 @@ def generate_compose(
 {chr(10).join(env_lines)}
     volumes:
       - {base_dir}/{inst.id}/config:/home/node/.openclaw
+      - {base_dir}/{inst.id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - {base_dir}/{inst.id}/workspace:/home/node/.openclaw/workspace
       - {plugin_dir}:/app/plugins/soul-bridge:ro
     command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
