@@ -1,0 +1,306 @@
+/**
+ * API 测试用例
+ * 测试认证、Shells、聊天和文件相关 API
+ */
+
+import {
+  login,
+  logout,
+  fetchMe,
+  logoutLocal,
+} from '../api/auth';
+
+import {
+  listShells,
+  getShell,
+} from '../api/shells';
+
+import {
+  sendChatMessage,
+  listChatMessages,
+  listChatSessions,
+  updateChatSessionTitle,
+} from '../api/chat';
+
+import {
+  listShellFiles,
+  getShellFile,
+} from '../api/files';
+
+import apiClient, { 
+  getAccessToken, 
+  setTokens, 
+  clearTokens,
+  refreshAccessToken,
+} from '../api/client';
+
+// Mock 依赖
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(),
+  setItem: jest.fn(),
+  removeItem: jest.fn(),
+}));
+jest.mock('react-native-toast-message');
+
+// Mock axios
+jest.mock('axios', () => ({
+  create: jest.fn(() => ({
+    get: jest.fn(),
+    post: jest.fn(),
+    put: jest.fn(),
+    delete: jest.fn(),
+    patch: jest.fn(),
+    defaults: {
+      baseURL: '',
+      headers: {
+        common: {},
+      },
+    },
+    interceptors: {
+      request: { use: jest.fn() },
+      response: { use: jest.fn() },
+    },
+  })),
+  post: jest.fn(),
+}));
+
+describe('Auth API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('login should call API and set tokens', async () => {
+    const mockResponse = {
+      data: {
+        access_token: 'test_access_token',
+        refresh_token: 'test_refresh_token',
+      },
+    };
+    apiClient.post = jest.fn().mockResolvedValue(mockResponse);
+
+    const result = await login('testuser', 'testpass');
+
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/login', {
+      username: 'testuser',
+      password: 'testpass',
+    });
+    expect(result).toEqual(mockResponse.data);
+  });
+
+  test('logout should call API and clear tokens', async () => {
+    apiClient.post = jest.fn().mockResolvedValue({});
+
+    await logout();
+
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/logout');
+  });
+
+  test('fetchMe should return user info', async () => {
+    const mockUser = {
+      id: 'user-1',
+      username: 'testuser',
+      display_name: 'Test User',
+    };
+    apiClient.get = jest.fn().mockResolvedValue({ data: mockUser });
+
+    const result = await fetchMe();
+
+    expect(apiClient.get).toHaveBeenCalledWith('/auth/me');
+    expect(result).toEqual(mockUser);
+  });
+});
+
+describe('Shells API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('listShells should return shells list', async () => {
+    const mockShells = [
+      { id: 'shell-1', name: 'Shell 1', shell_type: 'openclaw' },
+      { id: 'shell-2', name: 'Shell 2', shell_type: 'nanobot' },
+    ];
+    apiClient.get = jest.fn().mockResolvedValue({ data: mockShells });
+
+    const result = await listShells();
+
+    expect(apiClient.get).toHaveBeenCalledWith('/shells');
+    expect(result).toEqual(mockShells);
+  });
+
+  test('getShell should return shell details', async () => {
+    const mockShell = {
+      id: 'shell-1',
+      name: 'Test Shell',
+      shell_type: 'openclaw',
+      health: { status: 'online' },
+    };
+    apiClient.get = jest.fn().mockResolvedValue({ data: mockShell });
+
+    const result = await getShell('shell-1');
+
+    expect(apiClient.get).toHaveBeenCalledWith('/shells/shell-1');
+    expect(result).toEqual(mockShell);
+  });
+});
+
+describe('Chat API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('sendChatMessage should send message and return response', async () => {
+    const mockResponse = {
+      message_id: 'msg-1',
+      session_key: 'session-1',
+    };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue(mockResponse),
+    });
+
+    const result = await sendChatMessage({
+      instance_id: 'shell-1',
+      message: 'Hello',
+      session_key: 'session-1',
+    });
+
+    expect(result).toEqual(mockResponse);
+  });
+
+  test('listChatMessages should return messages', async () => {
+    const mockMessages = [
+      { id: 'msg-1', role: 'user', content: 'Hello' },
+      { id: 'msg-2', role: 'assistant', content: 'Hi there!' },
+    ];
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue(mockMessages),
+    });
+
+    const result = await listChatMessages({
+      instance_id: 'shell-1',
+      session_key: 'session-1',
+    });
+
+    expect(result).toEqual(mockMessages);
+  });
+
+  test('listChatSessions should return sessions', async () => {
+    const mockSessions = [
+      { session_key: 'session-1', message_count: 10 },
+      { session_key: 'session-2', message_count: 5 },
+    ];
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue(mockSessions),
+    });
+
+    const result = await listChatSessions({
+      instance_id: 'shell-1',
+    });
+
+    expect(result).toEqual(mockSessions);
+  });
+
+  test('updateChatSessionTitle should send patch request', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+    });
+
+    await updateChatSessionTitle('shell-1', 'session-1', '新的标题');
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/chat/sessions/session-1?instance_id=shell-1'),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ title: '新的标题' }),
+      })
+    );
+  });
+});
+
+describe('Files API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('listShellFiles should return file list', async () => {
+    const mockFiles = {
+      entries: [
+        { name: 'SOUL.md', type: 'file', size: 1024 },
+        { name: 'memory', type: 'dir' },
+      ],
+    };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue(mockFiles),
+      headers: {
+        get: jest.fn().mockReturnValue('application/json'),
+      },
+    });
+
+    const result = await listShellFiles('shell-1', 'workspace');
+
+    expect(global.fetch).toHaveBeenCalled();
+    expect(result).toEqual({
+      ...mockFiles,
+      entries: [
+        { name: 'SOUL.md', path: 'SOUL.md', is_dir: false, size: 1024, type: 'file' },
+        { name: 'memory', path: 'memory', is_dir: true, size: null, type: 'dir' },
+      ],
+    });
+  });
+
+  test('listShellFiles should refresh token and retry once on 401', async () => {
+    const SecureStore = require('expo-secure-store');
+    const axios = require('axios');
+    const mockFiles = {
+      entries: [
+        { name: 'workspace', type: 'dir' },
+      ],
+    };
+
+    SecureStore.getItemAsync.mockImplementation(async (key) => {
+      if (key === 'soul_access_token') return 'expired-token';
+      if (key === 'soul_refresh_token') return 'refresh-token';
+      return null;
+    });
+    axios.post.mockResolvedValue({
+      data: {
+        access_token: 'fresh-token',
+        refresh_token: 'fresh-refresh-token',
+      },
+    });
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue(mockFiles),
+        headers: {
+          get: jest.fn().mockReturnValue('application/json'),
+        },
+      });
+
+    const result = await listShellFiles('shell-1', 'workspace');
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer expired-token');
+    expect(global.fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh-token');
+    expect(result).toEqual({
+      ...mockFiles,
+      entries: [
+        { name: 'workspace', path: 'workspace', is_dir: true, size: null, type: 'dir' },
+      ],
+    });
+  });
+});

@@ -48,6 +48,9 @@ const iconMap: Record<string, string> = {
   'model-providers': '🔌',
   'model-list': '🧠',
   playground: '🧪',
+  graph: '🔗',
+  'graph-topology': '🌐',
+  'graph-org-tree': '🏢',
   monitoring: '📈',
   'token-usage': '🪙',
   settings: '⚙️',
@@ -146,6 +149,15 @@ const menuOptions = computed(() => {
     icon: renderIcon('playground'),
   })
   items.push({
+    label: '数据图',
+    key: 'graph',
+    icon: renderIcon('graph'),
+    children: [
+      { label: '关系图', key: 'graph-topology', path: '/graph/topology', icon: renderIcon('graph-topology') },
+      { label: '组织架构', key: 'graph-org-tree', path: '/graph/org-tree', icon: renderIcon('graph-org-tree') },
+    ],
+  })
+  items.push({
     label: '监控',
     key: 'monitoring',
     icon: renderIcon('monitoring'),
@@ -202,6 +214,8 @@ const keyToPath: Record<string, string> = {
   chat: '/chat',
   'skills-list': '/skills',
   'skills-new': '/skills/new',
+  'graph-topology': '/graph/topology',
+  'graph-org-tree': '/graph/org-tree',
   'token-usage': '/monitoring/tokens',
   'ecs-list': '/ecs',
   'ecs-create': '/ecs/create',
@@ -226,6 +240,8 @@ const activeKey = computed(() => {
   if (path.startsWith('/openclaw')) return path === '/openclaw' ? 'openclaw-list' : path === '/openclaw/create' ? 'openclaw-create' : 'openclaw'
   if (path.startsWith('/chat')) return 'chat'
   if (path.startsWith('/skills')) return path === '/skills' ? 'skills-list' : path === '/skills/new' ? 'skills-new' : 'skills'
+  if (path.startsWith('/graph/topology')) return 'graph-topology'
+  if (path.startsWith('/graph/org-tree')) return 'graph-org-tree'
   if (path.startsWith('/monitoring/tokens')) return 'token-usage'
   if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
   if (path.startsWith('/settings/model-providers')) return 'model-providers'

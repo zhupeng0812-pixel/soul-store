@@ -69,6 +69,7 @@ const inputText = ref('')
 const sending = ref(false)
 const loading = ref(true)
 const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
+const messageEndRef = ref<HTMLElement | null>(null)
 const inputRef = ref<InstanceType<typeof NInput> | null>(null)
 const waitingReply = ref(false)
 const streamingBubble = ref('')
@@ -135,7 +136,14 @@ function scrollToBottom(force = false) {
   if (!force && scrollThrottleTimer) return
   const doScroll = () => {
     nextTick(() => {
-      scrollbarRef.value?.scrollTo({ top: 999999, behavior: 'smooth' })
+      messageEndRef.value?.scrollIntoView({
+        block: 'end',
+        behavior: force ? 'auto' : 'smooth',
+      })
+      scrollbarRef.value?.scrollTo({
+        top: Number.MAX_SAFE_INTEGER,
+        behavior: force ? 'auto' : 'smooth',
+      })
     })
     scrollThrottleTimer = null
   }
@@ -844,6 +852,7 @@ watch(currentSessionKey, (key) => {
                 </span>
               </div>
             </div>
+            <div ref="messageEndRef" class="h-px w-full" />
           </template>
         </NScrollbar>
 

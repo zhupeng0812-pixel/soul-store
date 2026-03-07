@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Soul Mobile",
+    "slug": "soul-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#6366f1"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.soulstore.mobile",
+      "buildNumber": "1.0.0"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#6366f1"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "package": "com.soulstore.mobile",
+      "versionCode": 1
+    },
+    "web": {},
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许 Soul Mobile 访问相册以导入聊天图片"
+        }
+      ],
+      "expo-document-picker",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "允许 SoulStore 使用 Face ID 来保护您的登录凭证"
+        }
+      ]
+    ],
+    "extra": {}
+  }
+}
