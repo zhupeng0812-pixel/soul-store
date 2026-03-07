@@ -1,15 +1,23 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
+USER_TYPE_VALUES = ("superadmin", "admin", "normal")
+
 
 class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "type IN ('superadmin', 'admin', 'normal')",
+            name="ck_users_type_valid",
+        ),
+    )
 
     username: Mapped[str] = mapped_column(String, unique=True)
     display_name: Mapped[str] = mapped_column(String, default="")

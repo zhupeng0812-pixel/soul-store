@@ -9,6 +9,7 @@ created: 2026-03-07
 updated: 2026-03-07
 related_docs:
   - docs/requirements/rls1/rls1-001-release-1-0-mvp-requirement.md
+  - docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md
   - docs/summary/release-1.0-status-summary-20260307.md
   - docs/helps/documentation-process-spec.md
 ---

@@ -99,6 +99,36 @@ async def test_normal_user_cannot_access_admin_management_endpoints(
 
 
 @pytest.mark.asyncio
+async def test_default_roles_and_user_type_validation_are_enforced(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    admin_user = context["admin_user"]
+    normal_user = context["normal_user"]
+
+    roles_response = await client.get(f"{BASE}/roles", headers=auth_headers)
+    assert roles_response.status_code == 200, roles_response.text
+    role_name_by_id = {item["id"]: item["name"] for item in roles_response.json()}
+
+    assert any(role_name_by_id.get(role_id) == "org_admin" for role_id in admin_user["role_ids"])
+    assert any(role_name_by_id.get(role_id) == "member" for role_id in normal_user["role_ids"])
+
+    invalid_type_response = await client.post(
+        f"{BASE}/users",
+        headers=auth_headers,
+        json={
+            "username": f"invalid_type_{uuid.uuid4().hex[:6]}",
+            "display_name": "Invalid Type",
+            "password": TEST_PASSWORD,
+            "type": "guest",
+            "org_id": context["org"]["id"],
+        },
+    )
+    assert invalid_type_response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_resource_ownership_and_scope_are_enforced(
     client: AsyncClient,
     auth_headers: dict[str, str],
@@ -220,3 +250,123 @@ async def test_admin_api_key_permissions_are_enforced(
 
     list_ecs_response = await client.get(f"{BASE}/ecs", headers=key_headers)
     assert list_ecs_response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_backoffice_permissions_and_public_model_catalog_are_scoped(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    admin_headers = context["admin_headers"]
+    normal_headers = context["normal_headers"]
+
+    enabled_provider_response = await client.post(
+        f"{BASE}/model-providers",
+        headers=admin_headers,
+        json={
+            "name": f"enabled-provider-{uuid.uuid4().hex[:6]}",
+            "display_name": "Enabled Provider",
+            "api_type": "openai-completions",
+            "base_url": "https://example.com/enabled",
+            "enabled": True,
+        },
+    )
+    assert enabled_provider_response.status_code == 201, enabled_provider_response.text
+    enabled_provider = enabled_provider_response.json()
+
+    disabled_provider_response = await client.post(
+        f"{BASE}/model-providers",
+        headers=admin_headers,
+        json={
+            "name": f"disabled-provider-{uuid.uuid4().hex[:6]}",
+            "display_name": "Disabled Provider",
+            "api_type": "openai-completions",
+            "base_url": "https://example.com/disabled",
+            "enabled": False,
+        },
+    )
+    assert disabled_provider_response.status_code == 201, disabled_provider_response.text
+    disabled_provider = disabled_provider_response.json()
+
+    enabled_model_response = await client.post(
+        f"{BASE}/model-providers/{enabled_provider['id']}/models",
+        headers=admin_headers,
+        json={
+            "model_id": f"enabled-model-{uuid.uuid4().hex[:6]}",
+            "display_name": "Enabled Model",
+            "enabled": True,
+        },
+    )
+    assert enabled_model_response.status_code == 201, enabled_model_response.text
+    enabled_model = enabled_model_response.json()
+
+    disabled_model_response = await client.post(
+        f"{BASE}/model-providers/{disabled_provider['id']}/models",
+        headers=admin_headers,
+        json={
+            "model_id": f"disabled-model-{uuid.uuid4().hex[:6]}",
+            "display_name": "Disabled Model",
+            "enabled": False,
+        },
+    )
+    assert disabled_model_response.status_code == 201, disabled_model_response.text
+    disabled_model = disabled_model_response.json()
+
+    list_providers_response = await client.get(
+        f"{BASE}/model-providers",
+        headers=normal_headers,
+    )
+    assert list_providers_response.status_code == 200, list_providers_response.text
+    provider_ids = {item["id"] for item in list_providers_response.json()}
+    assert enabled_provider["id"] in provider_ids
+    assert disabled_provider["id"] not in provider_ids
+
+    get_enabled_provider_response = await client.get(
+        f"{BASE}/model-providers/{enabled_provider['id']}",
+        headers=normal_headers,
+    )
+    assert get_enabled_provider_response.status_code == 200
+
+    get_disabled_provider_response = await client.get(
+        f"{BASE}/model-providers/{disabled_provider['id']}",
+        headers=normal_headers,
+    )
+    assert get_disabled_provider_response.status_code == 404
+
+    list_models_response = await client.get(
+        f"{BASE}/models",
+        headers=normal_headers,
+    )
+    assert list_models_response.status_code == 200, list_models_response.text
+    model_ids = {item["id"] for item in list_models_response.json()}
+    assert enabled_model["id"] in model_ids
+    assert disabled_model["id"] not in model_ids
+
+    get_enabled_model_response = await client.get(
+        f"{BASE}/models/{enabled_model['id']}",
+        headers=normal_headers,
+    )
+    assert get_enabled_model_response.status_code == 200
+
+    get_disabled_model_response = await client.get(
+        f"{BASE}/models/{disabled_model['id']}",
+        headers=normal_headers,
+    )
+    assert get_disabled_model_response.status_code == 404
+
+    create_prompt_response = await client.post(
+        f"{BASE}/system-prompt-templates",
+        headers=normal_headers,
+        json={"name": "blocked", "content": "blocked"},
+    )
+    assert create_prompt_response.status_code == 403
+
+    graph_topology_response = await client.get(f"{BASE}/graph/topology", headers=normal_headers)
+    assert graph_topology_response.status_code == 403
+
+    graph_org_tree_response = await client.get(f"{BASE}/graph/org-tree", headers=normal_headers)
+    assert graph_org_tree_response.status_code == 403
+
+    token_usage_response = await client.get(f"{BASE}/token-usage/my", headers=normal_headers)
+    assert token_usage_response.status_code == 403

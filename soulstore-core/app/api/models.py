@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.access import is_admin, org_scope, owner_scope
+from app.auth.deps import get_current_user, require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.model import (
@@ -20,6 +21,7 @@ from app.schemas.model import (
 )
 from app.services import model_provider_service as provider_svc
 from app.services import model_service as model_svc
+from app.services import openclaw_service as oc_svc
 from app.services.llm_adapter import llm_adapter
 from app.utils.crypto import decrypt_credential
 
@@ -86,9 +88,12 @@ async def list_models(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    admin_user = is_admin(current_user)
     models = await model_svc.list_all_models(
-        db, enabled_only=enabled is True, search=search, org_id=org_id
+        db,
+        enabled_only=enabled is True if admin_user else True,
+        search=search,
+        org_id=org_scope(current_user),
     )
     return [_model_to_response(m) for m in models]
 
@@ -99,7 +104,12 @@ async def get_model(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    model = await model_svc.get_model(db, model_id)
+    model = await model_svc.get_model(
+        db,
+        model_id,
+        org_id=org_scope(current_user),
+        enabled_only=not is_admin(current_user),
+    )
     if not model:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
     return _model_to_response(model)
@@ -110,15 +120,13 @@ async def update_model(
     model_id: uuid.UUID,
     body: ModelUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
-    model = await model_svc.get_model(db, model_id)
+    model = await model_svc.get_model(db, model_id, org_id=org_scope(current_user))
     if not model:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
     model = await model_svc.update_model(db, model, body)
-    model = await model_svc.get_model(db, model.id)
+    model = await model_svc.get_model(db, model.id, org_id=org_scope(current_user))
     return _model_to_response(model)
 
 
@@ -126,11 +134,9 @@ async def update_model(
 async def delete_model(
     model_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
-    model = await model_svc.get_model(db, model_id)
+    model = await model_svc.get_model(db, model_id, org_id=org_scope(current_user))
     if not model:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
     await model_svc.delete_model(db, model)
@@ -144,7 +150,7 @@ async def delete_model(
 async def test_unsaved_model(
     body: ModelTestCompletionRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
     """Test a model with provided (unsaved) or provider-stored credentials."""
     api_type = body.api_type
@@ -153,7 +159,11 @@ async def test_unsaved_model(
 
     # If provider_id is given, resolve credentials from the provider
     if body.provider_id:
-        provider = await provider_svc.get_provider(db, body.provider_id)
+        provider = await provider_svc.get_provider(
+            db,
+            body.provider_id,
+            org_id=org_scope(current_user),
+        )
         if not provider:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found"
@@ -187,10 +197,10 @@ async def test_unsaved_model(
 async def test_saved_model(
     model_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
     """Test a saved model using its provider's stored credentials."""
-    model = await model_svc.get_model(db, model_id)
+    model = await model_svc.get_model(db, model_id, org_id=org_scope(current_user))
     if not model:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
     provider = model.provider
@@ -229,8 +239,23 @@ async def set_instance_models(
     current_user: User = Depends(get_current_user),
 ):
     """Replace all model bindings for an instance."""
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    for item in body.models:
+        model = await model_svc.get_model(
+            db,
+            item.model_id,
+            org_id=org_scope(current_user),
+            enabled_only=not is_admin(current_user),
+        )
+        if not model:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
     await model_svc.set_instance_models(db, instance_id, body.models)
     records = await model_svc.get_instance_models(db, instance_id)
     return [_instance_model_to_response(r) for r in records]
@@ -246,5 +271,13 @@ async def get_instance_models(
     current_user: User = Depends(get_current_user),
 ):
     """Get all model bindings for an instance."""
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
     records = await model_svc.get_instance_models(db, instance_id)
     return [_instance_model_to_response(r) for r in records]

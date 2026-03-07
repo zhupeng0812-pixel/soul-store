@@ -57,11 +57,20 @@ async def list_providers(
 async def get_provider(
     db: AsyncSession,
     provider_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    enabled_only: bool = False,
 ) -> ModelProvider | None:
     result = await db.execute(
         select(ModelProvider).where(ModelProvider.id == provider_id)
     )
-    return result.scalar_one_or_none()
+    provider = result.scalar_one_or_none()
+    if not provider:
+        return None
+    if org_id is not None and provider.org_id not in (None, org_id):
+        return None
+    if enabled_only and not provider.enabled:
+        return None
+    return provider
 
 
 async def update_provider(
@@ -100,14 +109,17 @@ async def delete_provider(
 async def get_provider_with_model_count(
     db: AsyncSession,
     provider_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    enabled_only: bool = False,
 ) -> tuple[ModelProvider | None, int]:
     """Return provider + count of models."""
-    provider = await get_provider(db, provider_id)
+    provider = await get_provider(db, provider_id, org_id=org_id, enabled_only=enabled_only)
     if not provider:
         return None, 0
-    count_result = await db.execute(
-        select(func.count()).select_from(Model).where(Model.provider_id == provider_id)
-    )
+    count_query = select(func.count()).select_from(Model).where(Model.provider_id == provider_id)
+    if enabled_only:
+        count_query = count_query.where(Model.enabled.is_(True))
+    count_result = await db.execute(count_query)
     count = count_result.scalar() or 0
     return provider, count
 

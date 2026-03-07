@@ -1,6 +1,10 @@
 import uuid
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel
+
+UserTypeLiteral = Literal["superadmin", "admin", "normal"]
 
 
 class UserCreate(BaseModel):
@@ -9,7 +13,7 @@ class UserCreate(BaseModel):
     email: str | None = None
     phone: str | None = None
     password: str
-    type: str = "normal"
+    type: UserTypeLiteral = "normal"
     org_id: uuid.UUID | None = None
     department_ids: list[uuid.UUID] = []
     role_ids: list[uuid.UUID] = []
@@ -19,7 +23,7 @@ class UserUpdate(BaseModel):
     display_name: str | None = None
     email: str | None = None
     phone: str | None = None
-    type: str | None = None
+    type: UserTypeLiteral | None = None
     status: str | None = None
     org_id: uuid.UUID | None = None
     department_ids: list[uuid.UUID] | None = None
@@ -51,7 +55,7 @@ class UserResponse(BaseModel):
     email: str | None
     phone: str | None
     avatar: str | None
-    type: str
+    type: UserTypeLiteral
     status: str
     org_id: uuid.UUID | None
     department_ids: list
@@ -67,7 +71,7 @@ class UserListResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str
-    type: str
+    type: UserTypeLiteral
     status: str
     org_id: uuid.UUID | None
     department_ids: list = []

@@ -45,13 +45,17 @@ async def create_model(
 async def list_models_by_provider(
     db: AsyncSession,
     provider_id: uuid.UUID,
+    enabled_only: bool = False,
 ) -> list[Model]:
-    result = await db.execute(
+    query = (
         select(Model)
         .where(Model.provider_id == provider_id)
         .options(selectinload(Model.provider))
         .order_by(Model.sort_order.asc(), Model.model_id.asc())
     )
+    if enabled_only:
+        query = query.where(Model.enabled.is_(True))
+    result = await db.execute(query)
     return list(result.scalars().all())
 
 
@@ -88,13 +92,23 @@ async def list_all_models(
 async def get_model(
     db: AsyncSession,
     model_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    enabled_only: bool = False,
 ) -> Model | None:
     result = await db.execute(
         select(Model)
         .where(Model.id == model_id)
         .options(selectinload(Model.provider))
     )
-    return result.scalar_one_or_none()
+    model = result.scalar_one_or_none()
+    if not model:
+        return None
+    provider = model.provider
+    if org_id is not None and provider and provider.org_id not in (None, org_id):
+        return None
+    if enabled_only and (not model.enabled or (provider is not None and not provider.enabled)):
+        return None
+    return model
 
 
 async def update_model(

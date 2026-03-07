@@ -9,6 +9,7 @@ import {
   canAccessTemplates,
   canAccessShells,
   canAccessEcs,
+  canAccessGraph,
   canAccessMonitoring,
   canAccessSettings,
 } from '../../utils/permission'
@@ -149,15 +150,17 @@ const menuOptions = computed(() => {
     path: '/playground',
     icon: renderIcon('playground'),
   })
-  items.push({
-    label: '数据图',
-    key: 'graph',
-    icon: renderIcon('graph'),
-    children: [
-      { label: '关系图', key: 'graph-topology', path: '/graph/topology', icon: renderIcon('graph-topology') },
-      { label: '组织架构', key: 'graph-org-tree', path: '/graph/org-tree', icon: renderIcon('graph-org-tree') },
-    ],
-  })
+  if (canAccessGraph(auth.user)) {
+    items.push({
+      label: '数据图',
+      key: 'graph',
+      icon: renderIcon('graph'),
+      children: [
+        { label: '关系图', key: 'graph-topology', path: '/graph/topology', icon: renderIcon('graph-topology') },
+        { label: '组织架构', key: 'graph-org-tree', path: '/graph/org-tree', icon: renderIcon('graph-org-tree') },
+      ],
+    })
+  }
   if (canAccessMonitoring(auth.user)) {
     items.push({
       label: '监控',

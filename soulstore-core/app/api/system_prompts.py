@@ -4,7 +4,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.access import org_scope
+from app.auth.deps import get_current_user, require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.model import SystemPromptTemplateCreate, SystemPromptTemplateResponse
@@ -18,19 +19,21 @@ async def list_templates(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    return await spt_svc.list_templates(db, org_id=org_id)
+    return await spt_svc.list_templates(db, org_id=org_scope(current_user))
 
 
 @router.post("", response_model=SystemPromptTemplateResponse, status_code=status.HTTP_201_CREATED)
 async def create_template(
     body: SystemPromptTemplateCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
     return await spt_svc.create_template(
-        db, name=body.name, content=body.content, org_id=org_id, created_by=current_user.id
+        db,
+        name=body.name,
+        content=body.content,
+        org_id=org_scope(current_user),
+        created_by=current_user.id,
     )
 
 
@@ -39,9 +42,14 @@ async def update_template(
     template_id: uuid.UUID,
     body: SystemPromptTemplateCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    tmpl = await spt_svc.get_template(db, template_id)
+    tmpl = await spt_svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        include_global=current_user.type == "superadmin",
+    )
     if not tmpl:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     return await spt_svc.update_template(db, tmpl, name=body.name, content=body.content)
@@ -51,9 +59,14 @@ async def update_template(
 async def delete_template(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    tmpl = await spt_svc.get_template(db, template_id)
+    tmpl = await spt_svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        include_global=current_user.type == "superadmin",
+    )
     if not tmpl:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     await spt_svc.delete_template(db, tmpl)

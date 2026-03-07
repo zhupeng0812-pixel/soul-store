@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.graph import GraphResponse
@@ -21,7 +21,7 @@ async def get_topology(
     center_type: str | None = Query(None, description="Focus center: soul | shell"),
     center_id: uuid.UUID | None = Query(None, description="Center entity ID"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
     """Return topology graph data (User -> Soul -> Shell -> ECS)."""
     return await graph_service.get_topology(
@@ -37,11 +37,11 @@ async def get_org_tree(
     include_users: bool = Query(True, description="Include user nodes"),
     org_id: uuid.UUID | None = Query(None, description="Organization ID (superadmin only)"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
     """Return organization tree graph data (Org -> Department -> User)."""
     # Resolve which org to visualize
-    if org_id and current_user.type in ("superadmin", "admin"):
+    if org_id and current_user.type == "superadmin":
         target_org_id = org_id
     elif current_user.org_id:
         target_org_id = current_user.org_id

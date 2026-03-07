@@ -23,6 +23,7 @@ from app.db.database import async_session
 from app.models.ecs import EcsInstance, EcsSshCredential
 from app.models.openclaw_instance import OpenClawInstance
 from app.models.organization import Organization
+from app.models.role import Role
 from app.models.soul import Soul
 from app.models.template import SoulTemplate
 from app.models.user import User
@@ -30,6 +31,63 @@ from app.utils.crypto import encrypt_credential
 
 DEV_BRIDGE_TOKEN = "localdev-bridge-00000000000000000000000000000000"
 DEV_GATEWAY_TOKEN = "localdev-gateway-0000000000000000000000000000"
+
+ORG_ADMIN_PERMISSIONS = [
+    "user:read",
+    "user:create",
+    "user:update",
+    "user:delete",
+    "role:read",
+    "role:create",
+    "role:update",
+    "role:delete",
+    "soul:read",
+    "soul:create",
+    "soul:update",
+    "soul:delete",
+    "soul:export",
+    "template:read",
+    "template:create",
+    "template:update",
+    "template:delete",
+    "shell:read",
+    "shell:create",
+    "shell:update",
+    "shell:delete",
+    "shell:deploy",
+    "shell:stop",
+    "shell:restart",
+    "shell:logs",
+    "ecs:read",
+    "ecs:create",
+    "ecs:update",
+    "ecs:delete",
+    "ecs:exec",
+    "model:read",
+    "model:write",
+    "monitor:read",
+    "audit:read",
+    "quota:read",
+    "quota:update",
+    "alert:read",
+]
+
+MEMBER_PERMISSIONS = [
+    "soul:read",
+    "soul:create",
+    "soul:update",
+    "soul:delete",
+    "soul:export",
+    "template:read",
+    "template:create",
+    "template:update",
+    "template:delete",
+    "shell:read",
+    "shell:create",
+    "shell:update",
+    "shell:delete",
+    "model:read",
+]
 
 
 async def ensure_superadmin(session: AsyncSession) -> User:
@@ -56,6 +114,73 @@ async def ensure_superadmin(session: AsyncSession) -> User:
     await session.flush()
     print(f"  Created superadmin: {user.username}")
     return user
+
+
+async def ensure_builtin_roles(session: AsyncSession) -> dict[str, Role]:
+    builtin_specs = [
+        {
+            "name": "org_admin",
+            "display_name": "组织管理员",
+            "description": "Release 1.0 内置组织管理员角色",
+            "permissions": ORG_ADMIN_PERMISSIONS,
+        },
+        {
+            "name": "member",
+            "display_name": "普通成员",
+            "description": "Release 1.0 内置普通成员角色",
+            "permissions": MEMBER_PERMISSIONS,
+        },
+    ]
+
+    roles: dict[str, Role] = {}
+    for spec in builtin_specs:
+        result = await session.execute(
+            select(Role).where(
+                Role.name == spec["name"],
+                Role.is_builtin.is_(True),
+                Role.org_id.is_(None),
+            )
+        )
+        existing = result.scalar_one_or_none()
+        if existing:
+            existing.display_name = spec["display_name"]
+            existing.description = spec["description"]
+            existing.permissions = spec["permissions"]
+            roles[spec["name"]] = existing
+            print(f"  Builtin role '{spec['name']}' already exists")
+            continue
+
+        role = Role(
+            org_id=None,
+            name=spec["name"],
+            display_name=spec["display_name"],
+            description=spec["description"],
+            is_builtin=True,
+            permissions=spec["permissions"],
+        )
+        session.add(role)
+        await session.flush()
+        roles[spec["name"]] = role
+        print(f"  Created builtin role: {spec['name']}")
+    return roles
+
+
+async def ensure_default_role_assignments(
+    session: AsyncSession,
+    builtin_roles: dict[str, Role],
+) -> None:
+    result = await session.execute(select(User))
+    users = list(result.scalars().all())
+    for user in users:
+        if user.type == "superadmin":
+            continue
+        if user.role_ids:
+            continue
+        default_role = builtin_roles.get("org_admin" if user.type == "admin" else "member")
+        if not default_role:
+            continue
+        user.role_ids = [str(default_role.id)]
+        print(f"  Assigned default role '{default_role.name}' to {user.username}")
 
 
 async def ensure_builtin_template(session: AsyncSession, author_id: uuid.UUID) -> SoulTemplate | None:
@@ -651,22 +776,26 @@ async def main() -> None:
 
     async with async_session() as session:
         try:
-            print("[1/5] Superadmin user")
+            print("[1/6] Superadmin user")
             user = await ensure_superadmin(session)
 
-            print("[2/5] Builtin template (default + 8 角色，仅创建一次)")
+            print("[2/6] Builtin roles")
+            builtin_roles = await ensure_builtin_roles(session)
+            await ensure_default_role_assignments(session, builtin_roles)
+
+            print("[3/6] Builtin template (default + 8 角色，仅创建一次)")
             tpl = await ensure_builtin_template(session, user.id)
             await ensure_role_templates(session, user.id)
 
-            print("[3/5] Demo Soul")
+            print("[4/6] Demo Soul")
             soul = await ensure_demo_soul(
                 session, user.id, template_id=tpl.id if tpl else None
             )
 
-            print("[4/5] Local ECS (127.0.0.1)")
+            print("[5/6] Local ECS (127.0.0.1)")
             ecs = await ensure_local_ecs(session, user.id)
 
-            print("[5/5] OpenClaw instance")
+            print("[6/6] OpenClaw instance")
             instance = await ensure_openclaw_instance(session, ecs, soul)
 
             await session.commit()

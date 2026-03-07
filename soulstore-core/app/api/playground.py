@@ -13,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import is_admin, org_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db, async_session
 from app.models.user import User
@@ -98,6 +99,14 @@ async def create_session(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    model = await model_svc.get_model(
+        db,
+        body.model_id,
+        org_id=org_scope(current_user),
+        enabled_only=not is_admin(current_user),
+    )
+    if not model:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
     session = await pg_svc.create_session(db, current_user.id, body)
     # Reload with relationships
     session = await pg_svc.get_session(db, session.id)

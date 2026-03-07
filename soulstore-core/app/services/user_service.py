@@ -5,8 +5,37 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.password import hash_password
+from app.models.role import Role
 from app.models.user import User
 from app.schemas.user import UserCreate, UserUpdate, UserRolesUpdate
+
+DEFAULT_ROLE_BY_TYPE = {
+    "admin": "org_admin",
+    "normal": "member",
+}
+
+
+async def _resolve_role_ids(
+    db: AsyncSession,
+    user_type: str,
+    role_ids: list[uuid.UUID] | None,
+) -> list[str]:
+    if role_ids:
+        return [str(r) for r in role_ids]
+
+    default_role_name = DEFAULT_ROLE_BY_TYPE.get(user_type)
+    if not default_role_name:
+        return []
+
+    result = await db.execute(
+        select(Role.id).where(
+            Role.name == default_role_name,
+            Role.is_builtin.is_(True),
+            Role.org_id.is_(None),
+        )
+    )
+    role_id = result.scalar_one_or_none()
+    return [str(role_id)] if role_id else []
 
 
 async def create_user(
@@ -27,7 +56,7 @@ async def create_user(
         status="active",
         org_id=data.org_id or creator_org_id,
         department_ids=[str(d) for d in data.department_ids],
-        role_ids=[str(r) for r in data.role_ids],
+        role_ids=await _resolve_role_ids(db, data.type, data.role_ids),
     )
     db.add(user)
     await db.flush()
@@ -145,6 +174,7 @@ async def create_user_from_dingtalk(
         password_hash="",  # 钉钉登录用户无密码
         type="normal",
         status="active",
+        role_ids=await _resolve_role_ids(db, "normal", None),
         external_ids={
             "dingtalk_union_id": union_id,
             "dingtalk_open_id": dt_user.get("openId", ""),

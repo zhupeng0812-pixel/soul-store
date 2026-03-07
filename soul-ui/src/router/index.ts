@@ -48,8 +48,8 @@ const routes = [
       { path: 'settings/models', name: 'ModelList', component: () => import('../views/settings/ModelListView.vue'), meta: { title: '模型管理', adminOnly: true } },
       { path: 'playground', name: 'Playground', component: () => import('../views/playground/PlaygroundView.vue'), meta: { title: '模型测试' } },
       { path: 'monitoring/tokens', name: 'TokenUsage', component: () => import('../views/monitoring/TokenUsageView.vue'), meta: { title: 'Token 统计', adminOnly: true } },
-      { path: 'graph/topology', name: 'GraphTopology', component: () => import('../views/graph/GraphTopologyView.vue'), meta: { title: '关系图' } },
-      { path: 'graph/org-tree', name: 'OrgTree', component: () => import('../views/graph/OrgTreeView.vue'), meta: { title: '组织架构图' } },
+      { path: 'graph/topology', name: 'GraphTopology', component: () => import('../views/graph/GraphTopologyView.vue'), meta: { title: '关系图', adminOnly: true } },
+      { path: 'graph/org-tree', name: 'OrgTree', component: () => import('../views/graph/OrgTreeView.vue'), meta: { title: '组织架构图', adminOnly: true } },
     ],
   },
 ]

@@ -17,6 +17,8 @@ export interface TokenResponse {
   token_type: string
 }
 
+export type UserType = 'superadmin' | 'admin' | 'normal'
+
 export interface UserInfo {
   id: string
   username: string
@@ -24,7 +26,7 @@ export interface UserInfo {
   email: string | null
   phone?: string | null
   avatar?: string | null
-  type: string
+  type: UserType
   org_id: string | null
   department_ids: string[]
   role_ids: string[]
@@ -218,7 +220,7 @@ export interface UserCreate {
   email?: string | null
   phone?: string | null
   password: string
-  type?: string
+  type?: UserType
   org_id?: string | null
   department_ids?: string[]
   role_ids?: string[]
@@ -228,7 +230,7 @@ export interface UserUpdate {
   display_name?: string
   email?: string | null
   phone?: string | null
-  type?: string
+  type?: UserType
   status?: string
   org_id?: string | null
   department_ids?: string[] | null
@@ -242,7 +244,7 @@ export interface UserResponse {
   email: string | null
   phone: string | null
   avatar: string | null
-  type: string
+  type: UserType
   status: string
   org_id: string | null
   department_ids: string[]
@@ -256,7 +258,7 @@ export interface UserListResponse {
   id: string
   username: string
   display_name: string
-  type: string
+  type: UserType
   status: string
   org_id: string | null
   department_ids: string[]

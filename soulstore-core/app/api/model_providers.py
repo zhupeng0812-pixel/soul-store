@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.access import is_admin, org_scope
+from app.auth.deps import get_current_user, require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.model import (
@@ -89,7 +90,7 @@ def _model_to_response(model) -> ModelResponse:
 @router.post("/test-connection", response_model=TestResult)
 async def test_unsaved_connection(
     body: ProviderTestConnectionRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
     """Test connectivity with provided (unsaved) credentials."""
     result = await llm_adapter.test_connection(body.api_type, body.base_url, body.api_key)
@@ -108,11 +109,9 @@ async def test_unsaved_connection(
 async def create_provider(
     body: ModelProviderCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    org_id = org_scope(current_user)
     provider = await provider_svc.create_provider(db, body, org_id=org_id)
     await db.flush()
     return _provider_to_response(provider, model_count=0)
@@ -124,9 +123,12 @@ async def list_providers(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    admin_user = is_admin(current_user)
+    org_id = org_scope(current_user)
     pairs = await provider_svc.get_providers_with_model_counts(
-        db, org_id=org_id, enabled_only=enabled is True
+        db,
+        org_id=org_id,
+        enabled_only=enabled is True if admin_user else True,
     )
     return [_provider_to_response(p, count) for p, count in pairs]
 
@@ -137,7 +139,13 @@ async def get_provider(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    provider, count = await provider_svc.get_provider_with_model_count(db, provider_id)
+    admin_user = is_admin(current_user)
+    provider, count = await provider_svc.get_provider_with_model_count(
+        db,
+        provider_id,
+        org_id=org_scope(current_user),
+        enabled_only=not admin_user,
+    )
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
     return _provider_to_response(provider, count)
@@ -148,15 +156,17 @@ async def update_provider(
     provider_id: uuid.UUID,
     body: ModelProviderUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
-    provider = await provider_svc.get_provider(db, provider_id)
+    provider = await provider_svc.get_provider(db, provider_id, org_id=org_scope(current_user))
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
     provider = await provider_svc.update_provider(db, provider, body)
-    _, count = await provider_svc.get_provider_with_model_count(db, provider_id)
+    _, count = await provider_svc.get_provider_with_model_count(
+        db,
+        provider_id,
+        org_id=org_scope(current_user),
+    )
     return _provider_to_response(provider, count)
 
 
@@ -164,11 +174,9 @@ async def update_provider(
 async def delete_provider(
     provider_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
-    provider = await provider_svc.get_provider(db, provider_id)
+    provider = await provider_svc.get_provider(db, provider_id, org_id=org_scope(current_user))
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
     try:
@@ -185,10 +193,10 @@ async def delete_provider(
 async def test_saved_provider(
     provider_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
     """Test connectivity for a saved provider using its stored credentials."""
-    provider = await provider_svc.get_provider(db, provider_id)
+    provider = await provider_svc.get_provider(db, provider_id, org_id=org_scope(current_user))
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
     api_key = ""
@@ -218,11 +226,9 @@ async def create_model_for_provider(
     provider_id: uuid.UUID,
     body: ModelCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("model:write")),
 ):
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
-    provider = await provider_svc.get_provider(db, provider_id)
+    provider = await provider_svc.get_provider(db, provider_id, org_id=org_scope(current_user))
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
     model = await model_svc.create_model(db, provider_id, body)
@@ -237,8 +243,18 @@ async def list_models_for_provider(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    provider = await provider_svc.get_provider(db, provider_id)
+    admin_user = is_admin(current_user)
+    provider = await provider_svc.get_provider(
+        db,
+        provider_id,
+        org_id=org_scope(current_user),
+        enabled_only=not admin_user,
+    )
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
-    models = await model_svc.list_models_by_provider(db, provider_id)
+    models = await model_svc.list_models_by_provider(
+        db,
+        provider_id,
+        enabled_only=not admin_user,
+    )
     return [_model_to_response(m) for m in models]

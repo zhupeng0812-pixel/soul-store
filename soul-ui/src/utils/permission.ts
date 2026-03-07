@@ -1,11 +1,9 @@
 import type { UserInfo } from '../types'
 
-type UserType = 'superadmin' | 'admin' | 'normal' | string
-
 /** 是否为管理员（admin 或 superadmin） */
 export function isAdmin(user: UserInfo | null): boolean {
   if (!user) return false
-  return (['superadmin', 'admin'] as UserType[]).includes(user.type)
+  return ['superadmin', 'admin'].includes(user.type)
 }
 
 /** 是否为超级管理员 */
@@ -15,7 +13,7 @@ export function isSuperAdmin(user: UserInfo | null): boolean {
 
 export function canAccessSouls(user: UserInfo | null): boolean {
   if (!user) return false
-  return (['superadmin', 'admin', 'normal'] as UserType[]).includes(user.type)
+  return ['superadmin', 'admin', 'normal'].includes(user.type)
 }
 
 export function canAccessTemplates(user: UserInfo | null): boolean {
@@ -42,6 +40,10 @@ export function canReviewSkills(user: UserInfo | null): boolean {
 
 /** 监控页面（admin 或 superadmin） */
 export function canAccessMonitoring(user: UserInfo | null): boolean {
+  return isAdmin(user)
+}
+
+export function canAccessGraph(user: UserInfo | null): boolean {
   return isAdmin(user)
 }
 

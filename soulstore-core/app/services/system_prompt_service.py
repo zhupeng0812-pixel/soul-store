@@ -25,12 +25,24 @@ async def list_templates(
 
 
 async def get_template(
-    db: AsyncSession, template_id: uuid.UUID
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    include_global: bool = True,
 ) -> SystemPromptTemplate | None:
     result = await db.execute(
         select(SystemPromptTemplate).where(SystemPromptTemplate.id == template_id)
     )
-    return result.scalar_one_or_none()
+    template = result.scalar_one_or_none()
+    if not template:
+        return None
+    if org_id is None:
+        return template
+    if include_global and template.org_id in (None, org_id):
+        return template
+    if not include_global and template.org_id == org_id:
+        return template
+    return None
 
 
 async def create_template(

@@ -6,21 +6,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import require_admin_user
 from app.db.database import get_db
 from app.models.token_usage import TokenUsage
 from app.models.user import User
 
 router = APIRouter(prefix="/token-usage", tags=["token-usage"])
-
-
-def _is_admin(user: User) -> bool:
-    return user.type in ("admin", "superadmin")
 
 
 class TokenUsageRecord(BaseModel):
@@ -85,7 +81,7 @@ async def list_my_usage(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
     """返回 Token 用量明细（admin 可查全部，普通用户只查自己）。"""
     q = select(TokenUsage).order_by(TokenUsage.created_at.desc())
@@ -100,17 +96,13 @@ async def get_summary(
     days: int = Query(7, ge=1, le=90, description="统计最近 N 天"),
     instance_id: Optional[uuid.UUID] = Query(None, description="按实例过滤"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
     """返回 Token 用量汇总（支持按实例过滤，admin 可查所有用户）。"""
     now = datetime.now(timezone.utc)
     period_start = now - timedelta(days=days)
 
     base_q = select(TokenUsage).where(TokenUsage.created_at >= period_start)
-
-    # 非 admin 只能查自己的
-    if not _is_admin(current_user):
-        base_q = base_q.where(TokenUsage.user_id == current_user.id)
 
     if instance_id:
         base_q = base_q.where(TokenUsage.instance_id == instance_id)
@@ -149,7 +141,7 @@ async def get_summary(
 async def summary_by_instance(
     days: int = Query(7, ge=1, le=90),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
     """返回各实例的 Token 用量排行（admin 查所有，否则查自己）。"""
     now = datetime.now(timezone.utc)
@@ -168,9 +160,6 @@ async def summary_by_instance(
         .group_by(TokenUsage.instance_id)
         .order_by(func.sum(TokenUsage.total_tokens).desc())
     )
-
-    if not _is_admin(current_user):
-        q = q.where(TokenUsage.user_id == current_user.id)
 
     rows = (await db.execute(q)).all()
     return [
@@ -195,11 +184,9 @@ class TokenUsageByUser(BaseModel):
 async def summary_by_user(
     days: int = Query(7, ge=1, le=90),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
-    """管理员专属：按用户维度汇总 Token 用量排行。"""
-    if not _is_admin(current_user):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+    """按用户维度汇总 Token 用量排行。"""
 
     now = datetime.now(timezone.utc)
     period_start = now - timedelta(days=days)

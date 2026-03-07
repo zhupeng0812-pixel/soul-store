@@ -29,6 +29,14 @@ const filteredList = computed(() => {
 })
 
 const permissionOptions = [
+  'user:read',
+  'user:create',
+  'user:update',
+  'user:delete',
+  'role:read',
+  'role:create',
+  'role:update',
+  'role:delete',
   'soul:read',
   'soul:create',
   'soul:update',
@@ -38,6 +46,9 @@ const permissionOptions = [
   'template:update',
   'template:delete',
   'shell:read',
+  'shell:create',
+  'shell:update',
+  'shell:delete',
   'shell:deploy',
   'shell:stop',
   'shell:restart',
@@ -47,6 +58,13 @@ const permissionOptions = [
   'ecs:update',
   'ecs:delete',
   'ecs:exec',
+  'model:read',
+  'model:write',
+  'monitor:read',
+  'audit:read',
+  'quota:read',
+  'quota:update',
+  'alert:read',
 ].map((value) => ({ label: value, value }))
 
 async function load() {
