@@ -1,48 +1,38 @@
 <script setup lang="ts">
-import { ref, onMounted, h, reactive } from 'vue'
+import { ref, onMounted, h, reactive, computed } from 'vue'
 import {
   NDataTable, NButton, NCard, NModal, NForm, NFormItem, NInput,
-  NSelect, NSwitch, NTag, NSpace, NPopconfirm, NSpin, NTooltip,
-  useMessage,
+  NInputNumber, NSwitch, NTag, NSpace, NPopconfirm, NSpin, NTooltip,
+  NSelect, NCollapse, NCollapseItem, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import {
   listProviders, createProvider, updateProvider, deleteProvider,
-  testProvider, testProviderConnection,
+  testProvider, testProviderConnection, createModel,
 } from '../../api/modelProviders'
+import { listModels, updateModel, deleteModel, testModel } from '../../api/models'
 import { probeProvider, probeAll } from '../../api/healthMonitor'
-import type { ModelProviderResponse, ModelProviderCreate, TestResult } from '../../types'
+import type {
+  ModelProviderResponse,
+  ModelProviderCreate,
+  ModelResponse,
+  ModelCreate,
+  TestResult,
+} from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const message = useMessage()
 const loading = ref(true)
 const providers = ref<ModelProviderResponse[]>([])
+const models = ref<ModelResponse[]>([])
+const expandedNames = ref<string[]>([])
 
 const breadcrumbItems = [
   { label: '总览', path: '/' },
   { label: '设置', path: '/settings/users' },
-  { label: '模型供应商' },
+  { label: '模型管理' },
 ]
-
-// Modal
-const showModal = ref(false)
-const modalTitle = ref('添加供应商')
-const editingId = ref<string | null>(null)
-const formLoading = ref(false)
-const form = reactive<ModelProviderCreate & { api_key: string }>({
-  name: '',
-  display_name: '',
-  api_type: 'openai-completions',
-  base_url: '',
-  api_key: '',
-  enabled: true,
-  config: {},
-})
-
-// Test result
-const testLoading = ref(false)
-const testResult = ref<TestResult | null>(null)
 
 const apiTypeOptions = [
   { label: 'Anthropic Messages', value: 'anthropic-messages' },
@@ -53,106 +43,201 @@ const apiTypeOptions = [
   { label: 'Bedrock Converse Stream', value: 'bedrock-converse-stream' },
 ]
 
-function resetForm() {
-  form.name = ''
-  form.display_name = ''
-  form.api_type = 'openai-completions'
-  form.base_url = ''
-  form.api_key = ''
-  form.enabled = true
-  form.config = {}
-  testResult.value = null
-  editingId.value = null
+const modalityOptions = [
+  { label: 'text', value: 'text' },
+  { label: 'image', value: 'image' },
+  { label: 'audio', value: 'audio' },
+  { label: 'video', value: 'video' },
+]
+
+const modelsByProvider = computed(() => {
+  const grouped = new Map<string, ModelResponse[]>()
+  for (const provider of providers.value) {
+    grouped.set(provider.id, [])
+  }
+  for (const model of models.value) {
+    const list = grouped.get(model.provider_id)
+    if (list) {
+      list.push(model)
+    } else {
+      grouped.set(model.provider_id, [model])
+    }
+  }
+  for (const list of grouped.values()) {
+    list.sort((a, b) => {
+      if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
+      return a.display_name.localeCompare(b.display_name)
+    })
+  }
+  return grouped
+})
+
+const addModelProvider = computed(() =>
+  providers.value.find((provider) => provider.id === addModelProviderId.value) ?? null,
+)
+
+function getProviderModelCount(providerId: string) {
+  return modelsByProvider.value.get(providerId)?.length ?? 0
 }
 
-function openCreate() {
-  resetForm()
-  modalTitle.value = '添加供应商'
-  showModal.value = true
+function getProviderHealthType(provider: ModelProviderResponse): 'default' | 'success' | 'error' {
+  if (provider.last_check_ok === null) return 'default'
+  return provider.last_check_ok ? 'success' : 'error'
 }
 
-function openEdit(row: ModelProviderResponse) {
-  resetForm()
-  editingId.value = row.id
-  modalTitle.value = '编辑供应商'
-  form.name = row.name
-  form.display_name = row.display_name
-  form.api_type = row.api_type
-  form.base_url = row.base_url
-  form.api_key = ''
-  form.enabled = row.enabled
-  form.config = { ...row.config }
-  showModal.value = true
+function getProviderHealthLabel(provider: ModelProviderResponse) {
+  if (provider.last_check_ok === null) return '未检测'
+  return provider.last_check_ok ? '● 正常' : '✕ 异常'
 }
 
-async function handleSubmit() {
-  if (!form.name.trim() || !form.display_name.trim() || !form.base_url.trim()) {
+function getCapabilityTags(model: ModelResponse) {
+  const tags: Array<{ label: string; type: 'info' | 'success' | 'warning' }> = []
+  if (model.reasoning) tags.push({ label: 'reasoning', type: 'warning' })
+  if (model.input_modalities.includes('image')) tags.push({ label: 'vision', type: 'info' })
+  if (model.input_modalities.includes('audio') || model.output_modalities.includes('audio')) {
+    tags.push({ label: 'audio', type: 'success' })
+  }
+  return tags
+}
+
+function formatCost(value: number | null): string {
+  if (value == null) return '-'
+  return `$${value.toFixed(2)}`
+}
+
+function formatNumber(value: number | null): string {
+  if (value == null) return '-'
+  if (value >= 1000000) return `${(value / 1000000).toFixed(1)}M`
+  if (value >= 1000) return `${(value / 1000).toFixed(0)}K`
+  return String(value)
+}
+
+function handleExpandedNamesUpdate(names: string | number | Array<string | number> | null) {
+  if (Array.isArray(names)) {
+    expandedNames.value = names.map(String)
+    return
+  }
+  expandedNames.value = names == null ? [] : [String(names)]
+}
+
+const showProviderModal = ref(false)
+const providerModalTitle = ref('添加供应商')
+const editingProviderId = ref<string | null>(null)
+const providerFormLoading = ref(false)
+const providerTestLoading = ref(false)
+const providerTestResult = ref<TestResult | null>(null)
+const providerForm = reactive<ModelProviderCreate & { api_key: string }>({
+  name: '',
+  display_name: '',
+  api_type: 'openai-completions',
+  base_url: '',
+  api_key: '',
+  enabled: true,
+  config: {},
+})
+
+function resetProviderForm() {
+  providerForm.name = ''
+  providerForm.display_name = ''
+  providerForm.api_type = 'openai-completions'
+  providerForm.base_url = ''
+  providerForm.api_key = ''
+  providerForm.enabled = true
+  providerForm.config = {}
+  providerTestResult.value = null
+  editingProviderId.value = null
+}
+
+function openCreateProvider() {
+  resetProviderForm()
+  providerModalTitle.value = '添加供应商'
+  showProviderModal.value = true
+}
+
+function openEditProvider(provider: ModelProviderResponse) {
+  resetProviderForm()
+  editingProviderId.value = provider.id
+  providerModalTitle.value = '编辑供应商'
+  providerForm.name = provider.name
+  providerForm.display_name = provider.display_name
+  providerForm.api_type = provider.api_type
+  providerForm.base_url = provider.base_url
+  providerForm.api_key = ''
+  providerForm.enabled = provider.enabled
+  providerForm.config = { ...provider.config }
+  showProviderModal.value = true
+}
+
+async function handleProviderSubmit() {
+  if (
+    !providerForm.name.trim()
+    || !providerForm.display_name.trim()
+    || !providerForm.base_url.trim()
+  ) {
     message.warning('请填写必填字段')
     return
   }
-  formLoading.value = true
+  providerFormLoading.value = true
   try {
     const body: Partial<ModelProviderCreate> = {
-      name: form.name.trim(),
-      display_name: form.display_name.trim(),
-      api_type: form.api_type,
-      base_url: form.base_url.trim(),
-      enabled: form.enabled,
-      config: form.config,
+      name: providerForm.name.trim(),
+      display_name: providerForm.display_name.trim(),
+      api_type: providerForm.api_type,
+      base_url: providerForm.base_url.trim(),
+      enabled: providerForm.enabled,
+      config: providerForm.config,
     }
-    if (form.api_key) body.api_key = form.api_key
-    if (editingId.value) {
-      await updateProvider(editingId.value, body)
+    if (providerForm.api_key) body.api_key = providerForm.api_key
+    if (editingProviderId.value) {
+      await updateProvider(editingProviderId.value, body)
       message.success('更新成功')
     } else {
       await createProvider(body as ModelProviderCreate)
       message.success('创建成功')
     }
-    showModal.value = false
+    showProviderModal.value = false
     await load()
-  } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '操作失败')
   } finally {
-    formLoading.value = false
+    providerFormLoading.value = false
   }
 }
 
-async function handleTest() {
-  testLoading.value = true
-  testResult.value = null
+async function handleProviderModalTest() {
+  providerTestLoading.value = true
+  providerTestResult.value = null
   try {
-    if (editingId.value && !form.api_key) {
-      // Editing existing provider without new key — test via provider endpoint
-      testResult.value = await testProvider(editingId.value)
+    if (editingProviderId.value && !providerForm.api_key) {
+      providerTestResult.value = await testProvider(editingProviderId.value)
     } else {
-      // New or with key change — test connection
-      testResult.value = await testProviderConnection({
-        api_type: form.api_type,
-        base_url: form.base_url,
-        api_key: form.api_key,
+      providerTestResult.value = await testProviderConnection({
+        api_type: providerForm.api_type,
+        base_url: providerForm.base_url,
+        api_key: providerForm.api_key,
       })
     }
-    if (testResult.value.success) {
+    if (providerTestResult.value.success) {
       message.success('连接成功')
     } else {
-      message.warning(testResult.value.message || '连接失败')
+      message.warning(providerTestResult.value.message || '连接失败')
     }
-  } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '测试连接失败')
   } finally {
-    testLoading.value = false
+    providerTestLoading.value = false
   }
 }
 
-async function handleDelete(id: string) {
+async function handleDeleteProvider(id: string) {
   try {
     await deleteProvider(id)
     message.success('已删除')
     await load()
-  } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '删除失败')
   }
 }
@@ -160,12 +245,12 @@ async function handleDelete(id: string) {
 const probingId = ref<string | null>(null)
 const probingAll = ref(false)
 
-async function handleProbe(row: ModelProviderResponse) {
-  probingId.value = row.id
+async function handleProbe(provider: ModelProviderResponse) {
+  probingId.value = provider.id
   try {
-    const log = await probeProvider(row.id)
-    row.last_check_ok = log.success
-    row.last_check_at = log.checked_at
+    const log = await probeProvider(provider.id)
+    provider.last_check_ok = log.success
+    provider.last_check_at = log.checked_at
     message.success(log.success ? `连接正常 (${log.latency_ms}ms)` : `连接失败: ${log.error || '未知'}`)
   } catch {
     message.error('探测失败')
@@ -177,8 +262,8 @@ async function handleProbe(row: ModelProviderResponse) {
 async function handleProbeAll() {
   probingAll.value = true
   try {
-    const r = await probeAll()
-    message.success(`已探测 ${r.probed} 个供应商：${r.ok} 正常 / ${r.fail} 异常`)
+    const result = await probeAll()
+    message.success(`已探测 ${result.probed} 个供应商：${result.ok} 正常 / ${result.fail} 异常`)
     await load()
   } catch {
     message.error('批量探测失败')
@@ -187,16 +272,205 @@ async function handleProbeAll() {
   }
 }
 
-async function handleToggleEnabled(row: ModelProviderResponse, enabled: boolean) {
+async function handleToggleProviderEnabled(provider: ModelProviderResponse, enabled: boolean) {
+  const previous = provider.enabled
+  provider.enabled = enabled
   try {
-    await updateProvider(row.id, { enabled })
-    row.enabled = enabled
+    await updateProvider(provider.id, { enabled })
   } catch {
+    provider.enabled = previous
     message.error('更新失败')
   }
 }
 
-const columns: DataTableColumns<ModelProviderResponse> = [
+const showAddModelModal = ref(false)
+const addModelProviderId = ref<string>('')
+const modelFormLoading = ref(false)
+const addForm = reactive<ModelCreate>({
+  model_id: '',
+  display_name: '',
+  description: '',
+  reasoning: false,
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  context_window: undefined as number | undefined,
+  max_tokens: undefined as number | undefined,
+  cost_input: undefined as number | undefined,
+  cost_output: undefined as number | undefined,
+  cost_cache_read: undefined as number | undefined,
+  cost_cache_write: undefined as number | undefined,
+  enabled: true,
+  sort_order: 0,
+  config: {},
+})
+
+function resetAddModelForm() {
+  addForm.model_id = ''
+  addForm.display_name = ''
+  addForm.description = ''
+  addForm.reasoning = false
+  addForm.input_modalities = ['text']
+  addForm.output_modalities = ['text']
+  addForm.context_window = undefined
+  addForm.max_tokens = undefined
+  addForm.cost_input = undefined
+  addForm.cost_output = undefined
+  addForm.cost_cache_read = undefined
+  addForm.cost_cache_write = undefined
+  addForm.enabled = true
+  addForm.sort_order = 0
+  addForm.config = {}
+}
+
+function openAddModel(providerId: string) {
+  resetAddModelForm()
+  addModelProviderId.value = providerId
+  showAddModelModal.value = true
+}
+
+async function handleAddModel() {
+  if (!addForm.model_id.trim() || !addForm.display_name.trim()) {
+    message.warning('请填写模型 ID 和显示名称')
+    return
+  }
+  modelFormLoading.value = true
+  try {
+    await createModel(addModelProviderId.value, {
+      ...addForm,
+      model_id: addForm.model_id.trim(),
+      display_name: addForm.display_name.trim(),
+      description: addForm.description || undefined,
+    })
+    message.success('模型添加成功')
+    showAddModelModal.value = false
+    await load()
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
+    message.error(err.response?.data?.detail ?? '添加失败')
+  } finally {
+    modelFormLoading.value = false
+  }
+}
+
+const showEditModelModal = ref(false)
+const editingModel = ref<ModelResponse | null>(null)
+const editModelTestResult = ref<TestResult | null>(null)
+const testingModelId = ref<string | null>(null)
+const editForm = reactive<Partial<ModelCreate>>({
+  display_name: '',
+  description: '',
+  reasoning: false,
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  context_window: undefined,
+  max_tokens: undefined,
+  cost_input: undefined,
+  cost_output: undefined,
+  cost_cache_read: undefined,
+  cost_cache_write: undefined,
+  enabled: true,
+  sort_order: 0,
+})
+
+function resetEditModelForm() {
+  editingModel.value = null
+  editForm.display_name = ''
+  editForm.description = ''
+  editForm.reasoning = false
+  editForm.input_modalities = ['text']
+  editForm.output_modalities = ['text']
+  editForm.context_window = undefined
+  editForm.max_tokens = undefined
+  editForm.cost_input = undefined
+  editForm.cost_output = undefined
+  editForm.cost_cache_read = undefined
+  editForm.cost_cache_write = undefined
+  editForm.enabled = true
+  editForm.sort_order = 0
+  editModelTestResult.value = null
+}
+
+function openEditModel(model: ModelResponse) {
+  resetEditModelForm()
+  editingModel.value = model
+  editForm.display_name = model.display_name
+  editForm.description = model.description || ''
+  editForm.reasoning = model.reasoning
+  editForm.input_modalities = [...model.input_modalities]
+  editForm.output_modalities = [...model.output_modalities]
+  editForm.context_window = model.context_window ?? undefined
+  editForm.max_tokens = model.max_tokens ?? undefined
+  editForm.cost_input = model.cost_input ?? undefined
+  editForm.cost_output = model.cost_output ?? undefined
+  editForm.cost_cache_read = model.cost_cache_read ?? undefined
+  editForm.cost_cache_write = model.cost_cache_write ?? undefined
+  editForm.enabled = model.enabled
+  editForm.sort_order = model.sort_order
+  showEditModelModal.value = true
+}
+
+async function handleEditModel() {
+  if (!editingModel.value) return
+  modelFormLoading.value = true
+  try {
+    await updateModel(editingModel.value.id, editForm)
+    message.success('保存成功')
+    showEditModelModal.value = false
+    await load()
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
+    message.error(err.response?.data?.detail ?? '保存失败')
+  } finally {
+    modelFormLoading.value = false
+  }
+}
+
+async function handleDeleteModel(id: string) {
+  try {
+    await deleteModel(id)
+    message.success('已删除')
+    await load()
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
+    message.error(err.response?.data?.detail ?? '删除失败')
+  }
+}
+
+async function handleTestModel(id: string) {
+  testingModelId.value = id
+  if (editingModel.value?.id === id) {
+    editModelTestResult.value = null
+  }
+  try {
+    const result = await testModel(id)
+    if (editingModel.value?.id === id) {
+      editModelTestResult.value = result
+    }
+    if (result.success) {
+      message.success(`测试成功 (${result.latency_ms}ms)`)
+    } else {
+      message.warning(result.message || '测试失败')
+    }
+  } catch (error: unknown) {
+    const err = error as { response?: { data?: { detail?: string } } }
+    message.error(err.response?.data?.detail ?? '测试失败')
+  } finally {
+    testingModelId.value = null
+  }
+}
+
+async function handleToggleModelEnabled(model: ModelResponse, enabled: boolean) {
+  const previous = model.enabled
+  model.enabled = enabled
+  try {
+    await updateModel(model.id, { enabled })
+  } catch {
+    model.enabled = previous
+    message.error('更新失败')
+  }
+}
+
+const modelColumns: DataTableColumns<ModelResponse> = [
   {
     title: '显示名称',
     key: 'display_name',
@@ -204,84 +478,76 @@ const columns: DataTableColumns<ModelProviderResponse> = [
     sorter: (a, b) => a.display_name.localeCompare(b.display_name),
   },
   {
-    title: '名称',
-    key: 'name',
-    width: 120,
-    render: (row) => h(NTag, { size: 'small', bordered: false }, () => row.name),
+    title: '模型 ID',
+    key: 'model_id',
+    width: 220,
+    render: (row) => h('code', { class: 'rounded bg-gray-100 px-1 py-0.5 text-xs' }, row.model_id),
   },
   {
-    title: 'API 类型',
-    key: 'api_type',
-    width: 160,
-    render: (row) => h(NTag, { size: 'small', type: 'info', bordered: false }, () => row.api_type),
-  },
-  {
-    title: 'Base URL',
-    key: 'base_url',
-    width: 200,
-    ellipsis: { tooltip: true },
-  },
-  {
-    title: '模型数',
-    key: 'model_count',
-    width: 80,
-    sorter: (a, b) => a.model_count - b.model_count,
-  },
-  {
-    title: '启用',
-    key: 'enabled',
-    width: 80,
-    render: (row) =>
-      h(NSwitch, {
-        value: row.enabled,
-        'onUpdate:value': (v: boolean) => handleToggleEnabled(row, v),
-      }),
-  },
-  {
-    title: '健康',
-    key: 'health',
-    width: 90,
+    title: '能力',
+    key: 'capabilities',
+    width: 180,
     render: (row) => {
-      if (row.last_check_ok === null) {
-        return h(NTag, { size: 'small', type: 'default' }, () => '未检测')
-      }
-      const tooltip = row.last_check_at ? `上次检测: ${formatDate(row.last_check_at)}` : ''
-      return h(
-        NTooltip,
-        { trigger: 'hover' },
-        {
-          trigger: () => h(
-            NTag,
-            { size: 'small', type: row.last_check_ok ? 'success' : 'error' },
-            () => row.last_check_ok ? '● 正常' : '✕ 异常',
-          ),
-          default: () => tooltip,
-        },
+      const tags = getCapabilityTags(row)
+      if (!tags.length) return '-'
+      return h(NSpace, { size: 4 }, () =>
+        tags.map((tag) => h(NTag, { size: 'small', type: tag.type, bordered: false, key: tag.label }, () => tag.label)),
       )
     },
   },
   {
+    title: '上下文窗口',
+    key: 'context_window',
+    width: 100,
+    render: (row) => formatNumber(row.context_window),
+    sorter: (a, b) => (a.context_window ?? 0) - (b.context_window ?? 0),
+  },
+  {
+    title: '最大输出',
+    key: 'max_tokens',
+    width: 100,
+    render: (row) => formatNumber(row.max_tokens),
+  },
+  {
+    title: '成本 (in/out)',
+    key: 'cost',
+    width: 140,
+    render: (row) => `${formatCost(row.cost_input)} / ${formatCost(row.cost_output)}`,
+  },
+  {
+    title: '启用',
+    key: 'enabled',
+    width: 70,
+    render: (row) =>
+      h(NSwitch, {
+        value: row.enabled,
+        'onUpdate:value': (value: boolean) => handleToggleModelEnabled(row, value),
+      }),
+  },
+  {
     title: '操作',
     key: 'actions',
-    width: 200,
+    width: 180,
     render: (row) =>
       h(NSpace, { size: 'small' }, () => [
-        h(NButton, {
-          size: 'small',
-          loading: probingId.value === row.id,
-          onClick: () => handleProbe(row),
-        }, () => '探测'),
-        h(NButton, { size: 'small', onClick: () => openEdit(row) }, () => '编辑'),
-        row.is_builtin
-          ? h(NButton, { size: 'small', disabled: true }, () => '内置')
-          : h(
-              NPopconfirm,
-              { onPositiveClick: () => handleDelete(row.id) },
-              {
-                trigger: () => h(NButton, { size: 'small', type: 'error' }, () => '删除'),
-                default: () => '确认删除此供应商？关联的模型也将被删除。',
-              },
-            ),
+        h(NButton, { size: 'small', onClick: () => openEditModel(row) }, () => '编辑'),
+        h(
+          NButton,
+          {
+            size: 'small',
+            loading: testingModelId.value === row.id,
+            onClick: () => handleTestModel(row.id),
+          },
+          () => '测试',
+        ),
+        h(
+          NPopconfirm,
+          { onPositiveClick: () => handleDeleteModel(row.id) },
+          {
+            trigger: () => h(NButton, { size: 'small', type: 'error' }, () => '删除'),
+            default: () => '确认删除此模型？',
+          },
+        ),
       ]),
   },
 ]
@@ -289,7 +555,13 @@ const columns: DataTableColumns<ModelProviderResponse> = [
 async function load() {
   loading.value = true
   try {
-    providers.value = await listProviders()
+    const [providerList, modelList] = await Promise.all([listProviders(), listModels()])
+    const previousExpanded = new Set(expandedNames.value)
+    providers.value = providerList
+    models.value = modelList
+    expandedNames.value = previousExpanded.size
+      ? providerList.filter((provider) => previousExpanded.has(provider.id)).map((provider) => provider.id)
+      : providerList.map((provider) => provider.id)
   } finally {
     loading.value = false
   }
@@ -302,104 +574,372 @@ onMounted(load)
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex items-center justify-between">
-      <h2 class="text-lg font-semibold text-gray-800">模型供应商</h2>
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-semibold text-gray-800">模型管理</h2>
+        <p class="text-sm text-gray-500">供应商是一层列表，模型在各供应商下统一管理。</p>
+      </div>
       <NSpace>
         <NButton :loading="probingAll" @click="handleProbeAll">批量健康检测</NButton>
-        <NButton type="primary" @click="openCreate">添加供应商</NButton>
+        <NButton type="primary" @click="openCreateProvider">添加供应商</NButton>
       </NSpace>
     </div>
 
     <NSpin :show="loading">
-      <NCard>
-        <NDataTable
-          :columns="columns"
-          :data="providers"
-          :row-key="(r: ModelProviderResponse) => r.id"
-          :bordered="false"
-        />
+      <NCard v-if="providers.length === 0 && !loading">
+        <div class="space-y-3">
+          <p class="text-sm text-gray-500">暂无模型供应商，请先添加供应商。</p>
+          <NButton type="primary" @click="openCreateProvider">添加供应商</NButton>
+        </div>
       </NCard>
+
+      <NCollapse
+        v-else
+        :expanded-names="expandedNames"
+        @update:expanded-names="handleExpandedNamesUpdate"
+      >
+        <NCollapseItem
+          v-for="provider in providers"
+          :key="provider.id"
+          :name="provider.id"
+        >
+          <template #header>
+            <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+              <span class="truncate font-medium">{{ provider.display_name }}</span>
+              <NTag size="small" :bordered="false">{{ provider.name }}</NTag>
+              <NTag size="small" type="info" :bordered="false">{{ provider.api_type }}</NTag>
+              <NTooltip v-if="provider.last_check_at" trigger="hover">
+                <template #trigger>
+                  <NTag size="small" :type="getProviderHealthType(provider)" :bordered="false">
+                    {{ getProviderHealthLabel(provider) }}
+                  </NTag>
+                </template>
+                上次检测：{{ formatDate(provider.last_check_at) }}
+              </NTooltip>
+              <NTag v-else size="small" :bordered="false">未检测</NTag>
+              <NTag v-if="!provider.enabled" size="small" type="warning" :bordered="false">
+                已禁用
+              </NTag>
+            </div>
+          </template>
+          <template #header-extra>
+            <span class="text-xs text-gray-500">{{ getProviderModelCount(provider.id) }} 个模型</span>
+          </template>
+
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <div class="min-w-0 flex-1 space-y-2 text-sm text-gray-600">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-gray-400">Base URL</span>
+                  <code class="break-all rounded bg-white px-2 py-1 text-xs text-gray-700">{{ provider.base_url }}</code>
+                </div>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
+                  <span>模型数：{{ getProviderModelCount(provider.id) }}</span>
+                  <span>创建于：{{ formatDate(provider.created_at) }}</span>
+                  <span>更新于：{{ formatDate(provider.updated_at) }}</span>
+                  <span v-if="provider.last_check_at">最近检测：{{ formatDate(provider.last_check_at) }}</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm text-gray-500">启用</span>
+                <NSwitch
+                  :value="provider.enabled"
+                  @update:value="(value: boolean) => handleToggleProviderEnabled(provider, value)"
+                />
+                <NButton size="small" :loading="probingId === provider.id" @click="handleProbe(provider)">
+                  探测
+                </NButton>
+                <NButton size="small" @click="openEditProvider(provider)">编辑</NButton>
+                <NButton size="small" type="primary" @click="openAddModel(provider.id)">
+                  添加模型
+                </NButton>
+                <NButton v-if="provider.is_builtin" size="small" disabled>内置</NButton>
+                <NPopconfirm v-else @positive-click="handleDeleteProvider(provider.id)">
+                  <template #trigger>
+                    <NButton size="small" type="error">删除</NButton>
+                  </template>
+                  确认删除此供应商？关联的模型也将被删除。
+                </NPopconfirm>
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-medium text-gray-700">模型列表</h3>
+                <span class="text-xs text-gray-400">共 {{ getProviderModelCount(provider.id) }} 个</span>
+              </div>
+
+              <NDataTable
+                v-if="getProviderModelCount(provider.id) > 0"
+                :columns="modelColumns"
+                :data="modelsByProvider.get(provider.id) || []"
+                :row-key="(row: ModelResponse) => row.id"
+                :bordered="false"
+                size="small"
+              />
+              <div
+                v-else
+                class="rounded-lg border border-dashed border-gray-200 px-4 py-10 text-center text-sm text-gray-500"
+              >
+                暂无模型，点击“添加模型”开始配置。
+              </div>
+            </div>
+          </div>
+        </NCollapseItem>
+      </NCollapse>
     </NSpin>
 
-    <!-- Add / Edit Modal -->
     <NModal
-      :show="showModal"
-      :title="modalTitle"
+      :show="showProviderModal"
+      :title="providerModalTitle"
       preset="card"
       style="width: 560px"
       :mask-closable="false"
-      @update:show="(v: boolean) => { showModal = v; if (!v) resetForm() }"
+      @update:show="(value: boolean) => { showProviderModal = value; if (!value) resetProviderForm() }"
     >
       <NForm label-placement="top">
         <NFormItem label="名称（唯一标识）" required>
           <NInput
-            v-model:value="form.name"
+            v-model:value="providerForm.name"
             placeholder="如：anthropic、openai-custom"
-            :disabled="!!editingId"
+            :disabled="!!editingProviderId"
           />
         </NFormItem>
         <NFormItem label="显示名称" required>
-          <NInput v-model:value="form.display_name" placeholder="如：Anthropic Claude" />
+          <NInput v-model:value="providerForm.display_name" placeholder="如：Anthropic Claude" />
         </NFormItem>
         <NFormItem label="API 类型" required>
           <NSelect
-            v-model:value="form.api_type"
+            v-model:value="providerForm.api_type"
             :options="apiTypeOptions"
             placeholder="选择 API 类型"
           />
         </NFormItem>
         <NFormItem label="Base URL" required>
-          <NInput v-model:value="form.base_url" placeholder="如：https://api.anthropic.com" />
+          <NInput v-model:value="providerForm.base_url" placeholder="如：https://api.anthropic.com" />
         </NFormItem>
         <NFormItem label="API Key">
           <NInput
-            v-model:value="form.api_key"
+            v-model:value="providerForm.api_key"
             type="password"
             show-password-on="click"
-            :placeholder="editingId ? '留空表示不修改' : '输入 API Key'"
+            :placeholder="editingProviderId ? '留空表示不修改' : '输入 API Key'"
           />
         </NFormItem>
         <NFormItem label="启用">
-          <NSwitch v-model:value="form.enabled" />
+          <NSwitch v-model:value="providerForm.enabled" />
         </NFormItem>
 
-        <!-- Test result -->
-        <NFormItem v-if="testResult" label="测试结果">
+        <NFormItem v-if="providerTestResult" label="测试结果">
           <div style="display:flex; flex-direction:column; gap:4px; width:100%">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
-              <NTag :type="testResult.success ? 'success' : 'error'" size="medium">
-                {{ testResult.success ? '连接成功' : '连接失败' }}
-                <template v-if="testResult.latency_ms"> ({{ testResult.latency_ms }}ms)</template>
+              <NTag :type="providerTestResult.success ? 'success' : 'error'" size="medium">
+                {{ providerTestResult.success ? '连接成功' : '连接失败' }}
+                <template v-if="providerTestResult.latency_ms">
+                  ({{ providerTestResult.latency_ms }}ms)
+                </template>
               </NTag>
-              <span v-if="testResult.message" :style="{ color: testResult.success ? '#18a058' : '#d03050', fontSize: '13px' }">
-                {{ testResult.message }}
+              <span
+                v-if="providerTestResult.message"
+                :style="{ color: providerTestResult.success ? '#18a058' : '#d03050', fontSize: '13px' }"
+              >
+                {{ providerTestResult.message }}
               </span>
             </div>
-            <!-- 失败时展示详细错误体 -->
             <div
-              v-if="!testResult.success && testResult.error"
+              v-if="!providerTestResult.success && providerTestResult.error"
               style="background:#fff1f2; border:1px solid #ffd6d6; border-radius:4px; padding:6px 10px; font-size:12px; color:#d03050; word-break:break-all; white-space:pre-wrap; max-height:120px; overflow-y:auto"
-            >{{ JSON.stringify(testResult.error, null, 2) }}</div>
-            <!-- 成功时展示响应预览 -->
+            >{{ JSON.stringify(providerTestResult.error, null, 2) }}</div>
             <div
-              v-if="testResult.success && testResult.response_preview"
+              v-if="providerTestResult.success && providerTestResult.response_preview"
               style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:4px; padding:6px 10px; font-size:12px; color:#166534;"
-            >{{ testResult.response_preview }}</div>
+            >{{ providerTestResult.response_preview }}</div>
           </div>
         </NFormItem>
 
         <NFormItem>
           <NSpace>
             <NButton
-              :loading="testLoading"
-              @click="handleTest"
-              :disabled="!form.base_url || (!form.api_key && !editingId)"
+              :loading="providerTestLoading"
+              :disabled="!providerForm.base_url || (!providerForm.api_key && !editingProviderId)"
+              @click="handleProviderModalTest"
             >
               测试连接
             </NButton>
-            <NButton type="primary" :loading="formLoading" @click="handleSubmit">
-              {{ editingId ? '保存' : '创建' }}
+            <NButton type="primary" :loading="providerFormLoading" @click="handleProviderSubmit">
+              {{ editingProviderId ? '保存' : '创建' }}
             </NButton>
+          </NSpace>
+        </NFormItem>
+      </NForm>
+    </NModal>
+
+    <NModal
+      :show="showAddModelModal"
+      :title="addModelProvider ? `添加模型 · ${addModelProvider.display_name}` : '添加模型'"
+      preset="card"
+      style="width: 600px"
+      :mask-closable="false"
+      @update:show="(value: boolean) => { showAddModelModal = value; if (!value) resetAddModelForm() }"
+    >
+      <NForm label-placement="top">
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="模型 ID" required>
+            <NInput v-model:value="addForm.model_id" placeholder="如：claude-sonnet-4-20250514" />
+          </NFormItem>
+          <NFormItem label="显示名称" required>
+            <NInput v-model:value="addForm.display_name" placeholder="如：Claude Sonnet 4" />
+          </NFormItem>
+        </div>
+        <NFormItem label="描述">
+          <NInput v-model:value="addForm.description" type="textarea" :rows="2" placeholder="模型描述（可选）" />
+        </NFormItem>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="上下文窗口">
+            <NInputNumber v-model:value="addForm.context_window" :min="0" placeholder="如 200000" class="w-full" />
+          </NFormItem>
+          <NFormItem label="最大输出 Token">
+            <NInputNumber v-model:value="addForm.max_tokens" :min="0" placeholder="如 8192" class="w-full" />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="输入模态">
+            <NSelect
+              v-model:value="addForm.input_modalities"
+              :options="modalityOptions"
+              multiple
+              placeholder="选择输入模态"
+            />
+          </NFormItem>
+          <NFormItem label="输出模态">
+            <NSelect
+              v-model:value="addForm.output_modalities"
+              :options="modalityOptions"
+              multiple
+              placeholder="选择输出模态"
+            />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="输入成本 ($/M tokens)">
+            <NInputNumber v-model:value="addForm.cost_input" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+          <NFormItem label="输出成本 ($/M tokens)">
+            <NInputNumber v-model:value="addForm.cost_output" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="缓存读取成本">
+            <NInputNumber v-model:value="addForm.cost_cache_read" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+          <NFormItem label="缓存写入成本">
+            <NInputNumber v-model:value="addForm.cost_cache_write" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-3 gap-x-4">
+          <NFormItem label="推理模型">
+            <NSwitch v-model:value="addForm.reasoning" />
+          </NFormItem>
+          <NFormItem label="启用">
+            <NSwitch v-model:value="addForm.enabled" />
+          </NFormItem>
+          <NFormItem label="排序">
+            <NInputNumber v-model:value="addForm.sort_order" :min="0" class="w-full" />
+          </NFormItem>
+        </div>
+        <NFormItem>
+          <NButton type="primary" :loading="modelFormLoading" @click="handleAddModel">添加</NButton>
+        </NFormItem>
+      </NForm>
+    </NModal>
+
+    <NModal
+      :show="showEditModelModal"
+      title="编辑模型"
+      preset="card"
+      style="width: 600px"
+      :mask-closable="false"
+      @update:show="(value: boolean) => { showEditModelModal = value; if (!value) resetEditModelForm() }"
+    >
+      <NForm label-placement="top">
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="模型 ID">
+            <NInput :value="editingModel?.model_id" disabled />
+          </NFormItem>
+          <NFormItem label="显示名称" required>
+            <NInput v-model:value="editForm.display_name" />
+          </NFormItem>
+        </div>
+        <NFormItem label="描述">
+          <NInput v-model:value="editForm.description" type="textarea" :rows="2" />
+        </NFormItem>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="上下文窗口">
+            <NInputNumber v-model:value="editForm.context_window" :min="0" class="w-full" />
+          </NFormItem>
+          <NFormItem label="最大输出 Token">
+            <NInputNumber v-model:value="editForm.max_tokens" :min="0" class="w-full" />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="输入模态">
+            <NSelect v-model:value="editForm.input_modalities" :options="modalityOptions" multiple />
+          </NFormItem>
+          <NFormItem label="输出模态">
+            <NSelect v-model:value="editForm.output_modalities" :options="modalityOptions" multiple />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="输入成本 ($/M tokens)">
+            <NInputNumber v-model:value="editForm.cost_input" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+          <NFormItem label="输出成本 ($/M tokens)">
+            <NInputNumber v-model:value="editForm.cost_output" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4">
+          <NFormItem label="缓存读取成本">
+            <NInputNumber v-model:value="editForm.cost_cache_read" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+          <NFormItem label="缓存写入成本">
+            <NInputNumber v-model:value="editForm.cost_cache_write" :min="0" :precision="4" class="w-full" />
+          </NFormItem>
+        </div>
+        <div class="grid grid-cols-3 gap-x-4">
+          <NFormItem label="推理模型">
+            <NSwitch v-model:value="editForm.reasoning" />
+          </NFormItem>
+          <NFormItem label="启用">
+            <NSwitch v-model:value="editForm.enabled" />
+          </NFormItem>
+          <NFormItem label="排序">
+            <NInputNumber v-model:value="editForm.sort_order" :min="0" class="w-full" />
+          </NFormItem>
+        </div>
+
+        <NFormItem v-if="editModelTestResult" label="测试结果">
+          <NTag :type="editModelTestResult.success ? 'success' : 'error'" size="medium">
+            {{ editModelTestResult.success ? '测试通过' : '测试失败' }}
+            <template v-if="editModelTestResult.latency_ms">
+              ({{ editModelTestResult.latency_ms }}ms)
+            </template>
+          </NTag>
+          <span v-if="editModelTestResult.response_preview" class="ml-2 max-w-xs truncate text-xs text-gray-500">
+            {{ editModelTestResult.response_preview }}
+          </span>
+        </NFormItem>
+
+        <NFormItem>
+          <NSpace>
+            <NButton
+              :loading="testingModelId === editingModel?.id"
+              :disabled="!editingModel"
+              @click="handleTestModel(editingModel!.id)"
+            >
+              测试模型
+            </NButton>
+            <NButton type="primary" :loading="modelFormLoading" @click="handleEditModel">保存</NButton>
           </NSpace>
         </NFormItem>
       </NForm>
