@@ -15,6 +15,7 @@ async def create_openclaw_instance(
     db: AsyncSession,
     data: OpenClawInstanceCreate,
     org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance:
     gateway_token = secrets.token_hex(32)
     bridge_token = secrets.token_hex(32)
@@ -39,6 +40,7 @@ async def create_openclaw_instance(
         hardware=data.hardware or {},
         health={"status": "unknown"},
         org_id=data.org_id or org_id,
+        owner_id=owner_id,
         ecs_id=data.ecs_id,
         soul_id=data.soul_id,
         gateway_token=encrypt_credential(gateway_token),
@@ -62,6 +64,7 @@ async def get_openclaw_instance(
     db: AsyncSession,
     shell_id: uuid.UUID,
     org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance | None:
     result = await db.execute(
         select(OpenClawInstance).where(OpenClawInstance.id == shell_id)
@@ -71,12 +74,15 @@ async def get_openclaw_instance(
         return None
     if org_id is not None and instance.org_id is not None and instance.org_id != org_id:
         return None
+    if owner_id is not None and instance.owner_id != owner_id:
+        return None
     return instance
 
 
 async def list_openclaw_instances(
     db: AsyncSession,
     org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
     ecs_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -86,6 +92,8 @@ async def list_openclaw_instances(
         q = q.where(
             (OpenClawInstance.org_id == org_id) | (OpenClawInstance.org_id.is_(None))
         )
+    if owner_id is not None:
+        q = q.where(OpenClawInstance.owner_id == owner_id)
     if ecs_id is not None:
         q = q.where(OpenClawInstance.ecs_id == ecs_id)
     q = q.limit(limit).offset(offset)

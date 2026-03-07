@@ -7,7 +7,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import collect_user_permissions
 from app.models.apikey import ApiKey
+from app.models.user import User
 from app.schemas.apikey import ApiKeyCreate
 
 
@@ -28,6 +30,21 @@ async def create_apikey(
     user_id: uuid.UUID,
     data: ApiKeyCreate,
 ) -> tuple[ApiKey, str]:
+    user_result = await db.execute(select(User).where(User.id == user_id))
+    user = user_result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    requested_permissions = list(data.permissions or [])
+    if requested_permissions and user.type != "superadmin":
+        user_permissions = await collect_user_permissions(db, user)
+        invalid_permissions = [] if "*" in user_permissions else sorted(set(requested_permissions) - user_permissions)
+        if invalid_permissions:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"API Key permissions exceed user permissions: {', '.join(invalid_permissions)}",
+            )
+
     raw_key = generate_key()
     key_hash = _hash_key(raw_key)
     key_prefix = _prefix(raw_key, 12)
@@ -36,7 +53,7 @@ async def create_apikey(
         name=data.name,
         key_prefix=key_prefix,
         key_hash=key_hash,
-        permissions=data.permissions or [],
+        permissions=requested_permissions,
     )
     db.add(apikey)
     await db.flush()

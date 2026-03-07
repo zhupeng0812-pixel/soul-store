@@ -16,7 +16,9 @@ BASE = "/api/v1"
 async def test_health(client: AsyncClient):
     r = await client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    data = r.json()
+    assert data["status"] == "ok"
+    assert "bridge_connections" in data
 
 
 # ---------- 认证 ----------
@@ -288,11 +290,12 @@ async def test_souls_import(client: AsyncClient, auth_headers: dict):
 
 @pytest.mark.asyncio
 async def test_souls_crud(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
     r = await client.post(
         f"{BASE}/souls",
         headers=auth_headers,
         json={
-            "name": "API Test Soul",
+            "name": f"API Test Soul {unique}",
             "soul": "# SOUL",
             "identity": "# IDENTITY",
         },
@@ -307,7 +310,7 @@ async def test_souls_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.get(f"{BASE}/souls/{soul_id}", headers=auth_headers)
     assert r.status_code == 200
-    assert r.json()["name"] == "API Test Soul"
+    assert r.json()["name"] == f"API Test Soul {unique}"
 
     r = await client.put(
         f"{BASE}/souls/{soul_id}",
@@ -346,10 +349,13 @@ async def test_souls_crud(client: AsyncClient, auth_headers: dict):
     r = await client.post(
         f"{BASE}/souls/{soul_id}/save-as-template",
         headers=auth_headers,
-        json={"name": "From Soul Template", "description": "Saved from soul"},
+        json={
+            "name": f"From Soul Template {unique}",
+            "description": "Saved from soul",
+        },
     )
     assert r.status_code == 200
-    assert r.json()["name"] == "From Soul Template"
+    assert r.json()["name"] == f"From Soul Template {unique}"
 
     r = await client.delete(f"{BASE}/souls/{soul_id}", headers=auth_headers)
     assert r.status_code == 204
@@ -358,6 +364,7 @@ async def test_souls_crud(client: AsyncClient, auth_headers: dict):
 # ---------- 模板 ----------
 @pytest.mark.asyncio
 async def test_templates_crud(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
     r = await client.get(f"{BASE}/templates", headers=auth_headers)
     assert r.status_code == 200
     assert isinstance(r.json(), list)
@@ -375,7 +382,7 @@ async def test_templates_crud(client: AsyncClient, auth_headers: dict):
         f"{BASE}/templates",
         headers=auth_headers,
         json={
-            "name": "API Test Template",
+            "name": f"API Test Template {unique}",
             "description": "For test",
             "category": "general",
             "soul": "# SOUL",
@@ -388,10 +395,10 @@ async def test_templates_crud(client: AsyncClient, auth_headers: dict):
     r = await client.post(
         f"{BASE}/templates/{tpl_id}/fork",
         headers=auth_headers,
-        json={"name": "Forked Template"},
+        json={"name": f"Forked Template {unique}"},
     )
     assert r.status_code == 200
-    assert r.json()["name"] == "Forked Template"
+    assert r.json()["name"] == f"Forked Template {unique}"
 
     r = await client.put(
         f"{BASE}/templates/{tpl_id}",
@@ -446,7 +453,7 @@ async def test_shells_crud(client: AsyncClient, auth_headers: dict):
         f"{BASE}/shells/{shell_id}/files",
         headers=auth_headers,
     )
-    assert r.status_code in (200, 400, 502, 503)
+    assert r.status_code in (200, 400, 404, 502, 503)
 
     r = await client.delete(f"{BASE}/shells/{shell_id}", headers=auth_headers)
     assert r.status_code == 204

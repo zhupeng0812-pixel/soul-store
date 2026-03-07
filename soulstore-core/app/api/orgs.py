@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import get_current_user, require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.org import (
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/orgs", tags=["orgs"])
 async def create_org(
     body: OrgCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user()),
 ):
     org = await svc.create_org(db, current_user.id, body)
     await db.refresh(org)
@@ -61,7 +61,7 @@ async def update_org(
     org_id: uuid.UUID,
     body: OrgUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user()),
 ):
     org = await svc.get_org(db, org_id)
     if not org:
@@ -93,7 +93,7 @@ async def create_department(
     org_id: uuid.UUID,
     body: DepartmentCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user()),
 ):
     if current_user.type != "superadmin" and current_user.org_id != org_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not in this org")
@@ -116,6 +116,11 @@ async def list_departments(
 
 
 @router.post("/{org_id}/sync-dingtalk")
-async def sync_dingtalk(org_id: uuid.UUID):
+async def sync_dingtalk(
+    org_id: uuid.UUID,
+    current_user: User = Depends(require_admin_user()),
+):
     """Phase 2 预留：从钉钉同步通讯录"""
+    if current_user.type != "superadmin" and current_user.org_id != org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not in this org")
     return {"message": "Not implemented in Phase 1"}

@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
+from app.models.chat import ChatSession
 from app.models.chat import ChatMessage
 from app.models.deploy_log import DeployLog
 from app.models.ecs import EcsInstance
@@ -35,50 +37,58 @@ async def get_dashboard_stats(
         - recent_activities: 最近活动列表
     """
     
-    # 基础统计查询
-    souls_count_result = await db.execute(
-        select(func.count(Soul.id)).where(
-            Soul.org_id == current_user.org_id
-        )
-    )
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+
+    souls_query = select(func.count(Soul.id))
+    if scoped_org_id is not None:
+        souls_query = souls_query.where(Soul.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        souls_query = souls_query.where(Soul.owner_id == scoped_owner_id)
+    souls_count_result = await db.execute(souls_query)
     souls_count = souls_count_result.scalar() or 0
     
-    # 实例统计
-    instances_count_result = await db.execute(
-        select(func.count(OpenClawInstance.id)).where(
-            OpenClawInstance.org_id == current_user.org_id
-        )
-    )
+    instances_query = select(func.count(OpenClawInstance.id))
+    if scoped_org_id is not None:
+        instances_query = instances_query.where(OpenClawInstance.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        instances_query = instances_query.where(OpenClawInstance.owner_id == scoped_owner_id)
+    instances_count_result = await db.execute(instances_query)
     instances_count = instances_count_result.scalar() or 0
     
-    # 在线实例数
-    online_count_result = await db.execute(
-        select(func.count(OpenClawInstance.id)).where(
-            OpenClawInstance.org_id == current_user.org_id,
-            OpenClawInstance.bridge_connected.is_(True)
-        )
+    online_query = select(func.count(OpenClawInstance.id)).where(
+        OpenClawInstance.bridge_connected.is_(True)
     )
+    if scoped_org_id is not None:
+        online_query = online_query.where(OpenClawInstance.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        online_query = online_query.where(OpenClawInstance.owner_id == scoped_owner_id)
+    online_count_result = await db.execute(online_query)
     instances_online = online_count_result.scalar() or 0
     
-    # ECS 统计
-    ecs_count_result = await db.execute(
-        select(func.count(EcsInstance.id)).where(
-            EcsInstance.org_id == current_user.org_id
-        )
-    )
+    ecs_query = select(func.count(EcsInstance.id))
+    if scoped_org_id is not None:
+        ecs_query = ecs_query.where(EcsInstance.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        ecs_query = ecs_query.where(EcsInstance.owner_id == scoped_owner_id)
+    ecs_count_result = await db.execute(ecs_query)
     ecs_count = ecs_count_result.scalar() or 0
     
     # 最近活动列表（合并各种操作记录）
     activities: list[dict[str, Any]] = []
     
     # 最近部署记录
-    deploy_result = await db.execute(
+    deploy_query = (
         select(DeployLog, OpenClawInstance.name.label("instance_name"))
         .join(OpenClawInstance, DeployLog.instance_id == OpenClawInstance.id)
-        .where(OpenClawInstance.org_id == current_user.org_id)
         .order_by(DeployLog.started_at.desc())
         .limit(5)
     )
+    if scoped_org_id is not None:
+        deploy_query = deploy_query.where(OpenClawInstance.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        deploy_query = deploy_query.where(OpenClawInstance.owner_id == scoped_owner_id)
+    deploy_result = await db.execute(deploy_query)
     for row in deploy_result.all():
         deploy, instance_name = row
         activities.append({
@@ -90,13 +100,17 @@ async def get_dashboard_stats(
         })
     
     # 最近同步记录
-    sync_result = await db.execute(
+    sync_query = (
         select(SoulSyncEvent, Soul.name.label("soul_name"))
         .join(Soul, SoulSyncEvent.soul_id == Soul.id)
-        .where(Soul.org_id == current_user.org_id)
         .order_by(SoulSyncEvent.created_at.desc())
         .limit(5)
     )
+    if scoped_org_id is not None:
+        sync_query = sync_query.where(Soul.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        sync_query = sync_query.where(Soul.owner_id == scoped_owner_id)
+    sync_result = await db.execute(sync_query)
     for row in sync_result.all():
         sync, soul_name = row
         activities.append({
@@ -108,19 +122,28 @@ async def get_dashboard_stats(
         })
     
     # 最近聊天记录（按 session 分组，取最后一条）
-    chat_result = await db.execute(
+    chat_query = (
         select(
             ChatMessage,
-            OpenClawInstance.name.label("instance_name")
+            OpenClawInstance.name.label("instance_name"),
         )
         .join(OpenClawInstance, ChatMessage.instance_id == OpenClawInstance.id)
-        .where(
-            OpenClawInstance.org_id == current_user.org_id,
-            ChatMessage.role == "user"
-        )
+        .where(ChatMessage.role == "user")
         .order_by(ChatMessage.created_at.desc())
         .limit(5)
     )
+    if scoped_org_id is not None:
+        chat_query = chat_query.where(OpenClawInstance.org_id == scoped_org_id)
+    if scoped_owner_id is not None:
+        chat_query = (
+            chat_query.join(
+                ChatSession,
+                (ChatSession.instance_id == ChatMessage.instance_id)
+                & (ChatSession.session_key == ChatMessage.session_key),
+            )
+            .where(ChatSession.owner_id == scoped_owner_id)
+        )
+    chat_result = await db.execute(chat_query)
     for row in chat_result.all():
         chat, instance_name = row
         activities.append({

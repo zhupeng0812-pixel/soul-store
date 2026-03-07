@@ -181,7 +181,6 @@ export interface ShellCreate {
   network?: Record<string, unknown>
   capabilities?: Record<string, unknown>
   hardware?: Record<string, unknown>
-  org_id?: string | null
 }
 
 export interface ShellResponse {
@@ -196,6 +195,7 @@ export interface ShellResponse {
   hardware: Record<string, unknown>
   health: Record<string, unknown>
   org_id: string | null
+  owner_id: string | null
   created_at: string
   updated_at: string
 }
@@ -206,6 +206,7 @@ export interface ShellListResponse {
   agent_type: string
   health: Record<string, unknown>
   org_id: string | null
+  owner_id: string | null
   created_at: string
   updated_at: string
 }
@@ -327,7 +328,8 @@ export interface PossessionListResponse {
 export interface ApiKeyListResponse {
   id: string
   name: string
-  prefix: string
+  key_prefix: string
+  last_used_at?: string | null
   created_at: string
 }
 
@@ -335,7 +337,8 @@ export interface ApiKeyCreateResponse {
   id: string
   name: string
   key: string
-  prefix: string
+  key_prefix: string
+  permissions: string[]
   created_at: string
 }
 
@@ -344,7 +347,6 @@ export interface OpenClawInstanceCreate {
   name: string
   ecs_id: string
   soul_id?: string | null
-  org_id?: string | null
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -371,6 +373,7 @@ export interface OpenClawInstanceResponse {
   hardware: Record<string, unknown>
   health: Record<string, unknown>
   org_id: string | null
+  owner_id: string | null
   ecs_id: string | null
   soul_id: string | null
   created_at: string
@@ -394,6 +397,7 @@ export interface OpenClawInstanceListResponse {
   agent_type: string
   health: Record<string, unknown>
   org_id: string | null
+  owner_id: string | null
   ecs_id: string | null
   soul_id: string | null
   created_at: string
@@ -441,6 +445,7 @@ export interface ChatMessageResponse {
 export interface ChatSessionResponse {
   session_key: string
   instance_id: string
+  owner_id?: string | null
   message_count: number
   last_message_at: string | null
   first_message: string | null

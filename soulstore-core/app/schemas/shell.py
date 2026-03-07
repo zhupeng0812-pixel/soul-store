@@ -47,6 +47,7 @@ class ShellResponse(BaseModel):
     hardware: dict
     health: dict
     org_id: uuid.UUID | None
+    owner_id: uuid.UUID | None
     ecs_id: uuid.UUID | None
     soul_id: uuid.UUID | None
     created_at: datetime
@@ -62,6 +63,7 @@ class ShellListResponse(BaseModel):
     agent_type: str
     health: dict
     org_id: uuid.UUID | None
+    owner_id: uuid.UUID | None
     ecs_id: uuid.UUID | None
     soul_id: uuid.UUID | None
     created_at: datetime

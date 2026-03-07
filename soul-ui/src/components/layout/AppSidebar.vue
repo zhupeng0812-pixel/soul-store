@@ -9,6 +9,7 @@ import {
   canAccessTemplates,
   canAccessShells,
   canAccessEcs,
+  canAccessMonitoring,
   canAccessSettings,
 } from '../../utils/permission'
 
@@ -157,14 +158,16 @@ const menuOptions = computed(() => {
       { label: '组织架构', key: 'graph-org-tree', path: '/graph/org-tree', icon: renderIcon('graph-org-tree') },
     ],
   })
-  items.push({
-    label: '监控',
-    key: 'monitoring',
-    icon: renderIcon('monitoring'),
-    children: [
-      { label: 'Token 统计', key: 'token-usage', path: '/monitoring/tokens', icon: renderIcon('token-usage') },
-    ],
-  })
+  if (canAccessMonitoring(auth.user)) {
+    items.push({
+      label: '监控',
+      key: 'monitoring',
+      icon: renderIcon('monitoring'),
+      children: [
+        { label: 'Token 统计', key: 'token-usage', path: '/monitoring/tokens', icon: renderIcon('token-usage') },
+      ],
+    })
+  }
   if (canAccessEcs(auth.user)) {
     items.push({
       label: 'ECS',

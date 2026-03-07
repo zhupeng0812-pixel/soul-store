@@ -12,9 +12,12 @@ import { fetchDashboardStats, type DashboardStats } from '../api/dashboard'
 import type { SoulListResponse, OpenClawInstanceListResponse } from '../types'
 import { formatRelative } from '../utils/format'
 import { useResponsive } from '../composables/useResponsive'
+import { useAuthStore } from '../stores/auth'
+import { isAdmin } from '../utils/permission'
 
 const router = useRouter()
 const { gridCols } = useResponsive()
+const auth = useAuthStore()
 
 const souls = ref<SoulListResponse[]>([])
 const soulCount = ref(0)
@@ -29,6 +32,7 @@ const breadcrumbItems = [{ label: '总览' }]
 // Dashboard stats
 const stats = ref<DashboardStats | null>(null)
 const statsLoading = ref(true)
+const adminUser = computed(() => isAdmin(auth.user))
 
 const hasNoInstances = computed(() => allInstances.value.length === 0)
 const hasNoOnline = computed(() => onlineInstances.value.length === 0 && allInstances.value.length > 0)
@@ -43,14 +47,14 @@ const quickActions = [
 
 onMounted(async () => {
   try {
-    const [soulList, templateList, shellList, ecsList, instanceList, dashboardStats] = await Promise.all([
+    const [soulList, templateList, shellList, instanceList, dashboardStats] = await Promise.all([
       listSouls({ limit: 100 }),
       listTemplates({ limit: 1 }).then((list) => list),
       listShells(),
-      listEcs(),
       listOpenClawInstances(),
       fetchDashboardStats().catch(() => null),
     ])
+    const ecsList = adminUser.value ? await listEcs().catch(() => []) : []
     souls.value = soulList.slice(0, 5)
     soulCount.value = soulList.length
     templateCount.value = templateList.length
@@ -115,9 +119,9 @@ const activityTypeMap: Record<string, { label: string; type: 'default' | 'succes
         <NGi>
           <NCard 
             class="cursor-pointer transition-shadow hover:shadow-md" 
-            @click="router.push('/ecs')"
+            @click="adminUser ? router.push('/ecs') : null"
           >
-            <NStatistic label="ECS 数量" :value="stats?.ecs_count ?? ecsCount">
+            <NStatistic :label="adminUser ? 'ECS 数量' : '我的 ECS'" :value="stats?.ecs_count ?? ecsCount">
               <template #prefix>
                 <span class="mr-1">☁️</span>
               </template>
@@ -181,7 +185,7 @@ const activityTypeMap: Record<string, { label: string; type: 'default' | 'succes
       <NCard v-if="!loading && hasNoInstances" class="mt-6" title="🚀 快速开始">
         <div class="space-y-3 text-sm text-gray-600">
           <p>按以下步骤创建你的第一个 AI 实例：</p>
-          <div class="flex items-start gap-3 rounded-lg bg-gray-50 p-3">
+          <div v-if="adminUser" class="flex items-start gap-3 rounded-lg bg-gray-50 p-3">
             <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500 text-xs text-white">1</span>
             <div>
               <span class="font-medium text-gray-800">注册 ECS</span>
@@ -202,7 +206,7 @@ const activityTypeMap: Record<string, { label: string; type: 'default' | 'succes
             </div>
           </div>
           <div class="flex items-start gap-3 rounded-lg bg-gray-50 p-3">
-            <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500 text-xs text-white">3</span>
+            <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500 text-xs text-white">{{ adminUser ? '3' : '2' }}</span>
             <div>
               <span class="font-medium text-gray-800">创建 OpenClaw 实例</span>
               <span class="text-gray-500"> — 选择 ECS、灵魂和 AI 模型</span>

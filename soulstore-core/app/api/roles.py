@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.role import RoleCreate, RoleListResponse, RoleResponse, RoleUpdate
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/roles", tags=["roles"])
 async def create_role(
     body: RoleCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("role:create")),
 ):
     org_id = current_user.org_id if current_user.type != "superadmin" else body.org_id
     role = await svc.create_role(db, body, org_id=org_id)
@@ -31,7 +31,7 @@ async def list_roles(
     limit: int = 100,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("role:read")),
 ):
     filter_org = current_user.org_id if current_user.type != "superadmin" else org_id
     roles = await svc.list_roles(
@@ -45,7 +45,7 @@ async def list_roles(
 async def get_role(
     role_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("role:read")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     role = await svc.get_role(db, role_id, org_id=org_id)
@@ -59,7 +59,7 @@ async def update_role(
     role_id: uuid.UUID,
     body: RoleUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("role:update")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     role = await svc.get_role(db, role_id, org_id=org_id)
@@ -74,7 +74,7 @@ async def update_role(
 async def delete_role(
     role_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("role:delete")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     role = await svc.get_role(db, role_id, org_id=org_id)

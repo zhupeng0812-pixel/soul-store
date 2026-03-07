@@ -6,7 +6,7 @@ export async function listApiKeys(): Promise<ApiKeyListResponse[]> {
   return data
 }
 
-export async function createApiKey(body: { name: string }): Promise<ApiKeyCreateResponse> {
+export async function createApiKey(body: { name: string; permissions?: string[] }): Promise<ApiKeyCreateResponse> {
   const { data } = await apiClient.post<ApiKeyCreateResponse>('/api/v1/apikeys', body)
   return data
 }

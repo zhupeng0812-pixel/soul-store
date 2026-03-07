@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import get_current_user, require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.auth.password import verify_password
@@ -72,7 +72,7 @@ async def change_my_password(
 async def create_user(
     body: UserCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:create")),
 ):
     org_id = current_user.org_id if current_user.type != "superadmin" else body.org_id
     user = await svc.create_user(db, body, creator_org_id=org_id)
@@ -87,7 +87,7 @@ async def list_users(
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:read")),
 ):
     filter_org = current_user.org_id if current_user.type != "superadmin" else org_id
     users = await svc.list_users(
@@ -101,7 +101,7 @@ async def list_users(
 async def get_user(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:read")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     user = await svc.get_user(db, user_id, org_id=org_id)
@@ -115,7 +115,7 @@ async def update_user(
     user_id: uuid.UUID,
     body: UserUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:update")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     user = await svc.get_user(db, user_id, org_id=org_id)
@@ -130,7 +130,7 @@ async def update_user(
 async def delete_user(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:delete")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     user = await svc.get_user(db, user_id, org_id=org_id)
@@ -145,7 +145,7 @@ async def set_password(
     user_id: uuid.UUID,
     body: UserPasswordUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:update")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     user = await svc.get_user(db, user_id, org_id=org_id)
@@ -160,7 +160,7 @@ async def set_roles(
     user_id: uuid.UUID,
     body: UserRolesUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("user:update")),
 ):
     org_id = None if current_user.type == "superadmin" else current_user.org_id
     user = await svc.get_user(db, user_id, org_id=org_id)

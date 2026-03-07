@@ -5,9 +5,9 @@ from fastapi.security import APIKeyHeader, OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import collect_user_permissions, is_admin
 from app.auth.jwt import decode_token
 from app.db.database import get_db
-from app.models.role import Role
 from app.models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
@@ -26,6 +26,7 @@ async def get_current_user(
             result = await db.execute(select(User).where(User.id == ak.user_id))
             user = result.scalar_one_or_none()
             if user and user.status == "active":
+                setattr(user, "_api_key_permissions", list(ak.permissions or []))
                 return user
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -49,6 +50,7 @@ async def get_current_user(
             result = await db.execute(select(User).where(User.id == ak.user_id))
             user = result.scalar_one_or_none()
             if user and user.status == "active":
+                setattr(user, "_api_key_permissions", list(ak.permissions or []))
                 return user
         raise
     sub = payload.get("sub")
@@ -83,6 +85,33 @@ async def get_current_user(
     return user
 
 
+def require_admin_user(*permissions: str):
+    async def _check(
+        current_user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        if not is_admin(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin only",
+            )
+        key_permissions = getattr(current_user, "_api_key_permissions", None)
+        if not permissions or not key_permissions:
+            return current_user
+        # API Key 是用户的受限代理，命中管理路由时仍需满足 Key 权限子集。
+        user_permissions = await collect_user_permissions(db, current_user)
+        user_permissions &= set(key_permissions)
+        for required in permissions:
+            if required not in user_permissions:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Insufficient permissions",
+                )
+        return current_user
+
+    return _check
+
+
 def require_permissions(*permissions: str):
     async def _check(
         current_user: User = Depends(get_current_user),
@@ -90,23 +119,12 @@ def require_permissions(*permissions: str):
     ) -> User:
         if not permissions:
             return current_user
-        if getattr(current_user, "type", None) == "superadmin":
+        key_permissions = getattr(current_user, "_api_key_permissions", None)
+        if is_admin(current_user) and not key_permissions:
             return current_user
-        role_ids = current_user.role_ids or []
-        if not role_ids:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insufficient permissions",
-            )
-        role_uuids = [
-            uuid.UUID(rid) if isinstance(rid, str) else rid for rid in role_ids
-        ]
-        result = await db.execute(select(Role).where(Role.id.in_(role_uuids)))
-        roles = result.scalars().all()
-        user_permissions: set[str] = set()
-        for role in roles:
-            for perm in role.permissions or []:
-                user_permissions.add(perm)
+        user_permissions = await collect_user_permissions(db, current_user)
+        if key_permissions:
+            user_permissions &= set(key_permissions)
         for required in permissions:
             if required not in user_permissions:
                 raise HTTPException(

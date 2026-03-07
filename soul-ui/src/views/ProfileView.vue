@@ -73,16 +73,23 @@ const roleNames = computed(() => {
 async function loadRefs() {
   loading.value = true
   try {
-    const [oList, rList, me] = await Promise.all([listOrgs(), listRoles(), getMe()])
-    orgs.value = oList
-    roles.value = rList
-    profileData.value = me
-    if (auth.user?.org_id) {
-      const depts = await listDepartments(auth.user.org_id)
+    const [orgsResult, rolesResult, meResult] = await Promise.allSettled([listOrgs(), listRoles(), getMe()])
+    orgs.value = orgsResult.status === 'fulfilled' ? orgsResult.value : []
+    roles.value = rolesResult.status === 'fulfilled' ? rolesResult.value : []
+    profileData.value = meResult.status === 'fulfilled' ? meResult.value : null
+
+    const orgId = profileData.value?.org_id ?? auth.user?.org_id
+    if (orgId) {
+      const depts = await listDepartments(orgId).catch(() => [] as DepartmentResponse[])
       departments.value = depts
     } else {
       departments.value = []
     }
+  } catch {
+    orgs.value = []
+    roles.value = []
+    departments.value = []
+    profileData.value = null
   } finally {
     loading.value = false
   }

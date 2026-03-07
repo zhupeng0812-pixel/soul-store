@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
 from app.models.user import User
@@ -25,13 +26,19 @@ async def _get_instance_and_port(
     db,
     instance_id: uuid.UUID,
     org_id,
+    owner_id,
 ) -> tuple:
     """共用：查找实例并返回 (instance, host_port, container_name)。
 
     soul-agent 容器内监听端口 8081，compose 将其映射到 host_port
     (127.0.0.1:{host_port}→8081)，SSH direct-tcpip 通过 host_port 访问。
     """
-    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_id,
+        owner_id=owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
     if not instance.ecs_id:
@@ -55,8 +62,14 @@ async def get_instance_files(
     current_user: User = Depends(get_current_user),
 ):
     """Proxy a GET request to the soul-agent fileserver for this instance."""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance, host_port, container_name = await _get_instance_and_port(db, instance_id, org_id)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
     file_path = f"/files/{path}" if path else "/files"
     query = urlencode(
         {k: "true" for k, v in {"download": download, "stat": stat}.items() if v}
@@ -89,8 +102,14 @@ async def put_instance_file(
     current_user: User = Depends(get_current_user),
 ):
     """Proxy a PUT request to write a file via the soul-agent fileserver."""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance, host_port, container_name = await _get_instance_and_port(db, instance_id, org_id)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
     body = await request.body()
     content_type_header = request.headers.get("content-type", "text/plain")
 
@@ -120,8 +139,14 @@ async def create_instance_dir(
     current_user: User = Depends(get_current_user),
 ):
     """Proxy a POST request to create a directory via the soul-agent fileserver."""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance, host_port, container_name = await _get_instance_and_port(db, instance_id, org_id)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
         db,
@@ -148,8 +173,14 @@ async def rename_instance_file(
     current_user: User = Depends(get_current_user),
 ):
     """Proxy a PATCH request to rename/move a file via the soul-agent fileserver."""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance, host_port, container_name = await _get_instance_and_port(db, instance_id, org_id)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
     req_body = json.dumps({"new_path": body.new_path}).encode("utf-8")
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
@@ -178,8 +209,14 @@ async def delete_instance_file(
     current_user: User = Depends(get_current_user),
 ):
     """Proxy a DELETE request to remove a file via the soul-agent fileserver."""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance, host_port, container_name = await _get_instance_and_port(db, instance_id, org_id)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
         db,

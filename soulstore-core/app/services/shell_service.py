@@ -11,6 +11,7 @@ async def create_shell(
     db: AsyncSession,
     data: ShellCreate,
     org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> Shell:
     shell = Shell(
         name=data.name,
@@ -24,6 +25,7 @@ async def create_shell(
         hardware=data.hardware or {},
         health={"status": "unknown"},
         org_id=data.org_id or org_id,
+        owner_id=owner_id,
         ecs_id=data.ecs_id,
         soul_id=data.soul_id,
     )
@@ -36,6 +38,7 @@ async def get_shell(
     db: AsyncSession,
     shell_id: uuid.UUID,
     org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> Shell | None:
     result = await db.execute(select(Shell).where(Shell.id == shell_id))
     shell = result.scalar_one_or_none()
@@ -43,12 +46,15 @@ async def get_shell(
         return None
     if org_id is not None and shell.org_id is not None and shell.org_id != org_id:
         return None
+    if owner_id is not None and shell.owner_id != owner_id:
+        return None
     return shell
 
 
 async def list_shells(
     db: AsyncSession,
     org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
     shell_type: str | None = None,
     ecs_id: uuid.UUID | None = None,
     limit: int = 50,
@@ -57,6 +63,8 @@ async def list_shells(
     q = select(Shell).order_by(Shell.updated_at.desc())
     if org_id is not None:
         q = q.where((Shell.org_id == org_id) | (Shell.org_id.is_(None)))
+    if owner_id is not None:
+        q = q.where(Shell.owner_id == owner_id)
     if shell_type is not None:
         q = q.where(Shell.shell_type == shell_type)
     if ecs_id is not None:

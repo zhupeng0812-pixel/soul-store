@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user, require_permissions
 from app.db.database import get_db
 from app.models.user import User
@@ -17,11 +18,44 @@ from app.schemas.shell import (
     ShellResponse,
     ShellUpdate,
 )
+from app.services import ecs_service as ecs_svc
 from app.services import deploy_service
 from app.services import openclaw_service as oc_svc
 from app.services import shell_service as svc
+from app.services import soul_service as soul_svc
 
 router = APIRouter(prefix="/shells", tags=["shells"])
+
+
+def _resource_scopes(current_user: User) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    return org_scope(current_user), owner_scope(current_user)
+
+
+async def _validate_shell_dependencies(
+    db: AsyncSession,
+    current_user: User,
+    ecs_id: uuid.UUID | None = None,
+    soul_id: uuid.UUID | None = None,
+) -> None:
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    if ecs_id is not None:
+        ecs = await ecs_svc.get_ecs(
+            db,
+            ecs_id,
+            org_id=scoped_org_id,
+            owner_id=scoped_owner_id,
+        )
+        if not ecs:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
+    if soul_id is not None:
+        soul = await soul_svc.get_soul(
+            db,
+            soul_id,
+            owner_id=scoped_owner_id,
+            org_id=scoped_org_id,
+        )
+        if not soul:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
 
 
 # ── Generic Shell CRUD ──────────────────────────────────────────
@@ -33,8 +67,15 @@ async def create_shell(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = current_user.org_id if current_user.type != "superadmin" else body.org_id
-    shell = await svc.create_shell(db, body, org_id=org_id)
+    scoped_org_id = org_scope(current_user)
+    org_id = body.org_id if scoped_org_id is None else scoped_org_id
+    await _validate_shell_dependencies(
+        db,
+        current_user,
+        ecs_id=body.ecs_id,
+        soul_id=body.soul_id,
+    )
+    shell = await svc.create_shell(db, body, org_id=org_id, owner_id=current_user.id)
     await db.refresh(shell)
     return shell
 
@@ -48,10 +89,11 @@ async def list_shells(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     shells = await svc.list_shells(
         db,
-        org_id=org_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
         shell_type=shell_type,
         ecs_id=ecs_id,
         limit=min(limit, 100),
@@ -66,8 +108,8 @@ async def get_shell(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    shell = await svc.get_shell(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     return shell
@@ -80,10 +122,12 @@ async def update_shell(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    shell = await svc.get_shell(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
+    if body.soul_id is not None:
+        await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
     shell = await svc.update_shell(db, shell, body)
     await db.refresh(shell)
     return shell
@@ -96,8 +140,8 @@ async def shell_heartbeat(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    shell = await svc.get_shell(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     shell = await svc.heartbeat_shell(db, shell, body)
@@ -111,13 +155,18 @@ async def delete_shell(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    shell = await svc.get_shell(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     # OpenClaw 实例删除前先在 ECS 上停止并移除容器
     if getattr(shell, "shell_type", None) == "openclaw" and shell.ecs_id:
-        instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+        instance = await oc_svc.get_openclaw_instance(
+            db,
+            shell_id,
+            org_id=scoped_org_id,
+            owner_id=scoped_owner_id,
+        )
         if instance:
             await deploy_service.teardown_instance(db, instance)
     await svc.delete_shell(db, shell)
@@ -133,8 +182,20 @@ async def create_openclaw_instance(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = current_user.org_id if current_user.type != "superadmin" else body.org_id
-    instance = await oc_svc.create_openclaw_instance(db, body, org_id=org_id)
+    scoped_org_id = org_scope(current_user)
+    org_id = body.org_id if scoped_org_id is None else scoped_org_id
+    await _validate_shell_dependencies(
+        db,
+        current_user,
+        ecs_id=body.ecs_id,
+        soul_id=body.soul_id,
+    )
+    instance = await oc_svc.create_openclaw_instance(
+        db,
+        body,
+        org_id=org_id,
+        owner_id=current_user.id,
+    )
     await db.refresh(instance)
     return instance
 
@@ -147,9 +208,14 @@ async def list_openclaw_instances(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instances = await oc_svc.list_openclaw_instances(
-        db, org_id=org_id, ecs_id=ecs_id, limit=min(limit, 100), offset=offset
+        db,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+        ecs_id=ecs_id,
+        limit=min(limit, 100),
+        offset=offset,
     )
     return instances
 
@@ -160,8 +226,13 @@ async def get_openclaw_instance(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     return instance
@@ -174,10 +245,17 @@ async def update_openclaw_instance(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    if body.soul_id is not None:
+        await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
     instance = await oc_svc.update_openclaw_instance(db, instance, body)
     await db.refresh(instance)
     return instance
@@ -191,10 +269,17 @@ async def patch_openclaw_instance(
     current_user: User = Depends(get_current_user),
 ):
     """部分更新 OpenClaw 实例（name / soul_id 等），soul_id 可设为 null 解绑。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    if body.soul_id is not None:
+        await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
     instance = await oc_svc.patch_openclaw_instance(db, instance, body)
     await db.commit()
     await db.refresh(instance)
@@ -208,8 +293,13 @@ async def deploy_openclaw_instance(
     current_user: User = Depends(require_permissions("shell:deploy")),
 ):
     """触发 OpenClaw 实例部署（通过 SSH 到 ECS 执行 docker compose up）。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     if not instance.ecs_id:
@@ -239,8 +329,13 @@ async def stop_openclaw_instance(
     current_user: User = Depends(require_permissions("shell:stop")),
 ):
     """停止 OpenClaw 实例。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 
@@ -259,8 +354,13 @@ async def restart_openclaw_instance(
     current_user: User = Depends(require_permissions("shell:restart")),
 ):
     """重启 OpenClaw 实例。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 
@@ -280,8 +380,13 @@ async def get_openclaw_instance_logs(
     current_user: User = Depends(get_current_user),
 ):
     """获取 OpenClaw 实例容器日志。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 
@@ -297,8 +402,13 @@ async def get_deploy_logs(
     current_user: User = Depends(get_current_user),
 ):
     """获取部署历史记录（最近 N 条）。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, shell_id, org_id=org_id)
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 

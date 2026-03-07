@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
 from app.models.user import User
@@ -39,8 +40,14 @@ async def send_message(
     current_user: User = Depends(get_current_user),
 ):
     """发送用户消息到 OpenClaw 实例。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, body.instance_id, org_id=org_id)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        body.instance_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
 
@@ -52,6 +59,14 @@ async def send_message(
         )
 
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
+    session = await chat_service.ensure_session(
+        db,
+        instance_id=instance.id,
+        session_key=session_key,
+        owner_id=current_user.id,
+    )
+    if not session:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
     # 注册 session → user_id 映射，供 bridge 事件处理器写入 Token 用量时使用
     session_registry.register(instance_id_str, session_key, current_user.id)
@@ -120,8 +135,12 @@ async def chat_stream(
     - chat.message — 完整消息（assistant 一次性回复）
     - chat.error   — 错误通知
     """
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
 
@@ -154,10 +173,22 @@ async def list_messages(
     current_user: User = Depends(get_current_user),
 ):
     """获取聊天消息历史。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    session = await chat_service.get_session(
+        db,
+        instance_id=instance_id,
+        session_key=session_key,
+        owner_id=owner_scope(current_user),
+    )
+    if not session:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
     messages = await chat_service.list_messages(
         db,
@@ -178,14 +209,19 @@ async def list_sessions(
     current_user: User = Depends(get_current_user),
 ):
     """获取会话列表。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    instance = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
 
     sessions = await chat_service.list_sessions(
         db,
         instance_id=instance_id,
+        owner_id=owner_scope(current_user),
         limit=limit,
         offset=offset,
     )
@@ -200,11 +236,22 @@ async def delete_session(
     current_user: User = Depends(get_current_user),
 ):
     """删除（软删除）会话。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    inst = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    inst = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not inst:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
-    await chat_service.delete_session(db, instance_id=instance_id, session_key=session_key)
+    deleted = await chat_service.delete_session(
+        db,
+        instance_id=instance_id,
+        session_key=session_key,
+        owner_id=owner_scope(current_user),
+    )
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     await db.commit()
 
 
@@ -217,12 +264,22 @@ async def update_session_title(
     current_user: User = Depends(get_current_user),
 ):
     """更新会话标题。"""
-    org_id = None if current_user.type == "superadmin" else current_user.org_id
-    inst = await oc_svc.get_openclaw_instance(db, instance_id, org_id=org_id)
+    inst = await oc_svc.get_openclaw_instance(
+        db,
+        instance_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not inst:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
     result = await chat_service.update_session_title(
-        db, instance_id=instance_id, session_key=session_key, title=body.title,
+        db,
+        instance_id=instance_id,
+        session_key=session_key,
+        title=body.title,
+        owner_id=owner_scope(current_user),
     )
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     await db.commit()
     return result

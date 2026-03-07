@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user, require_permissions
 from app.db.database import get_db
 from app.models.user import User
@@ -95,19 +96,18 @@ def _ecs_to_list_response(ecs) -> EcsListResponse:
     )
 
 
-def _org_id_for_scope(current_user: User) -> uuid.UUID | None:
-    """None = superadmin sees all; otherwise scope by user's org."""
-    return None if current_user.type == "superadmin" else current_user.org_id
-
-
 @router.post("", response_model=EcsResponse)
 async def create_ecs(
     body: EcsCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:create")),
 ):
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.create_ecs(db, body, owner_id=current_user.id, org_id=org_id)
+    ecs = await ecs_svc.create_ecs(
+        db,
+        body,
+        owner_id=current_user.id,
+        org_id=org_scope(current_user),
+    )
     await db.commit()
     await db.refresh(ecs)
     return _ecs_to_response(ecs)
@@ -123,11 +123,12 @@ async def list_ecs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:read")),
 ):
-    org_id = _org_id_for_scope(current_user)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
     ecs_list = await ecs_svc.list_ecs(
         db,
-        org_id=org_id,
-        owner_id=None,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
         limit=min(limit, 100),
         offset=offset,
         status_filter=status,
@@ -143,8 +144,12 @@ async def get_ecs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:read")),
 ):
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    ecs = await ecs_svc.get_ecs(
+        db,
+        ecs_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not ecs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
     return _ecs_to_response(ecs)
@@ -157,8 +162,12 @@ async def update_ecs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:update")),
 ):
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    ecs = await ecs_svc.get_ecs(
+        db,
+        ecs_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not ecs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
     ecs = await ecs_svc.update_ecs(db, ecs, body)
@@ -173,8 +182,12 @@ async def delete_ecs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:delete")),
 ):
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    ecs = await ecs_svc.get_ecs(
+        db,
+        ecs_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not ecs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
     await ecs_svc.delete_ecs(db, ecs)
@@ -188,8 +201,12 @@ async def ecs_ssh_test(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:read")),
 ):
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    ecs = await ecs_svc.get_ecs(
+        db,
+        ecs_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not ecs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
     return await ssh_svc.test_connection(db, ecs_id)
@@ -202,8 +219,12 @@ async def ecs_ssh_exec(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("ecs:exec")),
 ):
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    ecs = await ecs_svc.get_ecs(
+        db,
+        ecs_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not ecs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
     return await ssh_svc.execute_command(
@@ -226,8 +247,12 @@ async def get_ecs_stats(
     采集 ECS 宿主机资源监控数据（CPU/内存/磁盘/负载）。
     结果缓存 30s，可通过 force_refresh=true 强制刷新。
     """
-    org_id = _org_id_for_scope(current_user)
-    ecs = await ecs_svc.get_ecs(db, ecs_id, org_id=org_id)
+    ecs = await ecs_svc.get_ecs(
+        db,
+        ecs_id,
+        org_id=org_scope(current_user),
+        owner_id=owner_scope(current_user),
+    )
     if not ecs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ECS not found")
 

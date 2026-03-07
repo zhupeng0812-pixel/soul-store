@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { NCard, NButton, NInput, NModal, NForm, NFormItem, NSpin, useMessage, useDialog } from 'naive-ui'
+import { NCard, NButton, NInput, NModal, NForm, NFormItem, NSpin, NSelect, useMessage, useDialog } from 'naive-ui'
 import { listApiKeys, createApiKey, deleteApiKey } from '../../api/apikeys'
 import type { ApiKeyListResponse, ApiKeyCreateResponse } from '../../types'
 import { formatDate } from '../../utils/format'
@@ -12,6 +12,7 @@ const list = ref<ApiKeyListResponse[]>([])
 const loading = ref(true)
 const showCreate = ref(false)
 const createName = ref('')
+const createPermissions = ref<string[]>([])
 const createLoading = ref(false)
 const createdKey = ref<ApiKeyCreateResponse | null>(null)
 const search = ref('')
@@ -26,6 +27,27 @@ const filteredList = computed(() => {
   const base = list.value.filter((k) => !search.value || k.name.toLowerCase().includes(search.value.toLowerCase()))
   return [...base].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 })
+
+const permissionOptions = [
+  'soul:read',
+  'soul:create',
+  'soul:update',
+  'soul:delete',
+  'template:read',
+  'template:create',
+  'template:update',
+  'template:delete',
+  'shell:read',
+  'shell:deploy',
+  'shell:stop',
+  'shell:restart',
+  'shell:logs',
+  'ecs:read',
+  'ecs:create',
+  'ecs:update',
+  'ecs:delete',
+  'ecs:exec',
+].map((value) => ({ label: value, value }))
 
 async function load() {
   loading.value = true
@@ -42,17 +64,20 @@ function handleCreate() {
     return
   }
   createLoading.value = true
-  createApiKey({ name: createName.value.trim() })
+  createApiKey({
+    name: createName.value.trim(),
+    permissions: createPermissions.value.length ? [...createPermissions.value] : undefined,
+  })
     .then((res) => {
       createdKey.value = res
       message.success('创建成功，请妥善保存 Key（仅显示一次）')
+      createName.value = ''
+      createPermissions.value = []
       load()
     })
     .catch(() => message.error('创建失败'))
     .finally(() => {
       createLoading.value = false
-      showCreate.value = false
-      createName.value = ''
     })
 }
 
@@ -60,6 +85,7 @@ function handleCloseCreate() {
   showCreate.value = false
   createdKey.value = null
   createName.value = ''
+  createPermissions.value = []
 }
 
 function handleDelete(id: string) {
@@ -104,7 +130,7 @@ onMounted(load)
             :key="k.id"
             class="flex items-center justify-between rounded px-3 py-2 hover:bg-gray-50"
           >
-            <span>{{ k.name }} · {{ k.prefix }}*** · {{ formatDate(k.created_at) }}</span>
+            <span>{{ k.name }} · {{ k.key_prefix }}*** · {{ formatDate(k.created_at) }}</span>
             <NButton size="small" type="error" @click="handleDelete(k.id)">吊销</NButton>
           </li>
         </ul>
@@ -117,6 +143,19 @@ onMounted(load)
         <NFormItem label="名称">
           <NInput v-model:value="createName" placeholder="例如：Soul-Agent" />
         </NFormItem>
+        <NFormItem label="权限子集">
+          <NSelect
+            v-model:value="createPermissions"
+            multiple
+            filterable
+            clearable
+            :options="permissionOptions"
+            placeholder="留空表示继承当前账号权限"
+          />
+        </NFormItem>
+        <p class="mb-3 text-xs text-gray-500">
+          只允许选择当前账号已有权限；普通用户表单不涉及资源归属字段。
+        </p>
         <NFormItem>
           <NButton type="primary" :loading="createLoading" @click="handleCreate">创建</NButton>
         </NFormItem>
@@ -124,6 +163,9 @@ onMounted(load)
       <div v-else>
         <p class="text-red-600 font-medium">请复制并妥善保存，此 Key 仅显示一次：</p>
         <pre class="mt-2 rounded bg-gray-100 p-4 text-sm break-all">{{ createdKey.key }}</pre>
+        <p class="mt-2 text-xs text-gray-500">
+          权限：{{ createdKey.permissions?.length ? createdKey.permissions.join(', ') : '继承当前账号权限' }}
+        </p>
         <NButton class="mt-4" @click="handleCloseCreate">关闭</NButton>
       </div>
     </NModal>

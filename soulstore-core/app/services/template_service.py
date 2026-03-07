@@ -40,6 +40,7 @@ async def get_template(
     db: AsyncSession,
     template_id: uuid.UUID,
     org_id: uuid.UUID | None = None,
+    author_id: uuid.UUID | None = None,
 ) -> SoulTemplate | None:
     result = await db.execute(
         select(SoulTemplate).where(SoulTemplate.id == template_id)
@@ -47,7 +48,11 @@ async def get_template(
     tpl = result.scalar_one_or_none()
     if not tpl:
         return None
+    if org_id is None and author_id is None:
+        return tpl
     if tpl.is_builtin or tpl.org_id is None or tpl.org_id == org_id:
+        if author_id is not None and not tpl.is_builtin and tpl.author_id != author_id:
+            return None
         return tpl
     return None
 
@@ -55,6 +60,7 @@ async def get_template(
 async def list_templates(
     db: AsyncSession,
     org_id: uuid.UUID | None = None,
+    author_id: uuid.UUID | None = None,
     builtin_only: bool = False,
     category: str | None = None,
     limit: int = 50,
@@ -64,11 +70,18 @@ async def list_templates(
     if builtin_only:
         q = q.where(SoulTemplate.is_builtin.is_(True))
     else:
-        q = q.where(
-            (SoulTemplate.is_builtin.is_(True))
-            | (SoulTemplate.org_id.is_(None))
-            | (SoulTemplate.org_id == org_id)
-        )
+        if org_id is not None:
+            q = q.where(
+                (SoulTemplate.is_builtin.is_(True))
+                | (SoulTemplate.org_id.is_(None))
+                | (SoulTemplate.org_id == org_id)
+            )
+        if author_id is not None:
+            q = q.where(
+                SoulTemplate.is_builtin.is_(True)
+                | (SoulTemplate.org_id.is_(None))
+                | (SoulTemplate.author_id == author_id)
+            )
     if category:
         q = q.where(SoulTemplate.category == category)
     q = q.limit(limit).offset(offset)

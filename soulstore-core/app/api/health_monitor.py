@@ -4,7 +4,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.deps import require_admin_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.model import ProbeAllResult, ProviderHealthLog
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/model-providers", tags=["health-monitor"])
 async def probe_provider(
     provider_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user()),
 ):
     """立即对指定供应商执行一次连通性探测。"""
     provider = await provider_svc.get_provider(db, provider_id)
@@ -34,7 +34,7 @@ async def get_health_logs(
     provider_id: uuid.UUID,
     limit: int = 20,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user("monitor:read")),
 ):
     """获取供应商近期健康检测记录。"""
     provider = await provider_svc.get_provider(db, provider_id)
@@ -46,9 +46,7 @@ async def get_health_logs(
 @router.post("/probe-all", response_model=ProbeAllResult)
 async def probe_all(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user()),
 ):
-    """对所有已启用且配置了 API Key 的供应商执行批量探测（admin only）。"""
-    if current_user.type not in ("superadmin", "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+    """对所有已启用且配置了 API Key 的供应商执行批量探测。"""
     return await hm_svc.probe_all_enabled(db)

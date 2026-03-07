@@ -1,0 +1,222 @@
+import uuid
+from typing import Any
+
+import pytest
+from httpx import AsyncClient
+
+
+BASE = "/api/v1"
+TEST_PASSWORD = "Passw0rd!123"
+
+
+async def _login_headers(client: AsyncClient, username: str, password: str) -> dict[str, str]:
+    response = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200, response.text
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _bootstrap_org_users(
+    client: AsyncClient,
+    superadmin_headers: dict[str, str],
+) -> dict[str, Any]:
+    suffix = uuid.uuid4().hex[:8]
+
+    org_response = await client.post(
+        f"{BASE}/orgs",
+        headers=superadmin_headers,
+        json={"name": f"Auth Org {suffix}", "plan": "pro"},
+    )
+    assert org_response.status_code == 200, org_response.text
+    org = org_response.json()
+
+    admin_username = f"org_admin_{suffix}"
+    normal_username = f"org_user_{suffix}"
+
+    admin_response = await client.post(
+        f"{BASE}/users",
+        headers=superadmin_headers,
+        json={
+            "username": admin_username,
+            "display_name": "Org Admin",
+            "password": TEST_PASSWORD,
+            "type": "admin",
+            "org_id": org["id"],
+        },
+    )
+    assert admin_response.status_code == 200, admin_response.text
+    admin_user = admin_response.json()
+
+    normal_response = await client.post(
+        f"{BASE}/users",
+        headers=superadmin_headers,
+        json={
+            "username": normal_username,
+            "display_name": "Normal User",
+            "password": TEST_PASSWORD,
+            "type": "normal",
+            "org_id": org["id"],
+        },
+    )
+    assert normal_response.status_code == 200, normal_response.text
+    normal_user = normal_response.json()
+
+    admin_headers = await _login_headers(client, admin_username, TEST_PASSWORD)
+    normal_headers = await _login_headers(client, normal_username, TEST_PASSWORD)
+
+    return {
+        "org": org,
+        "admin_user": admin_user,
+        "normal_user": normal_user,
+        "admin_headers": admin_headers,
+        "normal_headers": normal_headers,
+    }
+
+
+@pytest.mark.asyncio
+async def test_normal_user_cannot_access_admin_management_endpoints(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    normal_headers = context["normal_headers"]
+
+    users_response = await client.get(f"{BASE}/users", headers=normal_headers)
+    assert users_response.status_code == 403
+
+    roles_response = await client.get(f"{BASE}/roles", headers=normal_headers)
+    assert roles_response.status_code == 403
+
+    create_org_response = await client.post(
+        f"{BASE}/orgs",
+        headers=normal_headers,
+        json={"name": f"Blocked Org {uuid.uuid4().hex[:6]}", "plan": "free"},
+    )
+    assert create_org_response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_resource_ownership_and_scope_are_enforced(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    admin_user = context["admin_user"]
+    admin_headers = context["admin_headers"]
+    normal_headers = context["normal_headers"]
+    org = context["org"]
+
+    soul_response = await client.post(
+        f"{BASE}/souls",
+        headers=admin_headers,
+        json={"name": f"Admin Soul {uuid.uuid4().hex[:6]}", "soul": "admin soul"},
+    )
+    assert soul_response.status_code == 200, soul_response.text
+    soul = soul_response.json()
+    assert soul["owner_id"] == admin_user["id"]
+    assert soul["org_id"] == org["id"]
+
+    ecs_response = await client.post(
+        f"{BASE}/ecs",
+        headers=admin_headers,
+        json={
+            "name": f"Admin ECS {uuid.uuid4().hex[:6]}",
+            "provider": "aliyun",
+            "region": "cn-hangzhou",
+            "ssh": {
+                "host": "127.0.0.1",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "secret",
+            },
+        },
+    )
+    assert ecs_response.status_code == 200, ecs_response.text
+    ecs = ecs_response.json()
+    assert ecs["owner_id"] == admin_user["id"]
+    assert ecs["org_id"] == org["id"]
+
+    instance_response = await client.post(
+        f"{BASE}/shells/openclaw",
+        headers=admin_headers,
+        json={
+            "name": f"Admin Instance {uuid.uuid4().hex[:6]}",
+            "ecs_id": ecs["id"],
+            "soul_id": soul["id"],
+        },
+    )
+    assert instance_response.status_code == 201, instance_response.text
+    instance = instance_response.json()
+    assert instance["owner_id"] == admin_user["id"]
+    assert instance["org_id"] == org["id"]
+
+    list_souls_response = await client.get(f"{BASE}/souls", headers=normal_headers)
+    assert list_souls_response.status_code == 200, list_souls_response.text
+    assert soul["id"] not in {item["id"] for item in list_souls_response.json()}
+
+    get_soul_response = await client.get(f"{BASE}/souls/{soul['id']}", headers=normal_headers)
+    assert get_soul_response.status_code == 404
+
+    list_ecs_response = await client.get(f"{BASE}/ecs", headers=normal_headers)
+    assert list_ecs_response.status_code == 403
+
+    list_instances_response = await client.get(
+        f"{BASE}/shells/openclaw/list",
+        headers=normal_headers,
+    )
+    assert list_instances_response.status_code == 200, list_instances_response.text
+    assert instance["id"] not in {item["id"] for item in list_instances_response.json()}
+
+    get_instance_response = await client.get(
+        f"{BASE}/shells/openclaw/{instance['id']}",
+        headers=normal_headers,
+    )
+    assert get_instance_response.status_code == 404
+
+    chat_sessions_response = await client.get(
+        f"{BASE}/chat/sessions",
+        headers=normal_headers,
+        params={"instance_id": instance["id"]},
+    )
+    assert chat_sessions_response.status_code == 404
+
+    create_foreign_instance_response = await client.post(
+        f"{BASE}/shells/openclaw",
+        headers=normal_headers,
+        json={
+            "name": f"Blocked Instance {uuid.uuid4().hex[:6]}",
+            "ecs_id": ecs["id"],
+        },
+    )
+    assert create_foreign_instance_response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_admin_api_key_permissions_are_enforced(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    admin_headers = context["admin_headers"]
+
+    create_key_response = await client.post(
+        f"{BASE}/apikeys",
+        headers=admin_headers,
+        json={
+            "name": f"limited-{uuid.uuid4().hex[:6]}",
+            "permissions": ["shell:read"],
+        },
+    )
+    assert create_key_response.status_code == 200, create_key_response.text
+    api_key = create_key_response.json()["key"]
+    key_headers = {"X-API-Key": api_key}
+
+    list_users_response = await client.get(f"{BASE}/users", headers=key_headers)
+    assert list_users_response.status_code == 403
+
+    list_ecs_response = await client.get(f"{BASE}/ecs", headers=key_headers)
+    assert list_ecs_response.status_code == 403

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import is_admin, org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
 from app.models.user import User
@@ -40,9 +41,11 @@ async def list_templates(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    author_id = owner_scope(current_user)
     items = await svc.list_templates(
         db,
-        org_id=current_user.org_id,
+        org_id=org_scope(current_user),
+        author_id=author_id,
         builtin_only=builtin_only,
         category=category,
         limit=min(limit, 100),
@@ -76,7 +79,12 @@ async def get_template(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    tpl = await svc.get_template(db, template_id, org_id=current_user.org_id)
+    tpl = await svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        author_id=owner_scope(current_user),
+    )
     if not tpl:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Template not found"
@@ -95,7 +103,12 @@ async def fork_template(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    tpl = await svc.get_template(db, template_id, org_id=current_user.org_id)
+    tpl = await svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        author_id=owner_scope(current_user),
+    )
     if not tpl:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Template not found"
@@ -114,7 +127,12 @@ async def put_template(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    tpl = await svc.get_template(db, template_id, org_id=current_user.org_id)
+    tpl = await svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        author_id=owner_scope(current_user),
+    )
     if not tpl:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Template not found"
@@ -123,7 +141,7 @@ async def put_template(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Cannot update builtin template"
         )
-    if tpl.author_id != current_user.id and current_user.type != "superadmin":
+    if tpl.author_id != current_user.id and not is_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not author of this template"
         )
@@ -139,7 +157,12 @@ async def update_template(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    tpl = await svc.get_template(db, template_id, org_id=current_user.org_id)
+    tpl = await svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        author_id=owner_scope(current_user),
+    )
     if not tpl:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Template not found"
@@ -148,7 +171,7 @@ async def update_template(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Cannot update builtin template"
         )
-    if tpl.author_id != current_user.id and current_user.type != "superadmin":
+    if tpl.author_id != current_user.id and not is_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not author of this template"
         )
@@ -163,7 +186,12 @@ async def delete_template(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    tpl = await svc.get_template(db, template_id, org_id=current_user.org_id)
+    tpl = await svc.get_template(
+        db,
+        template_id,
+        org_id=org_scope(current_user),
+        author_id=owner_scope(current_user),
+    )
     if not tpl:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Template not found"
@@ -172,7 +200,7 @@ async def delete_template(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Cannot delete builtin template"
         )
-    if tpl.author_id != current_user.id and current_user.type != "superadmin":
+    if tpl.author_id != current_user.id and not is_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not author of this template"
         )

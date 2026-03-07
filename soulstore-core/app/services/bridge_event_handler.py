@@ -192,6 +192,13 @@ async def _persist_assistant_message(
 ) -> None:
     try:
         async with async_session() as db:
+            owner_id = session_registry.get_user_id(instance_id, session_key)
+            await chat_service.ensure_session(
+                db,
+                instance_id=uuid.UUID(instance_id),
+                session_key=session_key,
+                owner_id=owner_id,
+            )
             await chat_service.create_message(
                 db,
                 instance_id=uuid.UUID(instance_id),
