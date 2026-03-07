@@ -73,10 +73,16 @@ async def test_auth_logout(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_auth_dingtalk_stub(client: AsyncClient):
+async def test_auth_dingtalk_requires_body(client: AsyncClient):
+    """钉钉登录需要 auth_code 参数。"""
     r = await client.post(f"{BASE}/auth/dingtalk")
-    assert r.status_code == 200
-    assert "Not implemented" in r.json().get("message", "")
+    assert r.status_code == 422  # 缺少 body
+
+@pytest.mark.asyncio
+async def test_auth_dingtalk_not_configured(client: AsyncClient):
+    """未配置钉钉时返回 501。"""
+    r = await client.post(f"{BASE}/auth/dingtalk", json={"auth_code": "test"})
+    assert r.status_code == 501
 
 
 # ---------- 组织 ----------

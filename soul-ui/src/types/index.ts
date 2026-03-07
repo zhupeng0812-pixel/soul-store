@@ -5,6 +5,12 @@ export interface LoginRequest {
   password: string
 }
 
+export interface DingtalkConfig {
+  enabled: boolean
+  app_key: string
+  redirect_uri: string
+}
+
 export interface TokenResponse {
   access_token: string
   refresh_token: string

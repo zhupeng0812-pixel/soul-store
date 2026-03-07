@@ -99,3 +99,90 @@ async def set_roles(db: AsyncSession, user: User, role_ids: list[uuid.UUID]) -> 
 async def delete_user(db: AsyncSession, user: User) -> None:
     user.status = "disabled"
     await db.flush()
+
+
+# ── 钉钉 SSO 辅助 ──────────────────────────────────────────────────
+
+
+async def find_user_by_dingtalk_union_id(
+    db: AsyncSession,
+    union_id: str,
+) -> User | None:
+    """通过 external_ids.dingtalk_union_id 查找用户。"""
+    from sqlalchemy import text
+
+    result = await db.execute(
+        select(User).where(
+            text("external_ids->>'dingtalk_union_id' = :uid")
+        ).params(uid=union_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def create_user_from_dingtalk(
+    db: AsyncSession,
+    dt_user: dict,
+) -> User:
+    """从钉钉用户信息自动创建 SoulStore 用户。"""
+    union_id = dt_user["unionId"]
+    # 生成唯一用户名
+    base_username = f"dt_{union_id[:8]}"
+    username = base_username
+    suffix = 0
+    while True:
+        existing = await db.execute(select(User).where(User.username == username))
+        if not existing.scalar_one_or_none():
+            break
+        suffix += 1
+        username = f"{base_username}_{suffix}"
+
+    user = User(
+        username=username,
+        display_name=dt_user.get("nick", ""),
+        email=dt_user.get("email"),
+        phone=dt_user.get("mobile"),
+        avatar=dt_user.get("avatarUrl"),
+        password_hash="",  # 钉钉登录用户无密码
+        type="normal",
+        status="active",
+        external_ids={
+            "dingtalk_union_id": union_id,
+            "dingtalk_open_id": dt_user.get("openId", ""),
+        },
+    )
+    db.add(user)
+    await db.flush()
+    return user
+
+
+async def bind_dingtalk(db: AsyncSession, user: User, dt_user: dict) -> User:
+    """将钉钉身份绑定到已有用户。"""
+    union_id = dt_user["unionId"]
+    # 检查 unionId 是否已被其他用户绑定
+    existing = await find_user_by_dingtalk_union_id(db, union_id)
+    if existing and existing.id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该钉钉账号已绑定其他用户",
+        )
+    ext = dict(user.external_ids or {})
+    ext["dingtalk_union_id"] = union_id
+    ext["dingtalk_open_id"] = dt_user.get("openId", "")
+    user.external_ids = ext
+    await db.flush()
+    return user
+
+
+async def unbind_dingtalk(db: AsyncSession, user: User) -> User:
+    """解绑钉钉身份（需已设置密码）。"""
+    if not user.password_hash:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请先设置密码后再解绑钉钉",
+        )
+    ext = dict(user.external_ids or {})
+    ext.pop("dingtalk_union_id", None)
+    ext.pop("dingtalk_open_id", None)
+    user.external_ids = ext
+    await db.flush()
+    return user
