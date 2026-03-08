@@ -15,12 +15,6 @@
     "desktop:pack": "vue-tsc -b && vite build && electron-builder"
   },
   "dependencies": {
-    "@codemirror/lang-css": "^6.3.1",
-    "@codemirror/lang-html": "^6.4.11",
-    "@codemirror/lang-javascript": "^6.2.5",
-    "@codemirror/lang-json": "^6.0.2",
-    "@codemirror/lang-markdown": "^6.5.0",
-    "@codemirror/lang-python": "^6.2.1",
     "codemirror-editor-vue3": "^2.8.0",
     "marked": "^17.0.3",
     "naive-ui": "^2.43.2",
