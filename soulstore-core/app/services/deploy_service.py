@@ -24,6 +24,7 @@ from app.schemas.apikey import ApiKeyCreate
 from app.services import apikey_service
 from app.services import ecs_service as ecs_svc
 from app.services import model_service as model_svc
+from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import soul_service
@@ -571,7 +572,83 @@ def generate_openclaw_config(
                 provider_cfg["models"] = [{"id": model_id, "name": model_id}]
             config["models"]["providers"][provider] = provider_cfg
 
-    return config
+    return config_svc.apply_saved_channel_settings(config, instance)
+
+
+async def build_generated_openclaw_config(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    core_bridge_ws_url: str,
+) -> dict:
+    im_list = await model_svc.get_instance_models(db, instance.id)
+    return generate_openclaw_config(instance, core_bridge_ws_url, im_list or None)
+
+
+async def resolve_effective_openclaw_config(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    core_bridge_ws_url: str,
+) -> tuple[str, dict, dict | None, dict]:
+    generated_config = await build_generated_openclaw_config(db, instance, core_bridge_ws_url)
+    manual_config = config_svc.get_manual_config(instance)
+    mode = config_svc.get_config_mode(instance)
+    if mode == "manual" and manual_config is not None:
+        return "manual", generated_config, manual_config, manual_config
+    return "generated", generated_config, manual_config, generated_config
+
+
+async def sync_effective_openclaw_config_to_remote(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    config: dict,
+) -> tuple[str | None, str | None]:
+    if not instance.ecs_id:
+        return None, "instance has no ECS assigned"
+
+    base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    remote_dir = f"{base_dir}/{instance.id}/config"
+    remote_path = f"{remote_dir}/openclaw.json"
+    quoted_remote_dir = shlex.quote(remote_dir)
+    quoted_remote_path = shlex.quote(remote_path)
+    prep = await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        (
+            f"{SSH_PATH_PREFIX} && "
+            f"mkdir -p {quoted_remote_dir} && "
+            f"chmod 644 {quoted_remote_path} 2>/dev/null || true"
+        ),
+        timeout=20,
+    )
+    if prep.exit_code != 0:
+        return remote_path, prep.stderr.strip() or prep.stdout.strip() or "prepare remote config failed"
+
+    temp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
+            json.dump(config, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            temp_path = handle.name
+        await ssh_service.upload_file(db, instance.ecs_id, temp_path, remote_path)
+        finalize = await ssh_service.execute_command(
+            db,
+            instance.ecs_id,
+            (
+                f"{SSH_PATH_PREFIX} && "
+                f"chown -R 1000:1000 {shlex.quote(f'{base_dir}/{instance.id}')} 2>/dev/null || true && "
+                f"chmod 444 {quoted_remote_path} 2>/dev/null || true"
+            ),
+            timeout=20,
+        )
+        if finalize.exit_code != 0:
+            return remote_path, finalize.stderr.strip() or finalize.stdout.strip() or "finalize remote config failed"
+    except Exception as exc:
+        return remote_path, str(exc)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+
+    return remote_path, None
 
 
 # ── Deployment ───────────────────────────────────────────────────
@@ -842,9 +919,8 @@ async def deploy_instance(
     else:
         core_url = _derive_core_url(app_settings.bridge_ws_url)
 
-    # 1. Generate configs — use instance_models if available (multi-provider)
-    im_list = await model_svc.get_instance_models(db, instance.id)
-    openclaw_config = generate_openclaw_config(instance, actual_bridge_url, im_list or None)
+    # 1. Generate configs — structure-first, then optional hand-maintained override
+    _, _, _, openclaw_config = await resolve_effective_openclaw_config(db, instance, actual_bridge_url)
     config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
 
     # 2. Prepare directories and write config via SSH

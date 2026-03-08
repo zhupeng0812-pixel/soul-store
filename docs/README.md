@@ -20,6 +20,7 @@
 - 文档规范：`docs/helps/documentation-process-spec.md`
 - MCP 协议与工程实践参考：`docs/helps/mcp-protocol-best-practices-and-tooling-reference.md`
 - 服务端统一部署指南：`docs/helps/server-deployment-guide.md`
+- OpenClaw 插件交付策略：`docs/helps/openclaw-plugin-delivery-strategy.md`
 - 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
 - MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
 - 产品路线图：`docs/pmm/product-roadmap-20260307.md`

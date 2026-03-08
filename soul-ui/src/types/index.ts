@@ -443,6 +443,61 @@ export interface OpenClawInstanceListResponse {
   model_name: string | null
 }
 
+export type OpenClawJsonConfigMode = 'generated' | 'manual'
+
+export interface OpenClawFeishuChannelConfig {
+  enabled: boolean
+  app_id: string
+  app_secret: string
+  bot_name: string | null
+  domain: string | null
+  connection_mode: 'websocket' | 'webhook'
+  verification_token: string | null
+  encrypt_key: string | null
+  dm_policy: 'pairing' | 'allowlist' | 'open' | 'disabled'
+  allow_from: string[]
+  group_policy: 'open' | 'allowlist' | 'disabled'
+  group_allow_from: string[]
+}
+
+export interface OpenClawDiscordChannelConfig {
+  enabled: boolean
+  token: string
+  dm_policy: 'open' | 'allowlist' | 'disabled'
+  allow_from: string[]
+  group_mode: 'open' | 'disabled'
+  require_mention: boolean
+}
+
+export interface OpenClawDingtalkChannelConfig {
+  enabled: boolean
+  client_id: string
+  client_secret: string
+  session_timeout_ms: number
+}
+
+export interface OpenClawChannelSettings {
+  feishu: OpenClawFeishuChannelConfig
+  discord: OpenClawDiscordChannelConfig
+  dingtalk: OpenClawDingtalkChannelConfig
+}
+
+export interface OpenClawChannelSettingsResponse extends OpenClawChannelSettings {
+  remote_synced: boolean
+  remote_sync_error: string | null
+  remote_path: string | null
+}
+
+export interface OpenClawJsonConfigResponse {
+  mode: OpenClawJsonConfigMode
+  generated_config: Record<string, unknown>
+  manual_config: Record<string, unknown> | null
+  effective_config: Record<string, unknown>
+  remote_synced: boolean
+  remote_sync_error: string | null
+  remote_path: string | null
+}
+
 // Chat
 export interface ChatAttachment {
   type: 'image' | 'file'

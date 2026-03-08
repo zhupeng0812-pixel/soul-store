@@ -1,6 +1,8 @@
 import uuid
 from datetime import datetime
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 
 
 class ShellCreate(BaseModel):
@@ -135,3 +137,99 @@ class OpenClawInstanceListResponse(ShellListResponse):
     model_name: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class OpenClawFeishuChannelConfig(BaseModel):
+    enabled: bool = False
+    app_id: str = ""
+    app_secret: str = ""
+    bot_name: str | None = None
+    domain: str | None = None
+    connection_mode: Literal["websocket", "webhook"] = "websocket"
+    verification_token: str | None = None
+    encrypt_key: str | None = None
+    dm_policy: Literal["pairing", "allowlist", "open", "disabled"] = "pairing"
+    allow_from: list[str] = Field(default_factory=list)
+    group_policy: Literal["open", "allowlist", "disabled"] = "open"
+    group_allow_from: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_required_fields(self) -> "OpenClawFeishuChannelConfig":
+        if not self.enabled:
+            return self
+        if not self.app_id.strip():
+            raise ValueError("feishu.app_id is required when enabled")
+        if not self.app_secret.strip():
+            raise ValueError("feishu.app_secret is required when enabled")
+        if self.connection_mode == "webhook" and not (self.verification_token or "").strip():
+            raise ValueError("feishu.verification_token is required in webhook mode")
+        return self
+
+
+class OpenClawDiscordChannelConfig(BaseModel):
+    enabled: bool = False
+    token: str = ""
+    dm_policy: Literal["open", "allowlist", "disabled"] = "open"
+    allow_from: list[str] = Field(default_factory=list)
+    group_mode: Literal["open", "disabled"] = "open"
+    require_mention: bool = True
+
+    @model_validator(mode="after")
+    def validate_required_fields(self) -> "OpenClawDiscordChannelConfig":
+        if not self.enabled:
+            return self
+        if not self.token.strip():
+            raise ValueError("discord.token is required when enabled")
+        return self
+
+
+class OpenClawDingtalkChannelConfig(BaseModel):
+    enabled: bool = False
+    client_id: str = ""
+    client_secret: str = ""
+    session_timeout_ms: int = 1_800_000
+
+    @model_validator(mode="after")
+    def validate_required_fields(self) -> "OpenClawDingtalkChannelConfig":
+        if not self.enabled:
+            return self
+        if not self.client_id.strip():
+            raise ValueError("dingtalk.client_id is required when enabled")
+        if not self.client_secret.strip():
+            raise ValueError("dingtalk.client_secret is required when enabled")
+        if self.session_timeout_ms <= 0:
+            raise ValueError("dingtalk.session_timeout_ms must be greater than 0")
+        return self
+
+
+class OpenClawChannelSettingsUpdate(BaseModel):
+    feishu: OpenClawFeishuChannelConfig = Field(default_factory=OpenClawFeishuChannelConfig)
+    dingtalk: OpenClawDingtalkChannelConfig = Field(default_factory=OpenClawDingtalkChannelConfig)
+    discord: OpenClawDiscordChannelConfig = Field(default_factory=OpenClawDiscordChannelConfig)
+
+
+class OpenClawChannelSettingsResponse(OpenClawChannelSettingsUpdate):
+    remote_synced: bool = False
+    remote_sync_error: str | None = None
+    remote_path: str | None = None
+
+
+class OpenClawJsonConfigUpdate(BaseModel):
+    mode: Literal["generated", "manual"] = "generated"
+    config: dict | None = None
+
+    @model_validator(mode="after")
+    def validate_required_fields(self) -> "OpenClawJsonConfigUpdate":
+        if self.mode == "manual" and not isinstance(self.config, dict):
+            raise ValueError("manual mode requires config")
+        return self
+
+
+class OpenClawJsonConfigResponse(BaseModel):
+    mode: Literal["generated", "manual"] = "generated"
+    generated_config: dict
+    manual_config: dict | None = None
+    effective_config: dict
+    remote_synced: bool = False
+    remote_sync_error: str | None = None
+    remote_path: str | None = None

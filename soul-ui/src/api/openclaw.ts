@@ -1,10 +1,14 @@
 import { apiClient } from './client'
 import type {
+  OpenClawChannelSettings,
+  OpenClawChannelSettingsResponse,
   OpenClawInstanceCreate,
   OpenClawInstanceUpdate,
   OpenClawInstanceResponse,
   OpenClawInstanceListResponse,
   DeployLogResponse,
+  OpenClawJsonConfigMode,
+  OpenClawJsonConfigResponse,
 } from '../types'
 
 export async function listOpenClawInstances(params?: {
@@ -91,6 +95,46 @@ export async function patchOpenClawInstance(
 ): Promise<OpenClawInstanceResponse> {
   const { data } = await apiClient.patch<OpenClawInstanceResponse>(
     `/api/v1/shells/openclaw/${id}`,
+    body,
+  )
+  return data
+}
+
+export async function getOpenClawChannelSettings(
+  id: string,
+): Promise<OpenClawChannelSettingsResponse> {
+  const { data } = await apiClient.get<OpenClawChannelSettingsResponse>(
+    `/api/v1/shells/openclaw/${id}/channels`,
+  )
+  return data
+}
+
+export async function updateOpenClawChannelSettings(
+  id: string,
+  body: OpenClawChannelSettings,
+): Promise<OpenClawChannelSettingsResponse> {
+  const { data } = await apiClient.put<OpenClawChannelSettingsResponse>(
+    `/api/v1/shells/openclaw/${id}/channels`,
+    body,
+  )
+  return data
+}
+
+export async function getOpenClawJsonConfig(
+  id: string,
+): Promise<OpenClawJsonConfigResponse> {
+  const { data } = await apiClient.get<OpenClawJsonConfigResponse>(
+    `/api/v1/shells/openclaw/${id}/openclaw-config`,
+  )
+  return data
+}
+
+export async function updateOpenClawJsonConfig(
+  id: string,
+  body: { mode: OpenClawJsonConfigMode; config: Record<string, unknown> | null },
+): Promise<OpenClawJsonConfigResponse> {
+  const { data } = await apiClient.put<OpenClawJsonConfigResponse>(
+    `/api/v1/shells/openclaw/${id}/openclaw-config`,
     body,
   )
   return data

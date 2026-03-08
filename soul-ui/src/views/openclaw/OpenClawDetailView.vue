@@ -46,6 +46,8 @@ import type {
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
+import OpenClawChannelConfigPanel from '../../components/OpenClawChannelConfigPanel.vue'
+import OpenClawJsonEditor from '../../components/OpenClawJsonEditor.vue'
 import InstanceStatsCard from '../../components/monitoring/InstanceStatsCard.vue'
 
 const route = useRoute()
@@ -569,6 +571,11 @@ async function saveImage() {
   }
 }
 
+async function handleConfigUpdated(notice: string) {
+  redeployNotice.value = notice
+  await refresh()
+}
+
 onMounted(async () => {
   await refresh()
   if (isDeploying.value) startPolling()
@@ -675,7 +682,7 @@ onUnmounted(() => {
           </NButton>
         </NAlert>
 
-        <!-- Tabs: 概览 / 模型配置 / 文件管理 / 容器日志 / 部署历史 -->
+        <!-- Tabs: 概览 / 模型配置 / 渠道配置 / openclaw.json / 文件管理 / 容器日志 / 部署历史 -->
         <NTabs v-model:value="activeTab" type="line">
           <!-- Overview Tab -->
           <NTabPane name="overview" tab="概览">
@@ -839,6 +846,14 @@ onUnmounted(() => {
             <NAlert type="info" class="mt-3" size="small">
               修改模型配置后，需重新部署实例才能生效。
             </NAlert>
+          </NTabPane>
+
+          <NTabPane name="channels" tab="渠道配置">
+            <OpenClawChannelConfigPanel :instance-id="instanceId" @updated="handleConfigUpdated" />
+          </NTabPane>
+
+          <NTabPane name="openclaw-json" tab="openclaw.json">
+            <OpenClawJsonEditor :instance-id="instanceId" @updated="handleConfigUpdated" />
           </NTabPane>
 
           <!-- File Manager Tab -->

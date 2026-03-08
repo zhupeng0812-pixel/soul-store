@@ -8,6 +8,10 @@ from app.auth.deps import get_current_user, require_permissions
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.shell import (
+    OpenClawChannelSettingsResponse,
+    OpenClawChannelSettingsUpdate,
+    OpenClawJsonConfigResponse,
+    OpenClawJsonConfigUpdate,
     OpenClawInstanceCreate,
     OpenClawInstanceListResponse,
     OpenClawInstanceResponse,
@@ -20,6 +24,7 @@ from app.schemas.shell import (
 )
 from app.services import ecs_service as ecs_svc
 from app.services import deploy_service
+from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import shell_service as svc
@@ -57,6 +62,21 @@ async def _validate_shell_dependencies(
         )
         if not soul:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+
+
+async def _resolve_instance_bridge_ws_url(
+    db: AsyncSession,
+    instance,
+) -> str:
+    from app.config import settings
+
+    core_ws_url = getattr(settings, "bridge_ws_url", "ws://localhost:8000/api/v1/bridge/ws")
+    if not instance.ecs_id:
+        return core_ws_url
+    is_local = await deploy_service._is_local_ecs(db, instance.ecs_id)
+    if not is_local and settings.bridge_ws_url_public:
+        return settings.bridge_ws_url_public
+    return core_ws_url
 
 
 async def _resolve_openclaw_image_id(
@@ -327,6 +347,137 @@ async def patch_openclaw_instance(
         owner_id=scoped_owner_id,
     )
     return reloaded or instance
+
+
+@router.get("/openclaw/{shell_id}/channels", response_model=OpenClawChannelSettingsResponse)
+async def get_openclaw_channel_settings(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    return OpenClawChannelSettingsResponse(**config_svc.get_channel_settings(instance))
+
+
+@router.put("/openclaw/{shell_id}/channels", response_model=OpenClawChannelSettingsResponse)
+async def update_openclaw_channel_settings(
+    shell_id: uuid.UUID,
+    body: OpenClawChannelSettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    instance = await oc_svc.update_channel_settings(db, instance, body.model_dump())
+    bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
+    _, _, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
+        db,
+        instance,
+        bridge_ws_url,
+    )
+    instance.openclaw_config = effective_config
+    await db.commit()
+
+    remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
+        db,
+        instance,
+        effective_config,
+    )
+    return OpenClawChannelSettingsResponse(
+        **config_svc.get_channel_settings(instance),
+        remote_synced=bool(remote_path and not remote_error),
+        remote_sync_error=remote_error,
+        remote_path=remote_path,
+    )
+
+
+@router.get("/openclaw/{shell_id}/openclaw-config", response_model=OpenClawJsonConfigResponse)
+async def get_openclaw_json_config(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
+    mode, generated_config, manual_config, effective_config = await deploy_service.resolve_effective_openclaw_config(
+        db,
+        instance,
+        bridge_ws_url,
+    )
+    return OpenClawJsonConfigResponse(
+        mode=mode,
+        generated_config=generated_config,
+        manual_config=manual_config,
+        effective_config=effective_config,
+    )
+
+
+@router.put("/openclaw/{shell_id}/openclaw-config", response_model=OpenClawJsonConfigResponse)
+async def update_openclaw_json_config(
+    shell_id: uuid.UUID,
+    body: OpenClawJsonConfigUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    instance = await oc_svc.update_manual_openclaw_config(db, instance, body.mode, body.config)
+    bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
+    mode, generated_config, manual_config, effective_config = await deploy_service.resolve_effective_openclaw_config(
+        db,
+        instance,
+        bridge_ws_url,
+    )
+    instance.openclaw_config = effective_config
+    await db.commit()
+
+    remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
+        db,
+        instance,
+        effective_config,
+    )
+    return OpenClawJsonConfigResponse(
+        mode=mode,
+        generated_config=generated_config,
+        manual_config=manual_config,
+        effective_config=effective_config,
+        remote_synced=bool(remote_path and not remote_error),
+        remote_sync_error=remote_error,
+        remote_path=remote_path,
+    )
 
 
 @router.post("/openclaw/{shell_id}/deploy", response_model=OpenClawInstanceResponse)
