@@ -40,12 +40,14 @@ import { useResponsive } from '../../composables/useResponsive'
 import { useAuthStore } from '../../stores/auth'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
+import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
 const router = useRouter()
 const message = useMessage()
-const { isMobile, isTablet } = useResponsive()
+const { isMobile, isTablet, width: windowWidth } = useResponsive()
+const fileManagerDrawerWidth = computed(() => windowWidth.value < 1024 ? windowWidth.value : 1024)
 
 const marked = new Marked(
   markedHighlight({
@@ -84,6 +86,7 @@ const failedMessages = ref<Map<string, FailedMessage>>(new Map())
 
 // 响应式 Drawer 控制
 const showSessionDrawer = ref(false)
+const showFileManagerDrawer = ref(false)
 
 // C14: 会话标题编辑
 const editingSessionKey = ref<string | null>(null)
@@ -786,9 +789,9 @@ watch(currentSessionKey, (key) => {
             <NButton
               size="small"
               text
-              @click="router.push(`/openclaw/${instanceId}`)"
+              @click="showFileManagerDrawer = true"
             >
-              实例详情
+              文件管理
             </NButton>
           </NSpace>
         </div>
@@ -921,7 +924,6 @@ watch(currentSessionKey, (key) => {
               @change="handleFileInputChange"
             />
             <NButton
-              size="small"
               :loading="uploadingFile"
               :disabled="instance !== null && !instance.bridge_connected"
               title="上传图片或文件（支持粘贴和拖拽）"
@@ -1010,6 +1012,18 @@ watch(currentSessionKey, (key) => {
             />
           </div>
         </div>
+      </NDrawerContent>
+    </NDrawer>
+
+    <!-- File Manager Drawer -->
+    <NDrawer
+      v-model:show="showFileManagerDrawer"
+      :width="fileManagerDrawerWidth"
+      placement="right"
+      display-directive="show"
+    >
+      <NDrawerContent title="文件管理" closable>
+        <OpenClawFileManager :instance-id="instanceId" />
       </NDrawerContent>
     </NDrawer>
   </div>
