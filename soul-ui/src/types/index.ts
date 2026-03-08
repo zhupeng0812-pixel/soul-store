@@ -73,6 +73,7 @@ export interface SoulResponse {
   memory: string
   owner_id: string
   org_id: string | null
+  visibility: string
   created_at: string
   updated_at: string
 }
@@ -192,6 +193,7 @@ export interface ShellCreate {
 export interface ShellResponse {
   id: string
   name: string
+  shell_type: string
   agent_type: string
   source: string
   provision: Record<string, unknown>
@@ -202,6 +204,8 @@ export interface ShellResponse {
   health: Record<string, unknown>
   org_id: string | null
   owner_id: string | null
+  ecs_id: string | null
+  soul_id: string | null
   created_at: string
   updated_at: string
 }
@@ -209,10 +213,13 @@ export interface ShellResponse {
 export interface ShellListResponse {
   id: string
   name: string
+  shell_type: string
   agent_type: string
   health: Record<string, unknown>
   org_id: string | null
   owner_id: string | null
+  ecs_id: string | null
+  soul_id: string | null
   created_at: string
   updated_at: string
 }
@@ -268,6 +275,37 @@ export interface UserListResponse {
   department_ids: string[]
   role_ids: string[]
   created_at: string
+}
+
+export type UserResourceType = 'soul' | 'shell' | 'openclaw' | 'template' | 'skill'
+export type UserResourceGroupType =
+  | 'souls'
+  | 'shells'
+  | 'openclaw_instances'
+  | 'templates'
+  | 'skills'
+
+export interface UserResourceSummary {
+  id: string
+  resource_type: UserResourceType
+  name: string
+  subtitle: string | null
+  status: string | null
+  created_at: string
+  updated_at: string | null
+  extra: Record<string, unknown>
+}
+
+export interface UserResourceGroupResponse {
+  group_type: UserResourceGroupType
+  label: string
+  count: number
+  items: UserResourceSummary[]
+}
+
+export interface UserResourceOverviewResponse {
+  user: UserResponse
+  groups: UserResourceGroupResponse[]
 }
 
 // Org & Department

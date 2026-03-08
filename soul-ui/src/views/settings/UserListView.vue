@@ -27,6 +27,7 @@ import type {
 } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import UserResourceOverviewModal from '../../components/UserResourceOverviewModal.vue'
 import { useAuthStore } from '../../stores/auth'
 
 const message = useMessage()
@@ -40,9 +41,11 @@ const search = ref('')
 const filterOrgId = ref<string | null>(null)
 const showCreate = ref(false)
 const showEdit = ref(false)
+const showResourceOverview = ref(false)
 const createLoading = ref(false)
 const editLoading = ref(false)
 const editUserId = ref<string | null>(null)
+const detailUser = ref<UserListResponse | null>(null)
 const departmentOptions = ref<{ label: string; value: string }[]>([])
 const createForm = ref({
   username: '',
@@ -97,6 +100,9 @@ const roleNameMap = computed(() => {
   return m
 })
 const deptNameMap = ref(new Map<string, string>())
+const detailUserOrgName = computed(() => detailUser.value ? renderOrgName(detailUser.value.org_id) : '—')
+const detailUserDepartmentText = computed(() => detailUser.value ? renderDeptNames(detailUser.value.department_ids || []) : '—')
+const detailUserRoleText = computed(() => detailUser.value ? renderRoleNames(detailUser.value.role_ids || []) : '—')
 
 function renderOrgName(orgId: string | null) {
   if (!orgId) return '—'
@@ -129,9 +135,10 @@ const columns: DataTableColumns<UserListResponse> = [
   {
     title: '操作',
     key: 'actions',
-    width: 140,
+    width: 220,
     render: (r) =>
       h('div', { class: 'flex gap-1' }, [
+        h(NButton, { size: 'small', type: 'info', ghost: true, onClick: () => openResourceOverview(r) }, () => '详情'),
         h(NButton, { size: 'small', onClick: () => openEdit(r.id) }, () => '编辑'),
         h(NButton, { size: 'small', type: 'error', onClick: () => handleDelete(r.id, r.username) }, () => '删除'),
       ]),
@@ -231,6 +238,11 @@ function openEdit(userId: string) {
     message.error('加载用户失败')
     showEdit.value = false
   })
+}
+
+function openResourceOverview(user: UserListResponse) {
+  detailUser.value = user
+  showResourceOverview.value = true
 }
 
 async function handleEditSubmit() {
@@ -428,5 +440,13 @@ onMounted(load)
         </NFormItem>
       </NForm>
     </NModal>
+
+    <UserResourceOverviewModal
+      v-model:show="showResourceOverview"
+      :user="detailUser"
+      :org-name="detailUserOrgName"
+      :department-text="detailUserDepartmentText"
+      :role-text="detailUserRoleText"
+    />
   </div>
 </template>

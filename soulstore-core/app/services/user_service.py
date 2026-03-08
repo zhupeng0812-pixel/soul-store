@@ -3,9 +3,15 @@ import uuid
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.password import hash_password
+from app.models.openclaw_instance import OpenClawInstance
 from app.models.role import Role
+from app.models.shell import Shell
+from app.models.skill import Skill
+from app.models.soul import Soul
+from app.models.template import SoulTemplate
 from app.models.user import User
 from app.schemas.user import UserCreate, UserUpdate, UserRolesUpdate
 
@@ -92,6 +98,184 @@ async def list_users(
     q = q.limit(limit).offset(offset)
     result = await db.execute(q)
     return list(result.scalars().all())
+
+
+async def get_user_resource_overview(
+    db: AsyncSession,
+    user: User,
+) -> list[dict]:
+    souls = (
+        await db.execute(
+            select(Soul)
+            .where(Soul.owner_id == user.id)
+            .order_by(Soul.updated_at.desc())
+        )
+    ).scalars().all()
+
+    shells = (
+        await db.execute(
+            select(Shell)
+            .where(Shell.owner_id == user.id, Shell.shell_type != "openclaw")
+            .order_by(Shell.updated_at.desc())
+        )
+    ).scalars().all()
+
+    openclaw_instances = (
+        await db.execute(
+            select(OpenClawInstance)
+            .options(selectinload(OpenClawInstance.image))
+            .where(OpenClawInstance.owner_id == user.id)
+            .order_by(OpenClawInstance.updated_at.desc())
+        )
+    ).scalars().all()
+
+    templates = (
+        await db.execute(
+            select(SoulTemplate)
+            .where(SoulTemplate.author_id == user.id)
+            .order_by(SoulTemplate.updated_at.desc())
+        )
+    ).scalars().all()
+
+    skills = (
+        await db.execute(
+            select(Skill)
+            .where(Skill.author_id == user.id)
+            .order_by(Skill.updated_at.desc())
+        )
+    ).scalars().all()
+
+    return [
+        {
+            "group_type": "souls",
+            "label": "灵魂",
+            "count": len(souls),
+            "items": [
+                {
+                    "id": soul.id,
+                    "resource_type": "soul",
+                    "name": soul.name,
+                    "subtitle": f"版本 v{soul.version}",
+                    "status": soul.visibility,
+                    "created_at": soul.created_at,
+                    "updated_at": soul.updated_at,
+                    "extra": {
+                        "version": soul.version,
+                        "template_id": soul.template_id,
+                        "visibility": soul.visibility,
+                    },
+                }
+                for soul in souls
+            ],
+        },
+        {
+            "group_type": "shells",
+            "label": "Shell",
+            "count": len(shells),
+            "items": [
+                {
+                    "id": shell.id,
+                    "resource_type": "shell",
+                    "name": shell.name,
+                    "subtitle": f"{shell.shell_type} / {shell.agent_type}",
+                    "status": (shell.health or {}).get("status"),
+                    "created_at": shell.created_at,
+                    "updated_at": shell.updated_at,
+                    "extra": {
+                        "shell_type": shell.shell_type,
+                        "agent_type": shell.agent_type,
+                        "source": shell.source,
+                        "ecs_id": shell.ecs_id,
+                        "soul_id": shell.soul_id,
+                    },
+                }
+                for shell in shells
+            ],
+        },
+        {
+            "group_type": "openclaw_instances",
+            "label": "OpenClaw 实例",
+            "count": len(openclaw_instances),
+            "items": [
+                {
+                    "id": instance.id,
+                    "resource_type": "openclaw",
+                    "name": instance.name,
+                    "subtitle": " · ".join(
+                        part
+                        for part in [
+                            instance.image_name or "未绑定镜像",
+                            (
+                                f"{instance.model_provider}/{instance.model_name}"
+                                if instance.model_provider and instance.model_name
+                                else None
+                            ),
+                        ]
+                        if part
+                    ) or "未配置镜像与模型",
+                    "status": instance.deploy_status,
+                    "created_at": instance.created_at,
+                    "updated_at": instance.updated_at,
+                    "extra": {
+                        "ecs_id": instance.ecs_id,
+                        "soul_id": instance.soul_id,
+                        "image_id": instance.image_id,
+                        "image_name": instance.image_name,
+                        "model_provider": instance.model_provider,
+                        "model_name": instance.model_name,
+                        "bridge_connected": instance.bridge_connected,
+                    },
+                }
+                for instance in openclaw_instances
+            ],
+        },
+        {
+            "group_type": "templates",
+            "label": "灵魂模板",
+            "count": len(templates),
+            "items": [
+                {
+                    "id": template.id,
+                    "resource_type": "template",
+                    "name": template.name,
+                    "subtitle": f"{template.category} · 使用 {template.usage_count} 次",
+                    "status": "builtin" if template.is_builtin else "custom",
+                    "created_at": template.created_at,
+                    "updated_at": template.updated_at,
+                    "extra": {
+                        "category": template.category,
+                        "tags": template.tags or [],
+                        "usage_count": template.usage_count,
+                    },
+                }
+                for template in templates
+            ],
+        },
+        {
+            "group_type": "skills",
+            "label": "Skills",
+            "count": len(skills),
+            "items": [
+                {
+                    "id": skill.id,
+                    "resource_type": "skill",
+                    "name": skill.display_name,
+                    "subtitle": f"{skill.slug} · {skill.category} · {skill.version}",
+                    "status": skill.status,
+                    "created_at": skill.created_at,
+                    "updated_at": skill.updated_at,
+                    "extra": {
+                        "slug": skill.slug,
+                        "category": skill.category,
+                        "version": skill.version,
+                        "install_count": skill.install_count,
+                        "tags": skill.tags or [],
+                    },
+                }
+                for skill in skills
+            ],
+        },
+    ]
 
 
 async def update_user(db: AsyncSession, user: User, data: UserUpdate) -> User:

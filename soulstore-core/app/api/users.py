@@ -10,6 +10,7 @@ from app.auth.password import verify_password
 from app.schemas.user import (
     UserCreate,
     UserListResponse,
+    UserResourceOverviewResponse,
     UserPasswordChange,
     UserPasswordUpdate,
     UserResponse,
@@ -108,6 +109,20 @@ async def get_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user
+
+
+@router.get("/{user_id}/resource-overview", response_model=UserResourceOverviewResponse)
+async def get_user_resource_overview(
+    user_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_user("user:read")),
+):
+    org_id = None if current_user.type == "superadmin" else current_user.org_id
+    user = await svc.get_user(db, user_id, org_id=org_id)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    groups = await svc.get_user_resource_overview(db, user)
+    return {"user": user, "groups": groups}
 
 
 @router.put("/{user_id}", response_model=UserResponse)
