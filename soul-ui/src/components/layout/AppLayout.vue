@@ -23,11 +23,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex min-h-screen bg-gray-50">
+  <div class="flex h-full min-h-0 w-full overflow-hidden bg-gray-50">
     <AppSidebar />
-    <div class="flex flex-1 flex-col min-w-0">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
       <AppHeader />
-      <main class="flex-1 p-4 sm:p-6 overflow-auto">
+      <main class="flex-1 min-h-0 overflow-auto overscroll-contain p-4 sm:p-6">
         <DashboardSkeleton v-if="isLoading" />
         <router-view v-else :key="$route.fullPath" v-slot="{ Component, route }">
           <transition name="fade" mode="out-in">

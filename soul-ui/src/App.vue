@@ -38,7 +38,9 @@ onMounted(async () => {
         <AppMessageHandler />
         <div class="app-wrapper">
           <NetworkStatusBanner />
-          <router-view />
+          <div class="app-content">
+            <router-view />
+          </div>
         </div>
       </NDialogProvider>
     </NMessageProvider>
@@ -47,6 +49,22 @@ onMounted(async () => {
 
 <style>
 .app-wrapper {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
   min-height: 100vh;
+}
+
+.app-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+
+.app-content > * {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 </style>

@@ -265,7 +265,7 @@ function handleUpdateValue(key: string) {
 
 <template>
   <aside
-    class="sidebar flex shrink-0 flex-col border-r border-gray-200 bg-white transition-[width] duration-200"
+    class="sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-gray-200 bg-white transition-[width] duration-200"
     :class="collapsed ? 'w-[64px]' : 'w-56'"
   >
     <div
@@ -297,14 +297,17 @@ function handleUpdateValue(key: string) {
         ←
       </NButton>
     </div>
-    <NMenu
-      :value="activeKey"
-      :options="(menuOptions as any)"
-      :collapsed="collapsed"
-      :collapsed-width="64"
-      style="height: calc(100vh - 56px); flex: 1"
-      @update:value="handleUpdateValue"
-    />
+    <div class="flex-1 min-h-0">
+      <NMenu
+        :value="activeKey"
+        :options="(menuOptions as any)"
+        :collapsed="collapsed"
+        :collapsed-width="64"
+        class="h-full overflow-auto"
+        style="height: 100%"
+        @update:value="handleUpdateValue"
+      />
+    </div>
   </aside>
 </template>
 

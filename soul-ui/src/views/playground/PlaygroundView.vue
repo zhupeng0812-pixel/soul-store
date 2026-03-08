@@ -533,7 +533,7 @@ onUnmounted(() => { cleanupSSE(); cleanupCompareSSE() })
 </script>
 
 <template>
-  <div class="flex h-full flex-col">
+  <div class="flex h-full min-h-0 flex-col">
     <div class="flex items-center justify-between">
       <BreadcrumbNav :items="breadcrumbItems" />
       <NSpace>
@@ -542,7 +542,7 @@ onUnmounted(() => { cleanupSSE(); cleanupCompareSSE() })
       </NSpace>
     </div>
 
-    <div class="flex flex-1 gap-3 overflow-hidden" style="height: calc(100vh - 130px)">
+    <div class="flex flex-1 min-h-0 gap-3 overflow-hidden">
       <!-- Left panel: sessions + params -->
       <div class="flex w-72 shrink-0 flex-col gap-3 overflow-hidden">
         <!-- Session list -->

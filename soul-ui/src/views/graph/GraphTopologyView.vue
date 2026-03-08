@@ -188,7 +188,8 @@ onMounted(() => loadData())
 .graph-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 56px);
+  height: 100%;
+  min-height: 0;
 }
 .graph-toolbar {
   padding: 12px 20px;

@@ -77,6 +77,13 @@ describe('AppLayout', () => {
     await flushPromises()
     await nextTick()
 
+    const layout = wrapper.getComponent(AppLayout)
+    expect(layout.classes()).toContain('h-full')
+    expect(layout.classes()).toContain('w-full')
+    expect(layout.classes()).toContain('overflow-hidden')
+    expect(layout.get('main').classes()).toContain('min-h-0')
+    expect(layout.get('main').classes()).toContain('overflow-auto')
+
     expect(wrapper.get('[data-testid=\"route-content\"]').text()).toBe('alpha')
 
     await router.push('/chat/beta')

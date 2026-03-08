@@ -105,7 +105,7 @@ watch(loginTab, (val) => {
 </script>
 
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gray-100">
+  <div class="flex min-h-full items-center justify-center bg-gray-100">
     <NCard class="w-full max-w-md" title="SoulStore 登录">
       <NTabs
         v-if="dingtalkConfig?.enabled"
