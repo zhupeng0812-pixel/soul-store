@@ -92,6 +92,13 @@ const options = computed(() => ({
   font-size: 13px;
   line-height: 1.7;
   border-radius: 1rem;
-  background: #fffdf8;
+  border: 1px solid rgba(36, 31, 28, 0.08);
+  background: #fffdf9;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+:deep(.CodeMirror-gutters) {
+  border-right: 1px solid rgba(36, 31, 28, 0.06);
+  background: #f6f1ea;
 }
 </style>

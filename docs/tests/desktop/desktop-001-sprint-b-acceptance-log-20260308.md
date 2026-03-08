@@ -6,6 +6,9 @@
 - 适用范围：`desktop-001 / Sprint B`
 - 目标：持续记录 Sprint B 开发、验收、问题补强、自动测试和下一步建议
 - 维护方式：在同一文档内按时间顺序追加，不拆分多份
+- 当前代码结构说明：
+  - `2026-03-08` 之后，本地 Python runtime 已迁到 `soul-desktop/runtime-python`
+  - 本文更早条目里若提到 `soul-agent / soul_agent.desktop_runtime`，属于当时阶段记录
 
 ## 当前验收基线
 
@@ -283,6 +286,201 @@
   - ask 多轮交互现在已经回到正确模型：完成即解锁，而不是“完成了但状态还卡着”。
 - 下一步：
   - 继续做手动验收，重点看真实模型下的 ask 多轮连续对话、plan 模式和 agent 审批是否都保持一致状态语义。
+
+### 2026-03-08 15:11
+
+- 问题/调整：
+  - 在 Sprint C 前，需要先把当前已实现页面做一次完整 UI 重构，重点解决：
+    - 左侧菜单栏配色和图文布局混乱、收起入口重复
+    - 工作区顶部信息区过高，挤占内容区
+    - 本地智能体聊天区按钮层级混乱，消息区可视面积不足
+    - 工作区三栏整体间距偏松，信息密度不够
+    - 设置页仍是“表单堆叠”而不是稳定的桌面工作台布局
+- 处理结果：
+  - 统一桌面端视觉变量、圆角、阴影和 Naive UI theme overrides，重新定义桌面壳的背景、卡片和按钮层级。
+  - `Layout / Sidebar` 重做：
+    - 侧边栏改成单一收起入口，去掉重复按钮
+    - 导航图标、文本、选中态和版本区统一到更紧凑的深色工作台风格
+    - 顶部标题栏收口为轻量信息条，窗口控制按钮和导航切换统一一排
+  - `Home / Workspaces / Skills` 重做：
+    - 首页 Hero、最近工作区卡片、工作区总览和技能页统一到同一套信息卡片风格
+    - 卡片宽度和间距收紧，减少横向浪费
+  - `Workspace` 三栏布局重做：
+    - 工作区头部改成紧凑工具条，路径和最近打开信息合并到同一行
+    - 三栏高度重新分配，文件区/编辑区/智能体区更贴近桌面工作流
+  - `Assistant / FileTree / Preview / Editor` 细化：
+    - 会话 rail、模型工具条、活动区、输入区重新排布
+    - 消息气泡、审批面板、运行事件卡片和编辑器配色统一
+    - Tree、Tabs、CodeMirror 的默认视觉做了轻量覆写
+  - `Settings` 重做：
+    - 通用设置、版本数据、本地模型目录统一成稳定卡片和折叠区风格
+    - 不改 provider/model 逻辑，只收口视觉和分区密度
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check`：失败，但失败项来自已有文档 [soul-desktop-competitor-research-report.md](/Users/damon/works2/soul-store/docs/pmm/soul-desktop-competitor-research-report.md) 的历史尾随空格，不是这次 UI 代码改动引入
+- 手动验收：
+  - 待重点验证：
+    - 左侧栏只有一个收起入口，图标、文字、激活态是否一致
+    - 工作区头部是否明显降高
+    - 聊天窗口顶部工具条、底部发送区和中间消息区是否更紧凑
+    - 设置页的分区是否已经清晰，不再像表单堆叠
+- 结论：
+  - 这轮属于纯 UI 重构，没有改业务逻辑、状态模型和 IPC 协议。
+  - 当前版本已经从“能用但像原型”提升到“可做正式验收的桌面工作台壳”。
+- 下一步：
+  - 由你逐项手动验收页面问题；确认后再继续进入 Sprint C。
+
+### 2026-03-08 15:34
+
+- 问题/调整：
+  - 新一轮 UI 验收提出 4 个具体问题：
+    - 左侧菜单栏收起后，图标和背景框布局错乱
+    - 收起按钮应该留在菜单栏，不应放在顶部标题栏
+    - 菜单栏下方提示卡不需要，应该移除
+    - 工作区不应带动整页滚动，应该固定工作区高度，由文件树 / 文件预览 / 聊天区各自滚动；聊天输入框固定在底部
+- 处理结果：
+  - 侧栏重排：
+    - 把收起/展开按钮移回菜单栏顶部，和品牌入口同层
+    - 修正收起态的 icon-only 对齐方式，避免按钮和背景框偏移
+    - 删除底部提示卡，只保留版本区
+  - 顶部标题栏收口：
+    - 标题栏不再承载导航切换按钮，只保留页面标题和窗口控制按钮
+  - 工作区滚动边界重做：
+    - `DesktopLayout` 主内容区改为 `overflow-hidden`
+    - 普通页面通过 `desktop-page` 自己滚动
+    - 工作区页改成 `h-full + overflow-hidden + flex-1/min-h-0`
+    - 三栏工作区不再靠整页滚动撑开
+  - 聊天区和预览区固定：
+    - 聊天区继续保持“消息区滚动、输入框固定底部”的结构
+    - 文件预览区滚动限制在预览面板内部，不再带动整页
+    - 为 `WorkspaceView` 补了 `NSpin` 容器高度约束，避免加载容器破坏固定高度布局
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check -- soul-desktop/...`：通过
+- 手动验收：
+  - 待重点验证：
+    - 侧栏收起后，所有导航图标是否水平垂直居中
+    - 侧栏收起/展开按钮是否只存在于菜单栏
+    - 工作区聊天区滚动时，输入框是否固定在底部
+    - 打开长文件或 Markdown 时，是否只滚动文件预览区
+- 结论：
+  - 这轮不是新设计方向，而是把桌面工作台壳的结构问题修正到可继续验收的状态。
+  - 重点收益是“页面不再整体滚”，工作区三栏回到正确的桌面应用行为。
+- 下一步：
+  - 继续由你逐条手动复验 UI；确认这轮通过后，再决定是否提交。
+
+### 2026-03-08 15:43
+
+- 问题/调整：
+  - 继续验收发现两类根容器问题：
+    - 左侧菜单栏视觉上还没有真正顶到底，占满整页的感觉不够明确
+    - 右侧内容区仍会带动整页滚动，标题栏固定性不够强
+- 处理结果：
+  - 应用根容器改为 `html / body / #app` 全部固定 `100vh + overflow:hidden`，先从浏览器页层级彻底禁止整页滚动。
+  - `DesktopLayout` 收口：
+    - 右侧主列补 `min-h-0`
+    - 标题栏改为 `shrink-0`
+    - 内容区 `main` 改成自己的滚动容器
+  - `DesktopSidebar` 收口：
+    - 侧栏外层恢复 `h-screen`
+    - 去掉上下外边距感，明确让侧栏占满整页高度
+  - `desktop-page` 不再自己默认滚动，避免页面和内容区出现双重滚动语义
+  - 具体工作区页仍保持 `h-full + overflow-hidden`，确保聊天区、文件预览区和文件树继续各自滚动
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check -- soul-desktop/src/assets/main.css soul-desktop/src/desktop/components/DesktopLayout.vue soul-desktop/src/desktop/components/DesktopSidebar.vue`：通过
+- 手动验收：
+  - 待重点验证：
+    - 左侧栏是否已经视觉上顶到底
+    - 标题栏是否固定不跟随页面内容移动
+    - 普通页面是否在右侧内容区滚动，而不是整页滚动
+    - 工作区页是否继续保持三栏内部滚动
+- 结论：
+  - 这轮修的是桌面应用外壳层级，不是单页视觉问题。
+  - 目标是把“页面滚动”彻底压回内容区，而不是继续让浏览器页承担滚动。
+- 下一步：
+  - 继续手动复验侧栏高度和右侧滚动边界；如果通过，再做提交。
+
+### 2026-03-08 15:52
+
+- 问题/调整：
+  - 新一轮验收发现所有弹框宽度都被拉成了近似全屏宽度，明显不符合桌面端预期。
+- 处理结果：
+  - 将所有 `NModal preset="card"` 的宽度控制从 `class="w-[...]"` 改为显式 `style.width + style.maxWidth`。
+  - 这样不再依赖当前样式链路里对类名转发的行为，宽度会稳定落到：
+    - Confirm: `420px`
+    - Rename Session: `440px`
+    - Rename Workspace: `480px`
+    - File Dialog: `520px`
+    - Create/Upgrade/Clone Workspace: `560px`
+    - Provider: `620px`
+    - Model: `640px`
+  - 同时都加了 `maxWidth: calc(100vw - 32px)`，避免小窗口下溢出。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check -- soul-desktop/src/...modal...`：通过
+- 手动验收：
+  - 待重点验证：
+    - 创建工作区弹框
+    - 工作区重命名 / 文件重命名弹框
+    - Session 重命名弹框
+    - Settings 里的 Provider / Model 弹框
+- 结论：
+  - 这次是弹框宽度控制方式不稳定，不是 Naive UI 组件本身异常。
+  - 现在所有弹框都改成了显式尺寸控制，后续不应该再出现“全屏宽度”问题。
+- 下一步：
+  - 继续逐个弹框手动复验；确认后再决定是否提交。
+
+### 2026-03-08 15:58
+
+- 问题/调整：
+  - 侧栏进一步验收提出两点：
+    - 顶部 `Soul Desktop` 不应是可点击入口，只保留图标和名字
+    - 收起态激活项不应该还是一整条白色背景，而应收成更紧凑的图标级背景
+- 处理结果：
+  - 展开态顶部品牌区从按钮改成纯展示容器，不再带点击行为。
+  - 收起态直接隐藏品牌展示，只保留展开按钮。
+  - 导航区在收起态改成 `items-center`，每个列表项固定为 `48x48` 方形，激活背景跟着图标尺寸走，不再拉成竖直长条。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check -- soul-desktop/src/desktop/components/DesktopSidebar.vue`：通过
+- 手动验收：
+  - 待重点验证：
+    - 展开态顶部品牌区是否只是展示，不可点击
+    - 收起态是否只剩展开按钮
+    - 收起态激活项背景是否已经收成方形，不再是一整条白块
+- 结论：
+  - 这轮继续收口的是侧栏交互语义和收起态视觉，不涉及导航逻辑。
+- 下一步：
+  - 继续手动复验侧栏收起/展开两种状态；确认通过后再提交。
+
+### 2026-03-08 16:05
+
+- 问题/调整：
+  - 工作区首屏（首页最近工作区、工作区总览）里的卡片列宽仍不够自适应，收起侧栏后右侧空间变大，但卡片没有跟着变宽，整体高度也就不会随列数变化而收缩。
+- 处理结果：
+  - `DesktopWorkspaceCard` 去掉固定 `max-width`，改成真正的 `w-full h-full` 卡片。
+  - 首页和工作区总览页的卡片栅格从“固定上限宽度列”改成 `repeat(auto-fit, minmax(240px, 1fr))`，允许右侧内容区变宽后自动增列和拉伸。
+  - 这样在收起侧栏后，卡片列数和单卡宽度都会跟着主内容区宽度一起变化，页面总高度也会自然缩短。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check -- soul-desktop/src/desktop/components/DesktopWorkspaceCard.vue soul-desktop/src/desktop/views/DesktopHomeView.vue soul-desktop/src/desktop/views/DesktopWorkspacesView.vue`：通过
+- 手动验收：
+  - 待重点验证：
+    - 首页最近工作区卡片在展开/收起侧栏时是否会重新分配列宽
+    - 工作区总览里的两组卡片是否也会同步重排
+    - 收起侧栏后页高是否因为增列而自然变短
+- 结论：
+  - 这次问题不是页面高度计算错，而是卡片栅格此前被固定列宽限制住了。
+  - 现在改成真正自适应列宽后，宽度和高度会一起跟着内容区空间变化。
+- 下一步：
+  - 继续手动复验首页和工作区总览的卡片响应式；确认后再提交。
     - 发送后能创建 session、写入 user message，并出现 run
     - `ask / plan / agent` 三种模式至少各完成一次启动
 - 结论：

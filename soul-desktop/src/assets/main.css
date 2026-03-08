@@ -1,11 +1,112 @@
 @import "tailwindcss";
 
+:root {
+  --desktop-bg: #f3efe8;
+  --desktop-bg-accent: #efe7db;
+  --desktop-panel: rgba(255, 252, 247, 0.92);
+  --desktop-panel-strong: #fffdf9;
+  --desktop-border: rgba(36, 31, 28, 0.08);
+  --desktop-border-strong: rgba(36, 31, 28, 0.14);
+  --desktop-text: #191613;
+  --desktop-muted: #6d655d;
+  --desktop-soft: #8e847a;
+  --desktop-brand: #1d2630;
+  --desktop-brand-soft: #eef3f7;
+  --desktop-highlight: #d1dddf;
+  --desktop-shadow: 0 14px 40px rgba(39, 30, 23, 0.08);
+}
+
+html {
+  height: 100vh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top left, rgba(223, 234, 235, 0.9), transparent 26%),
+    radial-gradient(circle at top right, rgba(241, 220, 198, 0.8), transparent 28%),
+    linear-gradient(180deg, #f7f3ec 0%, #f1ece4 100%);
+}
+
 body {
   margin: 0;
-  min-height: 100vh;
-  font-family: system-ui, -apple-system, sans-serif;
+  height: 100vh;
+  overflow: hidden;
+  color: var(--desktop-text);
+  background: transparent;
+  font-family: "Avenir Next", "SF Pro Display", "IBM Plex Sans", "PingFang SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 #app {
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+.desktop-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  height: 100%;
+}
+
+.desktop-panel {
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel);
+  box-shadow: var(--desktop-shadow);
+  border-radius: 24px;
+  backdrop-filter: blur(16px);
+}
+
+.desktop-panel-strong {
+  border: 1px solid var(--desktop-border-strong);
+  background: var(--desktop-panel-strong);
+  box-shadow: var(--desktop-shadow);
+  border-radius: 24px;
+}
+
+.desktop-panel-muted {
+  border: 1px solid rgba(36, 31, 28, 0.07);
+  background: rgba(245, 239, 232, 0.9);
+  border-radius: 20px;
+}
+
+.desktop-kicker {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--desktop-soft);
+}
+
+.desktop-section-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.desktop-section-copy {
+  color: var(--desktop-muted);
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.desktop-divider {
+  border-color: rgba(36, 31, 28, 0.08);
+}
+
+.desktop-chip {
+  border: 1px solid rgba(36, 31, 28, 0.08);
+  background: rgba(243, 237, 230, 0.9);
+  color: var(--desktop-muted);
+  border-radius: 999px;
+}
+
+.desktop-elevated-button {
+  box-shadow: 0 8px 20px rgba(23, 22, 19, 0.08);
 }

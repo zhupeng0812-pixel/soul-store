@@ -186,9 +186,12 @@ defineExpose({ refresh: loadRoot })
 </script>
 
 <template>
-  <div class="flex h-full flex-col rounded-3xl border border-stone-200 bg-white">
-    <div class="border-b border-stone-100 px-4 py-3 text-sm font-medium text-stone-700">文件树</div>
-    <div class="flex-1 overflow-auto p-3">
+  <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
+    <div class="border-b border-[var(--desktop-border)] px-4 py-3">
+      <div class="desktop-kicker">Workspace Files</div>
+      <div class="mt-1 text-sm font-semibold tracking-[-0.02em] text-[var(--desktop-text)]">文件树</div>
+    </div>
+    <div class="flex-1 overflow-auto px-2 py-3">
       <NSpin :show="loading">
         <NAlert v-if="errorMessage" type="error" :show-icon="false">{{ errorMessage }}</NAlert>
         <NEmpty v-else-if="treeData.length === 0" description="当前工作区暂无文件" />
@@ -206,3 +209,19 @@ defineExpose({ refresh: loadRoot })
     </div>
   </div>
 </template>
+
+<style scoped>
+:deep(.n-tree-node-content) {
+  border-radius: 14px;
+  min-height: 34px;
+  padding-inline: 8px;
+}
+
+:deep(.n-tree-node-content:hover) {
+  background: rgba(36, 31, 28, 0.05);
+}
+
+:deep(.n-tree-node--selected > .n-tree-node-content) {
+  background: rgba(29, 38, 48, 0.1);
+}
+</style>

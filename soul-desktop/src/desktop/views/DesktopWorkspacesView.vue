@@ -57,16 +57,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-[2rem] border border-stone-200 bg-white p-5 shadow-sm">
+  <div class="desktop-page">
+    <div class="desktop-panel-strong flex flex-wrap items-center justify-between gap-3 p-5">
       <div>
-        <div class="text-lg font-semibold">工作区总览</div>
-        <div class="text-sm text-stone-500">
+        <div class="desktop-section-title">工作区总览</div>
+        <div class="desktop-section-copy">
           Sprint A 只交付本地工作区闭环。远程 Shell 工作区将在 Sprint C 补强。
         </div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <NButton type="primary" strong @click="openCreateModal('local_temp')">新建临时工作区</NButton>
+        <NButton type="primary" strong class="desktop-elevated-button" @click="openCreateModal('local_temp')">新建临时工作区</NButton>
         <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
       </div>
     </div>
@@ -74,10 +74,10 @@ onMounted(() => {
     <NSpin :show="loading">
       <template v-if="workspaces.length">
         <section class="space-y-4">
-          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">本地临时工作区</div>
+          <div class="desktop-kicker">本地临时工作区</div>
           <div
             v-if="grouped.local_temp.length"
-            class="grid justify-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(280px,360px))]"
+            class="grid items-stretch gap-4 [grid-template-columns:repeat(auto-fit,minmax(240px,1fr))]"
           >
             <DesktopWorkspaceCard
               v-for="workspace in grouped.local_temp"
@@ -92,10 +92,10 @@ onMounted(() => {
         </section>
 
         <section class="space-y-4">
-          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">本地 Shell 工作区</div>
+          <div class="desktop-kicker">本地 Shell 工作区</div>
           <div
             v-if="grouped.local_shell.length"
-            class="grid justify-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(280px,360px))]"
+            class="grid items-stretch gap-4 [grid-template-columns:repeat(auto-fit,minmax(240px,1fr))]"
           >
             <DesktopWorkspaceCard
               v-for="workspace in grouped.local_shell"
@@ -110,8 +110,8 @@ onMounted(() => {
         </section>
 
         <section class="space-y-4">
-          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">远程 Shell 工作区</div>
-          <div class="rounded-[1.5rem] border border-dashed border-stone-200 bg-stone-50 p-5 text-sm leading-7 text-stone-600">
+          <div class="desktop-kicker">远程 Shell 工作区</div>
+          <div class="desktop-panel-muted border-dashed p-5 text-sm leading-7 text-[var(--desktop-muted)]">
             远程工作区列表、实例绑定和云端协作将放到 Sprint C 交付。本轮只冻结对象模型和入口位置，不做真实联通验收。
           </div>
         </section>

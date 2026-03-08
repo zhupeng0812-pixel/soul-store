@@ -77,7 +77,7 @@ watch(
   <NModal
     :show="show"
     preset="card"
-    class="w-[560px]"
+    :style="{ width: '560px', maxWidth: 'calc(100vw - 32px)' }"
     :title="title"
     @update:show="emit('update:show', $event)"
   >
@@ -94,7 +94,7 @@ watch(
       <NFormItem v-if="workspaceType === 'local_shell'" label="本地 Shell 名称">
         <NInput v-model:value="form.shellName" placeholder="例如：活动复盘助手" />
       </NFormItem>
-      <div class="rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm leading-7 text-stone-600">
+      <div class="desktop-panel-muted px-4 py-3 text-sm leading-7 text-[var(--desktop-muted)]">
         <div v-if="workspaceType === 'local_shell'">
           本地 Shell 工作区会在目录下生成 `.soul-shell/`，用于记录长期身份和记忆文件。
         </div>

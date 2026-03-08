@@ -268,29 +268,33 @@ onMounted(() => {
 </script>
 
 <template>
-  <NSpin :show="loading">
-    <div v-if="workspace && adapter" class="space-y-4">
-      <div class="rounded-[2rem] border border-stone-200 bg-white px-5 py-4 shadow-sm">
-        <div class="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2">
-              <div class="text-xl font-semibold">{{ workspace.name }}</div>
-              <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'">
+  <NSpin :show="loading" class="block h-full">
+    <div v-if="workspace && adapter" class="desktop-page h-full overflow-hidden">
+      <div class="desktop-panel px-4 py-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="truncate text-[18px] font-semibold tracking-[-0.03em]">{{ workspace.name }}</div>
+              <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'" :bordered="false">
                 {{ workspace.workspaceType }}
               </NTag>
-              <NTag v-if="workspace.workspaceType === 'local_shell' && workspace.shellName" size="small" type="warning">
+              <NTag
+                v-if="workspace.workspaceType === 'local_shell' && workspace.shellName"
+                size="small"
+                type="warning"
+                :bordered="false"
+              >
                 {{ workspace.shellName }}
               </NTag>
             </div>
-            <div class="mt-2 text-sm text-stone-500">
-              {{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定路径' }}
-            </div>
-            <div class="mt-1 text-xs text-stone-400">
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--desktop-muted)]">
+              <span class="truncate">{{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定路径' }}</span>
+              <span class="hidden sm:inline">•</span>
               最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <NButton v-if="canEditWorkspace" type="primary" strong @click="openFileDialog('create_file')">新建文件</NButton>
+            <NButton v-if="canEditWorkspace" type="primary" strong class="desktop-elevated-button" @click="openFileDialog('create_file')">新建文件</NButton>
             <NButton v-if="canEditWorkspace" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
             <NButton
               v-if="workspace.workspaceType === 'local_temp'"
@@ -316,7 +320,7 @@ onMounted(() => {
 
       <div
         v-if="workspace.workspaceType !== 'remote_shell'"
-        class="grid h-[calc(100vh-13.5rem)] min-h-[520px] grid-cols-[260px_minmax(0,1.1fr)_minmax(520px,0.95fr)] gap-4"
+        class="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1.08fr)_minmax(420px,0.96fr)] gap-3"
       >
         <DesktopFileTree
           ref="fileTreeRef"
@@ -345,17 +349,17 @@ onMounted(() => {
         />
       </div>
       <div v-else class="grid gap-4 md:grid-cols-2">
-        <div class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
-          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">Sprint A Freeze</div>
-          <div class="mt-3 text-lg font-semibold">远程工作区对象模型已冻结</div>
-          <div class="mt-3 text-sm leading-7 text-stone-600">
+        <div class="desktop-panel-strong p-6">
+          <div class="desktop-kicker">Sprint A Freeze</div>
+          <div class="mt-3 text-lg font-semibold tracking-[-0.03em]">远程工作区对象模型已冻结</div>
+          <div class="mt-3 text-sm leading-7 text-[var(--desktop-muted)]">
             当前版本只保留远程工作区在桌面端的信息架构位置，不交付真实远程文件操作、消息流和协作会话。
           </div>
         </div>
-        <div class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
-          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">Sprint C</div>
-          <div class="mt-3 text-lg font-semibold">后续补强项</div>
-          <div class="mt-3 space-y-2 text-sm leading-7 text-stone-600">
+        <div class="desktop-panel-strong p-6">
+          <div class="desktop-kicker">Sprint C</div>
+          <div class="mt-3 text-lg font-semibold tracking-[-0.03em]">后续补强项</div>
+          <div class="mt-3 space-y-2 text-sm leading-7 text-[var(--desktop-muted)]">
             <div>1. 云端登录、权限校验与实例绑定</div>
             <div>2. 远程文件树、文本编辑、上传下载</div>
             <div>3. 远程消息流、本地索引和最近结果入口</div>
@@ -367,7 +371,12 @@ onMounted(() => {
 
     <NEmpty v-else description="工作区不存在或已被移除" />
 
-    <NModal v-model:show="renameWorkspaceVisible" preset="card" class="w-[480px]" title="重命名工作区">
+    <NModal
+      v-model:show="renameWorkspaceVisible"
+      preset="card"
+      :style="{ width: '480px', maxWidth: 'calc(100vw - 32px)' }"
+      title="重命名工作区"
+    >
       <NForm label-placement="top">
         <NFormItem label="工作区名称">
           <NInput v-model:value="workspaceForm.name" placeholder="输入新的工作区名称" />
@@ -384,7 +393,7 @@ onMounted(() => {
     <NModal
       v-model:show="fileDialogVisible"
       preset="card"
-      class="w-[520px]"
+      :style="{ width: '520px', maxWidth: 'calc(100vw - 32px)' }"
       :title="fileDialogMode === 'create_file' ? '新建文件' : fileDialogMode === 'create_dir' ? '新建目录' : '重命名文件或目录'"
     >
         <NForm label-placement="top">
@@ -416,7 +425,12 @@ onMounted(() => {
       danger
       @confirm="removeWorkspace"
     />
-    <NModal v-model:show="upgradeShellVisible" preset="card" class="w-[560px]" title="注册为本地 Shell">
+    <NModal
+      v-model:show="upgradeShellVisible"
+      preset="card"
+      :style="{ width: '560px', maxWidth: 'calc(100vw - 32px)' }"
+      title="注册为本地 Shell"
+    >
       <NForm label-placement="top">
         <NFormItem label="Shell 名称">
           <NInput v-model:value="upgradeShellForm.shellName" placeholder="例如：活动复盘助手" />
@@ -446,7 +460,12 @@ onMounted(() => {
         </div>
       </template>
     </NModal>
-    <NModal v-model:show="cloneWorkspaceVisible" preset="card" class="w-[560px]" title="克隆为临时工作区">
+    <NModal
+      v-model:show="cloneWorkspaceVisible"
+      preset="card"
+      :style="{ width: '560px', maxWidth: 'calc(100vw - 32px)' }"
+      title="克隆为临时工作区"
+    >
       <NForm label-placement="top">
         <NFormItem label="新工作区名称">
           <NInput v-model:value="cloneWorkspaceForm.name" placeholder="例如：活动复盘助手 副本" />
@@ -467,3 +486,13 @@ onMounted(() => {
     </NModal>
   </NSpin>
 </template>
+
+<style scoped>
+:deep(.n-spin-container) {
+  height: 100%;
+}
+
+:deep(.n-spin-content) {
+  height: 100%;
+}
+</style>

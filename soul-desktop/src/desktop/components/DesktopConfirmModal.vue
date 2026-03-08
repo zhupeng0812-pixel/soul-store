@@ -19,11 +19,11 @@ const emit = defineEmits<{
   <NModal
     :show="show"
     preset="card"
-    class="w-[420px]"
+    :style="{ width: '420px', maxWidth: 'calc(100vw - 32px)' }"
     :title="title"
     @update:show="emit('update:show', $event)"
   >
-    <div class="text-sm leading-7 text-stone-600">{{ message }}</div>
+    <div class="text-sm leading-7 text-[var(--desktop-muted)]">{{ message }}</div>
     <template #footer>
       <div class="flex justify-end gap-2">
         <NButton @click="emit('update:show', false)">取消</NButton>

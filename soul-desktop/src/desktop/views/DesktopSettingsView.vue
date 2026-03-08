@@ -407,9 +407,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <div v-if="settings" class="grid gap-4">
+  <div v-if="settings" class="desktop-page">
     <div class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-      <NCard title="通用与工作区设置" class="rounded-[2rem]">
+      <NCard title="通用与工作区设置" class="rounded-[2rem] shadow-none">
         <NForm label-placement="top">
           <NFormItem label="完成 onboarding">
             <NSwitch v-model:value="settings.onboardingCompleted" />
@@ -461,8 +461,8 @@ onMounted(() => {
         </NForm>
       </NCard>
 
-      <NCard title="版本与本地数据" class="rounded-[2rem]">
-        <div class="space-y-4 text-sm leading-7 text-stone-600">
+      <NCard title="版本与本地数据" class="rounded-[2rem] shadow-none">
+        <div class="space-y-4 text-sm leading-7 text-[var(--desktop-muted)]">
           <div>
             <div class="font-medium text-stone-800">当前版本</div>
             <div>{{ updateInfo?.currentVersion || '加载中' }}</div>
@@ -484,9 +484,9 @@ onMounted(() => {
       </NCard>
     </div>
 
-    <NCard title="本地模型目录" class="rounded-[2rem]">
+    <NCard title="本地模型目录" class="rounded-[2rem] shadow-none">
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="text-sm leading-6 text-stone-500">
+        <div class="text-sm leading-6 text-[var(--desktop-muted)]">
           按 `Provider -> Models` 管理本地智能体模型。一个 Provider 可挂多个模型，和 Web 端模型管理结构保持一致。
         </div>
         <div class="flex flex-wrap gap-2">
@@ -517,7 +517,7 @@ onMounted(() => {
             </div>
           </template>
           <div class="space-y-4">
-            <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
+            <div class="desktop-panel-muted p-4 text-sm text-[var(--desktop-muted)]">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">
                   <div class="font-medium text-stone-800">{{ provider.baseUrl }}</div>
@@ -562,7 +562,7 @@ onMounted(() => {
                 v-for="model in modelsByProvider.get(provider.providerId) || []"
                 :key="model.modelId"
                 size="small"
-                class="rounded-[1.5rem]"
+                class="rounded-[1.5rem] shadow-none"
               >
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <div class="min-w-0">
@@ -601,7 +601,12 @@ onMounted(() => {
       </NCollapse>
     </NCard>
 
-    <NModal v-model:show="providerModalVisible" preset="card" class="w-[620px]" :title="providerModalTitle">
+    <NModal
+      v-model:show="providerModalVisible"
+      preset="card"
+      :style="{ width: '620px', maxWidth: 'calc(100vw - 32px)' }"
+      :title="providerModalTitle"
+    >
       <NForm label-placement="top">
         <NFormItem label="内部名称">
           <NInput v-model:value="providerForm.name" placeholder="如：local-openai / local-ollama" />
@@ -635,7 +640,12 @@ onMounted(() => {
       </template>
     </NModal>
 
-    <NModal v-model:show="modelModalVisible" preset="card" class="w-[640px]" :title="modelModalTitle">
+    <NModal
+      v-model:show="modelModalVisible"
+      preset="card"
+      :style="{ width: '640px', maxWidth: 'calc(100vw - 32px)' }"
+      :title="modelModalTitle"
+    >
       <NForm label-placement="top">
         <NFormItem label="所属 Provider">
           <NSelect
@@ -684,3 +694,26 @@ onMounted(() => {
     </NModal>
   </div>
 </template>
+
+<style scoped>
+:deep(.n-card) {
+  border: 1px solid rgba(36, 31, 28, 0.08);
+  background: rgba(255, 252, 247, 0.96);
+  box-shadow: 0 14px 40px rgba(39, 30, 23, 0.08);
+}
+
+:deep(.n-card-header) {
+  padding-bottom: 4px;
+}
+
+:deep(.n-collapse-item) {
+  border-radius: 18px;
+  border: 1px solid rgba(36, 31, 28, 0.08);
+  background: rgba(255, 252, 247, 0.92);
+  margin-bottom: 12px;
+}
+
+:deep(.n-collapse-item__header-main) {
+  min-width: 0;
+}
+</style>

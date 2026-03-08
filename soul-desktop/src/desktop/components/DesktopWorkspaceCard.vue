@@ -26,23 +26,24 @@ const sourceLabel = computed(() => {
 </script>
 
 <template>
-  <div class="w-full max-w-[360px] rounded-3xl border border-stone-200 bg-white p-4 shadow-sm">
-    <div class="flex items-start justify-between gap-4">
+  <div class="desktop-panel-strong h-full w-full p-4">
+    <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <h3 class="truncate text-lg font-semibold">{{ workspace.name }}</h3>
-          <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'">
+        <div class="desktop-kicker">Workspace</div>
+        <div class="mt-1 flex items-center gap-2">
+          <h3 class="truncate text-[17px] font-semibold tracking-[-0.03em]">{{ workspace.name }}</h3>
+          <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'" :bordered="false">
             {{ typeLabel }}
           </NTag>
         </div>
-        <div class="mt-1 break-all text-sm text-stone-500">{{ sourceLabel }}</div>
-        <div class="mt-2 text-xs text-stone-400">
+        <div class="mt-2 break-all text-[13px] leading-6 text-[var(--desktop-muted)]">{{ sourceLabel }}</div>
+        <div class="mt-2 text-xs text-[var(--desktop-soft)]">
           最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
         </div>
       </div>
       <button
         type="button"
-        class="rounded-full border border-stone-200 px-3 py-1 text-xs text-stone-500"
+        class="desktop-chip rounded-full px-3 py-1 text-xs transition hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]"
         @click="emit('favorite', workspace)"
       >
         {{ workspace.favorite ? '已固定' : '固定' }}
@@ -50,7 +51,7 @@ const sourceLabel = computed(() => {
     </div>
 
     <div class="mt-4 flex gap-2">
-      <NButton type="primary" strong @click="emit('open', workspace)">打开</NButton>
+      <NButton type="primary" strong class="desktop-elevated-button" @click="emit('open', workspace)">打开</NButton>
       <NButton tertiary @click="emit('delete', workspace)">移除</NButton>
     </div>
   </div>

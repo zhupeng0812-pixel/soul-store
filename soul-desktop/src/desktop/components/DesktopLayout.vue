@@ -40,58 +40,47 @@ watch(sidebarCollapsed, (value) => {
 </script>
 
 <template>
-  <div class="flex min-h-screen bg-[#f6efe5] text-stone-900">
+  <div class="flex h-screen overflow-hidden bg-transparent text-stone-900">
     <DesktopSidebar :collapsed="sidebarCollapsed" @toggle="toggleSidebar" />
-    <div class="flex min-w-0 flex-1 flex-col">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col px-2 pb-2 pt-2">
       <header
-        class="border-b border-amber-200 bg-[#fff9f1] px-4 py-2.5"
+        class="desktop-panel shrink-0 flex items-center justify-between gap-3 px-4 py-2.5"
         style="-webkit-app-region: drag"
       >
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-stone-200 bg-white/80 text-stone-600 transition hover:border-stone-300 hover:text-stone-900"
-              style="-webkit-app-region: no-drag"
-              :title="sidebarCollapsed ? '展开导航' : '收起导航'"
-              @click="toggleSidebar"
-            >
-              <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="18" />
-            </button>
-            <div class="min-w-0">
-              <div class="truncate text-[11px] uppercase tracking-[0.24em] text-stone-500">{{ subtitle }}</div>
-              <div class="truncate text-lg font-semibold tracking-tight">{{ title }}</div>
-            </div>
-          </div>
-          <div class="flex items-center gap-1.5" style="-webkit-app-region: no-drag">
-            <button
-              type="button"
-              class="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white/80 text-stone-500 transition hover:border-stone-300 hover:text-stone-900"
-              title="最小化"
-              @click="minimizeWindow"
-            >
-              <DesktopIcon name="minus" :size="16" />
-            </button>
-            <button
-              type="button"
-              class="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white/80 text-stone-500 transition hover:border-stone-300 hover:text-stone-900"
-              title="最大化"
-              @click="toggleMaximizeWindow"
-            >
-              <DesktopIcon name="maximize" :size="14" />
-            </button>
-            <button
-              type="button"
-              class="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white/80 text-stone-500 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
-              title="关闭"
-              @click="closeWindow"
-            >
-              <DesktopIcon name="close" :size="15" />
-            </button>
+        <div class="flex min-w-0 items-center gap-3">
+          <div class="min-w-0">
+            <div class="desktop-kicker truncate">{{ subtitle }}</div>
+            <div class="truncate text-[17px] font-semibold tracking-[-0.03em]">{{ title }}</div>
           </div>
         </div>
+        <div class="flex items-center gap-1.5" style="-webkit-app-region: no-drag">
+          <button
+            type="button"
+            class="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--desktop-border)] bg-white/82 text-stone-500 transition hover:border-[var(--desktop-border-strong)] hover:text-stone-900"
+            title="最小化"
+            @click="minimizeWindow"
+          >
+            <DesktopIcon name="minus" :size="16" />
+          </button>
+          <button
+            type="button"
+            class="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--desktop-border)] bg-white/82 text-stone-500 transition hover:border-[var(--desktop-border-strong)] hover:text-stone-900"
+            title="最大化"
+            @click="toggleMaximizeWindow"
+          >
+            <DesktopIcon name="maximize" :size="14" />
+          </button>
+          <button
+            type="button"
+            class="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--desktop-border)] bg-white/82 text-stone-500 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+            title="关闭"
+            @click="closeWindow"
+          >
+            <DesktopIcon name="close" :size="15" />
+          </button>
+        </div>
       </header>
-      <main class="flex-1 overflow-auto p-4 md:p-5">
+      <main class="min-h-0 flex-1 overflow-auto px-1 pb-1 pt-3">
         <router-view />
       </main>
     </div>

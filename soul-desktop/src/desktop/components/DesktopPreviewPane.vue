@@ -213,20 +213,21 @@ watch(
 </script>
 
 <template>
-  <div class="flex h-full flex-col rounded-3xl border border-stone-200 bg-white">
-    <div class="flex items-center justify-between border-b border-stone-100 px-4 py-3">
+  <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
+    <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-4 py-3">
       <div>
-        <div class="text-sm font-medium text-stone-700">{{ activeTab?.title || '预览区' }}</div>
-        <div class="text-xs text-stone-400">{{ activeTab?.filePath || '选择一个文件开始预览或编辑' }}</div>
+        <div class="desktop-kicker">Editor</div>
+        <div class="mt-1 text-sm font-semibold text-[var(--desktop-text)]">{{ activeTab?.title || '预览区' }}</div>
+        <div class="text-xs text-[var(--desktop-soft)]">{{ activeTab?.filePath || '选择一个文件开始预览或编辑' }}</div>
       </div>
       <div class="flex gap-2">
-        <NTag v-if="current" size="small">{{ current.kind }}</NTag>
+        <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
         <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton>
         <NButton v-if="current" size="small" tertiary @click="revealExternally">显示位置</NButton>
       </div>
     </div>
-    <div class="border-b border-stone-100 px-3 py-2">
+    <div class="border-b border-[var(--desktop-border)] px-3 py-2">
       <NTabs
         type="card"
         size="small"
@@ -244,29 +245,29 @@ watch(
         />
       </NTabs>
     </div>
-    <div class="flex-1 overflow-auto p-4">
+    <div class="flex-1 overflow-auto p-3">
       <NSpin :show="loading">
         <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
         <div v-else-if="current?.kind === 'image'" class="flex h-full items-center justify-center">
-          <img :src="current.dataUrl" class="max-h-[70vh] rounded-2xl border border-stone-100 object-contain" />
+          <img :src="current.dataUrl" class="max-h-[70vh] rounded-2xl border border-[var(--desktop-border)] object-contain" />
         </div>
-        <div v-else-if="current?.kind === 'pdf'" class="h-[72vh] overflow-hidden rounded-2xl border border-stone-100">
+        <div v-else-if="current?.kind === 'pdf'" class="h-[72vh] overflow-hidden rounded-2xl border border-[var(--desktop-border)]">
           <iframe :src="current.dataUrl" class="h-full w-full" />
         </div>
-        <div v-else-if="isTextLike" class="grid h-full grid-cols-1 gap-4 xl:grid-cols-2">
+        <div v-else-if="isTextLike" class="grid h-full grid-cols-1 gap-3 xl:grid-cols-2">
           <DesktopCodeEditor
             :model-value="activeTab?.draft || ''"
             :file-path="activeTab?.filePath || ''"
             :kind="current?.kind || 'text'"
             @update:model-value="handleDraftChange"
           />
-          <div class="rounded-2xl border border-stone-100 bg-stone-50 p-4">
+          <div class="desktop-panel-muted h-full overflow-auto p-4">
             <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
             <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ activeTab?.draft }}</pre>
           </div>
         </div>
-        <div v-else class="flex h-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-stone-200 bg-stone-50">
-          <div class="text-sm text-stone-500">该文件类型暂不支持应用内编辑</div>
+        <div v-else class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed">
+          <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
           <NButton @click="openExternally">使用系统默认程序打开</NButton>
         </div>
       </NSpin>
@@ -281,3 +282,9 @@ watch(
     />
   </div>
 </template>
+
+<style scoped>
+:deep(.n-tabs-tab) {
+  border-radius: 12px 12px 0 0;
+}
+</style>
