@@ -49,8 +49,7 @@ onMounted(async () => {
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex items-center justify-between">
-      <h2 class="text-xl font-semibold text-gray-800">选择实例开始聊天</h2>
+    <div class="flex justify-end">
       <NInput
         v-model:value="search"
         placeholder="搜索实例名称"

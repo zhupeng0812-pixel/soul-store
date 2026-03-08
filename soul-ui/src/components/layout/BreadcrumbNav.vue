@@ -1,32 +1,24 @@
 <script setup lang="ts">
-import { NBreadcrumb, NBreadcrumbItem } from 'naive-ui'
-import { useRouter } from 'vue-router'
-
-export interface BreadcrumbItem {
-  label: string
-  path?: string
-}
+import { onUnmounted, watch } from 'vue'
+import { type BreadcrumbItem, clearPageBreadcrumbs, setPageBreadcrumbs } from './pageHeader'
 
 const props = defineProps<{
   items: BreadcrumbItem[]
 }>()
 
-const router = useRouter()
+watch(
+  () => props.items,
+  (items) => {
+    setPageBreadcrumbs(items)
+  },
+  { immediate: true, deep: true },
+)
 
-function go(path: string | undefined) {
-  if (path) router.push(path)
-}
+onUnmounted(() => {
+  clearPageBreadcrumbs()
+})
 </script>
 
 <template>
-  <NBreadcrumb class="mb-4">
-    <NBreadcrumbItem
-      v-for="(item, index) in items"
-      :key="index"
-      :clickable="!!item.path && index < items.length - 1"
-      :on-click="item.path && index < items.length - 1 ? () => go(item.path!) : undefined"
-    >
-      {{ item.label }}
-    </NBreadcrumbItem>
-  </NBreadcrumb>
+  <span class="hidden" aria-hidden="true" />
 </template>

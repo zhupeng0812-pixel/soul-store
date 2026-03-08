@@ -575,10 +575,7 @@ onMounted(load)
     <BreadcrumbNav :items="breadcrumbItems" />
 
     <div class="flex items-center justify-between gap-3">
-      <div>
-        <h2 class="text-lg font-semibold text-gray-800">模型管理</h2>
-        <p class="text-sm text-gray-500">供应商是一层列表，模型在各供应商下统一管理。</p>
-      </div>
+      <p class="text-sm text-gray-500">供应商是一层列表，模型在各供应商下统一管理。</p>
       <NSpace>
         <NButton :loading="probingAll" @click="handleProbeAll">批量健康检测</NButton>
         <NButton type="primary" @click="openCreateProvider">添加供应商</NButton>

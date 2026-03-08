@@ -146,9 +146,8 @@ function handleDelete() {
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="ecs">
-        <div class="flex items-center justify-between">
-          <h1 class="text-2xl font-semibold text-gray-800">{{ ecs.name }}</h1>
-          <NSpace>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <NSpace class="ml-auto">
             <NButton @click="router.push(`/ecs/${ecs.id}/edit`)">编辑</NButton>
             <NButton :loading="testingSsh" @click="handleTestSsh">测试连接</NButton>
             <NButton type="error" @click="handleDelete">删除</NButton>
@@ -157,6 +156,7 @@ function handleDelete() {
 
         <NCard class="mt-4" title="基本信息">
           <NDescriptions :column="2">
+            <NDescriptionsItem label="名称">{{ ecs.name }}</NDescriptionsItem>
             <NDescriptionsItem label="云服务商">{{ ecs.provider }}</NDescriptionsItem>
             <NDescriptionsItem label="地域">{{ ecs.region ?? '—' }}</NDescriptionsItem>
             <NDescriptionsItem label="实例 ID">{{ ecs.instance_id ?? '—' }}</NDescriptionsItem>

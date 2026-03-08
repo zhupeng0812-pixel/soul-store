@@ -202,7 +202,7 @@ async function submit() {
 <template>
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
-    <NCard title="创建 ECS 实例">
+    <NCard>
       <NForm label-placement="left" label-width="100" class="max-w-2xl">
         <NFormItem label="名称" required>
           <NInput v-model:value="form.name" placeholder="如：开发机-杭州" />

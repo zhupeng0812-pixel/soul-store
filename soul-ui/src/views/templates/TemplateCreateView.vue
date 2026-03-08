@@ -124,7 +124,7 @@ onMounted(loadSoulList)
 <template>
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
-    <NCard title="新建模板" class="mb-4">
+    <NCard class="mb-4">
       <div class="space-y-4">
         <div class="flex flex-wrap items-end gap-4">
           <div class="flex flex-col gap-1">

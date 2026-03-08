@@ -3,8 +3,7 @@
     <!-- 头部 -->
     <div class="flex items-center justify-between flex-wrap gap-2">
       <div>
-        <h1 class="text-xl font-semibold">Token 用量统计</h1>
-        <p class="text-sm text-gray-500 mt-0.5">
+        <p class="text-sm text-gray-500">
           最近 {{ days }} 天的 AI 调用统计
           <span v-if="summary" class="ml-2 text-gray-400">
             {{ formatDate(summary.period_start) }} — {{ formatDate(summary.period_end) }}

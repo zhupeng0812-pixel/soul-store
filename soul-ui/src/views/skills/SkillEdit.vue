@@ -154,7 +154,7 @@ onMounted(load)
     <NSpin :show="loading">
       <div class="grid gap-4 lg:grid-cols-2">
         <!-- 编辑区 -->
-        <NCard :title="isNew ? '上传技能' : '编辑技能'" size="small">
+        <NCard size="small">
           <input ref="fileInputRef" type="file" accept=".md,text/markdown" class="hidden" @change="handleFileChange" />
           <NButton size="small" class="mb-4" @click="triggerFileInput">
             📁 上传 SKILL.md 文件（自动解析）

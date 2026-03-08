@@ -66,8 +66,7 @@ onMounted(loadSkills)
   <div class="flex flex-col gap-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex items-center justify-between">
-      <h1 class="text-xl font-semibold text-gray-800">技能库</h1>
+    <div class="flex justify-end">
       <NButton type="primary" @click="router.push('/skills/new')">
         上传技能
       </NButton>

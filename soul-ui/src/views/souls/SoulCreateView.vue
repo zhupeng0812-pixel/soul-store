@@ -94,7 +94,6 @@ function onSubmit() {
 <template>
   <div class="max-w-3xl space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
-    <h1 class="text-2xl font-semibold text-gray-800">创建灵魂</h1>
 
     <!-- Template Quick Select -->
     <NCard title="选择模板" size="small">

@@ -114,8 +114,7 @@ watch(path, (p) => loadDir(p || ''), { immediate: false })
 <template>
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-semibold text-gray-800">壳文件管理</h1>
+    <div class="flex justify-end">
       <NButton quaternary @click="$router.push(`/shells/${shellId}`)">返回壳详情</NButton>
     </div>
     <NCard title="目录浏览">

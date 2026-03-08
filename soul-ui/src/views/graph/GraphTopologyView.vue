@@ -126,7 +126,6 @@ onMounted(() => loadData())
   <div class="graph-page">
     <div class="graph-toolbar">
       <NSpace align="center">
-        <h3 style="margin: 0; font-size: 16px">核心业务关系图</h3>
         <NSelect
           v-model:value="filterType"
           :options="typeOptions"

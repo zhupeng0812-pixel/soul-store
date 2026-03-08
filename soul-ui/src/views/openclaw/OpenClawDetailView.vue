@@ -499,26 +499,20 @@ onUnmounted(() => {
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="instance">
-        <!-- Header -->
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-3">
-            <template v-if="!editingName">
-              <h2 class="text-xl font-semibold">{{ instance.name }}</h2>
-              <NButton size="small" @click="startEditName">编辑名称</NButton>
-            </template>
-            <template v-else>
-              <NInput
-                v-model:value="editNameValue"
-                placeholder="实例名称"
-                style="width: 280px"
-                @keyup.enter="saveName"
-                @keyup.escape="cancelEditName"
-              />
-              <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
-              <NButton size="small" @click="cancelEditName">取消</NButton>
-            </template>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div v-if="editingName" class="flex items-center gap-3">
+            <NInput
+              v-model:value="editNameValue"
+              placeholder="实例名称"
+              style="width: 280px"
+              @keyup.enter="saveName"
+              @keyup.escape="cancelEditName"
+            />
+            <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
+            <NButton size="small" @click="cancelEditName">取消</NButton>
           </div>
-          <NSpace>
+          <NSpace class="ml-auto">
+            <NButton v-if="!editingName" size="small" @click="startEditName">编辑名称</NButton>
             <NButton @click="router.push(`/chat/${instanceId}`)">聊天</NButton>
             <NButton type="primary" :loading="actionLoading" @click="handleDeploy">
               部署

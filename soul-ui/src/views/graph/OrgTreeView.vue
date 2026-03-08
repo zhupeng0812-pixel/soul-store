@@ -105,7 +105,6 @@ onMounted(async () => {
   <div class="graph-page">
     <div class="graph-toolbar">
       <NSpace align="center">
-        <h3 style="margin: 0; font-size: 16px">组织架构图</h3>
         <NSelect
           v-if="showOrgSelector"
           v-model:value="selectedOrgId"

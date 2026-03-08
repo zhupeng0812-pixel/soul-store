@@ -171,13 +171,12 @@ watch(templateId, load)
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="template">
-        <div class="flex items-center justify-between">
-          <h1 v-if="!editing" class="text-2xl font-semibold text-gray-800">{{ template.icon }} {{ template.name }}</h1>
-          <div v-else class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div v-if="editing" class="flex items-center gap-2">
             <NInput v-model:value="editForm.icon" placeholder="图标" style="width: 60px" />
             <NInput v-model:value="editForm.name" placeholder="名称" style="width: 240px" />
           </div>
-          <div class="flex items-center gap-2">
+          <div class="ml-auto flex items-center gap-2">
             <NTag v-if="template.is_builtin" type="info">内置</NTag>
             <template v-if="!editing">
               <NButton type="primary" @click="router.push(`/souls/create?template=${template.id}`)">用此模板创建灵魂</NButton>
@@ -192,6 +191,7 @@ watch(templateId, load)
           </div>
         </div>
         <NDescriptions v-if="!editing" :column="2" class="mt-4">
+          <NDescriptionsItem label="名称">{{ template.icon }} {{ template.name }}</NDescriptionsItem>
           <NDescriptionsItem label="描述">{{ template.description || '—' }}</NDescriptionsItem>
           <NDescriptionsItem label="分类">{{ template.category }}</NDescriptionsItem>
           <NDescriptionsItem label="使用次数">{{ template.usage_count }}</NDescriptionsItem>

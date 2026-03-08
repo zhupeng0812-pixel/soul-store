@@ -75,8 +75,7 @@ onMounted(load)
   <div class="flex flex-col gap-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex items-center justify-between">
-      <h1 class="text-xl font-semibold text-gray-800">审核队列</h1>
+    <div class="flex justify-end">
       <NTag type="warning" size="medium">{{ skills.length }} 待审核</NTag>
     </div>
 

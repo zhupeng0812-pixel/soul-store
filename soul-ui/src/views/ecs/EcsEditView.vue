@@ -103,7 +103,7 @@ async function submit() {
 <template>
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
-    <NCard v-if="!fetchLoading" title="编辑 ECS">
+    <NCard v-if="!fetchLoading">
       <NForm label-placement="left" label-width="100" class="max-w-2xl">
         <NFormItem label="名称" required>
           <NInput v-model:value="form.name" placeholder="名称" />
@@ -146,6 +146,6 @@ async function submit() {
         </NFormItem>
       </NForm>
     </NCard>
-    <NCard v-else title="加载中…">加载 ECS 信息…</NCard>
+    <NCard v-else>加载 ECS 信息…</NCard>
   </div>
 </template>

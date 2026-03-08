@@ -171,26 +171,20 @@ onMounted(load)
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="soul">
-        <!-- Header: name + action buttons -->
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-3">
-            <template v-if="!editingName">
-              <h1 class="text-2xl font-semibold text-gray-800">{{ soul.name }}</h1>
-              <NButton size="small" @click="startEditName">编辑名称</NButton>
-            </template>
-            <template v-else>
-              <NInput
-                v-model:value="editNameValue"
-                placeholder="灵魂名称"
-                style="width: 280px"
-                @keyup.enter="saveName"
-                @keyup.escape="cancelEditName"
-              />
-              <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
-              <NButton size="small" @click="cancelEditName">取消</NButton>
-            </template>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div v-if="editingName" class="flex items-center gap-3">
+            <NInput
+              v-model:value="editNameValue"
+              placeholder="灵魂名称"
+              style="width: 280px"
+              @keyup.enter="saveName"
+              @keyup.escape="cancelEditName"
+            />
+            <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
+            <NButton size="small" @click="cancelEditName">取消</NButton>
           </div>
-          <NSpace>
+          <NSpace class="ml-auto">
+            <NButton v-if="!editingName" size="small" @click="startEditName">编辑名称</NButton>
             <NButton :loading="exporting" @click="handleExport">导出</NButton>
             <NButton @click="handleSaveAsTemplate">保存为模板</NButton>
             <NButton type="error" @click="handleDelete">删除</NButton>
@@ -198,6 +192,7 @@ onMounted(load)
         </div>
 
         <NDescriptions :column="2" class="mt-4">
+          <NDescriptionsItem label="名称">{{ soul.name }}</NDescriptionsItem>
           <NDescriptionsItem label="版本">{{ soul.version }}</NDescriptionsItem>
           <NDescriptionsItem label="来源模板">{{ soul.template_id ?? '—' }}</NDescriptionsItem>
           <NDescriptionsItem label="创建时间">{{ formatDate(soul.created_at) }}</NDescriptionsItem>

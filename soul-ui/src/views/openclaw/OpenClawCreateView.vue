@@ -315,7 +315,7 @@ async function handleCreate(deploy: boolean) {
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <NCard title="创建 OpenClaw 实例">
+    <NCard>
       <NSteps :current="currentStep" class="mb-6">
         <NStep title="基本信息" />
         <NStep title="模型配置" />
