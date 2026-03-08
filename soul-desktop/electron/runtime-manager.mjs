@@ -1,4 +1,5 @@
 import { fork } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -10,16 +11,19 @@ import {
   createSession,
   getModelProvider,
   getResolvedModelConfig,
+  getRun,
   getSecret,
   getSettings,
   getSession,
   getWorkspace,
+  listRunEvents,
   listSessionMessages,
   updateWorkspace,
   updateMessage,
   updateRun,
   updateSession,
   upsertActionRecord,
+  writeWorkspaceFile,
 } from './state.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -31,6 +35,10 @@ const pendingCalls = new Map()
 const assistantMessageIds = new Map()
 const assistantBuffers = new Map()
 let broadcastEvent = () => {}
+
+function nowIso() {
+  return new Date().toISOString()
+}
 
 function nextRequestId() {
   requestId += 1
@@ -77,6 +85,42 @@ function callRuntime(method, params) {
     pendingCalls.set(id, { resolve, reject })
     child.send({ id, method, params })
   })
+}
+
+async function emitRuntimeEvent(event) {
+  await persistRuntimeEvent(event)
+  broadcastEvent(event)
+  return event
+}
+
+async function emitSyntheticRuntimeEvent({ runId, sessionId, workspaceId, type, payload = {} }) {
+  return emitRuntimeEvent({
+    eventId: randomUUID(),
+    runId,
+    sessionId,
+    workspaceId,
+    origin: 'local',
+    type,
+    payload,
+    createdAt: nowIso(),
+  })
+}
+
+async function getPersistedToolProposal(runId, toolCallId) {
+  const events = await listRunEvents(runId)
+  const proposedEvent = [...events]
+    .reverse()
+    .find(
+      (event) => event.type === 'tool.proposed' && String(event.payload.toolCallId || '') === toolCallId,
+    )
+  if (!proposedEvent) return null
+
+  return {
+    target: String(proposedEvent.payload.target || ''),
+    summary: String(proposedEvent.payload.summary || '待确认动作'),
+    actionType: String(proposedEvent.payload.actionType || 'write_file'),
+    content: String(proposedEvent.payload.content || proposedEvent.payload.contentPreview || ''),
+  }
 }
 
 async function persistRuntimeEvent(event) {
@@ -369,7 +413,188 @@ export async function cancelDesktopRun(runId) {
 }
 
 export async function respondDesktopTool(payload) {
-  return callRuntime('runtime.respondTool', payload)
+  try {
+    return await callRuntime('runtime.respondTool', payload)
+  } catch (error) {
+    const run = await getRun(payload.runId)
+    if (!run) {
+      throw error
+    }
+    const workspace = await getWorkspace(run.workspaceId)
+    if (!workspace?.localRootPath) {
+      throw error
+    }
+    const proposal = await getPersistedToolProposal(payload.runId, payload.toolCallId)
+    if (!proposal || !proposal.content) {
+      throw error
+    }
+
+    if (payload.decision === 'reject') {
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'tool.rejected',
+        payload: {
+          toolCallId: payload.toolCallId,
+          actionType: proposal.actionType,
+          target: proposal.target,
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'run.state_changed',
+        payload: {
+          state: 'completed',
+          summary: '用户已拒绝写入动作',
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'run.completed',
+      })
+      return { ok: true, source: 'state-fallback' }
+    }
+
+    const targetRelativePath = String(payload.targetRelativePath || proposal.target || '').trim()
+    if (!targetRelativePath) {
+      throw new Error('目标路径不能为空')
+    }
+
+    await emitSyntheticRuntimeEvent({
+      runId: run.runId,
+      sessionId: run.sessionId,
+      workspaceId: run.workspaceId,
+      type: 'tool.approved',
+      payload: {
+        toolCallId: payload.toolCallId,
+        actionType: proposal.actionType,
+        target: targetRelativePath,
+      },
+    })
+    await emitSyntheticRuntimeEvent({
+      runId: run.runId,
+      sessionId: run.sessionId,
+      workspaceId: run.workspaceId,
+      type: 'run.state_changed',
+      payload: {
+        state: 'running',
+        summary: '正在写入工作区文件',
+      },
+    })
+    await emitSyntheticRuntimeEvent({
+      runId: run.runId,
+      sessionId: run.sessionId,
+      workspaceId: run.workspaceId,
+      type: 'step.started',
+      payload: {
+        stepKey: 'write_file',
+        title: '写入文件',
+        detail: `写入 ${targetRelativePath}`,
+      },
+    })
+    await emitSyntheticRuntimeEvent({
+      runId: run.runId,
+      sessionId: run.sessionId,
+      workspaceId: run.workspaceId,
+      type: 'tool.started',
+      payload: {
+        toolCallId: payload.toolCallId,
+        actionType: proposal.actionType,
+        summary: proposal.summary,
+        target: targetRelativePath,
+      },
+    })
+
+    try {
+      await writeWorkspaceFile(run.workspaceId, targetRelativePath, proposal.content)
+      const artifactId = randomUUID()
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'artifact.created',
+        payload: {
+          artifactId,
+          artifactType: 'file',
+          storageKind: 'local',
+          pathOrRef: targetRelativePath,
+          title: path.basename(targetRelativePath),
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'tool.completed',
+        payload: {
+          toolCallId: payload.toolCallId,
+          actionType: proposal.actionType,
+          summary: '文件写入完成',
+          target: targetRelativePath,
+          artifactId,
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'step.completed',
+        payload: {
+          stepKey: 'write_file',
+          title: '写入文件',
+          detail: '文件已写入工作区。',
+          target: targetRelativePath,
+          artifactId,
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'run.state_changed',
+        payload: {
+          state: 'completed',
+          summary: '文件已写入工作区',
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'run.completed',
+      })
+      return { ok: true, source: 'state-fallback' }
+    } catch (writeError) {
+      const detail = writeError instanceof Error ? writeError.message : '文件写入失败'
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'tool.failed',
+        payload: {
+          toolCallId: payload.toolCallId,
+          actionType: proposal.actionType,
+          target: targetRelativePath,
+          error: detail,
+        },
+      })
+      await emitSyntheticRuntimeEvent({
+        runId: run.runId,
+        sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        type: 'run.failed',
+        payload: {
+          error: detail,
+        },
+      })
+      throw writeError
+    }
+  }
 }
 
 export async function testDesktopProvider(providerId) {

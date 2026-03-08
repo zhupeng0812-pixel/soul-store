@@ -366,3 +366,39 @@
     - 新建或打开本地 Workspace
     - 重载页面 / 重启应用
     - 确认数据仍然存在
+
+### 2026-03-08 14:08
+
+- 问题/调整：
+  - `Agent` 模式下出现写文件审批框，但点击“拒绝 / 批准写入”看起来无效。
+  - 这不是按钮 DOM 事件失效，而是审批执行仍然依赖 Python daemon 内存里的 `pending_writes`。
+- 根因结论：
+  - `tool.proposed` 已经被持久化到了状态文件和运行事件里
+  - 但真正可执行的写文件 proposal 内容仍然主要存在 daemon 内存
+  - 一旦 daemon 退出、主进程重启，或者提议不在当前 daemon 进程里，前端还能看到“待确认”，但点击审批时没有可靠的可执行对象
+- 处理结果：
+  - 前端审批按钮补了 loading 和显式错误提示
+  - `runtime.respondTool(...)` 改成双通道：
+    - 优先走 daemon 原链路
+    - 如果 daemon 不可用或不认这条 proposal，就自动退回主进程 fallback
+  - 主进程 fallback 会直接基于已持久化的 `tool.proposed` 事件完成：
+    - `tool.rejected` / `tool.approved`
+    - `run.state_changed`
+    - `tool.started / tool.completed / tool.failed`
+    - `artifact.created`
+    - `run.completed / run.failed`
+  - `tool.proposed` 事件新增持久化完整 `content`，不再只留 `contentPreview`
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `cd soul-agent && uv run python -m pytest tests/test_desktop_runtime.py -q`：`3 passed`
+  - `git diff --check`：通过
+- 手动验收：
+  - 需要验证：
+    - 当前这个已经进入 `tool_pending` 的 Agent 任务，点击“拒绝 / 批准写入”后立即有反馈
+    - 批准后目标文件真实落盘，并出现在产物区
+    - 拒绝后 run 结束，审批记录变为 `rejected`
+- 结论：
+  - 这次修复后，审批动作不再依赖单一的 daemon 内存态，主进程具备可恢复执行能力。
+- 下一步：
+  - 重启 Electron 主进程，让新的审批 fallback 生效，再对当前 `tool_pending` run 做一次真实手动验证。

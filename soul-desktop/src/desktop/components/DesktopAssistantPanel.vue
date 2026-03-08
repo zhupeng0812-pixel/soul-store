@@ -61,6 +61,7 @@ const creatingSession = ref(false)
 const sending = ref(false)
 const cancelling = ref(false)
 const testingModel = ref(false)
+const respondingTool = ref(false)
 const sessionFilter = ref('')
 const activityTab = ref<'activity' | 'artifacts' | 'actions'>('activity')
 const modelTestResult = ref<{ ok: boolean; detail: string } | null>(null)
@@ -346,14 +347,21 @@ function handleRuntimeEvent(event: DesktopRuntimeEvent) {
 
 async function respondTool(decision: 'approve' | 'reject') {
   if (!pendingTool.value) return
-  await desktopApi.runtime.respondTool({
-    runId: pendingTool.value.runId,
-    toolCallId: pendingTool.value.toolCallId,
-    decision,
-    targetRelativePath: decision === 'approve' ? pendingToolTarget.value.trim() : undefined,
-  })
-  pendingTool.value = null
-  pendingToolTarget.value = ''
+  respondingTool.value = true
+  try {
+    await desktopApi.runtime.respondTool({
+      runId: pendingTool.value.runId,
+      toolCallId: pendingTool.value.toolCallId,
+      decision,
+      targetRelativePath: decision === 'approve' ? pendingToolTarget.value.trim() : undefined,
+    })
+    pendingTool.value = null
+    pendingToolTarget.value = ''
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '处理文件审批失败')
+  } finally {
+    respondingTool.value = false
+  }
 }
 
 watch(
@@ -595,8 +603,8 @@ onBeforeUnmount(() => {
               <pre class="max-h-40 overflow-auto rounded-2xl bg-stone-100 p-3 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
             </div>
             <div class="mt-4 flex justify-end gap-2">
-              <NButton tertiary @click="respondTool('reject')">拒绝</NButton>
-              <NButton type="primary" strong @click="respondTool('approve')">批准写入</NButton>
+              <NButton tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
+              <NButton type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
             </div>
           </div>
         </div>

@@ -764,6 +764,7 @@ class DesktopRuntimeServer:
                 "summary": proposal.reason or "准备写入工作区文件",
                 "target": target_relative_path,
                 "overwrite": overwrite,
+                "content": proposal.content,
                 "contentPreview": proposal.content[:1600],
                 "existingPreview": existing_preview,
             },
