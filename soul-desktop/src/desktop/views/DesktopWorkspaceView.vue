@@ -20,6 +20,8 @@ import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopFileTree from '../components/DesktopFileTree.vue'
 import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
+import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
+import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import type {
   DesktopFileEntry,
@@ -44,7 +46,7 @@ const selectedEntry = ref<DesktopFileEntry | null>(null)
 const selectedPath = ref<string | null>(null)
 const loading = ref(true)
 const refreshingRemote = ref(false)
-const fileTreeRef = ref<InstanceType<typeof DesktopFileTree> | null>(null)
+const fileTreeRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const remoteWorkspaceSummary = ref<DesktopRemoteWorkspaceSummary | null>(null)
 const remoteFatalError = ref<string | null>(null)
 const remoteWarning = ref<string | null>(null)
@@ -230,11 +232,7 @@ async function uploadToRemoteWorkspace() {
   const localPaths = await desktopApi.app.selectFiles()
   if (!localPaths.length) return
   const targetDir = deriveRemoteUploadDir(selectedEntry.value, workspace.value.remoteRootPath || '')
-  const result = await desktopApi.cloud.uploadFiles(
-    workspace.value.remoteInstanceId,
-    localPaths,
-    targetDir,
-  )
+  const result = await desktopApi.cloud.uploadFiles(workspace.value.remoteInstanceId, localPaths, targetDir)
   message.success(`已上传 ${result.uploaded.length} 个文件到远程工作区`)
   await fileTreeRef.value?.refresh()
   if (result.uploaded[0]) {
@@ -413,8 +411,16 @@ onMounted(() => {
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <NButton v-if="canManageFiles" type="primary" strong class="desktop-elevated-button" @click="openFileDialog('create_file')">新建文件</NButton>
-            <NButton v-if="canManageFiles" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
+            <NButton
+              v-if="canManageFiles && !isRemoteWorkspace"
+              type="primary"
+              strong
+              class="desktop-elevated-button"
+              @click="openFileDialog('create_file')"
+            >
+              新建文件
+            </NButton>
+            <NButton v-if="canManageFiles && !isRemoteWorkspace" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
             <NButton
               v-if="isRemoteWorkspace"
               tertiary
@@ -441,8 +447,8 @@ onMounted(() => {
               克隆为临时工作区
             </NButton>
             <NButton v-if="canRenameWorkspace" tertiary @click="renameWorkspaceVisible = true">重命名工作区</NButton>
-            <NButton v-if="canManageFiles" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
-            <NButton v-if="canManageFiles" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
+            <NButton v-if="canManageFiles && !isRemoteWorkspace" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
+            <NButton v-if="canManageFiles && !isRemoteWorkspace" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
             <NButton tertiary @click="workspaceDeleteVisible = true">移除工作区</NButton>
           </div>
         </div>
@@ -500,22 +506,18 @@ onMounted(() => {
         v-else
         class="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1.08fr)_minmax(420px,0.96fr)] gap-3"
       >
-        <DesktopFileTree
+        <DesktopRemoteFileTree
           ref="fileTreeRef"
-          :adapter="adapter"
+          :instance-id="workspace.remoteInstanceId || ''"
           :selected-path="selectedPath"
-          :expanded-paths="activeExpandedPaths"
+          :bridge-connected="remoteWorkspaceSummary?.bridgeConnected"
           @selected="handleSelected"
-          @expanded-change="handleExpandedChange"
+          @changed="handleRemoteFilesChanged"
         />
-        <DesktopPreviewPane
-          :adapter="adapter"
+        <DesktopRemotePreviewPane
+          :instance-id="workspace.remoteInstanceId || ''"
           :entry="selectedEntry"
-          :workspace-state="workspaceState"
-          :confirm-before-discarding="settings?.workspace.confirmBeforeDiscardingChanges"
           @saved="fileTreeRef?.refresh()"
-          @state-change="handlePreviewStateChange"
-          @active-path-change="handleActivePathChange"
         />
         <DesktopRemoteAssistantPanel
           :workspace="workspace"

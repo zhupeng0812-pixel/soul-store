@@ -28,12 +28,46 @@ function buildUrl(serverUrl, pathname) {
   return `${normalizeServerUrl(serverUrl)}${pathname.startsWith('/') ? pathname : `/${pathname}`}`
 }
 
+function normalizeInstanceId(instanceId) {
+  return String(instanceId || '')
+    .trim()
+    .replace(/^urn:uuid:/i, '')
+    .replace(/^\$+/, '')
+}
+
+function requireInstanceId(instanceId) {
+  const normalized = normalizeInstanceId(instanceId)
+  if (!normalized) {
+    throw new Error('远程实例标识无效')
+  }
+  return normalized
+}
+
 function mapHttpError(status, detail) {
   if (status === 401) return '登录已过期，请重新登录'
   if (status === 403) return '你没有权限访问该远程资源'
   if (status === 404) return '远程资源不存在或当前账号不可见'
   if (status === 503) return '远程实例离线或桥接未连接'
-  return detail || `请求失败: HTTP ${status}`
+  return formatErrorDetail(detail) || `请求失败: HTTP ${status}`
+}
+
+function formatErrorDetail(detail) {
+  if (detail == null) return ''
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail.map((item) => formatErrorDetail(item)).filter(Boolean).join('; ')
+  }
+  if (typeof detail === 'object') {
+    if (typeof detail.detail === 'string') return detail.detail
+    if (detail.detail != null) return formatErrorDetail(detail.detail)
+    if (typeof detail.message === 'string') return detail.message
+    try {
+      return JSON.stringify(detail, null, 2)
+    } catch {
+      return String(detail)
+    }
+  }
+  return String(detail)
 }
 
 async function getCloudAuthContext() {
@@ -125,7 +159,12 @@ async function fetchJson(pathname, options = {}) {
   const response = await authorizedFetch(pathname, options)
   const data = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(mapHttpError(response.status, data?.detail || data?.message || String(data || '')))
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
   }
   return data
 }
@@ -196,8 +235,11 @@ function encodePath(targetPath) {
 }
 
 async function ensureWorkspaceForInstance(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const list = await listRemoteWorkspaces()
-  const found = list.find((item) => item.workspace.remoteInstanceId === instanceId)
+  const found = list.find(
+    (item) => normalizeInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId,
+  )
   if (!found) throw new Error('远程实例不存在或不可见')
   return found.workspace
 }
@@ -315,12 +357,13 @@ export async function listRemoteWorkspaces() {
   const items = await fetchJson('/api/v1/shells/openclaw/list')
   const results = []
   for (const item of items) {
+    const remoteInstanceId = requireInstanceId(item.id)
     const workspace = await upsertRemoteWorkspace({
       name: item.name,
       shellName: item.name,
       shellDescription: item.deploy_status || '',
       memoryPolicy: 'remote_managed',
-      remoteInstanceId: item.id,
+      remoteInstanceId,
       remoteRootPath: '',
       serverOrigin: auth.serverUrl,
       accountId: auth.user?.id || '',
@@ -339,37 +382,41 @@ export async function listRemoteWorkspaces() {
 }
 
 export async function openRemoteWorkspace(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const summary = (await listRemoteWorkspaces()).find(
-    (item) => item.workspace.remoteInstanceId === instanceId,
+    (item) => normalizeInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId,
   )
   if (!summary) throw new Error('远程实例不存在或不可见')
   return summary.workspace
 }
 
 export async function getRemoteLogSummary(instanceId) {
-  const logs = await fetchJson(`/api/v1/shells/openclaw/${instanceId}/logs`)
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const logs = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/logs`)
   return {
-    instanceId,
+    instanceId: normalizedInstanceId,
     logs: logs.logs || '',
   }
 }
 
 export async function listRemoteFiles(instanceId, relativePath = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const encoded = encodePath(relativePath)
   const endpoint = encoded
-    ? `/api/v1/openclaw/${instanceId}/files/${encoded}`
-    : '/api/v1/openclaw/${instanceId}/files/'
-  const data = await fetchJson(endpoint.replace('{instanceId}', instanceId))
+    ? `/api/v1/openclaw/${normalizedInstanceId}/files/${encoded}`
+    : `/api/v1/openclaw/${normalizedInstanceId}/files/`
+  const data = await fetchJson(endpoint)
   return normalizeRemoteFileEntries(data, relativePath)
 }
 
 export async function readRemoteFile(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const response = await authorizedFetch(
-    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
   )
   if (!response.ok) {
     const detail = await readJsonResponse(response)
-    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
   if (contentType.includes('application/pdf')) {
@@ -399,8 +446,9 @@ export async function readRemoteFile(instanceId, relativePath) {
 }
 
 export async function writeRemoteFile(instanceId, relativePath, content) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const response = await authorizedFetch(
-    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
     {
       method: 'PUT',
       headers: {
@@ -411,7 +459,7 @@ export async function writeRemoteFile(instanceId, relativePath, content) {
   )
   const detail = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const workspace = await ensureWorkspaceForInstance(instanceId)
   await upsertActionRecord({
@@ -426,22 +474,24 @@ export async function writeRemoteFile(instanceId, relativePath, content) {
 }
 
 export async function mkdirRemoteFile(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const response = await authorizedFetch(
-    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
     {
       method: 'POST',
     },
   )
   const detail = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   return { ok: true }
 }
 
 export async function renameRemoteFile(instanceId, fromRelativePath, toRelativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const response = await authorizedFetch(
-    `/api/v1/openclaw/${instanceId}/files/${encodePath(fromRelativePath)}`,
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(fromRelativePath)}`,
     {
       method: 'PATCH',
       headers: {
@@ -454,21 +504,22 @@ export async function renameRemoteFile(instanceId, fromRelativePath, toRelativeP
   )
   const detail = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   return { ok: true }
 }
 
 export async function deleteRemoteFile(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const response = await authorizedFetch(
-    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
     {
       method: 'DELETE',
     },
   )
   const detail = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const workspace = await ensureWorkspaceForInstance(instanceId)
   await upsertActionRecord({
@@ -483,13 +534,14 @@ export async function deleteRemoteFile(instanceId, relativePath) {
 }
 
 export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const uploaded = []
   for (const localPath of localPaths) {
     const filename = path.basename(localPath)
     const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
     const buffer = await fs.readFile(localPath)
     const response = await authorizedFetch(
-      `/api/v1/openclaw/${instanceId}/files/${encodePath(targetPath)}`,
+      `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(targetPath)}`,
       {
         method: 'PUT',
         headers: {
@@ -500,7 +552,7 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') 
     )
     const detail = await readJsonResponse(response)
     if (!response.ok) {
-      throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+      throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
     }
     uploaded.push(targetPath)
   }
@@ -508,12 +560,13 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') 
 }
 
 export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const response = await authorizedFetch(
-    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
   )
   if (!response.ok) {
     const detail = await readJsonResponse(response)
-    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const buffer = Buffer.from(await response.arrayBuffer())
   const outputPath = path.join(targetDir, path.basename(relativePath))
@@ -526,10 +579,13 @@ export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
 }
 
 export async function listRemoteChatSessions(instanceId) {
-  const workspace = await ensureWorkspaceForInstance(instanceId)
-  const data = await fetchJson(`/api/v1/chat/sessions?instance_id=${encodeURIComponent(instanceId)}`)
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const workspace = await ensureWorkspaceForInstance(normalizedInstanceId)
+  const data = await fetchJson(
+    `/api/v1/chat/sessions?instance_id=${encodeURIComponent(normalizedInstanceId)}`,
+  )
   const payloads = data.map((item) => ({
-    sessionId: `remote:${instanceId}:${item.session_key}`,
+    sessionId: `remote:${normalizedInstanceId}:${item.session_key}`,
     backendSessionKey: item.session_key,
     title: item.title || item.first_message || '远程会话',
     createdAt: item.last_message_at || new Date().toISOString(),
@@ -546,7 +602,8 @@ export async function listRemoteChatSessions(instanceId) {
 }
 
 export async function listRemoteChatMessages(instanceId, sessionKey) {
-  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const workspace = await ensureWorkspaceForInstance(normalizedInstanceId)
   const state = await readState()
   const sessionRecord = state.sessions.find(
     (item) =>
@@ -563,7 +620,7 @@ export async function listRemoteChatMessages(instanceId, sessionKey) {
     }))
 
   const data = await fetchJson(
-    `/api/v1/chat/messages?instance_id=${encodeURIComponent(instanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
+    `/api/v1/chat/messages?instance_id=${encodeURIComponent(normalizedInstanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
   )
   const mapped = data.map((item) => ({
     messageId: item.id,
@@ -590,13 +647,14 @@ export async function listRemoteChatMessages(instanceId, sessionKey) {
 }
 
 export async function sendRemoteChatMessage(payload) {
+  const normalizedInstanceId = requireInstanceId(payload.instanceId)
   const response = await fetchJson('/api/v1/chat/send', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      instance_id: payload.instanceId,
+      instance_id: normalizedInstanceId,
       session_key: payload.sessionKey,
       message: payload.message,
       attachments: payload.attachments?.map((item) => ({
@@ -615,8 +673,9 @@ export async function sendRemoteChatMessage(payload) {
 }
 
 export async function renameRemoteChatSession(instanceId, sessionKey, title) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   await fetchJson(
-    `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(instanceId)}`,
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(normalizedInstanceId)}`,
     {
       method: 'PATCH',
       headers: {
@@ -629,8 +688,9 @@ export async function renameRemoteChatSession(instanceId, sessionKey, title) {
 }
 
 export async function deleteRemoteChatSession(instanceId, sessionKey) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   await fetchJson(
-    `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(instanceId)}`,
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(normalizedInstanceId)}`,
     {
       method: 'DELETE',
     },
@@ -639,13 +699,14 @@ export async function deleteRemoteChatSession(instanceId, sessionKey) {
 }
 
 export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
   const auth = await getCloudAuthContext()
   if (!auth.serverUrl || !auth.accessToken) {
     throw new Error('请先登录云端账号')
   }
   const url = buildUrl(
     auth.serverUrl,
-    `/api/v1/chat/stream?instance_id=${encodeURIComponent(instanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
+    `/api/v1/chat/stream?instance_id=${encodeURIComponent(normalizedInstanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
   )
   const controller = new AbortController()
   streamControllers.set(channelId, controller)
@@ -661,7 +722,7 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
       if (!response.ok || !response.body) {
         broadcastEvent({
           channelId,
-          instanceId,
+          instanceId: normalizedInstanceId,
           sessionKey,
           type: 'error',
           payload: {
@@ -698,7 +759,7 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
             if (currentEvent === 'connected') {
               broadcastEvent({
                 channelId,
-                instanceId,
+                instanceId: normalizedInstanceId,
                 sessionKey,
                 type: 'connected',
                 payload,
@@ -706,7 +767,7 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
             } else if (currentEvent === 'chat.token') {
               broadcastEvent({
                 channelId,
-                instanceId,
+                instanceId: normalizedInstanceId,
                 sessionKey,
                 type: 'token',
                 payload,
@@ -714,7 +775,7 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
             } else if (currentEvent === 'chat.message') {
               broadcastEvent({
                 channelId,
-                instanceId,
+                instanceId: normalizedInstanceId,
                 sessionKey,
                 type: 'message',
                 payload,
@@ -722,7 +783,7 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
             } else if (currentEvent === 'chat.error') {
               broadcastEvent({
                 channelId,
-                instanceId,
+                instanceId: normalizedInstanceId,
                 sessionKey,
                 type: 'error',
                 payload,
@@ -736,7 +797,7 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
       if (controller.signal.aborted) return
       broadcastEvent({
         channelId,
-        instanceId,
+        instanceId: normalizedInstanceId,
         sessionKey,
         type: 'error',
         payload: {
@@ -781,7 +842,8 @@ export async function listRemoteSkills(params = {}) {
 }
 
 export async function listRemoteInstanceSkills(instanceId) {
-  const data = await fetchJson(`/api/v1/instances/${instanceId}/skills`)
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`)
   return data.map((item) => ({
     id: item.id,
     instanceId: item.instance_id,
@@ -806,7 +868,8 @@ export async function listRemoteInstanceSkills(instanceId) {
 }
 
 export async function installRemoteSkill(instanceId, skillId) {
-  const result = await fetchJson(`/api/v1/instances/${instanceId}/skills`, {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const result = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -835,7 +898,8 @@ export async function installRemoteSkill(instanceId, skillId) {
 }
 
 export async function updateRemoteInstanceSkill(instanceId, skillId, payload) {
-  const result = await fetchJson(`/api/v1/instances/${instanceId}/skills/${skillId}`, {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const result = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills/${skillId}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -862,7 +926,8 @@ export async function updateRemoteInstanceSkill(instanceId, skillId, payload) {
 }
 
 export async function uninstallRemoteSkill(instanceId, skillId) {
-  await fetchJson(`/api/v1/instances/${instanceId}/skills/${skillId}`, {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills/${skillId}`, {
     method: 'DELETE',
   })
   const workspace = await ensureWorkspaceForInstance(instanceId)
