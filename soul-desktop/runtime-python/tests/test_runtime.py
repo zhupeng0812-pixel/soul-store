@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from soul_agent.desktop_runtime import (
+from soul_desktop_runtime.server import (
     DesktopRuntimeServer,
     ModelConfig,
     ProviderConfig,

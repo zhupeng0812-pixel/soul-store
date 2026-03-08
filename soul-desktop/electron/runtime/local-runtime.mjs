@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const repoRoot = path.resolve(__dirname, '../../..')
-const soulAgentRoot = path.join(repoRoot, 'soul-agent')
+const desktopRuntimeRoot = path.join(repoRoot, 'soul-desktop/runtime-python')
 
 let daemonProcess = null
 let restarting = false
@@ -42,7 +42,7 @@ function runtimeCommand() {
 
   return {
     command: 'uv',
-    args: ['run', '--project', soulAgentRoot, 'python', '-m', 'soul_agent.desktop_runtime'],
+    args: ['run', '--project', desktopRuntimeRoot, 'python', '-m', 'soul_desktop_runtime'],
     cwd: repoRoot,
   }
 }
@@ -71,7 +71,7 @@ function startDaemon() {
     env: {
       ...process.env,
       PYTHONUNBUFFERED: '1',
-      PYTHONPATH: `${soulAgentRoot}${path.delimiter}${process.env.PYTHONPATH || ''}`,
+      PYTHONPATH: `${desktopRuntimeRoot}${path.delimiter}${process.env.PYTHONPATH || ''}`,
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   })

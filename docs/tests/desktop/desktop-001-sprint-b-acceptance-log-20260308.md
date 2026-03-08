@@ -402,3 +402,27 @@
   - 这次修复后，审批动作不再依赖单一的 daemon 内存态，主进程具备可恢复执行能力。
 - 下一步：
   - 重启 Electron 主进程，让新的审批 fallback 生效，再对当前 `tool_pending` run 做一次真实手动验证。
+
+### 2026-03-08 14:25
+
+- 问题/调整：
+  - 拆分本地 runtime 到 `soul-desktop/runtime-python` 后，发送消息报错：
+    - `Local runtime daemon exited (unknown)`
+- 根因结论：
+  - 新 runtime 包入口 `soul_desktop_runtime/__main__.py` 错误地直接调用了异步 `main()`
+  - 结果是 Python 进程一启动就退出，并在 stderr 报：
+    - `coroutine 'main' was never awaited`
+- 处理结果：
+  - 修正 `__main__.py`，改为 `asyncio.run(main())`
+  - 这样 `uv run --project soul-desktop/runtime-python python -m soul_desktop_runtime` 会正常进入守护循环，不再立即退出
+- 自动测试：
+  - `cd soul-desktop/runtime-python && uv run --extra dev python -m pytest tests/test_runtime.py -q`：`3 passed`
+  - `cd soul-desktop && npm run build`：通过
+- 手动验收：
+  - 需要验证：
+    - 重启 `desktop:dev` 后，发送消息不再出现 `Local runtime daemon exited (unknown)`
+    - 本地 ask / plan / agent 能再次正常进入运行态
+- 结论：
+  - 这是 runtime 新包入口实现错误，已经修复。
+- 下一步：
+  - 重启桌面端开发进程，让新入口生效，继续验证本地会话发送链路。
