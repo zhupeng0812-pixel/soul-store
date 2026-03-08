@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, markRaw } from 'vue'
+import { ref, onMounted, watch, markRaw } from 'vue'
 import { VueFlow, type Node, type Edge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
@@ -24,12 +24,15 @@ const nodeTypes = {
   shell: markRaw(ShellNode),
   openclaw: markRaw(OpenclawNode),
   ecs: markRaw(EcsNode),
-}
+} as any
 
-const nodes = ref<Node[]>([])
-const edges = ref<Edge[]>([])
+type FlowNode = Node & { hidden?: boolean }
+type FlowEdge = Edge & { hidden?: boolean }
+
+const nodes = ref<FlowNode[]>([])
+const edges = ref<FlowEdge[]>([])
 const loading = ref(false)
-const selectedNode = ref<Node | null>(null)
+const selectedNode = ref<FlowNode | null>(null)
 const drawerVisible = ref(false)
 
 // Filter
@@ -43,22 +46,30 @@ const typeOptions = [
   { label: 'ECS', value: 'ecs' },
 ]
 
-const filteredNodes = computed(() => {
-  if (!filterType.value) return nodes.value
-  return nodes.value.map((n) => ({
-    ...n,
-    hidden: n.type !== filterType.value,
-  }))
-})
+function applyFilter() {
+  if (!filterType.value) {
+    for (const node of nodes.value) {
+      node.hidden = false
+    }
+    for (const edge of edges.value) {
+      edge.hidden = false
+    }
+    return
+  }
 
-const filteredEdges = computed(() => {
-  if (!filterType.value) return edges.value
-  const visibleIds = new Set(filteredNodes.value.filter((n) => !n.hidden).map((n) => n.id))
-  return edges.value.map((e) => ({
-    ...e,
-    hidden: !visibleIds.has(e.source) || !visibleIds.has(e.target),
-  }))
-})
+  for (const node of nodes.value) {
+    node.hidden = node.type !== filterType.value
+  }
+  const visibleIds = new Set<string>()
+  for (const node of nodes.value) {
+    if (!node.hidden) {
+      visibleIds.add(node.id)
+    }
+  }
+  for (const edge of edges.value) {
+    edge.hidden = !visibleIds.has(edge.source) || !visibleIds.has(edge.target)
+  }
+}
 
 function edgeStyle(edge: Edge) {
   const type = (edge as any).data?.relType
@@ -78,14 +89,14 @@ async function loadData(centerType?: string, centerId?: string) {
     }
     const resp = await getTopology(params)
 
-    const rawNodes: Node[] = resp.nodes.map((n) => ({
+    const rawNodes: FlowNode[] = resp.nodes.map((n) => ({
       id: n.id,
       type: n.type,
       position: { x: 0, y: 0 },
       data: { label: n.label, ...n.data },
     }))
 
-    const rawEdges: Edge[] = resp.edges.map((e) => ({
+    const rawEdges: FlowEdge[] = resp.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
@@ -97,19 +108,21 @@ async function loadData(centerType?: string, centerId?: string) {
     const layout = applyDagreLayout(rawNodes, rawEdges, { direction: 'TB' })
     nodes.value = layout.nodes
     edges.value = layout.edges
+    applyFilter()
   } finally {
     loading.value = false
   }
 }
 
-function onNodeClick({ node }: { node: Node }) {
+function onNodeClick({ node }: { node: FlowNode }) {
   selectedNode.value = node
   drawerVisible.value = true
 }
 
-function onNodeDoubleClick({ node }: { node: Node }) {
+function onNodeDoubleClick({ node }: { node: FlowNode }) {
   // Focus mode: reload centered on this node
-  const [type] = node.id.split('-')
+  const [type = ''] = node.id.split('-')
+  if (!type) return
   const id = node.id.substring(type.length + 1)
   loadData(type, id)
 }
@@ -118,6 +131,8 @@ function resetView() {
   filterType.value = null
   loadData()
 }
+
+watch(filterType, () => applyFilter())
 
 onMounted(() => loadData())
 </script>
@@ -144,8 +159,8 @@ onMounted(() => loadData())
         <NEmpty v-if="!loading && nodes.length === 0" description="暂无数据" style="padding: 100px 0" />
         <VueFlow
           v-else
-          :nodes="filteredNodes"
-          :edges="filteredEdges"
+          :nodes="nodes"
+          :edges="edges"
           :node-types="nodeTypes"
           :default-viewport="{ zoom: 0.85, x: 50, y: 50 }"
           :min-zoom="0.2"

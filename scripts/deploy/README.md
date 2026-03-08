@@ -1,0 +1,71 @@
+# Deploy Scripts
+
+这组脚本提供一套适合当前仓库的宿主机发布方案：
+
+1. `PostgreSQL` 继续走 `docker compose`
+2. `soulstore-core` 用 `uvicorn` 作为常驻进程
+3. `soul-ui` 先构建为静态产物，再由轻量 Python SPA 服务器托管
+
+## 目录和产物
+
+- 发布根目录：`output/deploy/`
+- 版本目录：`output/deploy/releases/<release-id>/`
+- 当前版本软链：`output/deploy/current`
+- 共享 env：`output/deploy/shared/env/`
+- 日志：`output/deploy/shared/logs/`
+- PID：`output/deploy/shared/run/`
+
+## 脚本说明
+
+- `scripts/deploy/init.sh`
+  - 初始化部署目录和 env 文件模板
+- `scripts/deploy/build-release.sh [release-id]`
+  - 构建 `soul-ui`
+  - 组装可发布 release 目录
+- `scripts/deploy/activate-release.sh [release-id]`
+  - 切换 `current` 指向的 release
+- `scripts/deploy/start.sh`
+  - 按 `SOUL_DEPLOY_START_POSTGRES` 决定是否托管 PostgreSQL
+  - 对当前 release 执行 `uv sync --frozen --no-dev`
+  - 执行数据库迁移和 seed
+  - 启动 `soulstore-core` 与 `soul-ui`
+- `scripts/deploy/stop.sh [--with-db]`
+  - 停止前后端进程
+  - 可选顺带停止 PostgreSQL
+- `scripts/deploy/restart.sh`
+  - 重启前后端进程
+- `scripts/deploy/status.sh`
+  - 查看当前 release、PID、日志和 PostgreSQL 状态
+- `scripts/deploy/logs.sh [core|ui|postgres]`
+  - 查看日志
+
+## 最短使用路径
+
+```bash
+bash scripts/deploy/init.sh
+
+# 编辑 output/deploy/shared/env/*.env
+
+bash scripts/deploy/build-release.sh
+bash scripts/deploy/activate-release.sh
+bash scripts/deploy/start.sh
+
+bash scripts/deploy/status.sh
+bash scripts/deploy/logs.sh core
+```
+
+## 依赖
+
+- `docker` + `docker compose` 或 `docker-compose`
+- `uv`
+- `npm`
+- `python3`
+- `rsync`
+
+## 说明
+
+1. 这套脚本优先保证“仓库内可自举”和“部署结构清晰”，没有强依赖 `systemd` 或 `nginx`
+2. `soul-ui` 的 `VITE_API_BASE_URL` 是构建时变量，修改 API 地址后需要重新执行 `build-release.sh`
+3. 如果 `soul-ui/package-lock.json` 与 `package.json` 暂时漂移，`build-release.sh` 会优先尝试 `npm ci`，失败后自动回退到 `npm install`
+4. `postgres.env` 里的 `SOUL_DEPLOY_START_POSTGRES=auto` 会在端口空闲时自动拉起 compose postgres；如果本机已经有数据库占用了同端口，则自动按外部 PostgreSQL 处理
+5. `soul-agent` sidecar、OpenClaw 实例和远程 worker 不在这套统一启动脚本里，它们仍属于下游运行时或远程实例部署问题

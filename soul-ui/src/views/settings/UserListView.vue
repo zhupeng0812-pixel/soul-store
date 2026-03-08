@@ -17,7 +17,14 @@ import { listUsers, createUser, updateUser, deleteUser, getUser } from '../../ap
 import { listOrgs } from '../../api/orgs'
 import { listDepartments } from '../../api/orgs'
 import { listRoles } from '../../api/roles'
-import type { UserListResponse, UserResponse, OrgListResponse, DepartmentResponse, RoleListResponse } from '../../types'
+import type {
+  UserListResponse,
+  UserResponse,
+  OrgListResponse,
+  DepartmentResponse,
+  RoleListResponse,
+  UserType,
+} from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -50,7 +57,7 @@ const editForm = ref({
   org_id: null as string | null,
   department_ids: [] as string[],
   role_ids: [] as string[],
-  type: 'normal',
+  type: 'normal' as UserType,
   status: 'active',
 })
 

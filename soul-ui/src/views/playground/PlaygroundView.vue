@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick, watch, computed } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed } from 'vue'
 import {
   NButton, NInput, NInputNumber, NSlider, NSelect, NModal, NForm, NFormItem,
-  NCard, NSpace, NTag, NScrollbar, NEmpty, NSpin, NPopconfirm, NSwitch, NDivider,
-  NTooltip,
+  NCard, NSpace, NTag, NScrollbar, NEmpty, NSpin, NPopconfirm, NSwitch,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
@@ -163,8 +162,9 @@ async function load() {
     models.value = modelList
     providers.value = providerList
     promptTemplates.value = templateList
-    if (sessionList.length > 0 && !currentSession.value) {
-      await selectSession(sessionList[0])
+    const firstSession = sessionList[0]
+    if (firstSession && !currentSession.value) {
+      await selectSession(firstSession)
     }
   } catch {
     message.error('加载数据失败')
@@ -295,7 +295,12 @@ async function streamSession(
       params_override: { ...params.value },
     })
     const idx = msgsList.findIndex((m) => m.id.startsWith('temp-'))
-    if (idx >= 0) msgsList[idx] = { ...msgsList[idx], id: sentMsg.id }
+    if (idx >= 0) {
+      const currentMsg = msgsList[idx]
+      if (currentMsg) {
+        msgsList[idx] = { ...currentMsg, id: sentMsg.id }
+      }
+    }
 
     const streamUrl = `${baseURL}/api/v1/playground/sessions/${sessionId}/stream`
     const resp = await fetch(streamUrl, {
@@ -513,8 +518,6 @@ function renderMarkdown(content: string): string {
 function getModelName(session: PlaygroundSessionResponse): string {
   return session.model?.display_name ?? '未知模型'
 }
-
-function formatSessionTime(iso: string): string { return formatDate(iso) }
 
 function formatCost(val: number | null | undefined): string {
   if (val == null) return ''

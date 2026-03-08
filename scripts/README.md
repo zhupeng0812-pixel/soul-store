@@ -54,3 +54,25 @@ bash scripts/dev-start.sh
 - API: http://127.0.0.1:8000
 - 文档: http://127.0.0.1:8000/docs
 - 默认账号: `admin` / `admin123`
+
+---
+
+## deploy/ — 服务端统一发布脚本
+
+用于统一管理 `soulstore-core`、`soul-ui` 与 `PostgreSQL` 的宿主机部署。
+
+推荐顺序：
+
+```bash
+bash scripts/deploy/init.sh
+# 编辑 output/deploy/shared/env/*.env
+
+bash scripts/deploy/build-release.sh
+bash scripts/deploy/activate-release.sh
+bash scripts/deploy/start.sh
+
+bash scripts/deploy/status.sh
+bash scripts/deploy/logs.sh core
+```
+
+更多说明见：`scripts/deploy/README.md`
