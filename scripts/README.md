@@ -1,5 +1,53 @@
 # Scripts
 
+## bootstrap-dev-server.sh — 一键准备服务器开发环境
+
+在 Linux 服务器上安装项目开发常用工具链，并按 profile 安装仓库依赖。
+
+默认 `server` profile 会安装：
+
+1. 系统工具：`git`、`curl`、`rsync`、编译工具链等
+2. `python3`
+3. `uv`
+4. `node` / `npm`
+5. `docker` / `docker compose`
+6. 项目依赖：
+   - `soulstore-core`
+   - `soul-agent`
+   - `soul-desktop/runtime-python`
+   - `soul-ui`
+   - `soul-bridge-plugin`
+
+可选 `full` profile 会额外安装：
+
+1. `soul-desktop`
+2. `soul-mobile`
+
+**用法：**
+
+```bash
+# 默认服务器开发环境
+bash scripts/bootstrap-dev-server.sh
+
+# 全量安装所有前后端依赖
+bash scripts/bootstrap-dev-server.sh --profile full
+
+# 只装工具链，不装项目依赖
+bash scripts/bootstrap-dev-server.sh --profile toolchain
+
+# 跳过 Docker
+bash scripts/bootstrap-dev-server.sh --skip-docker
+```
+
+**说明：**
+
+1. 当前脚本支持 Debian / Ubuntu 和常见 RPM 系（RHEL / Rocky / AlmaLinux / Fedora / Alibaba Cloud Linux）
+2. Python 项目依赖统一通过 `uv sync --python 3.12` 安装
+3. Node 项目优先尝试 `npm ci`，失败回退到 `npm install`
+4. 服务器初始化完成后，可继续执行 `bash scripts/dev-start.sh` 或 `bash scripts/deploy/init.sh`
+
+---
+
 ## run-api-tests.sh — 一键接口测试
 
 运行 SoulStore Core 全部 API 测试，并将结果写入 **output/** 目录。

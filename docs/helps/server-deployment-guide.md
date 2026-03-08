@@ -110,6 +110,14 @@ output/deploy/
 
 ### 5.1 首次部署
 
+如果目标服务器还没有开发/构建工具链，先执行：
+
+```bash
+bash scripts/bootstrap-dev-server.sh
+```
+
+再继续部署初始化：
+
 ```bash
 bash scripts/deploy/init.sh
 ```
