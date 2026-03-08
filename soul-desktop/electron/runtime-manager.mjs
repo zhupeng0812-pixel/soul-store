@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   appendMessage,
+  createWorkspace,
   appendRunEvent,
   createArtifact,
   createRun,
@@ -14,6 +15,7 @@ import {
   getSession,
   getWorkspace,
   listSessionMessages,
+  updateWorkspace,
   updateMessage,
   updateRun,
   updateSession,
@@ -258,7 +260,33 @@ export function setRuntimeEventBroadcaster(fn) {
 }
 
 export async function startDesktopRun(payload) {
-  const workspace = await getWorkspace(payload.workspaceId)
+  let workspace = await getWorkspace(payload.workspaceId)
+  if ((!workspace || !workspace.localRootPath) && payload.workspace?.localRootPath) {
+    const workspacePatch = {
+      workspaceId: payload.workspace.workspaceId,
+      name: payload.workspace.name,
+      workspaceType: payload.workspace.workspaceType,
+      shellBindingType: payload.workspace.shellBindingType,
+      shellName: payload.workspace.shellName,
+      shellDescription: payload.workspace.shellDescription,
+      memoryPolicy: payload.workspace.memoryPolicy,
+      localRootPath: payload.workspace.localRootPath,
+      remoteInstanceId: payload.workspace.remoteInstanceId,
+      remoteRootPath: payload.workspace.remoteRootPath,
+      serverOrigin: payload.workspace.serverOrigin,
+      accountId: payload.workspace.accountId,
+      materialRoot: payload.workspace.materialRoot,
+      outputRoot: payload.workspace.outputRoot,
+      favorite: payload.workspace.favorite,
+      lastOpenedAt: payload.workspace.lastOpenedAt,
+      createdAt: payload.workspace.createdAt,
+      updatedAt: payload.workspace.updatedAt,
+    }
+    workspace = workspace
+      ? await updateWorkspace(payload.workspaceId, workspacePatch)
+      : await createWorkspace(workspacePatch)
+  }
+
   if (!workspace?.localRootPath) {
     throw new Error('本地 Runtime 仅支持本地工作区')
   }

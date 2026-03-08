@@ -334,6 +334,7 @@ export interface DesktopAppPaths {
   diagnosticsDir: string
   handoffsDir: string
   stateFile: string
+  stateBackupFile: string
   secretsFile: string
 }
 
@@ -418,6 +419,7 @@ export interface DesktopBridge {
       message: string
       modelId: string
       contextRefs: string[]
+      workspace?: DesktopWorkspace | null
     }): Promise<{ session: DesktopSession; run: DesktopRun }>
     cancelRun(runId: string): Promise<{ ok: true }>
     respondTool(payload: {

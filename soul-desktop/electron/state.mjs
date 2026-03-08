@@ -1,4 +1,5 @@
 import { app, safeStorage } from 'electron'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -29,6 +30,7 @@ function desktopPaths() {
   return {
     root,
     stateFile: path.join(root, 'desktop-state.json'),
+    stateBackupFile: path.join(root, 'desktop-state.last-good.json'),
     secretsFile: path.join(root, 'desktop-secrets.bin'),
     diagnosticsDir: path.join(root, 'diagnostics'),
     handoffsDir: path.join(root, 'handoffs'),
@@ -43,20 +45,37 @@ async function ensureDesktopHome() {
   return paths
 }
 
-export async function readState() {
-  const paths = await ensureDesktopHome()
-  try {
-    const raw = await fs.readFile(paths.stateFile, 'utf-8')
-    return mergeState(JSON.parse(raw))
-  } catch {
-    const initial = defaultState()
-    await fs.writeFile(paths.stateFile, JSON.stringify(initial, null, 2), 'utf-8')
-    return initial
+let stateOperationQueue = Promise.resolve()
+
+function enqueueStateOperation(operation) {
+  const task = stateOperationQueue.then(operation, operation)
+  stateOperationQueue = task.catch(() => {})
+  return task
+}
+
+async function writeTextAtomically(targetPath, content) {
+  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`
+  await fs.writeFile(tempPath, content, 'utf-8')
+  await fs.rename(tempPath, targetPath)
+}
+
+async function readStateFile(filePath) {
+  const raw = await fs.readFile(filePath, 'utf-8')
+  return {
+    raw,
+    state: mergeState(JSON.parse(raw)),
   }
 }
 
-export async function writeState(nextState) {
-  const paths = await ensureDesktopHome()
+async function captureCorruptedState(paths, raw) {
+  if (!raw) return null
+  const diagnosticPath = path.join(paths.diagnosticsDir, `desktop-state-corrupt-${Date.now()}.json`)
+  await fs.writeFile(diagnosticPath, raw, 'utf-8')
+  return diagnosticPath
+}
+
+async function writeStateUnlocked(nextState, ensuredPaths = null) {
+  const paths = ensuredPaths || await ensureDesktopHome()
   const payload = mergeState({
     ...nextState,
     meta: {
@@ -64,15 +83,61 @@ export async function writeState(nextState) {
       updatedAt: nowIso(),
     },
   })
-  await fs.writeFile(paths.stateFile, JSON.stringify(payload, null, 2), 'utf-8')
+  const raw = JSON.stringify(payload, null, 2)
+  await writeTextAtomically(paths.stateFile, raw)
+  await writeTextAtomically(paths.stateBackupFile, raw)
   return payload
 }
 
+async function readStateUnlocked() {
+  const paths = await ensureDesktopHome()
+  try {
+    return (await readStateFile(paths.stateFile)).state
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      const initial = defaultState()
+      await writeStateUnlocked(initial, paths)
+      return initial
+    }
+    try {
+      const recovered = (await readStateFile(paths.stateBackupFile)).state
+      await writeStateUnlocked(recovered, paths)
+      return recovered
+    } catch {
+      let corruptedRaw = null
+      try {
+        corruptedRaw = await fs.readFile(paths.stateFile, 'utf-8')
+      } catch {
+        corruptedRaw = null
+      }
+      const diagnosticPath = await captureCorruptedState(paths, corruptedRaw)
+      console.error(
+        '[desktop-state] failed to read state and no valid backup was found',
+        diagnosticPath ? `corrupted snapshot saved to ${diagnosticPath}` : '',
+        error,
+      )
+    }
+    const initial = defaultState()
+    await writeStateUnlocked(initial, paths)
+    return initial
+  }
+}
+
+export async function readState() {
+  return enqueueStateOperation(() => readStateUnlocked())
+}
+
+export async function writeState(nextState) {
+  return enqueueStateOperation(() => writeStateUnlocked(nextState))
+}
+
 async function mutateState(mutator) {
-  const state = await readState()
-  const result = await mutator(state)
-  await writeState(state)
-  return result
+  return enqueueStateOperation(async () => {
+    const state = await readStateUnlocked()
+    const result = await mutator(state)
+    await writeStateUnlocked(state)
+    return result
+  })
 }
 
 async function readSecrets() {
@@ -94,7 +159,9 @@ async function writeSecrets(nextSecrets) {
   const payload = safeStorage.isEncryptionAvailable()
     ? safeStorage.encryptString(raw)
     : Buffer.from(raw, 'utf-8')
-  await fs.writeFile(paths.secretsFile, payload)
+  const tempPath = `${paths.secretsFile}.${process.pid}.${Date.now()}.tmp`
+  await fs.writeFile(tempPath, payload)
+  await fs.rename(tempPath, paths.secretsFile)
   return nextSecrets
 }
 
@@ -345,6 +412,7 @@ export async function getDesktopPathInfo() {
     diagnosticsDir: paths.diagnosticsDir,
     handoffsDir: paths.handoffsDir,
     stateFile: paths.stateFile,
+    stateBackupFile: paths.stateBackupFile,
     secretsFile: paths.secretsFile,
   }
 }

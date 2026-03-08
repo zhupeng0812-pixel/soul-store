@@ -306,6 +306,7 @@ def build_model(provider: ProviderConfig, model: ModelConfig, api_key: str | Non
 
 TEXT_AGENT = Agent[RuntimeDeps, str]()
 STRUCTURED_AGENT = Agent[RuntimeDeps, AgentProposalOutput](output_type=AgentProposalOutput)
+MODEL_TEST_AGENT = Agent[None, str]()
 
 
 @TEXT_AGENT.tool
@@ -929,11 +930,10 @@ class DesktopRuntimeServer:
     ) -> dict[str, Any]:
         try:
             built_model = build_model(provider, model, api_key)
-            result = await TEXT_AGENT.run(
+            result = await MODEL_TEST_AGENT.run(
                 "请只回复 OK",
-                deps=RuntimeDeps(workspace_root=".", mode="ask"),
                 model=built_model,
-                instructions="请忽略额外上下文，只回复 OK。",
+                instructions="这是模型连通性测试。不要调用任何工具，只回复大写 OK。",
                 model_settings={"temperature": 0},
             )
             return {

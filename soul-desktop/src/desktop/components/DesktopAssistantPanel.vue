@@ -275,6 +275,7 @@ async function submitRun() {
       message: composer.value.trim(),
       modelId: selectedModelId.value,
       contextRefs: contextRefs.value,
+      workspace: props.workspace,
     })
     currentSessionId.value = session.sessionId
     composer.value = ''

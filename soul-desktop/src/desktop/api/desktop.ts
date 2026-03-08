@@ -11,6 +11,10 @@ function bridge(): DesktopBridge {
   return window.desktop
 }
 
+function toPlainJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value))
+}
+
 export const desktopApi = {
   bridge,
   app: {
@@ -36,24 +40,24 @@ export const desktopApi = {
         name: string
         workspaceType: DesktopWorkspace['workspaceType']
       },
-    ) => bridge().workspaces.create(payload),
+    ) => bridge().workspaces.create(toPlainJson(payload)),
     update: (workspaceId: string, patch: Partial<DesktopWorkspace>) =>
-      bridge().workspaces.update(workspaceId, patch),
+      bridge().workspaces.update(workspaceId, toPlainJson(patch)),
     delete: (workspaceId: string) => bridge().workspaces.delete(workspaceId),
     touch: (workspaceId: string) => bridge().workspaces.touch(workspaceId),
     upgradeToLocalShell: (
       workspaceId: string,
       payload: { shellName: string; shellDescription?: string; memoryPolicy?: string },
-    ) => bridge().workspaces.upgradeToLocalShell(workspaceId, payload),
+    ) => bridge().workspaces.upgradeToLocalShell(workspaceId, toPlainJson(payload)),
     cloneToLocalTemp: (
       workspaceId: string,
       payload: { targetRootPath: string; name: string; shellName?: string | null },
-    ) => bridge().workspaces.cloneToLocalTemp(workspaceId, payload),
+    ) => bridge().workspaces.cloneToLocalTemp(workspaceId, toPlainJson(payload)),
   },
   workspaceView: {
     getState: (workspaceId: string) => bridge().workspaceView.getState(workspaceId),
     updateState: (workspaceId: string, patch: Record<string, unknown>) =>
-      bridge().workspaceView.updateState(workspaceId, patch),
+      bridge().workspaceView.updateState(workspaceId, toPlainJson(patch)),
   },
   sessions: {
     list: (workspaceId: string) => bridge().sessions.list(workspaceId),
@@ -65,9 +69,9 @@ export const desktopApi = {
       modelId?: string | null
       contextRefs?: string[]
       backendSessionKey?: string | null
-    }) => bridge().sessions.create(payload),
+    }) => bridge().sessions.create(toPlainJson(payload)),
     update: (sessionId: string, patch: Record<string, unknown>) =>
-      bridge().sessions.update(sessionId, patch),
+      bridge().sessions.update(sessionId, toPlainJson(patch)),
     delete: (sessionId: string) => bridge().sessions.delete(sessionId),
     listMessages: (sessionId: string) => bridge().sessions.listMessages(sessionId),
     listRuns: (sessionId: string) => bridge().sessions.listRuns(sessionId),
@@ -78,7 +82,7 @@ export const desktopApi = {
   },
   settings: {
     get: () => bridge().settings.get(),
-    set: (patch: Partial<DesktopSettings>) => bridge().settings.set(patch),
+    set: (patch: Partial<DesktopSettings>) => bridge().settings.set(toPlainJson(patch)),
     getSecret: (key: string) => bridge().settings.getSecret(key),
     setSecret: (key: string, value: string | null) =>
       bridge().settings.setSecret(key, value),
@@ -105,14 +109,15 @@ export const desktopApi = {
       message: string
       modelId: string
       contextRefs: string[]
-    }) => bridge().runtime.startRun(payload),
+      workspace?: DesktopWorkspace | null
+    }) => bridge().runtime.startRun(toPlainJson(payload)),
     cancelRun: (runId: string) => bridge().runtime.cancelRun(runId),
     respondTool: (payload: {
       runId: string
       toolCallId: string
       decision: 'approve' | 'reject'
       targetRelativePath?: string
-    }) => bridge().runtime.respondTool(payload),
+    }) => bridge().runtime.respondTool(toPlainJson(payload)),
     testProvider: (providerId: string) => bridge().runtime.testProvider(providerId),
     testModel: (modelId: string) => bridge().runtime.testModel(modelId),
     onEvent: (listener: Parameters<DesktopBridge['runtime']['onEvent']>[0]) =>
@@ -120,7 +125,7 @@ export const desktopApi = {
   },
   cloud: {
     login: (payload: { serverUrl: string; username: string; password: string }) =>
-      bridge().cloud.login(payload),
+      bridge().cloud.login(toPlainJson(payload)),
     logout: () => bridge().cloud.logout(),
     getSession: () => bridge().cloud.getSession(),
     listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
@@ -147,7 +152,7 @@ export const desktopApi = {
         type: 'image' | 'file'
         mimeType?: string | null
       }>
-    }) => bridge().cloud.sendChatMessage(payload),
+    }) => bridge().cloud.sendChatMessage(toPlainJson(payload)),
     renameChatSession: (instanceId: string, sessionKey: string, title: string) =>
       bridge().cloud.renameChatSession(instanceId, sessionKey, title),
     deleteChatSession: (instanceId: string, sessionKey: string) =>
@@ -158,7 +163,7 @@ export const desktopApi = {
     onEvent: (listener: Parameters<DesktopBridge['cloud']['onEvent']>[0]) =>
       bridge().cloud.onEvent(listener),
     listSkills: (params?: { q?: string; category?: string; status?: string }) =>
-      bridge().cloud.listSkills(params),
+      bridge().cloud.listSkills(params ? toPlainJson(params) : undefined),
     listInstanceSkills: (instanceId: string) => bridge().cloud.listInstanceSkills(instanceId),
     installSkill: (instanceId: string, skillId: string) =>
       bridge().cloud.installSkill(instanceId, skillId),
@@ -166,7 +171,7 @@ export const desktopApi = {
       instanceId: string,
       skillId: string,
       payload: { enabled?: boolean; config?: Record<string, unknown> },
-    ) => bridge().cloud.updateInstanceSkill(instanceId, skillId, payload),
+    ) => bridge().cloud.updateInstanceSkill(instanceId, skillId, toPlainJson(payload)),
     uninstallSkill: (instanceId: string, skillId: string) =>
       bridge().cloud.uninstallSkill(instanceId, skillId),
   },
@@ -179,6 +184,6 @@ export const desktopApi = {
       nextSteps: string[]
       messageIds: string[]
       artifactIds: string[]
-    }) => bridge().handoff.export(payload),
+    }) => bridge().handoff.export(toPlainJson(payload)),
   },
 }

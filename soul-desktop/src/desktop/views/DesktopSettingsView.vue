@@ -33,10 +33,13 @@ const checkingUpdates = ref(false)
 const savingModels = ref(false)
 const savingProvider = ref(false)
 const savingModel = ref(false)
+const testingProviderId = ref<string | null>(null)
+const testingModelId = ref<string | null>(null)
 const settings = ref<DesktopSettings | null>(null)
 const updateInfo = ref<DesktopUpdateCheck | null>(null)
 const localPaths = ref<DesktopAppPaths | null>(null)
 const draftApiKeys = ref<Record<string, string>>({})
+const providerApiKeyDraft = ref('')
 const expandedProviders = ref<string[]>([])
 
 const providerModalVisible = ref(false)
@@ -180,6 +183,9 @@ async function persistModelCatalog(successMessage = '模型目录已保存') {
       )
     }
     message.success(successMessage)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '模型目录保存失败')
+    throw error
   } finally {
     savingModels.value = false
   }
@@ -227,6 +233,7 @@ function resetProviderForm(nextValue = createProviderDraft()) {
   providerForm.apiKeyRef = nextValue.apiKeyRef
   providerForm.enabled = nextValue.enabled
   providerForm.config = { ...(nextValue.config || {}) }
+  providerApiKeyDraft.value = draftApiKeys.value[nextValue.providerId] || ''
 }
 
 function openCreateProvider() {
@@ -268,6 +275,7 @@ async function submitProvider() {
     settings.value.modelProviders = [...settings.value.modelProviders, nextProvider]
   }
   draftApiKeys.value[nextProvider.providerId] ||= ''
+  draftApiKeys.value[nextProvider.providerId] = providerApiKeyDraft.value
   if (!expandedProviders.value.includes(nextProvider.providerId)) {
     expandedProviders.value = [...expandedProviders.value, nextProvider.providerId]
   }
@@ -357,20 +365,39 @@ function removeModel(modelId: string) {
 }
 
 async function testProvider(provider: DesktopModelProvider) {
-  const result = await desktopApi.runtime.testProvider(provider.providerId)
-  if (result.ok) {
-    message.success(`${provider.displayName} 连通成功`)
-  } else {
-    message.error(result.detail || 'Provider 连通失败')
+  const providerModels = modelsByProvider.value.get(provider.providerId) || []
+  if (!providerModels.length) {
+    message.warning('请先给这个 Provider 添加至少一个模型，再进行连通测试')
+    return
+  }
+  testingProviderId.value = provider.providerId
+  try {
+    const result = await desktopApi.runtime.testProvider(provider.providerId)
+    if (result.ok) {
+      message.success(`${provider.displayName} 连通成功`)
+    } else {
+      message.error(result.detail || 'Provider 连通失败')
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : 'Provider 连通失败')
+  } finally {
+    testingProviderId.value = null
   }
 }
 
 async function testModel(model: DesktopModelConfig) {
-  const result = await desktopApi.runtime.testModel(model.modelId)
-  if (result.ok) {
-    message.success(`${model.displayName} 连通成功`)
-  } else {
-    message.error(result.detail || '模型连通失败')
+  testingModelId.value = model.modelId
+  try {
+    const result = await desktopApi.runtime.testModel(model.modelId)
+    if (result.ok) {
+      message.success(`${model.displayName} 连通成功`)
+    } else {
+      message.error(result.detail || '模型连通失败')
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '模型连通失败')
+  } finally {
+    testingModelId.value = null
   }
 }
 
@@ -497,7 +524,14 @@ onMounted(() => {
                   <div class="mt-1 text-xs text-stone-500">API Key 单独保存在本地安全存储中。</div>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <NButton size="small" tertiary @click="testProvider(provider)">测试 Provider</NButton>
+                  <NButton
+                    size="small"
+                    tertiary
+                    :loading="testingProviderId === provider.providerId"
+                    @click="testProvider(provider)"
+                  >
+                    测试 Provider
+                  </NButton>
                   <NButton size="small" tertiary @click="openEditProvider(provider)">编辑</NButton>
                   <NButton size="small" type="primary" @click="openCreateModel(provider.providerId)">新增模型</NButton>
                   <NButton size="small" tertiary @click="removeProvider(provider)">删除</NButton>
@@ -548,7 +582,14 @@ onMounted(() => {
                     </div>
                   </div>
                   <div class="flex flex-wrap gap-2">
-                    <NButton size="small" tertiary @click="testModel(model)">测试模型</NButton>
+                    <NButton
+                      size="small"
+                      tertiary
+                      :loading="testingModelId === model.modelId"
+                      @click="testModel(model)"
+                    >
+                      测试模型
+                    </NButton>
                     <NButton size="small" tertiary @click="openEditModel(model)">编辑</NButton>
                     <NButton size="small" tertiary @click="removeModel(model.modelId)">删除</NButton>
                   </div>
@@ -573,6 +614,14 @@ onMounted(() => {
         </NFormItem>
         <NFormItem label="Base URL">
           <NInput v-model:value="providerForm.baseUrl" placeholder="如：http://127.0.0.1:11434 或 https://api.openai.com/v1" />
+        </NFormItem>
+        <NFormItem label="API Key">
+          <NInput
+            v-model:value="providerApiKeyDraft"
+            type="password"
+            show-password-on="click"
+            placeholder="本地免密服务可留空"
+          />
         </NFormItem>
         <NFormItem label="启用">
           <NSwitch v-model:value="providerForm.enabled" />

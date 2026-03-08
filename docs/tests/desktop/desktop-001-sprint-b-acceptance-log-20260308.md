@@ -139,3 +139,230 @@
   - 这次是交互闭环问题，不是数据结构问题。现在 modal 保存已经具备真实落盘行为。
 - 下一步：
   - 继续按验收反馈检查 Provider / Model 编辑、删除、重启恢复是否一致。
+
+### 2026-03-08 12:08
+
+- 问题/调整：
+  - Provider / Model 的“测试”按钮点击后没有明显反馈，验收侧会感知为“无响应”。
+  - 实际问题有两层：
+    - 测试动作没有 loading 态
+    - runtime 报错或 provider 下没有模型时，前端没有统一错误提示
+- 处理结果：
+  - 为 Provider / Model 测试按钮补了独立 loading 态
+  - 为两条测试链路补了 `try/catch`，runtime 抛错时会直接给出错误提示
+  - Provider 下如果还没有模型，会先给出“请先添加至少一个模型”的明确提示
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+- 手动验收：
+  - 待验证：
+    - 空 Provider 点击测试时有 warning
+    - 已配置模型的 Provider / Model 点击测试时有 loading，并在成功/失败后给出提示
+- 结论：
+  - 这次是“操作反馈缺失”问题，不是 IPC 没有接通。现在测试链路已经具备明确的状态反馈和错误提示。
+- 下一步：
+  - 继续验收真实模型下的 Provider / Model 测试结果文案是否足够清晰。
+
+### 2026-03-08 12:13
+
+- 问题/调整：
+  - 新增 Provider / 编辑 Provider 的 modal 表单里缺少 `API Key` 字段，配置路径不完整。
+  - 当前虽然列表卡片里可以改 `API Key`，但从验收视角看，创建和编辑入口本身就应该是完整表单。
+- 处理结果：
+  - 在 Provider modal 中补充了 `API Key` 字段
+  - modal 打开时会自动带出当前 provider 对应的本地 secret 草稿
+  - modal 保存时会同步回写 `draftApiKeys`，再一起落盘到本地安全存储
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+- 手动验收：
+  - 待验证：
+    - 新增 Provider 时可直接填 `API Key`
+    - 编辑 Provider 时能回显并修改已有 `API Key`
+    - 保存后重启应用仍然保留
+- 结论：
+  - Provider 的创建/编辑入口现在已经是完整表单，不再依赖列表区补填关键信息。
+- 下一步：
+  - 继续验收 Provider / Model 表单的默认值、回显和重启恢复行为。
+
+### 2026-03-08 12:20
+
+- 问题/调整：
+  - 验收反馈表明 Provider / Model 在页面重载后会丢失。
+  - 排查磁盘状态文件 `~/Library/Application Support/soul-desktop/soul-desktop/desktop-state.json` 后确认：
+    - `settings.modelProviders` 和 `settings.models` 实际仍为空
+    - 说明此前不是“落盘后又被清空”，而是压根没有真正写入状态文件
+- 处理结果：
+  - 在 `desktopApi.settings.set(...)` 发送 IPC 前，增加 `JSON.parse(JSON.stringify(...))`，把 Vue 响应式对象显式转为 plain JSON 后再传给主进程
+  - 给模型目录持久化补了显式错误提示，后续如果落盘失败，界面会直接报错，不再出现“看起来保存了但磁盘没写入”的假象
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check`：通过
+- 手动验收：
+  - 需要你重新执行一轮：
+    - 新增 Provider
+    - 新增 Model
+    - 重载页面或重启应用
+    - 确认 Provider / Model 仍然存在
+- 结论：
+  - 这次定位到了真正根因：设置持久化链路里传递的是 Vue 响应式对象，而不是稳定的 plain JSON。
+  - 之前你丢掉的那批 Provider / Model 数据，磁盘上本来就没有；修复后新保存的数据才应该稳定持久化。
+- 下一步：
+  - 继续验收“保存 -> 重载 -> 重启”三步持久化链路是否完全稳定。
+
+### 2026-03-08 12:27
+
+- 问题/调整：
+  - 本地智能体右侧聊天栏点击“测试模型”时报错：
+    - `Exceeded maximum retries (1) for output validation`
+  - 根因是模型连通性测试复用了正式共创的 `TEXT_AGENT`。这套 Agent 带有文件读取工具和正式运行时配置，不适合作为最小化连通测试入口。
+- 处理结果：
+  - 新增独立的 `MODEL_TEST_AGENT`
+  - 模型测试现在使用“无工具、最小指令”的专用 `PydanticAI Agent`
+  - 正式的 ask / plan / agent 仍然走原来的 `TEXT_AGENT / STRUCTURED_AGENT`
+- 自动测试：
+  - `cd soul-agent && uv run python -m pytest tests/test_desktop_runtime.py -q`：`3 passed`
+  - `cd soul-agent && uv run python -m pytest -q`：`36 passed`
+- 手动验收：
+  - 待验证：
+    - 右侧聊天栏“测试模型”不再出现 output validation retries 报错
+    - 成功时返回明确成功提示，失败时返回真实 provider/model 错误
+- 结论：
+  - 这次问题不是模型本身不可用，而是我们把“连通性测试”和“正式智能体运行”错误地复用了同一套 Agent 配置。
+- 下一步：
+  - 继续验收真实模型在聊天栏里的测试链路和 ask / plan / agent 正式运行链路是否都稳定。
+
+### 2026-03-08 12:41
+
+- 问题/调整：
+  - 本地智能体聊天栏点击“发送”后直接报错，主进程侧没有创建任何 session / message / run。
+  - 排查后确认这是桌面桥接层的 payload 序列化问题，不是模型调用本身失败。
+- 处理结果：
+  - 在 `desktopApi` 中把所有带对象 payload 的 IPC 入口统一先转成 plain JSON，再发送到 Electron 主进程。
+  - 这次重点修复了：
+    - `runtime.startRun`
+    - `runtime.respondTool`
+    - `sessions.create / update`
+    - `workspaceView.updateState`
+    - `workspaces.create / update / upgrade / clone`
+    - 以及其他同类桌面桥接入口
+  - 根因验证：
+    - Vue `ref([]).value` 实际是响应式 Proxy
+    - `structuredClone({ contextRefs: ref([]).value })` 会直接报：
+      - `[object Array] could not be cloned.`
+  - 这和发送消息时的 payload 完全一致：`contextRefs` 是响应式数组，主进程之前根本没收到请求。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+- 手动验收：
+  - 需要验证：
+    - 在本地工作区输入一条消息并发送，不再立刻报错
+    - 发送后能创建 session、写入 user message，并出现 run
+    - `ask / plan / agent` 三种模式至少各完成一次启动
+- 结论：
+  - 这次问题的根因是 Vue 响应式对象跨 Electron IPC 的 structured clone 失败。
+  - 修复后，聊天发送链路和同类对象型 IPC 链路都应该稳定很多。
+- 下一步：
+  - 继续验收真正的运行期行为：消息流、步骤流、审批流，而不是桥接层序列化。
+
+### 2026-03-08 12:46
+
+- 问题/调整：
+  - 发送消息时报错：
+    - `Error invoking remote method 'desktop:runtime:start-run': ReferenceError: randomUuiD is not defined`
+  - 这是会话 / 运行记录持久化链路里的基础错误，不是模型调用失败。
+- 处理结果：
+  - 修复 `soul-desktop/electron/state.mjs` 缺少 `randomUUID` 导入的问题。
+  - 之前该文件在创建：
+    - session
+    - message
+    - run
+    - run event
+    - artifact
+    - action record
+    时都直接调用了 `randomUUID()`，但文件头没有从 `node:crypto` 引入。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check`：通过
+- 手动验收：
+  - 需要验证：
+    - 发送消息后不再出现 `randomUUID` / `randomUuiD` 相关报错
+    - 首次发送能自动创建 session
+    - session 列表、消息列表、运行记录开始出现数据
+- 结论：
+  - 这是一个明确的实现缺陷，已经修复。
+  - 现在发送链路至少不会再卡在本地状态对象的 ID 生成阶段。
+- 下一步：
+  - 继续验收真正的运行阶段问题，重点看：
+    - 模型是否能返回消息流
+    - `ask / plan / agent` 的状态机是否正确推进
+
+### 2026-03-08 13:39
+
+- 问题/调整：
+  - 发送消息进入新的错误：
+    - `Error invoking remote method 'desktop:runtime:start-run': Error: 本地 Runtime 仅支持本地工作区`
+  - 排查发现，这不是当前页面真的变成了远程工作区，而是主进程本地状态索引里缺少对应的 workspace 记录时，`startDesktopRun(...)` 会直接失败。
+- 处理结果：
+  - 发送 run 时，把当前页面已有的 `workspace` 快照一起传给主进程。
+  - 主进程启动本地 run 时，如果按 `workspaceId` 读不到本地记录，但 payload 里带了合法的本地 workspace，就会：
+    - 用该快照回填/恢复 workspace 记录
+    - 再继续启动本地 Runtime
+  - 这样即便本地索引暂时缺失，也不会直接把聊天链路打断。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check`：通过
+- 手动验收：
+  - 需要验证：
+    - 在当前打开的本地工作区里再次发送消息，不再出现“仅支持本地工作区”
+    - 发送后本地状态文件重新出现对应 workspace 记录
+    - session / run 能正常创建
+- 结论：
+  - 这次问题是“主进程索引缺失导致本地工作区识别失败”，不是会话面板把本地工作区误判成远程工作区。
+  - 现在运行链路已经具备 workspace 自恢复能力。
+- 下一步：
+  - 继续验收真正的 Runtime 行为，确认已经跨过“主进程参数校验 / 本地状态索引缺失”这一层问题。
+
+### 2026-03-08 13:49
+
+- 问题/调整：
+  - 用户继续反馈：新建的 Provider / Model / Workspace 仍然会丢失。
+  - 这次需要解释清楚“数据是怎么保存的”以及“为什么会丢”。
+- 根因结论：
+  - 桌面端的状态数据保存在：
+    - `desktop-state.json`：workspace、provider/model catalog、session、run、workspace view state
+    - `desktop-secrets.bin`：Provider API Key 等 secret
+  - 真正导致数据丢失的不是单个表单逻辑，而是状态仓实现本身存在两个缺陷：
+    1. `readState()` 里任何异常都会直接把 `desktop-state.json` 重置成空默认值
+    2. 状态写入没有串行化，也不是原子写
+  - 这意味着：
+    - 一个写操作正在覆盖 `desktop-state.json` 时
+    - 另一个读操作可能正好读到“半截 JSON / 空文件”
+    - `JSON.parse` 失败后，代码会把整份状态直接重置为空
+    - 然后下一个 `workspaceView.updateState` 之类的操作再把“空状态 + 少量视图字段”写回去
+  - 这和现场数据完全吻合：
+    - `workspaceStates` 还在
+    - 但 `workspaces / modelProviders / models` 被清空
+- 处理结果：
+  - 状态写入增加串行队列，避免多个 `mutateState()` 并发覆盖
+  - `desktop-state.json` 改成原子写入
+  - 新增 `desktop-state.last-good.json` 作为最近一次成功状态备份
+  - 读取主状态失败时，优先尝试从 `last-good` 自动恢复，而不是直接清空
+  - 如果主状态和备份都不可读，再把坏文件转存到 `diagnostics`，最后才回退到默认状态
+  - `desktop-secrets.bin` 也改成原子写，避免另一半状态再次竞态
+- 自动测试：
+  - `cd soul-desktop && npm test`：`13 passed`
+  - `cd soul-desktop && npm run build`：通过
+- 结论：
+  - 之前数据反复丢失，根因是状态仓读写竞态，不是单个 provider/model 表单没保存。
+  - 修复生效后，新创建的数据应该稳定很多；但已经被覆盖掉的 catalog 数据无法凭空恢复，需要重新创建或从后续备份恢复。
+- 下一步：
+  - 重启 Electron 主进程，让新的状态持久化逻辑真正生效
+  - 再重新验证：
+    - 新建 Provider / Model
+    - 新建或打开本地 Workspace
+    - 重载页面 / 重启应用
+    - 确认数据仍然存在
