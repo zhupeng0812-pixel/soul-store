@@ -1,0 +1,101 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+contextBridge.exposeInMainWorld('desktop', {
+  env: {
+    isDesktop: true,
+    platform: process.platform,
+  },
+  app: {
+    getVersion: () => ipcRenderer.invoke('desktop:app:get-version'),
+    checkForUpdates: () => ipcRenderer.invoke('desktop:app:check-updates'),
+    selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
+    selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
+    openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
+    revealPath: (targetPath) => ipcRenderer.invoke('desktop:app:reveal-path', targetPath),
+    exportDiagnostics: () => ipcRenderer.invoke('desktop:app:export-diagnostics'),
+  },
+  workspaces: {
+    list: () => ipcRenderer.invoke('desktop:workspaces:list'),
+    listRecent: (limit) => ipcRenderer.invoke('desktop:workspaces:list-recent', limit),
+    get: (workspaceId) => ipcRenderer.invoke('desktop:workspaces:get', workspaceId),
+    create: (payload) => ipcRenderer.invoke('desktop:workspaces:create', payload),
+    update: (workspaceId, patch) => ipcRenderer.invoke('desktop:workspaces:update', workspaceId, patch),
+    delete: (workspaceId) => ipcRenderer.invoke('desktop:workspaces:delete', workspaceId),
+    touch: (workspaceId) => ipcRenderer.invoke('desktop:workspaces:touch', workspaceId),
+    upgradeToLocalShell: (workspaceId, payload) => ipcRenderer.invoke('desktop:workspaces:upgrade-local-shell', workspaceId, payload),
+    cloneToLocalTemp: (workspaceId, payload) => ipcRenderer.invoke('desktop:workspaces:clone-local-temp', workspaceId, payload),
+  },
+  sessions: {
+    list: (workspaceId) => ipcRenderer.invoke('desktop:sessions:list', workspaceId),
+    get: (sessionId) => ipcRenderer.invoke('desktop:sessions:get', sessionId),
+    create: (payload) => ipcRenderer.invoke('desktop:sessions:create', payload),
+    update: (sessionId, patch) => ipcRenderer.invoke('desktop:sessions:update', sessionId, patch),
+    delete: (sessionId) => ipcRenderer.invoke('desktop:sessions:delete', sessionId),
+    listMessages: (sessionId) => ipcRenderer.invoke('desktop:sessions:list-messages', sessionId),
+    listRuns: (sessionId) => ipcRenderer.invoke('desktop:sessions:list-runs', sessionId),
+    listArtifacts: (sessionId) => ipcRenderer.invoke('desktop:sessions:list-artifacts', sessionId),
+    listEvents: (runId) => ipcRenderer.invoke('desktop:sessions:list-events', runId),
+    listActions: (workspaceId, limit) => ipcRenderer.invoke('desktop:sessions:list-actions', workspaceId, limit),
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('desktop:settings:get'),
+    set: (patch) => ipcRenderer.invoke('desktop:settings:set', patch),
+    getSecret: (key) => ipcRenderer.invoke('desktop:settings:get-secret', key),
+    setSecret: (key, value) => ipcRenderer.invoke('desktop:settings:set-secret', key, value),
+  },
+  files: {
+    list: (workspaceId, relativePath = '') => ipcRenderer.invoke('desktop:files:list', workspaceId, relativePath),
+    read: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:read', workspaceId, relativePath),
+    write: (workspaceId, relativePath, content) => ipcRenderer.invoke('desktop:files:write', workspaceId, relativePath, content),
+    mkdir: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:mkdir', workspaceId, relativePath),
+    rename: (workspaceId, fromRelativePath, toRelativePath) => ipcRenderer.invoke('desktop:files:rename', workspaceId, fromRelativePath, toRelativePath),
+    delete: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:delete', workspaceId, relativePath),
+  },
+  runtime: {
+    startRun: (payload) => ipcRenderer.invoke('desktop:runtime:start-run', payload),
+    cancelRun: (runId) => ipcRenderer.invoke('desktop:runtime:cancel-run', runId),
+    respondTool: (payload) => ipcRenderer.invoke('desktop:runtime:respond-tool', payload),
+    testModel: (profileId) => ipcRenderer.invoke('desktop:runtime:test-model', profileId),
+    onEvent: (listener) => {
+      const wrapped = (_event, payload) => listener(payload)
+      ipcRenderer.on('desktop:runtime:event', wrapped)
+      return () => ipcRenderer.removeListener('desktop:runtime:event', wrapped)
+    },
+  },
+  cloud: {
+    login: (payload) => ipcRenderer.invoke('desktop:cloud:login', payload),
+    logout: () => ipcRenderer.invoke('desktop:cloud:logout'),
+    getSession: () => ipcRenderer.invoke('desktop:cloud:get-session'),
+    listRemoteWorkspaces: () => ipcRenderer.invoke('desktop:cloud:list-workspaces'),
+    openRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:open-workspace', instanceId),
+    getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),
+    listFiles: (instanceId, relativePath = '') => ipcRenderer.invoke('desktop:cloud:list-files', instanceId, relativePath),
+    readFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:read-file', instanceId, relativePath),
+    writeFile: (instanceId, relativePath, content) => ipcRenderer.invoke('desktop:cloud:write-file', instanceId, relativePath, content),
+    mkdir: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:mkdir', instanceId, relativePath),
+    renameFile: (instanceId, fromRelativePath, toRelativePath) => ipcRenderer.invoke('desktop:cloud:rename-file', instanceId, fromRelativePath, toRelativePath),
+    deleteFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:delete-file', instanceId, relativePath),
+    uploadFiles: (instanceId, localPaths, targetDir) => ipcRenderer.invoke('desktop:cloud:upload-files', instanceId, localPaths, targetDir),
+    downloadFile: (instanceId, relativePath, targetDir) => ipcRenderer.invoke('desktop:cloud:download-file', instanceId, relativePath, targetDir),
+    listChatSessions: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-chat-sessions', instanceId),
+    listChatMessages: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:list-chat-messages', instanceId, sessionKey),
+    sendChatMessage: (payload) => ipcRenderer.invoke('desktop:cloud:send-chat-message', payload),
+    renameChatSession: (instanceId, sessionKey, title) => ipcRenderer.invoke('desktop:cloud:rename-chat-session', instanceId, sessionKey, title),
+    deleteChatSession: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:delete-chat-session', instanceId, sessionKey),
+    startChatStream: (instanceId, sessionKey, channelId) => ipcRenderer.invoke('desktop:cloud:start-chat-stream', instanceId, sessionKey, channelId),
+    stopChatStream: (channelId) => ipcRenderer.invoke('desktop:cloud:stop-chat-stream', channelId),
+    onEvent: (listener) => {
+      const wrapped = (_event, payload) => listener(payload)
+      ipcRenderer.on('desktop:cloud:event', wrapped)
+      return () => ipcRenderer.removeListener('desktop:cloud:event', wrapped)
+    },
+    listSkills: (params) => ipcRenderer.invoke('desktop:cloud:list-skills', params),
+    listInstanceSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skills', instanceId),
+    installSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:install-skill', instanceId, skillId),
+    updateInstanceSkill: (instanceId, skillId, payload) => ipcRenderer.invoke('desktop:cloud:update-instance-skill', instanceId, skillId, payload),
+    uninstallSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:uninstall-instance-skill', instanceId, skillId),
+  },
+  handoff: {
+    export: (payload) => ipcRenderer.invoke('desktop:handoff:export', payload),
+  },
+})

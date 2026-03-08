@@ -1,0 +1,173 @@
+import type {
+  DesktopBridge,
+  DesktopSettings,
+  DesktopWorkspace,
+} from '../types'
+
+function bridge(): DesktopBridge {
+  if (!window.desktop) {
+    throw new Error('Desktop bridge is not available in the current environment')
+  }
+  return window.desktop
+}
+
+export const desktopApi = {
+  bridge,
+  app: {
+    getVersion: () => bridge().app.getVersion(),
+    checkForUpdates: () => bridge().app.checkForUpdates(),
+    selectDirectory: () => bridge().app.selectDirectory(),
+    selectFiles: () => bridge().app.selectFiles(),
+    openPath: (targetPath: string) => bridge().app.openPath(targetPath),
+    revealPath: (targetPath: string) => bridge().app.revealPath(targetPath),
+    exportDiagnostics: () => bridge().app.exportDiagnostics(),
+  },
+  workspaces: {
+    list: () => bridge().workspaces.list(),
+    listRecent: (limit = 8) => bridge().workspaces.listRecent(limit),
+    get: (workspaceId: string) => bridge().workspaces.get(workspaceId),
+    create: (
+      payload: Partial<DesktopWorkspace> & {
+        name: string
+        workspaceType: DesktopWorkspace['workspaceType']
+      },
+    ) => bridge().workspaces.create(payload),
+    update: (workspaceId: string, patch: Partial<DesktopWorkspace>) =>
+      bridge().workspaces.update(workspaceId, patch),
+    delete: (workspaceId: string) => bridge().workspaces.delete(workspaceId),
+    touch: (workspaceId: string) => bridge().workspaces.touch(workspaceId),
+    upgradeToLocalShell: (
+      workspaceId: string,
+      payload: { shellName: string; shellDescription?: string; memoryPolicy?: string },
+    ) => bridge().workspaces.upgradeToLocalShell(workspaceId, payload),
+    cloneToLocalTemp: (
+      workspaceId: string,
+      payload: { targetRootPath: string; name: string; shellName?: string | null },
+    ) => bridge().workspaces.cloneToLocalTemp(workspaceId, payload),
+  },
+  sessions: {
+    list: (workspaceId: string) => bridge().sessions.list(workspaceId),
+    get: (sessionId: string) => bridge().sessions.get(sessionId),
+    create: (payload: {
+      workspaceId: string
+      title: string
+      mode?: 'ask' | 'plan' | 'agent'
+      modelProfileId?: string | null
+      contextRefs?: string[]
+      backendSessionKey?: string | null
+    }) => bridge().sessions.create(payload),
+    update: (sessionId: string, patch: Record<string, unknown>) =>
+      bridge().sessions.update(sessionId, patch),
+    delete: (sessionId: string) => bridge().sessions.delete(sessionId),
+    listMessages: (sessionId: string) => bridge().sessions.listMessages(sessionId),
+    listRuns: (sessionId: string) => bridge().sessions.listRuns(sessionId),
+    listArtifacts: (sessionId: string) => bridge().sessions.listArtifacts(sessionId),
+    listEvents: (runId: string) => bridge().sessions.listEvents(runId),
+    listActions: (workspaceId: string, limit = 20) =>
+      bridge().sessions.listActions(workspaceId, limit),
+  },
+  settings: {
+    get: () => bridge().settings.get(),
+    set: (patch: Partial<DesktopSettings>) => bridge().settings.set(patch),
+    getSecret: (key: string) => bridge().settings.getSecret(key),
+    setSecret: (key: string, value: string | null) =>
+      bridge().settings.setSecret(key, value),
+  },
+  files: {
+    list: (workspaceId: string, relativePath = '') =>
+      bridge().files.list(workspaceId, relativePath),
+    read: (workspaceId: string, relativePath: string) =>
+      bridge().files.read(workspaceId, relativePath),
+    write: (workspaceId: string, relativePath: string, content: string) =>
+      bridge().files.write(workspaceId, relativePath, content),
+    mkdir: (workspaceId: string, relativePath: string) =>
+      bridge().files.mkdir(workspaceId, relativePath),
+    rename: (workspaceId: string, fromRelativePath: string, toRelativePath: string) =>
+      bridge().files.rename(workspaceId, fromRelativePath, toRelativePath),
+    delete: (workspaceId: string, relativePath: string) =>
+      bridge().files.delete(workspaceId, relativePath),
+  },
+  runtime: {
+    startRun: (payload: {
+      workspaceId: string
+      sessionId?: string | null
+      mode: 'ask' | 'plan' | 'agent'
+      message: string
+      modelProfileId: string
+      contextRefs: string[]
+    }) => bridge().runtime.startRun(payload),
+    cancelRun: (runId: string) => bridge().runtime.cancelRun(runId),
+    respondTool: (payload: {
+      runId: string
+      toolCallId: string
+      decision: 'approve' | 'reject'
+      targetRelativePath?: string
+    }) => bridge().runtime.respondTool(payload),
+    testModel: (profileId: string) => bridge().runtime.testModel(profileId),
+    onEvent: (listener: Parameters<DesktopBridge['runtime']['onEvent']>[0]) =>
+      bridge().runtime.onEvent(listener),
+  },
+  cloud: {
+    login: (payload: { serverUrl: string; username: string; password: string }) =>
+      bridge().cloud.login(payload),
+    logout: () => bridge().cloud.logout(),
+    getSession: () => bridge().cloud.getSession(),
+    listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
+    openRemoteWorkspace: (instanceId: string) => bridge().cloud.openRemoteWorkspace(instanceId),
+    getRemoteLogSummary: (instanceId: string) => bridge().cloud.getRemoteLogSummary(instanceId),
+    listFiles: (instanceId: string, relativePath = '') => bridge().cloud.listFiles(instanceId, relativePath),
+    readFile: (instanceId: string, relativePath: string) => bridge().cloud.readFile(instanceId, relativePath),
+    writeFile: (instanceId: string, relativePath: string, content: string) => bridge().cloud.writeFile(instanceId, relativePath, content),
+    mkdir: (instanceId: string, relativePath: string) => bridge().cloud.mkdir(instanceId, relativePath),
+    renameFile: (instanceId: string, fromRelativePath: string, toRelativePath: string) => bridge().cloud.renameFile(instanceId, fromRelativePath, toRelativePath),
+    deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),
+    uploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) => bridge().cloud.uploadFiles(instanceId, localPaths, targetDir),
+    downloadFile: (instanceId: string, relativePath: string, targetDir: string) => bridge().cloud.downloadFile(instanceId, relativePath, targetDir),
+    listChatSessions: (instanceId: string) => bridge().cloud.listChatSessions(instanceId),
+    listChatMessages: (instanceId: string, sessionKey: string) => bridge().cloud.listChatMessages(instanceId, sessionKey),
+    sendChatMessage: (payload: {
+      instanceId: string
+      sessionKey?: string
+      message: string
+      attachments?: Array<{
+        path: string
+        name: string
+        size: number
+        type: 'image' | 'file'
+        mimeType?: string | null
+      }>
+    }) => bridge().cloud.sendChatMessage(payload),
+    renameChatSession: (instanceId: string, sessionKey: string, title: string) =>
+      bridge().cloud.renameChatSession(instanceId, sessionKey, title),
+    deleteChatSession: (instanceId: string, sessionKey: string) =>
+      bridge().cloud.deleteChatSession(instanceId, sessionKey),
+    startChatStream: (instanceId: string, sessionKey: string, channelId: string) =>
+      bridge().cloud.startChatStream(instanceId, sessionKey, channelId),
+    stopChatStream: (channelId: string) => bridge().cloud.stopChatStream(channelId),
+    onEvent: (listener: Parameters<DesktopBridge['cloud']['onEvent']>[0]) =>
+      bridge().cloud.onEvent(listener),
+    listSkills: (params?: { q?: string; category?: string; status?: string }) =>
+      bridge().cloud.listSkills(params),
+    listInstanceSkills: (instanceId: string) => bridge().cloud.listInstanceSkills(instanceId),
+    installSkill: (instanceId: string, skillId: string) =>
+      bridge().cloud.installSkill(instanceId, skillId),
+    updateInstanceSkill: (
+      instanceId: string,
+      skillId: string,
+      payload: { enabled?: boolean; config?: Record<string, unknown> },
+    ) => bridge().cloud.updateInstanceSkill(instanceId, skillId, payload),
+    uninstallSkill: (instanceId: string, skillId: string) =>
+      bridge().cloud.uninstallSkill(instanceId, skillId),
+  },
+  handoff: {
+    export: (payload: {
+      workspaceId: string
+      sessionId: string
+      title: string
+      summary: string
+      nextSteps: string[]
+      messageIds: string[]
+      artifactIds: string[]
+    }) => bridge().handoff.export(payload),
+  },
+}

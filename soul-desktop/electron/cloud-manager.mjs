@@ -1,0 +1,877 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import {
+  appendMessage,
+  createSession,
+  getSecret,
+  getSettings,
+  readState,
+  setSecret,
+  updateSession,
+  updateSettings,
+  upsertActionRecord,
+  upsertRemoteWorkspace,
+  writeState,
+} from './state.mjs'
+
+const ACCESS_KEY = 'desktop_cloud_access_token'
+const REFRESH_KEY = 'desktop_cloud_refresh_token'
+const USER_KEY = 'desktop_cloud_user'
+const streamControllers = new Map()
+let broadcastEvent = () => {}
+
+function normalizeServerUrl(serverUrl) {
+  return String(serverUrl || '').trim().replace(/\/$/, '')
+}
+
+function buildUrl(serverUrl, pathname) {
+  return `${normalizeServerUrl(serverUrl)}${pathname.startsWith('/') ? pathname : `/${pathname}`}`
+}
+
+function mapHttpError(status, detail) {
+  if (status === 401) return '登录已过期，请重新登录'
+  if (status === 403) return '你没有权限访问该远程资源'
+  if (status === 404) return '远程资源不存在或当前账号不可见'
+  if (status === 503) return '远程实例离线或桥接未连接'
+  return detail || `请求失败: HTTP ${status}`
+}
+
+async function getCloudAuthContext() {
+  const settings = await getSettings()
+  const serverUrl = normalizeServerUrl(settings.account?.serverUrl || '')
+  const accessToken = await getSecret(ACCESS_KEY)
+  const refreshToken = await getSecret(REFRESH_KEY)
+  const userRaw = await getSecret(USER_KEY)
+  return {
+    serverUrl,
+    accessToken,
+    refreshToken,
+    user: userRaw ? JSON.parse(userRaw) : null,
+  }
+}
+
+async function persistCloudSession({ serverUrl, accessToken, refreshToken, user }) {
+  await updateSettings({
+    account: {
+      serverUrl,
+    },
+  })
+  await setSecret(ACCESS_KEY, accessToken || null)
+  await setSecret(REFRESH_KEY, refreshToken || null)
+  await setSecret(USER_KEY, user ? JSON.stringify(user) : null)
+}
+
+async function clearCloudSession() {
+  await setSecret(ACCESS_KEY, null)
+  await setSecret(REFRESH_KEY, null)
+  await setSecret(USER_KEY, null)
+}
+
+async function refreshAccessToken(serverUrl, refreshToken) {
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/refresh'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      refresh_token: refreshToken,
+    }),
+  })
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, data?.detail))
+  }
+  return data
+}
+
+async function authorizedFetch(pathname, options = {}, retry = true) {
+  const auth = await getCloudAuthContext()
+  if (!auth.serverUrl || !auth.accessToken) {
+    throw new Error('请先在设置页登录云端账号')
+  }
+  const response = await fetch(buildUrl(auth.serverUrl, pathname), {
+    ...options,
+    headers: {
+      ...(options.headers || {}),
+      Authorization: `Bearer ${auth.accessToken}`,
+    },
+  })
+
+  if (response.status === 401 && retry && auth.refreshToken) {
+    const nextTokens = await refreshAccessToken(auth.serverUrl, auth.refreshToken)
+    await persistCloudSession({
+      serverUrl: auth.serverUrl,
+      accessToken: nextTokens.access_token,
+      refreshToken: nextTokens.refresh_token,
+      user: auth.user,
+    })
+    return authorizedFetch(pathname, options, false)
+  }
+
+  return response
+}
+
+async function readJsonResponse(response) {
+  const text = await response.text()
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+async function fetchJson(pathname, options = {}) {
+  const response = await authorizedFetch(pathname, options)
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, data?.detail || data?.message || String(data || '')))
+  }
+  return data
+}
+
+function parseEntries(data, parentPath = '') {
+  if (!data || typeof data !== 'object') return []
+  if (Array.isArray(data.entries)) {
+    return data.entries.map((entry) => ({
+      name: entry.name ?? '',
+      path: entry.path ?? `${parentPath}/${entry.name ?? ''}`.replace(/^\/+/, ''),
+      isDir: entry.type === 'dir' || entry.is_dir === true,
+      size: entry.size ?? 0,
+    }))
+  }
+  if (Array.isArray(data.paths)) {
+    return data.paths.map((entry) => {
+      const value = typeof entry === 'string' ? entry : entry?.path || entry?.name || ''
+      return {
+        name: value.split('/').filter(Boolean).pop() || value,
+        path: value,
+        isDir: true,
+        size: 0,
+      }
+    })
+  }
+  if (Array.isArray(data)) {
+    return data.map((entry) => ({
+      name: entry.name ?? entry.path ?? '',
+      path: entry.path ?? entry.name ?? '',
+      isDir: Boolean(entry.is_dir || entry.isDir),
+      size: entry.size ?? 0,
+    }))
+  }
+  return []
+}
+
+function normalizeRemoteFileEntries(data, parentPath = '') {
+  return parseEntries(data, parentPath).map((entry) => ({
+    key: String(entry.path || entry.name || ''),
+    name: String(entry.name || ''),
+    relativePath: String(entry.path || entry.name || ''),
+    isDir: Boolean(entry.isDir),
+    size: Number(entry.size || 0),
+    updatedAt: '',
+    previewKind: entry.isDir ? 'directory' : guessPreviewKind(entry.name),
+  }))
+}
+
+function guessPreviewKind(name) {
+  const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
+  if (lower.endsWith('.pdf')) return 'pdf'
+  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
+  if (/\.(txt|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
+    return 'text'
+  }
+  return 'binary'
+}
+
+function encodePath(targetPath) {
+  return String(targetPath || '')
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/')
+}
+
+async function ensureWorkspaceForInstance(instanceId) {
+  const list = await listRemoteWorkspaces()
+  const found = list.find((item) => item.workspace.remoteInstanceId === instanceId)
+  if (!found) throw new Error('远程实例不存在或不可见')
+  return found.workspace
+}
+
+async function syncRemoteSessionsToState(workspaceId, payloads) {
+  const state = await readState()
+  for (const payload of payloads) {
+    const existing = state.sessions.find(
+      (item) =>
+        item.workspaceId === workspaceId &&
+        item.backendSessionKey === payload.backendSessionKey,
+    )
+    if (existing) {
+      Object.assign(existing, {
+        title: payload.title,
+        updatedAt: payload.updatedAt,
+      })
+    } else {
+      state.sessions.unshift({
+        sessionId: payload.sessionId,
+        workspaceId,
+        backendSessionKey: payload.backendSessionKey,
+        title: payload.title,
+        mode: 'ask',
+        modelProfileId: null,
+        contextRefs: [],
+        createdAt: payload.createdAt,
+        updatedAt: payload.updatedAt,
+      })
+    }
+  }
+  await writeState(state)
+}
+
+async function upsertRemoteMessages(sessionId, messages) {
+  const state = await readState()
+  for (const payload of messages) {
+    const existing = state.messages.find((item) => item.messageId === payload.messageId)
+    if (existing) {
+      Object.assign(existing, payload)
+    } else {
+      state.messages.push(payload)
+    }
+  }
+  await writeState(state)
+}
+
+export function setCloudEventBroadcaster(fn) {
+  broadcastEvent = fn
+}
+
+export async function cloudLogin(payload) {
+  const serverUrl = normalizeServerUrl(payload.serverUrl)
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/login'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      username: payload.username,
+      password: payload.password,
+    }),
+  })
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, data?.detail))
+  }
+
+  await persistCloudSession({
+    serverUrl,
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    user: null,
+  })
+
+  const me = await fetchJson('/api/v1/auth/me')
+  await persistCloudSession({
+    serverUrl,
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    user: me,
+  })
+
+  return {
+    loggedIn: true,
+    serverUrl,
+    status: 'connected',
+    user: me,
+  }
+}
+
+export async function cloudLogout() {
+  for (const controller of streamControllers.values()) {
+    controller.abort()
+  }
+  streamControllers.clear()
+  await clearCloudSession()
+  return { ok: true }
+}
+
+export async function getCloudSession() {
+  const auth = await getCloudAuthContext()
+  return {
+    loggedIn: Boolean(auth.accessToken && auth.serverUrl),
+    serverUrl: auth.serverUrl,
+    status: auth.accessToken ? 'connected' : 'disconnected',
+    user: auth.user,
+  }
+}
+
+export async function listRemoteWorkspaces() {
+  const auth = await getCloudAuthContext()
+  if (!auth.serverUrl) return []
+  const items = await fetchJson('/api/v1/shells/openclaw/list')
+  const results = []
+  for (const item of items) {
+    const workspace = await upsertRemoteWorkspace({
+      name: item.name,
+      shellName: item.name,
+      shellDescription: item.deploy_status || '',
+      memoryPolicy: 'remote_managed',
+      remoteInstanceId: item.id,
+      remoteRootPath: '',
+      serverOrigin: auth.serverUrl,
+      accountId: auth.user?.id || '',
+    })
+    results.push({
+      workspace,
+      bridgeConnected: Boolean(item.bridge_connected),
+      deployStatus: item.deploy_status || '',
+      modelName: item.model_name || null,
+      ownerId: item.owner_id || null,
+      orgId: item.org_id || null,
+      updatedAt: item.updated_at || item.created_at,
+    })
+  }
+  return results
+}
+
+export async function openRemoteWorkspace(instanceId) {
+  const summary = (await listRemoteWorkspaces()).find(
+    (item) => item.workspace.remoteInstanceId === instanceId,
+  )
+  if (!summary) throw new Error('远程实例不存在或不可见')
+  return summary.workspace
+}
+
+export async function getRemoteLogSummary(instanceId) {
+  const logs = await fetchJson(`/api/v1/shells/openclaw/${instanceId}/logs`)
+  return {
+    instanceId,
+    logs: logs.logs || '',
+  }
+}
+
+export async function listRemoteFiles(instanceId, relativePath = '') {
+  const encoded = encodePath(relativePath)
+  const endpoint = encoded
+    ? `/api/v1/openclaw/${instanceId}/files/${encoded}`
+    : '/api/v1/openclaw/${instanceId}/files/'
+  const data = await fetchJson(endpoint.replace('{instanceId}', instanceId))
+  return normalizeRemoteFileEntries(data, relativePath)
+}
+
+export async function readRemoteFile(instanceId, relativePath) {
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+  )
+  if (!response.ok) {
+    const detail = await readJsonResponse(response)
+    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+  }
+  const contentType = response.headers.get('content-type') || 'text/plain'
+  if (contentType.includes('application/pdf')) {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    return {
+      kind: 'pdf',
+      size: buffer.length,
+      mimeType: contentType,
+      dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
+    }
+  }
+  if (contentType.startsWith('image/')) {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    return {
+      kind: 'image',
+      size: buffer.length,
+      mimeType: contentType,
+      dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
+    }
+  }
+  const text = await response.text()
+  return {
+    kind: guessPreviewKind(relativePath),
+    size: text.length,
+    content: text,
+  }
+}
+
+export async function writeRemoteFile(instanceId, relativePath, content) {
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/plain',
+      },
+      body: content,
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+  }
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_write_file',
+    summary: '远程文件已写入',
+    target: relativePath,
+    status: 'completed',
+  })
+  return { ok: true }
+}
+
+export async function mkdirRemoteFile(instanceId, relativePath) {
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    {
+      method: 'POST',
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+  }
+  return { ok: true }
+}
+
+export async function renameRemoteFile(instanceId, fromRelativePath, toRelativePath) {
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${instanceId}/files/${encodePath(fromRelativePath)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        new_path: toRelativePath,
+      }),
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+  }
+  return { ok: true }
+}
+
+export async function deleteRemoteFile(instanceId, relativePath) {
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+  }
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_delete_file',
+    summary: '远程文件已删除',
+    target: relativePath,
+    status: 'completed',
+  })
+  return { ok: true }
+}
+
+export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') {
+  const uploaded = []
+  for (const localPath of localPaths) {
+    const filename = path.basename(localPath)
+    const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
+    const buffer = await fs.readFile(localPath)
+    const response = await authorizedFetch(
+      `/api/v1/openclaw/${instanceId}/files/${encodePath(targetPath)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+        },
+        body: buffer,
+      },
+    )
+    const detail = await readJsonResponse(response)
+    if (!response.ok) {
+      throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+    }
+    uploaded.push(targetPath)
+  }
+  return { ok: true, uploaded }
+}
+
+export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${instanceId}/files/${encodePath(relativePath)}`,
+  )
+  if (!response.ok) {
+    const detail = await readJsonResponse(response)
+    throw new Error(mapHttpError(response.status, detail?.detail || String(detail || '')))
+  }
+  const buffer = Buffer.from(await response.arrayBuffer())
+  const outputPath = path.join(targetDir, path.basename(relativePath))
+  await fs.mkdir(targetDir, { recursive: true })
+  await fs.writeFile(outputPath, buffer)
+  return {
+    ok: true,
+    savedTo: outputPath,
+  }
+}
+
+export async function listRemoteChatSessions(instanceId) {
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const data = await fetchJson(`/api/v1/chat/sessions?instance_id=${encodeURIComponent(instanceId)}`)
+  const payloads = data.map((item) => ({
+    sessionId: `remote:${instanceId}:${item.session_key}`,
+    backendSessionKey: item.session_key,
+    title: item.title || item.first_message || '远程会话',
+    createdAt: item.last_message_at || new Date().toISOString(),
+    updatedAt: item.last_message_at || new Date().toISOString(),
+  }))
+  await syncRemoteSessionsToState(workspace.workspaceId, payloads)
+  return data.map((item) => ({
+    sessionKey: item.session_key,
+    title: item.title || null,
+    messageCount: item.message_count || 0,
+    lastMessageAt: item.last_message_at || null,
+    firstMessage: item.first_message || null,
+  }))
+}
+
+export async function listRemoteChatMessages(instanceId, sessionKey) {
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const state = await readState()
+  const sessionRecord = state.sessions.find(
+    (item) =>
+      item.workspaceId === workspace.workspaceId &&
+      item.backendSessionKey === sessionKey,
+  )
+  const session =
+    sessionRecord ||
+    (await createSession({
+      workspaceId: workspace.workspaceId,
+      backendSessionKey: sessionKey,
+      title: '远程会话',
+      mode: 'ask',
+    }))
+
+  const data = await fetchJson(
+    `/api/v1/chat/messages?instance_id=${encodeURIComponent(instanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
+  )
+  const mapped = data.map((item) => ({
+    messageId: item.id,
+    sessionId: session.sessionId,
+    runId: item.run_id || null,
+    role: item.role === 'assistant' ? 'assistant' : item.role === 'system' ? 'system' : 'user',
+    origin: 'remote',
+    content: item.content || '',
+    status: 'completed',
+    attachments: Array.isArray(item.attachments)
+      ? item.attachments.map((attachment) => ({
+          type: attachment.type,
+          name: attachment.name,
+          path: attachment.path,
+          size: attachment.size,
+          mimeType: attachment.mime_type || null,
+        }))
+      : [],
+    createdAt: item.created_at,
+    updatedAt: item.created_at,
+  }))
+  await upsertRemoteMessages(session.sessionId, mapped)
+  return mapped
+}
+
+export async function sendRemoteChatMessage(payload) {
+  const response = await fetchJson('/api/v1/chat/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      instance_id: payload.instanceId,
+      session_key: payload.sessionKey,
+      message: payload.message,
+      attachments: payload.attachments?.map((item) => ({
+        type: item.type,
+        path: item.path,
+        name: item.name,
+        size: item.size,
+        mime_type: item.mimeType || null,
+      })),
+    }),
+  })
+  return {
+    sessionKey: response.session_key,
+    messageId: response.message_id,
+  }
+}
+
+export async function renameRemoteChatSession(instanceId, sessionKey, title) {
+  await fetchJson(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(instanceId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ title }),
+    },
+  )
+  return { ok: true }
+}
+
+export async function deleteRemoteChatSession(instanceId, sessionKey) {
+  await fetchJson(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(instanceId)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+  return { ok: true }
+}
+
+export async function startRemoteChatStream(instanceId, sessionKey, channelId) {
+  const auth = await getCloudAuthContext()
+  if (!auth.serverUrl || !auth.accessToken) {
+    throw new Error('请先登录云端账号')
+  }
+  const url = buildUrl(
+    auth.serverUrl,
+    `/api/v1/chat/stream?instance_id=${encodeURIComponent(instanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
+  )
+  const controller = new AbortController()
+  streamControllers.set(channelId, controller)
+
+  ;(async () => {
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+      })
+      if (!response.ok || !response.body) {
+        broadcastEvent({
+          channelId,
+          instanceId,
+          sessionKey,
+          type: 'error',
+          payload: {
+            message: mapHttpError(response.status, ''),
+          },
+        })
+        return
+      }
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let currentEvent = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim()
+            continue
+          }
+          if (line.startsWith('data:')) {
+            const raw = line.slice(5).trim()
+            let payload = {}
+            try {
+              payload = raw ? JSON.parse(raw) : {}
+            } catch {
+              payload = { text: raw }
+            }
+            if (currentEvent === 'connected') {
+              broadcastEvent({
+                channelId,
+                instanceId,
+                sessionKey,
+                type: 'connected',
+                payload,
+              })
+            } else if (currentEvent === 'chat.token') {
+              broadcastEvent({
+                channelId,
+                instanceId,
+                sessionKey,
+                type: 'token',
+                payload,
+              })
+            } else if (currentEvent === 'chat.message') {
+              broadcastEvent({
+                channelId,
+                instanceId,
+                sessionKey,
+                type: 'message',
+                payload,
+              })
+            } else if (currentEvent === 'chat.error') {
+              broadcastEvent({
+                channelId,
+                instanceId,
+                sessionKey,
+                type: 'error',
+                payload,
+              })
+            }
+            currentEvent = ''
+          }
+        }
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return
+      broadcastEvent({
+        channelId,
+        instanceId,
+        sessionKey,
+        type: 'error',
+        payload: {
+          message: error instanceof Error ? error.message : '远程流连接失败',
+        },
+      })
+    } finally {
+      streamControllers.delete(channelId)
+    }
+  })()
+
+  return { ok: true }
+}
+
+export async function stopRemoteChatStream(channelId) {
+  const controller = streamControllers.get(channelId)
+  if (controller) {
+    controller.abort()
+    streamControllers.delete(channelId)
+  }
+  return { ok: true }
+}
+
+export async function listRemoteSkills(params = {}) {
+  const query = new URLSearchParams()
+  if (params.q) query.set('q', params.q)
+  if (params.category) query.set('category', params.category)
+  if (params.status) query.set('status', params.status)
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  const data = await fetchJson(`/api/v1/skills${suffix}`)
+  return data.map((item) => ({
+    id: item.id,
+    slug: item.slug,
+    displayName: item.display_name,
+    description: item.description || null,
+    version: item.version,
+    category: item.category,
+    status: item.status,
+    requiresBins: item.requires_bins || [],
+    requiresEnv: item.requires_env || [],
+  }))
+}
+
+export async function listRemoteInstanceSkills(instanceId) {
+  const data = await fetchJson(`/api/v1/instances/${instanceId}/skills`)
+  return data.map((item) => ({
+    id: item.id,
+    instanceId: item.instance_id,
+    skillId: item.skill_id,
+    enabled: item.enabled,
+    config: item.config || {},
+    installedAt: item.installed_at,
+    skill: item.skill
+      ? {
+          id: item.skill.id,
+          slug: item.skill.slug,
+          displayName: item.skill.display_name,
+          description: item.skill.description || null,
+          version: item.skill.version,
+          category: item.skill.category,
+          status: item.skill.status,
+          requiresBins: item.skill.requires_bins || [],
+          requiresEnv: item.skill.requires_env || [],
+        }
+      : undefined,
+  }))
+}
+
+export async function installRemoteSkill(instanceId, skillId) {
+  const result = await fetchJson(`/api/v1/instances/${instanceId}/skills`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      skill_id: skillId,
+    }),
+  })
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_skill_install',
+    summary: '已安装远程技能',
+    target: skillId,
+    status: 'completed',
+  })
+  return {
+    id: result.id,
+    instanceId: result.instance_id,
+    skillId: result.skill_id,
+    enabled: result.enabled,
+    config: result.config || {},
+    installedAt: result.installed_at,
+  }
+}
+
+export async function updateRemoteInstanceSkill(instanceId, skillId, payload) {
+  const result = await fetchJson(`/api/v1/instances/${instanceId}/skills/${skillId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  })
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_skill_update',
+    summary: '已更新远程技能状态',
+    target: skillId,
+    status: 'completed',
+  })
+  return {
+    id: result.id,
+    instanceId: result.instance_id,
+    skillId: result.skill_id,
+    enabled: result.enabled,
+    config: result.config || {},
+    installedAt: result.installed_at,
+  }
+}
+
+export async function uninstallRemoteSkill(instanceId, skillId) {
+  await fetchJson(`/api/v1/instances/${instanceId}/skills/${skillId}`, {
+    method: 'DELETE',
+  })
+  const workspace = await ensureWorkspaceForInstance(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_skill_uninstall',
+    summary: '已卸载远程技能',
+    target: skillId,
+    status: 'completed',
+  })
+  return { ok: true }
+}

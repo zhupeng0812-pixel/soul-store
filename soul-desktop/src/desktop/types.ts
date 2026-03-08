@@ -1,0 +1,405 @@
+import type { UserInfo } from '../types'
+
+export type DesktopWorkspaceType = 'local_temp' | 'local_shell' | 'remote_shell'
+export type DesktopShellBindingType = 'none' | 'local' | 'remote'
+export type DesktopSessionMode = 'ask' | 'plan' | 'agent'
+export type DesktopRunOrigin = 'local' | 'remote'
+export type DesktopRunState =
+  | 'created'
+  | 'planning'
+  | 'waiting_for_approval'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+export type DesktopMessageRole = 'user' | 'assistant' | 'system'
+export type DesktopMessageStatus = 'streaming' | 'completed' | 'failed'
+export type DesktopArtifactType = 'file' | 'summary' | 'handoff' | 'note'
+export type DesktopStorageKind = 'local' | 'remote' | 'cache'
+export type DesktopSensitiveActionStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'running'
+  | 'completed'
+  | 'failed'
+export type DesktopRuntimeEventType =
+  | 'run.created'
+  | 'run.mode_selected'
+  | 'run.planning_started'
+  | 'run.plan_ready'
+  | 'message.delta'
+  | 'message.completed'
+  | 'tool.proposed'
+  | 'tool.approved'
+  | 'tool.rejected'
+  | 'tool.started'
+  | 'tool.completed'
+  | 'tool.failed'
+  | 'artifact.created'
+  | 'run.completed'
+  | 'run.failed'
+export type DesktopCloudConnectionStatus = 'disconnected' | 'connected' | 'refreshing' | 'error'
+
+export interface DesktopWorkspace {
+  workspaceId: string
+  name: string
+  workspaceType: DesktopWorkspaceType
+  shellBindingType: DesktopShellBindingType
+  shellName: string | null
+  shellDescription: string
+  memoryPolicy: string
+  localRootPath: string | null
+  remoteInstanceId: string | null
+  remoteRootPath: string
+  serverOrigin: string
+  accountId: string
+  materialRoot: string
+  outputRoot: string
+  favorite: boolean
+  lastOpenedAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopShellBinding {
+  bindingId: string
+  bindingType: DesktopShellBindingType
+  shellName: string
+  shellIdentityRef: string
+  memoryPolicy: string
+  orgId: string | null
+}
+
+export interface DesktopModelProfile {
+  profileId: string
+  name: string
+  providerType: string
+  baseUrl: string
+  modelName: string
+  apiKeyRef: string
+  supportsTools: boolean
+  temperature?: number
+  enabled?: boolean
+}
+
+export interface DesktopSettings {
+  onboardingCompleted: boolean
+  uiScale: number
+  locale: string
+  theme: string
+  defaultWorkspaceType: DesktopWorkspaceType
+  account: {
+    serverUrl: string
+  }
+  modelProfiles: DesktopModelProfile[]
+}
+
+export interface DesktopFileEntry {
+  key: string
+  name: string
+  relativePath: string
+  isDir: boolean
+  size: number
+  updatedAt: string
+  previewKind: string
+}
+
+export interface DesktopFileContent {
+  kind: string
+  size: number
+  content?: string
+  dataUrl?: string
+  mimeType?: string
+  absolutePath?: string
+}
+
+export interface DesktopSession {
+  sessionId: string
+  workspaceId: string
+  backendSessionKey: string | null
+  title: string
+  mode: DesktopSessionMode
+  modelProfileId: string | null
+  contextRefs: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopMessage {
+  messageId: string
+  sessionId: string
+  runId: string | null
+  role: DesktopMessageRole
+  origin: DesktopRunOrigin
+  content: string
+  status: DesktopMessageStatus
+  attachments: Array<{
+    type: 'image' | 'file'
+    name: string
+    path: string
+    size: number
+    mimeType?: string | null
+  }>
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopRun {
+  runId: string
+  sessionId: string
+  workspaceId: string
+  origin: DesktopRunOrigin
+  mode: DesktopSessionMode
+  state: DesktopRunState
+  lastEventId: string | null
+  resumeRef: string | null
+  latestSummary: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopRuntimeEvent {
+  eventId: string
+  runId: string
+  sessionId: string
+  workspaceId: string
+  origin: DesktopRunOrigin
+  type: DesktopRuntimeEventType
+  payload: Record<string, unknown>
+  createdAt: string
+}
+
+export interface DesktopArtifact {
+  artifactId: string
+  workspaceId: string
+  sessionId: string | null
+  runId: string | null
+  artifactType: DesktopArtifactType
+  storageKind: DesktopStorageKind
+  pathOrRef: string
+  title: string
+  createdAt: string
+}
+
+export interface DesktopSensitiveAction {
+  actionId: string
+  workspaceId: string
+  sessionId: string | null
+  runId: string | null
+  scope: DesktopRunOrigin
+  actionType: string
+  summary: string
+  target: string
+  status: DesktopSensitiveActionStatus
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopLocalRuntimeTestResult {
+  ok: boolean
+  providerType: string
+  detail: string
+}
+
+export interface DesktopCloudSession {
+  loggedIn: boolean
+  serverUrl: string
+  status: DesktopCloudConnectionStatus
+  user: UserInfo | null
+}
+
+export interface DesktopRemoteWorkspaceSummary {
+  workspace: DesktopWorkspace
+  bridgeConnected: boolean
+  deployStatus: string
+  modelName: string | null
+  ownerId: string | null
+  orgId: string | null
+  updatedAt: string
+}
+
+export interface DesktopRemoteLogSummary {
+  instanceId: string
+  logs: string
+}
+
+export interface DesktopRemoteSkillCatalogItem {
+  id: string
+  slug: string
+  displayName: string
+  description: string | null
+  version: string
+  category: string
+  status: string
+  requiresBins: string[]
+  requiresEnv: string[]
+}
+
+export interface DesktopRemoteInstanceSkill {
+  id: string
+  instanceId: string
+  skillId: string
+  enabled: boolean
+  config: Record<string, unknown>
+  installedAt: string
+  skill?: DesktopRemoteSkillCatalogItem
+}
+
+export interface DesktopCloudEvent {
+  channelId: string
+  instanceId: string
+  sessionKey: string
+  type: 'connected' | 'token' | 'message' | 'error' | 'status'
+  payload: Record<string, unknown>
+}
+
+export interface DesktopHandoffExportResult {
+  outputDir: string
+  summaryPath: string
+}
+
+export interface DesktopUpdateCheck {
+  supported: boolean
+  currentVersion: string
+  latestVersion: string | null
+  status: 'idle' | 'up_to_date' | 'update_available' | 'not_configured'
+  detail: string
+}
+
+export interface DesktopBridge {
+  env: {
+    isDesktop: boolean
+    platform: string
+  }
+  app: {
+    getVersion(): Promise<string>
+    checkForUpdates(): Promise<DesktopUpdateCheck>
+    selectDirectory(): Promise<string | null>
+    selectFiles(): Promise<string[]>
+    openPath(targetPath: string): Promise<string>
+    revealPath(targetPath: string): Promise<void>
+    exportDiagnostics(): Promise<string>
+  }
+  workspaces: {
+    list(): Promise<DesktopWorkspace[]>
+    listRecent(limit?: number): Promise<DesktopWorkspace[]>
+    get(workspaceId: string): Promise<DesktopWorkspace | null>
+    create(payload: Partial<DesktopWorkspace> & { name: string; workspaceType: DesktopWorkspaceType }): Promise<DesktopWorkspace>
+    update(workspaceId: string, patch: Partial<DesktopWorkspace>): Promise<DesktopWorkspace>
+    delete(workspaceId: string): Promise<{ ok: true }>
+    touch(workspaceId: string): Promise<DesktopWorkspace>
+    upgradeToLocalShell(workspaceId: string, payload: { shellName: string; shellDescription?: string; memoryPolicy?: string }): Promise<DesktopWorkspace>
+    cloneToLocalTemp(
+      workspaceId: string,
+      payload: { targetRootPath: string; name: string; shellName?: string | null },
+    ): Promise<DesktopWorkspace>
+  }
+  sessions: {
+    list(workspaceId: string): Promise<DesktopSession[]>
+    get(sessionId: string): Promise<DesktopSession | null>
+    create(payload: {
+      workspaceId: string
+      title: string
+      mode?: DesktopSessionMode
+      modelProfileId?: string | null
+      contextRefs?: string[]
+      backendSessionKey?: string | null
+    }): Promise<DesktopSession>
+    update(sessionId: string, patch: Partial<DesktopSession>): Promise<DesktopSession>
+    delete(sessionId: string): Promise<{ ok: true }>
+    listMessages(sessionId: string): Promise<DesktopMessage[]>
+    listRuns(sessionId: string): Promise<DesktopRun[]>
+    listArtifacts(sessionId: string): Promise<DesktopArtifact[]>
+    listEvents(runId: string): Promise<DesktopRuntimeEvent[]>
+    listActions(workspaceId: string, limit?: number): Promise<DesktopSensitiveAction[]>
+  }
+  settings: {
+    get(): Promise<DesktopSettings>
+    set(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
+    getSecret(key: string): Promise<string | null>
+    setSecret(key: string, value: string | null): Promise<{ ok: true }>
+  }
+  files: {
+    list(workspaceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
+    read(workspaceId: string, relativePath: string): Promise<DesktopFileContent>
+    write(workspaceId: string, relativePath: string, content: string): Promise<{ ok: true }>
+    mkdir(workspaceId: string, relativePath: string): Promise<{ ok: true }>
+    rename(workspaceId: string, fromRelativePath: string, toRelativePath: string): Promise<{ ok: true }>
+    delete(workspaceId: string, relativePath: string): Promise<{ ok: true }>
+  }
+  runtime: {
+    startRun(payload: {
+      workspaceId: string
+      sessionId?: string | null
+      mode: DesktopSessionMode
+      message: string
+      modelProfileId: string
+      contextRefs: string[]
+    }): Promise<{ session: DesktopSession; run: DesktopRun }>
+    cancelRun(runId: string): Promise<{ ok: true }>
+    respondTool(payload: {
+      runId: string
+      toolCallId: string
+      decision: 'approve' | 'reject'
+      targetRelativePath?: string
+    }): Promise<{ ok: true }>
+    testModel(profileId: string): Promise<DesktopLocalRuntimeTestResult>
+    onEvent(listener: (event: DesktopRuntimeEvent) => void): () => void
+  }
+  cloud: {
+    login(payload: { serverUrl: string; username: string; password: string }): Promise<DesktopCloudSession>
+    logout(): Promise<{ ok: true }>
+    getSession(): Promise<DesktopCloudSession>
+    listRemoteWorkspaces(): Promise<DesktopRemoteWorkspaceSummary[]>
+    openRemoteWorkspace(instanceId: string): Promise<DesktopWorkspace>
+    getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
+    listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
+    readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>
+    writeFile(instanceId: string, relativePath: string, content: string): Promise<{ ok: true }>
+    mkdir(instanceId: string, relativePath: string): Promise<{ ok: true }>
+    renameFile(instanceId: string, fromRelativePath: string, toRelativePath: string): Promise<{ ok: true }>
+    deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
+    uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
+    downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
+    listChatSessions(instanceId: string): Promise<Array<{
+      sessionKey: string
+      title: string | null
+      messageCount: number
+      lastMessageAt: string | null
+      firstMessage: string | null
+    }>>
+    listChatMessages(instanceId: string, sessionKey: string): Promise<DesktopMessage[]>
+    sendChatMessage(payload: {
+      instanceId: string
+      sessionKey?: string
+      message: string
+      attachments?: Array<{ path: string; name: string; size: number; type: 'image' | 'file'; mimeType?: string | null }>
+    }): Promise<{ sessionKey: string; messageId: string }>
+    renameChatSession(instanceId: string, sessionKey: string, title: string): Promise<{ ok: true }>
+    deleteChatSession(instanceId: string, sessionKey: string): Promise<{ ok: true }>
+    startChatStream(instanceId: string, sessionKey: string, channelId: string): Promise<{ ok: true }>
+    stopChatStream(channelId: string): Promise<{ ok: true }>
+    onEvent(listener: (event: DesktopCloudEvent) => void): () => void
+    listSkills(params?: { q?: string; category?: string; status?: string }): Promise<DesktopRemoteSkillCatalogItem[]>
+    listInstanceSkills(instanceId: string): Promise<DesktopRemoteInstanceSkill[]>
+    installSkill(instanceId: string, skillId: string): Promise<DesktopRemoteInstanceSkill>
+    updateInstanceSkill(
+      instanceId: string,
+      skillId: string,
+      payload: { enabled?: boolean; config?: Record<string, unknown> },
+    ): Promise<DesktopRemoteInstanceSkill>
+    uninstallSkill(instanceId: string, skillId: string): Promise<{ ok: true }>
+  }
+  handoff: {
+    export(payload: {
+      workspaceId: string
+      sessionId: string
+      title: string
+      summary: string
+      nextSteps: string[]
+      messageIds: string[]
+      artifactIds: string[]
+    }): Promise<DesktopHandoffExportResult>
+  }
+}
