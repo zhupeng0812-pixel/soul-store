@@ -192,11 +192,11 @@ onMounted(() => {
 <template>
   <NSpin :show="loading">
     <div v-if="workspace && adapter" class="space-y-4">
-      <div class="rounded-[2rem] border border-stone-200 bg-white px-6 py-5 shadow-sm">
+      <div class="rounded-[2rem] border border-stone-200 bg-white px-5 py-4 shadow-sm">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div class="flex items-center gap-2">
-              <div class="text-2xl font-semibold">{{ workspace.name }}</div>
+              <div class="text-xl font-semibold">{{ workspace.name }}</div>
               <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'">
                 {{ workspace.workspaceType }}
               </NTag>
@@ -221,7 +221,7 @@ onMounted(() => {
 
       <div
         v-if="workspace.workspaceType !== 'remote_shell'"
-        class="grid h-[76vh] grid-cols-[280px_minmax(0,1fr)_320px] gap-4"
+        class="grid h-[calc(100vh-13.5rem)] min-h-[520px] grid-cols-[280px_minmax(0,1fr)_320px] gap-4"
       >
         <DesktopFileTree
           ref="fileTreeRef"
@@ -295,11 +295,11 @@ onMounted(() => {
       class="w-[520px]"
       :title="fileDialogMode === 'create_file' ? '新建文件' : fileDialogMode === 'create_dir' ? '新建目录' : '重命名文件或目录'"
     >
-      <NForm label-placement="top">
-        <NFormItem label="相对路径">
-          <NInput v-model:value="fileForm.relativePath" placeholder="例如：outputs/weekly-summary.md" />
-        </NFormItem>
-      </NForm>
+        <NForm label-placement="top">
+          <NFormItem label="相对路径">
+          <NInput v-model:value="fileForm.relativePath" placeholder="例如：notes/weekly-summary.md" />
+          </NFormItem>
+        </NForm>
       <template #footer>
         <div class="flex justify-end gap-2">
           <NButton @click="fileDialogVisible = false">取消</NButton>

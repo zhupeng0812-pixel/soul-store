@@ -327,6 +327,9 @@ export interface DesktopBridge {
     openPath(targetPath: string): Promise<string>
     revealPath(targetPath: string): Promise<void>
     exportDiagnostics(): Promise<string>
+    minimizeWindow(): Promise<{ ok: true }>
+    toggleMaximizeWindow(): Promise<{ ok: boolean; isMaximized: boolean }>
+    closeWindow(): Promise<{ ok: true }>
   }
   workspaces: {
     list(): Promise<DesktopWorkspace[]>

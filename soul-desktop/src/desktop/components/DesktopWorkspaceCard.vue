@@ -26,7 +26,7 @@ const sourceLabel = computed(() => {
 </script>
 
 <template>
-  <div class="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
+  <div class="w-full max-w-[360px] rounded-3xl border border-stone-200 bg-white p-4 shadow-sm">
     <div class="flex items-start justify-between gap-4">
       <div class="min-w-0">
         <div class="flex items-center gap-2">
@@ -35,7 +35,7 @@ const sourceLabel = computed(() => {
             {{ typeLabel }}
           </NTag>
         </div>
-        <div class="mt-1 text-sm text-stone-500">{{ sourceLabel }}</div>
+        <div class="mt-1 break-all text-sm text-stone-500">{{ sourceLabel }}</div>
         <div class="mt-2 text-xs text-stone-400">
           最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
         </div>

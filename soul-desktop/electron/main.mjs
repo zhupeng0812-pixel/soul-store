@@ -90,6 +90,7 @@ function createMainWindow() {
     minWidth: 1200,
     minHeight: 760,
     backgroundColor: '#f4efe5',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
@@ -140,6 +141,23 @@ function registerHandlers() {
   ipcMain.handle('desktop:app:open-path', async (_event, targetPath) => shell.openPath(targetPath))
   ipcMain.handle('desktop:app:reveal-path', async (_event, targetPath) => shell.showItemInFolder(targetPath))
   ipcMain.handle('desktop:app:export-diagnostics', () => exportDiagnostics())
+  ipcMain.handle('desktop:app:window-minimize', () => {
+    mainWindow?.minimize()
+    return { ok: true }
+  })
+  ipcMain.handle('desktop:app:window-toggle-maximize', () => {
+    if (!mainWindow) return { ok: false, isMaximized: false }
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize()
+    } else {
+      mainWindow.maximize()
+    }
+    return { ok: true, isMaximized: mainWindow.isMaximized() }
+  })
+  ipcMain.handle('desktop:app:window-close', () => {
+    mainWindow?.close()
+    return { ok: true }
+  })
 
   ipcMain.handle('desktop:workspaces:list', () => listWorkspaces())
   ipcMain.handle('desktop:workspaces:list-recent', (_event, limit) => listRecentWorkspaces(limit))

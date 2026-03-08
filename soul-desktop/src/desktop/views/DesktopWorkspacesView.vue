@@ -57,8 +57,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
+  <div class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-[2rem] border border-stone-200 bg-white p-5 shadow-sm">
       <div>
         <div class="text-lg font-semibold">工作区总览</div>
         <div class="text-sm text-stone-500">
@@ -75,7 +75,10 @@ onMounted(() => {
       <template v-if="workspaces.length">
         <section class="space-y-4">
           <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">本地临时工作区</div>
-          <div v-if="grouped.local_temp.length" class="grid gap-4 xl:grid-cols-2">
+          <div
+            v-if="grouped.local_temp.length"
+            class="grid justify-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(280px,360px))]"
+          >
             <DesktopWorkspaceCard
               v-for="workspace in grouped.local_temp"
               :key="workspace.workspaceId"
@@ -90,7 +93,10 @@ onMounted(() => {
 
         <section class="space-y-4">
           <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">本地 Shell 工作区</div>
-          <div v-if="grouped.local_shell.length" class="grid gap-4 xl:grid-cols-2">
+          <div
+            v-if="grouped.local_shell.length"
+            class="grid justify-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(280px,360px))]"
+          >
             <DesktopWorkspaceCard
               v-for="workspace in grouped.local_shell"
               :key="workspace.workspaceId"

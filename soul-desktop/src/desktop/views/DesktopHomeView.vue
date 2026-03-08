@@ -80,15 +80,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <section class="rounded-[2rem] bg-gradient-to-br from-[#f2dcc8] via-[#f8efe7] to-[#d8e6f2] p-8 shadow-sm">
-      <div class="max-w-3xl">
+  <div class="space-y-5">
+    <section class="rounded-[2rem] bg-gradient-to-br from-[#f2dcc8] via-[#f8efe7] to-[#d8e6f2] p-6 shadow-sm md:p-7">
+      <div class="max-w-2xl">
         <div class="text-xs uppercase tracking-[0.35em] text-stone-500">Soul Desktop Sprint A</div>
-        <h1 class="mt-3 text-4xl font-semibold tracking-tight text-stone-900">先把工作区和文件系统做成稳定工作台</h1>
-        <p class="mt-4 max-w-2xl text-base leading-7 text-stone-600">
+        <h1 class="mt-3 text-3xl font-semibold tracking-tight text-stone-900 md:text-[2rem]">先把工作区和文件系统做成稳定工作台</h1>
+        <p class="mt-3 max-w-xl text-sm leading-7 text-stone-600 md:text-[15px]">
           当前迭代只聚焦本地工作区、文件编辑、恢复链路和设置基础，不把后续 Sprint 的能力提前包装成已完成。
         </p>
-        <div class="mt-6 flex flex-wrap gap-3">
+        <div class="mt-5 flex flex-wrap gap-3">
           <NButton type="primary" strong @click="openCreateModal('local_temp')">新建临时工作区</NButton>
           <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
           <NButton secondary @click="router.push('/desktop/settings')">打开设置</NButton>
@@ -99,7 +99,7 @@ onMounted(() => {
 
     <section
       v-if="!onboardingCompleted"
-      class="rounded-[2rem] border border-amber-300 bg-amber-50 p-6 shadow-sm"
+      class="rounded-[2rem] border border-amber-300 bg-amber-50 p-5 shadow-sm"
     >
       <div class="flex items-start justify-between gap-4">
         <div>
@@ -116,7 +116,7 @@ onMounted(() => {
 
     <section
       v-if="launchState && !launchState.previousExitWasClean && canResumeLastWorkspace"
-      class="rounded-[2rem] border border-rose-200 bg-rose-50 p-6 shadow-sm"
+      class="rounded-[2rem] border border-rose-200 bg-rose-50 p-5 shadow-sm"
     >
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -130,7 +130,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
+    <section class="rounded-[2rem] border border-stone-200 bg-white p-5 shadow-sm">
       <div class="mb-4 flex items-center justify-between">
         <div>
           <div class="text-lg font-semibold">最近工作</div>
@@ -141,7 +141,10 @@ onMounted(() => {
 
       <NSpin :show="loading">
         <NEmpty v-if="recentWorkspaces.length === 0" description="还没有工作区，先创建一个开始" />
-        <div v-else class="grid gap-4 xl:grid-cols-2">
+        <div
+          v-else
+          class="grid justify-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(280px,360px))]"
+        >
           <DesktopWorkspaceCard
             v-for="workspace in recentWorkspaces"
             :key="workspace.workspaceId"
@@ -154,7 +157,7 @@ onMounted(() => {
       </NSpin>
     </section>
 
-    <section class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
+    <section class="rounded-[2rem] border border-stone-200 bg-white p-5 shadow-sm">
       <div class="text-lg font-semibold">后续 Sprint 入口</div>
       <div class="mt-3 space-y-2 text-sm leading-7 text-stone-600">
         <div>Sprint B：本地 Runtime、ask / plan / agent 和任务步骤流。</div>

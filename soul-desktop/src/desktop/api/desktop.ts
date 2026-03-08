@@ -23,6 +23,9 @@ export const desktopApi = {
     openPath: (targetPath: string) => bridge().app.openPath(targetPath),
     revealPath: (targetPath: string) => bridge().app.revealPath(targetPath),
     exportDiagnostics: () => bridge().app.exportDiagnostics(),
+    minimizeWindow: () => bridge().app.minimizeWindow(),
+    toggleMaximizeWindow: () => bridge().app.toggleMaximizeWindow(),
+    closeWindow: () => bridge().app.closeWindow(),
   },
   workspaces: {
     list: () => bridge().workspaces.list(),

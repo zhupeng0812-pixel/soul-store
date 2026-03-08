@@ -101,15 +101,28 @@ async function writeSecrets(nextSecrets) {
 async function ensureLocalWorkspaceSkeleton(workspace) {
   if (!workspace.localRootPath) return
   await fs.mkdir(workspace.localRootPath, { recursive: true })
-  await fs.mkdir(path.join(workspace.localRootPath, workspace.materialRoot || 'materials'), {
-    recursive: true,
-  })
-  await fs.mkdir(path.join(workspace.localRootPath, workspace.outputRoot || 'outputs'), {
-    recursive: true,
-  })
+  await cleanupLegacyWorkspaceSkeleton(workspace)
   if (workspace.workspaceType === 'local_shell') {
     await ensureLocalShellFiles(workspace)
   }
+}
+
+async function cleanupLegacyWorkspaceSkeleton(workspace) {
+  if (!workspace.localRootPath) return
+  const legacyPaths = [workspace.materialRoot || 'materials', workspace.outputRoot || 'outputs']
+  await Promise.all(legacyPaths.map(async (relativePath) => {
+    const targetPath = path.join(workspace.localRootPath, relativePath)
+    try {
+      const stat = await fs.stat(targetPath)
+      if (!stat.isDirectory()) return
+      const entries = await fs.readdir(targetPath)
+      if (entries.length === 0) {
+        await fs.rm(targetPath, { recursive: true, force: true })
+      }
+    } catch {
+      // Ignore missing legacy directories; Sprint A no longer auto-creates them.
+    }
+  }))
 }
 
 async function ensureLocalShellFiles(workspace) {
