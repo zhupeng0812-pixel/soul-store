@@ -1,40 +1,130 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import {
   NButton,
   NCard,
+  NCollapse,
+  NCollapseItem,
+  NEmpty,
   NForm,
   NFormItem,
   NInput,
   NInputNumber,
+  NModal,
   NSelect,
   NSwitch,
   NTag,
   useMessage,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
-import type { DesktopAppPaths, DesktopModelProfile, DesktopSettings, DesktopUpdateCheck } from '../types'
+import type {
+  DesktopAppPaths,
+  DesktopModelApiType,
+  DesktopModelConfig,
+  DesktopModelProvider,
+  DesktopSettings,
+  DesktopUpdateCheck,
+} from '../types'
 
 const message = useMessage()
 const loading = ref(false)
 const exporting = ref(false)
 const checkingUpdates = ref(false)
+const savingModels = ref(false)
+const savingProvider = ref(false)
+const savingModel = ref(false)
 const settings = ref<DesktopSettings | null>(null)
 const updateInfo = ref<DesktopUpdateCheck | null>(null)
 const localPaths = ref<DesktopAppPaths | null>(null)
 const draftApiKeys = ref<Record<string, string>>({})
+const expandedProviders = ref<string[]>([])
 
-function createProfile(): DesktopModelProfile {
+const providerModalVisible = ref(false)
+const providerModalTitle = ref('新增 Provider')
+const editingProviderId = ref<string | null>(null)
+const providerForm = reactive<DesktopModelProvider>({
+  providerId: '',
+  name: '',
+  displayName: '',
+  apiType: 'openai_compatible',
+  baseUrl: '',
+  apiKeyRef: '',
+  enabled: true,
+  config: {},
+})
+
+const modelModalVisible = ref(false)
+const modelModalTitle = ref('新增模型')
+const editingModelId = ref<string | null>(null)
+const modelForm = reactive<DesktopModelConfig>({
+  modelId: '',
+  providerId: '',
+  name: '',
+  displayName: '',
+  description: '',
+  supportsTools: true,
+  temperature: 0.2,
+  maxTokens: null,
+  enabled: true,
+  sortOrder: 100,
+  config: {},
+})
+
+const providers = computed(() => settings.value?.modelProviders || [])
+const models = computed(() => settings.value?.models || [])
+const modelsByProvider = computed(() => {
+  const grouped = new Map<string, DesktopModelConfig[]>()
+  for (const provider of providers.value) {
+    grouped.set(provider.providerId, [])
+  }
+  for (const model of models.value) {
+    const current = grouped.get(model.providerId)
+    if (current) {
+      current.push(model)
+    } else {
+      grouped.set(model.providerId, [model])
+    }
+  }
+  for (const current of grouped.values()) {
+    current.sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
+      return a.displayName.localeCompare(b.displayName)
+    })
+  }
+  return grouped
+})
+
+const providerApiTypeOptions = [
+  { label: 'OpenAI 兼容', value: 'openai_compatible' },
+  { label: 'Ollama', value: 'ollama' },
+]
+
+function createProviderDraft(): DesktopModelProvider {
   return {
-    profileId: crypto.randomUUID(),
-    name: '新模型配置',
-    providerType: 'openai_compatible',
-    baseUrl: 'http://127.0.0.1:11434',
-    modelName: '',
-    apiKeyRef: `model-key-${Date.now()}`,
+    providerId: crypto.randomUUID(),
+    name: '',
+    displayName: '',
+    apiType: 'openai_compatible',
+    baseUrl: '',
+    apiKeyRef: `provider-secret-${Date.now()}`,
+    enabled: true,
+    config: {},
+  }
+}
+
+function createModelDraft(providerId = ''): DesktopModelConfig {
+  return {
+    modelId: crypto.randomUUID(),
+    providerId,
+    name: '',
+    displayName: '',
+    description: '',
     supportsTools: true,
     temperature: 0.2,
+    maxTokens: null,
     enabled: true,
+    sortOrder: 100,
+    config: {},
   }
 }
 
@@ -44,43 +134,59 @@ async function load() {
     settings.value = await desktopApi.settings.get()
     updateInfo.value = await desktopApi.app.checkForUpdates()
     localPaths.value = await desktopApi.app.getPaths()
-    for (const profile of settings.value.modelProfiles) {
-      draftApiKeys.value[profile.profileId] =
-        (profile.apiKeyRef && (await desktopApi.settings.getSecret(profile.apiKeyRef))) || ''
+    const nextKeys: Record<string, string> = {}
+    for (const provider of settings.value.modelProviders) {
+      nextKeys[provider.providerId] =
+        (provider.apiKeyRef && (await desktopApi.settings.getSecret(provider.apiKeyRef))) || ''
     }
+    draftApiKeys.value = nextKeys
+    expandedProviders.value = settings.value.modelProviders.map((provider) => provider.providerId)
   } finally {
     loading.value = false
   }
 }
 
-function addProfile() {
-  if (!settings.value) return
-  settings.value.modelProfiles = [...settings.value.modelProfiles, createProfile()]
-}
-
-function removeProfile(profileId: string) {
-  if (!settings.value) return
-  settings.value.modelProfiles = settings.value.modelProfiles.filter((item) => item.profileId !== profileId)
-  delete draftApiKeys.value[profileId]
-}
-
-async function save() {
+async function saveGeneralSettings() {
   if (!settings.value) return
   loading.value = true
   try {
-    settings.value = await desktopApi.settings.set(settings.value)
-    for (const profile of settings.value.modelProfiles) {
-      if (profile.apiKeyRef) {
-        await desktopApi.settings.setSecret(
-          profile.apiKeyRef,
-          draftApiKeys.value[profile.profileId] || null,
-        )
-      }
-    }
+    settings.value = await desktopApi.settings.set({
+      onboardingCompleted: settings.value.onboardingCompleted,
+      uiScale: settings.value.uiScale,
+      locale: settings.value.locale,
+      theme: settings.value.theme,
+      defaultWorkspaceType: settings.value.defaultWorkspaceType,
+      account: settings.value.account,
+      workspace: settings.value.workspace,
+    })
     message.success('设置已保存')
   } finally {
     loading.value = false
   }
+}
+
+async function persistModelCatalog(successMessage = '模型目录已保存') {
+  if (!settings.value) return
+  savingModels.value = true
+  try {
+    settings.value = await desktopApi.settings.set({
+      modelProviders: settings.value.modelProviders,
+      models: settings.value.models,
+    })
+    for (const provider of settings.value.modelProviders) {
+      await desktopApi.settings.setSecret(
+        provider.apiKeyRef,
+        draftApiKeys.value[provider.providerId] || null,
+      )
+    }
+    message.success(successMessage)
+  } finally {
+    savingModels.value = false
+  }
+}
+
+async function saveModelCatalog() {
+  await persistModelCatalog('模型目录已保存')
 }
 
 async function exportDiagnostics() {
@@ -110,6 +216,162 @@ async function openDesktopHome() {
 async function revealStateFile() {
   if (!localPaths.value) return
   await desktopApi.app.revealPath(localPaths.value.stateFile)
+}
+
+function resetProviderForm(nextValue = createProviderDraft()) {
+  providerForm.providerId = nextValue.providerId
+  providerForm.name = nextValue.name
+  providerForm.displayName = nextValue.displayName
+  providerForm.apiType = nextValue.apiType as DesktopModelApiType
+  providerForm.baseUrl = nextValue.baseUrl
+  providerForm.apiKeyRef = nextValue.apiKeyRef
+  providerForm.enabled = nextValue.enabled
+  providerForm.config = { ...(nextValue.config || {}) }
+}
+
+function openCreateProvider() {
+  editingProviderId.value = null
+  providerModalTitle.value = '新增 Provider'
+  resetProviderForm()
+  providerModalVisible.value = true
+}
+
+function openEditProvider(provider: DesktopModelProvider) {
+  editingProviderId.value = provider.providerId
+  providerModalTitle.value = '编辑 Provider'
+  resetProviderForm(provider)
+  providerModalVisible.value = true
+}
+
+async function submitProvider() {
+  if (!settings.value) return
+  if (!providerForm.name.trim() || !providerForm.displayName.trim() || !providerForm.baseUrl.trim()) {
+    message.warning('请填写 Provider 的必填字段')
+    return
+  }
+  savingProvider.value = true
+  const nextProvider: DesktopModelProvider = {
+    providerId: providerForm.providerId || crypto.randomUUID(),
+    name: providerForm.name.trim(),
+    displayName: providerForm.displayName.trim(),
+    apiType: providerForm.apiType,
+    baseUrl: providerForm.baseUrl.trim(),
+    apiKeyRef: providerForm.apiKeyRef || `provider-secret-${Date.now()}`,
+    enabled: providerForm.enabled,
+    config: { ...(providerForm.config || {}) },
+  }
+  if (editingProviderId.value) {
+    settings.value.modelProviders = settings.value.modelProviders.map((provider) =>
+      provider.providerId === editingProviderId.value ? nextProvider : provider,
+    )
+  } else {
+    settings.value.modelProviders = [...settings.value.modelProviders, nextProvider]
+  }
+  draftApiKeys.value[nextProvider.providerId] ||= ''
+  if (!expandedProviders.value.includes(nextProvider.providerId)) {
+    expandedProviders.value = [...expandedProviders.value, nextProvider.providerId]
+  }
+  try {
+    await persistModelCatalog(editingProviderId.value ? 'Provider 已更新' : 'Provider 已保存')
+    providerModalVisible.value = false
+  } finally {
+    savingProvider.value = false
+  }
+}
+
+function removeProvider(provider: DesktopModelProvider) {
+  if (!settings.value) return
+  settings.value.modelProviders = settings.value.modelProviders.filter(
+    (item) => item.providerId !== provider.providerId,
+  )
+  settings.value.models = settings.value.models.filter((item) => item.providerId !== provider.providerId)
+  delete draftApiKeys.value[provider.providerId]
+}
+
+function resetModelForm(nextValue = createModelDraft()) {
+  modelForm.modelId = nextValue.modelId
+  modelForm.providerId = nextValue.providerId
+  modelForm.name = nextValue.name
+  modelForm.displayName = nextValue.displayName
+  modelForm.description = nextValue.description
+  modelForm.supportsTools = nextValue.supportsTools
+  modelForm.temperature = nextValue.temperature ?? 0.2
+  modelForm.maxTokens = nextValue.maxTokens ?? null
+  modelForm.enabled = nextValue.enabled
+  modelForm.sortOrder = nextValue.sortOrder
+  modelForm.config = { ...(nextValue.config || {}) }
+}
+
+function openCreateModel(providerId: string) {
+  editingModelId.value = null
+  modelModalTitle.value = '新增模型'
+  resetModelForm(createModelDraft(providerId))
+  modelModalVisible.value = true
+}
+
+function openEditModel(model: DesktopModelConfig) {
+  editingModelId.value = model.modelId
+  modelModalTitle.value = '编辑模型'
+  resetModelForm(model)
+  modelModalVisible.value = true
+}
+
+async function submitModel() {
+  if (!settings.value) return
+  if (!modelForm.providerId || !modelForm.name.trim() || !modelForm.displayName.trim()) {
+    message.warning('请填写模型必填字段')
+    return
+  }
+  savingModel.value = true
+  const nextModel: DesktopModelConfig = {
+    modelId: modelForm.modelId || crypto.randomUUID(),
+    providerId: modelForm.providerId,
+    name: modelForm.name.trim(),
+    displayName: modelForm.displayName.trim(),
+    description: modelForm.description.trim(),
+    supportsTools: modelForm.supportsTools,
+    temperature: modelForm.temperature ?? 0.2,
+    maxTokens: modelForm.maxTokens ?? null,
+    enabled: modelForm.enabled,
+    sortOrder: modelForm.sortOrder || 100,
+    config: { ...(modelForm.config || {}) },
+  }
+  if (editingModelId.value) {
+    settings.value.models = settings.value.models.map((model) =>
+      model.modelId === editingModelId.value ? nextModel : model,
+    )
+  } else {
+    settings.value.models = [...settings.value.models, nextModel]
+  }
+  try {
+    await persistModelCatalog(editingModelId.value ? '模型已更新' : '模型已保存')
+    modelModalVisible.value = false
+  } finally {
+    savingModel.value = false
+  }
+}
+
+function removeModel(modelId: string) {
+  if (!settings.value) return
+  settings.value.models = settings.value.models.filter((item) => item.modelId !== modelId)
+}
+
+async function testProvider(provider: DesktopModelProvider) {
+  const result = await desktopApi.runtime.testProvider(provider.providerId)
+  if (result.ok) {
+    message.success(`${provider.displayName} 连通成功`)
+  } else {
+    message.error(result.detail || 'Provider 连通失败')
+  }
+}
+
+async function testModel(model: DesktopModelConfig) {
+  const result = await desktopApi.runtime.testModel(model.modelId)
+  if (result.ok) {
+    message.success(`${model.displayName} 连通成功`)
+  } else {
+    message.error(result.detail || '模型连通失败')
+  }
 }
 
 onMounted(() => {
@@ -166,7 +428,7 @@ onMounted(() => {
             <NSwitch v-model:value="settings.workspace.confirmBeforeDiscardingChanges" />
           </NFormItem>
           <div class="flex gap-2">
-            <NButton type="primary" strong :loading="loading" @click="save">保存设置</NButton>
+            <NButton type="primary" strong :loading="loading" @click="saveGeneralSettings">保存设置</NButton>
             <NButton tertiary :loading="exporting" @click="exportDiagnostics">导出诊断</NButton>
           </div>
         </NForm>
@@ -195,63 +457,181 @@ onMounted(() => {
       </NCard>
     </div>
 
-    <NCard title="模型配置" class="rounded-[2rem]">
-      <div class="mb-4 flex items-center justify-between">
-        <div class="text-sm text-stone-500">
-          Sprint A 只预埋模型配置和安全存储，不做本地 Runtime 执行闭环。
+    <NCard title="本地模型目录" class="rounded-[2rem]">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-sm leading-6 text-stone-500">
+          按 `Provider -> Models` 管理本地智能体模型。一个 Provider 可挂多个模型，和 Web 端模型管理结构保持一致。
         </div>
-        <NButton tertiary @click="addProfile">新增模型配置</NButton>
+        <div class="flex flex-wrap gap-2">
+          <NButton tertiary @click="openCreateProvider">新增 Provider</NButton>
+          <NButton type="primary" strong :loading="savingModels" @click="saveModelCatalog">保存模型目录</NButton>
+        </div>
       </div>
-      <div class="grid gap-4">
-        <NCard
-          v-for="profile in settings.modelProfiles"
-          :key="profile.profileId"
-          size="small"
-          class="rounded-[1.5rem]"
+
+      <NEmpty
+        v-if="providers.length === 0"
+        description="还没有可用 Provider。先添加 OpenAI 兼容接口或 Ollama。"
+      />
+      <NCollapse v-else v-model:expanded-names="expandedProviders">
+        <NCollapseItem
+          v-for="provider in providers"
+          :key="provider.providerId"
+          :name="provider.providerId"
         >
-          <div class="mb-3 flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <NTag size="small">{{ profile.providerType }}</NTag>
-              <span class="text-sm font-medium text-stone-800">{{ profile.name }}</span>
+          <template #header>
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <span class="truncate font-medium">{{ provider.displayName }}</span>
+              <NTag size="small" :bordered="false">{{ provider.name }}</NTag>
+              <NTag size="small" type="info" :bordered="false">{{ provider.apiType }}</NTag>
+              <NTag v-if="!provider.enabled" size="small" type="warning" :bordered="false">已停用</NTag>
+              <span class="text-xs text-stone-400">
+                {{ modelsByProvider.get(provider.providerId)?.length || 0 }} 个模型
+              </span>
             </div>
-            <NButton size="small" tertiary @click="removeProfile(profile.profileId)">删除</NButton>
+          </template>
+          <div class="space-y-4">
+            <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="font-medium text-stone-800">{{ provider.baseUrl }}</div>
+                  <div class="mt-1 text-xs text-stone-500">API Key 单独保存在本地安全存储中。</div>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <NButton size="small" tertiary @click="testProvider(provider)">测试 Provider</NButton>
+                  <NButton size="small" tertiary @click="openEditProvider(provider)">编辑</NButton>
+                  <NButton size="small" type="primary" @click="openCreateModel(provider.providerId)">新增模型</NButton>
+                  <NButton size="small" tertiary @click="removeProvider(provider)">删除</NButton>
+                </div>
+              </div>
+              <div class="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_320px]">
+                <div>
+                  <div class="mb-2 text-xs font-medium uppercase tracking-[0.2em] text-stone-400">连接配置</div>
+                  <div class="grid gap-2 text-xs text-stone-500">
+                    <div>API 类型：{{ provider.apiType }}</div>
+                    <div>启用状态：{{ provider.enabled ? '启用' : '停用' }}</div>
+                  </div>
+                </div>
+                <div>
+                  <div class="mb-2 text-xs font-medium uppercase tracking-[0.2em] text-stone-400">API Key</div>
+                  <NInput
+                    v-model:value="draftApiKeys[provider.providerId]"
+                    type="password"
+                    show-password-on="click"
+                    placeholder="本地免密服务可留空"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="grid gap-3">
+              <NCard
+                v-for="model in modelsByProvider.get(provider.providerId) || []"
+                :key="model.modelId"
+                size="small"
+                class="rounded-[1.5rem]"
+              >
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <div class="font-medium text-stone-800">{{ model.displayName }}</div>
+                      <NTag size="small">{{ model.name }}</NTag>
+                      <NTag v-if="model.supportsTools" size="small" type="success">tools</NTag>
+                      <NTag v-if="!model.enabled" size="small" type="warning">已停用</NTag>
+                    </div>
+                    <div class="mt-2 text-sm leading-6 text-stone-500">
+                      {{ model.description || '暂无描述' }}
+                    </div>
+                    <div class="mt-2 flex flex-wrap gap-3 text-xs text-stone-400">
+                      <span>temperature: {{ model.temperature ?? 0.2 }}</span>
+                      <span>max_tokens: {{ model.maxTokens ?? '默认' }}</span>
+                      <span>排序: {{ model.sortOrder }}</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <NButton size="small" tertiary @click="testModel(model)">测试模型</NButton>
+                    <NButton size="small" tertiary @click="openEditModel(model)">编辑</NButton>
+                    <NButton size="small" tertiary @click="removeModel(model.modelId)">删除</NButton>
+                  </div>
+                </div>
+              </NCard>
+            </div>
           </div>
-          <div class="grid gap-3 md:grid-cols-2">
-            <NFormItem label="显示名称">
-              <NInput v-model:value="profile.name" />
-            </NFormItem>
-            <NFormItem label="提供方">
-              <NSelect
-                v-model:value="profile.providerType"
-                :options="[
-                  { label: 'OpenAI 兼容', value: 'openai_compatible' },
-                  { label: 'Ollama', value: 'ollama' },
-                ]"
-              />
-            </NFormItem>
-            <NFormItem label="Base URL">
-              <NInput v-model:value="profile.baseUrl" placeholder="http://127.0.0.1:11434 或 https://api.openai.com/v1" />
-            </NFormItem>
-            <NFormItem label="模型名称">
-              <NInput v-model:value="profile.modelName" placeholder="gpt-4.1-mini / qwen2.5-coder" />
-            </NFormItem>
-            <NFormItem label="温度">
-              <NInputNumber v-model:value="profile.temperature" :min="0" :max="2" :step="0.1" />
-            </NFormItem>
-            <NFormItem label="支持工具提议">
-              <NSwitch v-model:value="profile.supportsTools" />
-            </NFormItem>
-            <NFormItem label="API Key" class="md:col-span-2">
-              <NInput
-                v-model:value="draftApiKeys[profile.profileId]"
-                type="password"
-                show-password-on="click"
-                placeholder="如为本地免密服务可留空"
-              />
-            </NFormItem>
-          </div>
-        </NCard>
-      </div>
+        </NCollapseItem>
+      </NCollapse>
     </NCard>
+
+    <NModal v-model:show="providerModalVisible" preset="card" class="w-[620px]" :title="providerModalTitle">
+      <NForm label-placement="top">
+        <NFormItem label="内部名称">
+          <NInput v-model:value="providerForm.name" placeholder="如：local-openai / local-ollama" />
+        </NFormItem>
+        <NFormItem label="显示名称">
+          <NInput v-model:value="providerForm.displayName" placeholder="如：本地 OpenAI 兼容接口" />
+        </NFormItem>
+        <NFormItem label="API 类型">
+          <NSelect v-model:value="providerForm.apiType" :options="providerApiTypeOptions" />
+        </NFormItem>
+        <NFormItem label="Base URL">
+          <NInput v-model:value="providerForm.baseUrl" placeholder="如：http://127.0.0.1:11434 或 https://api.openai.com/v1" />
+        </NFormItem>
+        <NFormItem label="启用">
+          <NSwitch v-model:value="providerForm.enabled" />
+        </NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="providerModalVisible = false">取消</NButton>
+          <NButton type="primary" strong :loading="savingProvider" @click="submitProvider">保存</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal v-model:show="modelModalVisible" preset="card" class="w-[640px]" :title="modelModalTitle">
+      <NForm label-placement="top">
+        <NFormItem label="所属 Provider">
+          <NSelect
+            v-model:value="modelForm.providerId"
+            :options="providers.map((provider) => ({ label: provider.displayName, value: provider.providerId }))"
+          />
+        </NFormItem>
+        <NFormItem label="模型标识">
+          <NInput v-model:value="modelForm.name" placeholder="如：gpt-4.1-mini / qwen2.5-coder:7b" />
+        </NFormItem>
+        <NFormItem label="显示名称">
+          <NInput v-model:value="modelForm.displayName" placeholder="如：Qwen 2.5 Coder" />
+        </NFormItem>
+        <NFormItem label="描述">
+          <NInput
+            v-model:value="modelForm.description"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 4 }"
+            placeholder="描述这个模型适合做什么"
+          />
+        </NFormItem>
+        <div class="grid gap-3 md:grid-cols-2">
+          <NFormItem label="Temperature">
+            <NInputNumber v-model:value="modelForm.temperature" :min="0" :max="2" :step="0.1" />
+          </NFormItem>
+          <NFormItem label="Max Tokens">
+            <NInputNumber v-model:value="modelForm.maxTokens" :min="1" :step="256" />
+          </NFormItem>
+          <NFormItem label="排序">
+            <NInputNumber v-model:value="modelForm.sortOrder" :min="1" :step="10" />
+          </NFormItem>
+          <NFormItem label="支持工具调用">
+            <NSwitch v-model:value="modelForm.supportsTools" />
+          </NFormItem>
+          <NFormItem label="启用">
+            <NSwitch v-model:value="modelForm.enabled" />
+          </NFormItem>
+        </div>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="modelModalVisible = false">取消</NButton>
+          <NButton type="primary" strong :loading="savingModel" @click="submitModel">保存</NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>

@@ -62,7 +62,7 @@ export const desktopApi = {
       workspaceId: string
       title: string
       mode?: 'ask' | 'plan' | 'agent'
-      modelProfileId?: string | null
+      modelId?: string | null
       contextRefs?: string[]
       backendSessionKey?: string | null
     }) => bridge().sessions.create(payload),
@@ -103,7 +103,7 @@ export const desktopApi = {
       sessionId?: string | null
       mode: 'ask' | 'plan' | 'agent'
       message: string
-      modelProfileId: string
+      modelId: string
       contextRefs: string[]
     }) => bridge().runtime.startRun(payload),
     cancelRun: (runId: string) => bridge().runtime.cancelRun(runId),
@@ -113,7 +113,8 @@ export const desktopApi = {
       decision: 'approve' | 'reject'
       targetRelativePath?: string
     }) => bridge().runtime.respondTool(payload),
-    testModel: (profileId: string) => bridge().runtime.testModel(profileId),
+    testProvider: (providerId: string) => bridge().runtime.testProvider(providerId),
+    testModel: (modelId: string) => bridge().runtime.testModel(modelId),
     onEvent: (listener: Parameters<DesktopBridge['runtime']['onEvent']>[0]) =>
       bridge().runtime.onEvent(listener),
   },

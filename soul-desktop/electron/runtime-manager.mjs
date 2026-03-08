@@ -7,10 +7,13 @@ import {
   createArtifact,
   createRun,
   createSession,
-  getModelProfile,
+  getModelProvider,
+  getResolvedModelConfig,
   getSecret,
+  getSettings,
   getSession,
   getWorkspace,
+  listSessionMessages,
   updateMessage,
   updateRun,
   updateSession,
@@ -81,6 +84,12 @@ async function persistRuntimeEvent(event) {
     case 'run.created':
       await updateRun(event.runId, { state: 'created' })
       break
+    case 'run.state_changed':
+      await updateRun(event.runId, {
+        state: event.payload.state || 'running',
+        latestSummary: String(event.payload.summary || ''),
+      })
+      break
     case 'run.mode_selected':
       break
     case 'run.planning_started':
@@ -150,7 +159,7 @@ async function persistRuntimeEvent(event) {
         target: String(event.payload.target || ''),
         status: 'pending',
       })
-      await updateRun(event.runId, { state: 'waiting_for_approval' })
+      await updateRun(event.runId, { state: 'tool_pending' })
       break
     case 'tool.approved':
       await upsertActionRecord({
@@ -159,7 +168,7 @@ async function persistRuntimeEvent(event) {
         sessionId: event.sessionId,
         runId: event.runId,
         scope: 'local',
-        actionType: 'write_file',
+        actionType: String(event.payload.actionType || 'write_file'),
         summary: '用户已批准写入动作',
         target: String(event.payload.target || ''),
         status: 'approved',
@@ -172,7 +181,7 @@ async function persistRuntimeEvent(event) {
         sessionId: event.sessionId,
         runId: event.runId,
         scope: 'local',
-        actionType: 'write_file',
+        actionType: String(event.payload.actionType || 'write_file'),
         summary: '用户已拒绝写入动作',
         target: '',
         status: 'rejected',
@@ -185,8 +194,8 @@ async function persistRuntimeEvent(event) {
         sessionId: event.sessionId,
         runId: event.runId,
         scope: 'local',
-        actionType: 'write_file',
-        summary: '正在写入工作区文件',
+        actionType: String(event.payload.actionType || 'write_file'),
+        summary: String(event.payload.summary || '正在执行工具动作'),
         target: String(event.payload.target || ''),
         status: 'running',
       })
@@ -199,8 +208,8 @@ async function persistRuntimeEvent(event) {
         sessionId: event.sessionId,
         runId: event.runId,
         scope: 'local',
-        actionType: 'write_file',
-        summary: '文件写入完成',
+        actionType: String(event.payload.actionType || 'write_file'),
+        summary: String(event.payload.summary || '工具动作已完成'),
         target: String(event.payload.target || ''),
         status: 'completed',
       })
@@ -212,7 +221,7 @@ async function persistRuntimeEvent(event) {
         sessionId: event.sessionId,
         runId: event.runId,
         scope: 'local',
-        actionType: 'write_file',
+        actionType: String(event.payload.actionType || 'write_file'),
         summary: String(event.payload.error || '文件写入失败'),
         target: String(event.payload.target || ''),
         status: 'failed',
@@ -237,6 +246,8 @@ async function persistRuntimeEvent(event) {
     case 'run.failed':
       await updateRun(event.runId, { state: 'failed' })
       break
+    case 'step.started':
+    case 'step.completed':
     default:
       break
   }
@@ -251,25 +262,29 @@ export async function startDesktopRun(payload) {
   if (!workspace?.localRootPath) {
     throw new Error('本地 Runtime 仅支持本地工作区')
   }
-  const modelProfile = await getModelProfile(payload.modelProfileId)
-  if (!modelProfile) {
+  const resolvedModel = await getResolvedModelConfig(payload.modelId)
+  if (!resolvedModel) {
     throw new Error('模型配置不存在')
   }
-  const apiKey = modelProfile.apiKeyRef ? await getSecret(modelProfile.apiKeyRef) : null
+  const apiKey = resolvedModel.provider.apiKeyRef
+    ? await getSecret(resolvedModel.provider.apiKeyRef)
+    : null
 
   let session = payload.sessionId ? await getSession(payload.sessionId) : null
+  const sessionHistory = session ? await listSessionMessages(session.sessionId) : []
   if (!session) {
     session = await createSession({
       workspaceId: payload.workspaceId,
       title: payload.message.slice(0, 20) || '新会话',
       mode: payload.mode,
-      modelProfileId: payload.modelProfileId,
+      modelId: payload.modelId,
       contextRefs: payload.contextRefs,
     })
   } else {
     session = await updateSession(session.sessionId, {
       mode: payload.mode,
-      modelProfileId: payload.modelProfileId,
+      modelId: payload.modelId,
+      modelProfileId: payload.modelId,
       contextRefs: payload.contextRefs,
       title: session.title || payload.message.slice(0, 20) || '新会话',
     })
@@ -302,11 +317,16 @@ export async function startDesktopRun(payload) {
     sessionId: session.sessionId,
     workspaceId: payload.workspaceId,
     workspaceName: workspace.name,
+    workspaceType: workspace.workspaceType,
+    shellBindingType: workspace.shellBindingType,
+    shellName: workspace.shellName,
     workspaceRoot: workspace.localRootPath,
-    outputRoot: workspace.outputRoot || 'outputs',
+    outputRoot: workspace.outputRoot || '',
     message: payload.message,
     contextRefs: payload.contextRefs,
-    modelProfile,
+    history: sessionHistory,
+    modelProvider: resolvedModel.provider,
+    modelConfig: resolvedModel.model,
     apiKey,
     mode: payload.mode,
   })
@@ -324,14 +344,39 @@ export async function respondDesktopTool(payload) {
   return callRuntime('runtime.respondTool', payload)
 }
 
-export async function testDesktopModel(profileId) {
-  const modelProfile = await getModelProfile(profileId)
-  if (!modelProfile) {
+export async function testDesktopProvider(providerId) {
+  const [provider, settings] = await Promise.all([
+    getModelProvider(providerId),
+    getSettings(),
+  ])
+  if (!provider) {
+    throw new Error('模型 provider 不存在')
+  }
+  const firstModel = settings.models.find(
+    (item) => item.providerId === provider.providerId && item.enabled !== false,
+  )
+  if (!firstModel) {
+    throw new Error('该 provider 下没有可用模型')
+  }
+  const apiKey = provider.apiKeyRef ? await getSecret(provider.apiKeyRef) : null
+  return callRuntime('runtime.testProvider', {
+    modelProvider: provider,
+    modelConfig: firstModel,
+    apiKey,
+  })
+}
+
+export async function testDesktopModel(modelId) {
+  const resolvedModel = await getResolvedModelConfig(modelId)
+  if (!resolvedModel) {
     throw new Error('模型配置不存在')
   }
-  const apiKey = modelProfile.apiKeyRef ? await getSecret(modelProfile.apiKeyRef) : null
+  const apiKey = resolvedModel.provider.apiKeyRef
+    ? await getSecret(resolvedModel.provider.apiKeyRef)
+    : null
   return callRuntime('runtime.testModel', {
-    modelProfile,
+    modelProvider: resolvedModel.provider,
+    modelConfig: resolvedModel.model,
     apiKey,
   })
 }

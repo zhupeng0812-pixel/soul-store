@@ -65,6 +65,7 @@ async function loadChildren(node: FileTreeNode) {
 async function restoreSelection(targetPath: string | null) {
   if (!targetPath) {
     selectedKeys.value = []
+    emit('selected', null)
     return
   }
   const parts = targetPath.split('/').filter(Boolean)
@@ -82,6 +83,18 @@ async function restoreSelection(targetPath: string | null) {
     }
   }
   selectedKeys.value = [targetPath]
+  const node = findNode(treeData.value, targetPath)
+  if (node) {
+    emit('selected', {
+      key: node.key,
+      name: String(node.label),
+      relativePath: node.relativePath,
+      isDir: node.isDir,
+      size: 0,
+      updatedAt: '',
+      previewKind: node.previewKind,
+    })
+  }
 }
 
 async function loadRoot() {

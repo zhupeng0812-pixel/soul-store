@@ -40,6 +40,29 @@ test('mergeState normalizes workspace view state and new settings', () => {
   assert.equal(merged.workspaceStates[0].selectedFile, 'materials/brief.md')
   assert.equal(merged.settings.workspace.confirmBeforeDiscardingChanges, false)
   assert.equal(merged.settings.workspace.reopenLastWorkspaceOnLaunch, true)
+  assert.deepEqual(merged.settings.modelProviders, [])
+  assert.deepEqual(merged.settings.models, [])
+})
+
+test('mergeState migrates legacy modelProfiles into provider and model catalog', () => {
+  const merged = mergeState({
+    settings: {
+      modelProfiles: [{
+        profileId: 'legacy-1',
+        name: '历史 Qwen',
+        providerType: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        modelName: 'qwen2.5-coder:7b',
+        apiKeyRef: 'legacy-secret',
+        supportsTools: true,
+      }],
+    },
+  })
+
+  assert.equal(merged.settings.modelProviders.length, 1)
+  assert.equal(merged.settings.models.length, 1)
+  assert.equal(merged.settings.modelProviders[0].apiType, 'ollama')
+  assert.equal(merged.settings.models[0].name, 'qwen2.5-coder:7b')
 })
 
 test('updateWorkspaceViewStateInMemory creates and updates persisted workspace view state', () => {

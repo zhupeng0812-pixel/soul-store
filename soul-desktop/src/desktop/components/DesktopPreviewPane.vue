@@ -202,8 +202,8 @@ watch(
 )
 
 watch(
-  () => props.entry?.relativePath,
-  (relativePath) => {
+  () => [props.entry?.relativePath, props.entry?.updatedAt],
+  ([relativePath]) => {
     if (!relativePath || props.entry?.isDir) {
       return
     }

@@ -44,6 +44,7 @@ import {
   respondDesktopTool,
   setRuntimeEventBroadcaster,
   startDesktopRun,
+  testDesktopProvider,
   testDesktopModel,
 } from './runtime-manager.mjs'
 import {
@@ -207,6 +208,7 @@ function registerHandlers() {
   ipcMain.handle('desktop:runtime:start-run', (_event, payload) => startDesktopRun(payload))
   ipcMain.handle('desktop:runtime:cancel-run', (_event, runId) => cancelDesktopRun(runId))
   ipcMain.handle('desktop:runtime:respond-tool', (_event, payload) => respondDesktopTool(payload))
+  ipcMain.handle('desktop:runtime:test-provider', (_event, providerId) => testDesktopProvider(providerId))
   ipcMain.handle('desktop:runtime:test-model', (_event, profileId) => testDesktopModel(profileId))
 
   ipcMain.handle('desktop:cloud:login', (_event, payload) => cloudLogin(payload))

@@ -132,6 +132,7 @@ async function ensureLocalShellFiles(workspace) {
   const profilePath = path.join(shellRoot, 'profile.json')
   const soulPath = path.join(shellRoot, 'SOUL.md')
   const memoryPath = path.join(shellRoot, 'MEMORY.md')
+  const toolsPath = path.join(shellRoot, 'TOOLS.md')
 
   await fs.writeFile(
     profilePath,
@@ -164,6 +165,16 @@ async function ensureLocalShellFiles(workspace) {
     await fs.writeFile(
       memoryPath,
       '# 长期记忆\n\n- 这里记录该工作区的长期偏好、固定背景和常用规范。\n',
+      'utf-8',
+    )
+  }
+
+  try {
+    await fs.access(toolsPath)
+  } catch {
+    await fs.writeFile(
+      toolsPath,
+      '# 工具边界\n\n- 当前默认可用：工作区文件读取、文件写入提议、目录浏览。\n- 当前默认关闭：本地 MCP、任意系统命令、工作区外目录访问。\n',
       'utf-8',
     )
   }
@@ -269,7 +280,9 @@ export async function cloneWorkspaceToLocalTemp(workspaceId, payload) {
     recursive: true,
     force: true,
     errorOnExist: false,
-    filter: (itemPath) => !itemPath.includes(`${path.sep}.trash`),
+    filter: (itemPath) =>
+      !itemPath.includes(`${path.sep}.trash`) &&
+      !itemPath.includes(`${path.sep}.soul-shell`),
   })
   return createWorkspace({
     name: payload.name,
@@ -354,9 +367,12 @@ export async function updateSettings(patch) {
         ...(state.settings.workspace || {}),
         ...((patch && patch.workspace) || {}),
       },
-      modelProfiles: Array.isArray(patch?.modelProfiles)
-        ? patch.modelProfiles
-        : state.settings.modelProfiles,
+      modelProviders: Array.isArray(patch?.modelProviders)
+        ? patch.modelProviders
+        : state.settings.modelProviders,
+      models: Array.isArray(patch?.models)
+        ? patch.models
+        : state.settings.models,
     }
     return state.settings
   })
@@ -378,20 +394,39 @@ export async function setSecret(key, value) {
   return { ok: true }
 }
 
-export async function getModelProfile(profileId) {
+export async function getModelProvider(providerId) {
   const settings = await getSettings()
-  return settings.modelProfiles.find((item) => item.profileId === profileId) || null
+  return settings.modelProviders.find((item) => item.providerId === providerId) || null
+}
+
+export async function getModelConfig(modelId) {
+  const settings = await getSettings()
+  return settings.models.find((item) => item.modelId === modelId) || null
+}
+
+export async function getResolvedModelConfig(modelId) {
+  const settings = await getSettings()
+  const model = settings.models.find((item) => item.modelId === modelId) || null
+  if (!model) return null
+  const provider = settings.modelProviders.find((item) => item.providerId === model.providerId) || null
+  if (!provider) return null
+  return {
+    provider,
+    model,
+  }
 }
 
 function withSessionDefaults(input) {
   const timestamp = nowIso()
+  const modelId = input.modelId || input.modelProfileId || null
   return {
     sessionId: input.sessionId || randomUUID(),
     workspaceId: input.workspaceId,
     backendSessionKey: input.backendSessionKey || null,
     title: input.title || '新会话',
     mode: input.mode || 'ask',
-    modelProfileId: input.modelProfileId || null,
+    modelId,
+    modelProfileId: modelId,
     contextRefs: Array.isArray(input.contextRefs) ? input.contextRefs : [],
     createdAt: input.createdAt || timestamp,
     updatedAt: timestamp,
@@ -716,8 +751,11 @@ export async function exportDiagnostics() {
         uiScale: state.settings.uiScale,
         locale: state.settings.locale,
         theme: state.settings.theme,
-        modelProfileCount: Array.isArray(state.settings.modelProfiles)
-          ? state.settings.modelProfiles.length
+        modelProviderCount: Array.isArray(state.settings.modelProviders)
+          ? state.settings.modelProviders.length
+          : 0,
+        modelCount: Array.isArray(state.settings.models)
+          ? state.settings.models.length
           : 0,
       },
     },

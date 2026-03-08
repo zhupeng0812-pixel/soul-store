@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('desktop', {
     startRun: (payload) => ipcRenderer.invoke('desktop:runtime:start-run', payload),
     cancelRun: (runId) => ipcRenderer.invoke('desktop:runtime:cancel-run', runId),
     respondTool: (payload) => ipcRenderer.invoke('desktop:runtime:respond-tool', payload),
+    testProvider: (providerId) => ipcRenderer.invoke('desktop:runtime:test-provider', providerId),
     testModel: (profileId) => ipcRenderer.invoke('desktop:runtime:test-model', profileId),
     onEvent: (listener) => {
       const wrapped = (_event, payload) => listener(payload)

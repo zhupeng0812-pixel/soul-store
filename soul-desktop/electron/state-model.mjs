@@ -8,6 +8,39 @@ function asArray(value) {
   return Array.isArray(value) ? value : []
 }
 
+function migrateLegacyModelProfiles(profiles) {
+  const providers = []
+  const models = []
+  for (const profile of asArray(profiles)) {
+    const providerId = profile.providerId || `legacy-provider-${profile.profileId || randomUUID()}`
+    const modelId = profile.modelId || profile.profileId || randomUUID()
+    providers.push({
+      providerId,
+      name: profile.providerName || profile.name || 'legacy-provider',
+      displayName: profile.providerDisplayName || profile.name || '历史模型配置',
+      apiType: profile.providerType === 'ollama' ? 'ollama' : 'openai_compatible',
+      baseUrl: profile.baseUrl || '',
+      apiKeyRef: profile.apiKeyRef || '',
+      enabled: profile.enabled !== false,
+      config: profile.config || {},
+    })
+    models.push({
+      modelId,
+      providerId,
+      name: profile.modelName || 'unknown-model',
+      displayName: profile.name || profile.modelName || '历史模型',
+      description: profile.description || '',
+      supportsTools: profile.supportsTools !== false,
+      temperature: profile.temperature ?? 0.2,
+      maxTokens: profile.maxTokens ?? null,
+      enabled: profile.enabled !== false,
+      sortOrder: profile.sortOrder ?? 100,
+      config: profile.config || {},
+    })
+  }
+  return { providers, models }
+}
+
 function normalizeWorkspace(input = {}) {
   const timestamp = input.updatedAt || input.createdAt || nowIso()
   return {
@@ -70,7 +103,8 @@ export function defaultState() {
         restoreTabsOnLaunch: true,
         confirmBeforeDiscardingChanges: true,
       },
-      modelProfiles: [],
+      modelProviders: [],
+      models: [],
     },
     meta: {
       lastOpenedWorkspaceId: null,
@@ -85,6 +119,7 @@ export function defaultState() {
 
 export function mergeState(parsed = {}) {
   const defaults = defaultState()
+  const legacyCatalog = migrateLegacyModelProfiles(parsed.settings?.modelProfiles)
   return {
     ...defaults,
     ...parsed,
@@ -109,7 +144,12 @@ export function mergeState(parsed = {}) {
         ...defaults.settings.workspace,
         ...((parsed.settings && parsed.settings.workspace) || {}),
       },
-      modelProfiles: asArray(parsed.settings?.modelProfiles),
+      modelProviders: asArray(parsed.settings?.modelProviders).length
+        ? asArray(parsed.settings?.modelProviders)
+        : legacyCatalog.providers,
+      models: asArray(parsed.settings?.models).length
+        ? asArray(parsed.settings?.models)
+        : legacyCatalog.models,
     },
     meta: {
       ...defaults.meta,

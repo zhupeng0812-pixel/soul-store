@@ -222,6 +222,7 @@ async function syncRemoteSessionsToState(workspaceId, payloads) {
         backendSessionKey: payload.backendSessionKey,
         title: payload.title,
         mode: 'ask',
+        modelId: null,
         modelProfileId: null,
         contextRefs: [],
         createdAt: payload.createdAt,

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NEmpty, NForm, NFormItem, NInput, NModal, NSpin, NTag, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NForm, NFormItem, NInput, NModal, NSelect, NSpin, NTag, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopFileTree from '../components/DesktopFileTree.vue'
 import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
@@ -25,12 +26,23 @@ const renameWorkspaceVisible = ref(false)
 const workspaceDeleteVisible = ref(false)
 const fileDialogVisible = ref(false)
 const fileDeleteVisible = ref(false)
+const upgradeShellVisible = ref(false)
+const cloneWorkspaceVisible = ref(false)
 const fileDialogMode = ref<'create_file' | 'create_dir' | 'rename'>('create_file')
 const workspaceForm = ref({
   name: '',
 })
 const fileForm = ref({
   relativePath: '',
+})
+const upgradeShellForm = ref({
+  shellName: '',
+  shellDescription: '',
+  memoryPolicy: 'local_persistent',
+})
+const cloneWorkspaceForm = ref({
+  name: '',
+  targetRootPath: '',
 })
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null
@@ -39,18 +51,6 @@ const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const adapter = computed(() => (workspace.value ? createWorkspaceFileAdapter(workspace.value) : null))
 const canEditWorkspace = computed(() => workspace.value?.workspaceType !== 'remote_shell')
 const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
-const panelTitle = computed(() => {
-  if (workspace.value?.workspaceType === 'remote_shell') {
-    return '远程协作将在 Sprint C 补强'
-  }
-  return '本地会话与任务面板将在 Sprint B 补强'
-})
-const panelDescription = computed(() => {
-  if (workspace.value?.workspaceType === 'remote_shell') {
-    return '本轮只冻结远程工作区对象模型和文件适配接口，不在 Sprint A 交付远程消息流与协作面板。'
-  }
-  return '本轮先把工作区、文件系统、编辑器、恢复和设置做实，不提前把 Runtime 原型当成功能完成。'
-})
 
 function defaultSiblingPath(filename: string) {
   if (!selectedEntry.value?.relativePath) return filename
@@ -59,6 +59,10 @@ function defaultSiblingPath(filename: string) {
     parts.pop()
   }
   return [...parts, filename].filter(Boolean).join('/')
+}
+
+function basename(targetPath: string) {
+  return targetPath.split(/[\\/]/).filter(Boolean).pop() || '新工作区'
 }
 
 function queuePersistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
@@ -156,6 +160,60 @@ async function renameWorkspace() {
   message.success('工作区名称已更新')
 }
 
+function openUpgradeShellModal() {
+  if (!workspace.value) return
+  upgradeShellForm.value = {
+    shellName: workspace.value.shellName || `${workspace.value.name} Assistant`,
+    shellDescription: workspace.value.shellDescription || '',
+    memoryPolicy: workspace.value.memoryPolicy === 'none' ? 'local_persistent' : workspace.value.memoryPolicy,
+  }
+  upgradeShellVisible.value = true
+}
+
+async function submitUpgradeShell() {
+  if (!workspace.value || !upgradeShellForm.value.shellName.trim()) return
+  workspace.value = await desktopApi.workspaces.upgradeToLocalShell(workspace.value.workspaceId, {
+    shellName: upgradeShellForm.value.shellName.trim(),
+    shellDescription: upgradeShellForm.value.shellDescription.trim(),
+    memoryPolicy: upgradeShellForm.value.memoryPolicy,
+  })
+  upgradeShellVisible.value = false
+  message.success('已升级为本地 Shell 工作区')
+}
+
+async function pickCloneDirectory() {
+  const selected = await desktopApi.app.selectDirectory()
+  if (!selected) return
+  cloneWorkspaceForm.value.targetRootPath = selected
+  if (!cloneWorkspaceForm.value.name) {
+    cloneWorkspaceForm.value.name = `${basename(selected)} 副本`
+  }
+}
+
+function openCloneWorkspaceModal() {
+  if (!workspace.value) return
+  cloneWorkspaceForm.value = {
+    name: `${workspace.value.name} 副本`,
+    targetRootPath: '',
+  }
+  cloneWorkspaceVisible.value = true
+}
+
+async function submitCloneWorkspace() {
+  if (!workspace.value || !cloneWorkspaceForm.value.name.trim() || !cloneWorkspaceForm.value.targetRootPath.trim()) {
+    message.error('请填写副本名称并选择克隆目录')
+    return
+  }
+  const cloned = await desktopApi.workspaces.cloneToLocalTemp(workspace.value.workspaceId, {
+    name: cloneWorkspaceForm.value.name.trim(),
+    targetRootPath: cloneWorkspaceForm.value.targetRootPath.trim(),
+    shellName: null,
+  })
+  cloneWorkspaceVisible.value = false
+  message.success('已克隆为本地临时工作区')
+  router.push(`/desktop/workspaces/${cloned.workspaceId}`)
+}
+
 async function removeWorkspace() {
   if (!workspace.value) return
   await desktopApi.workspaces.delete(workspace.value.workspaceId)
@@ -184,6 +242,26 @@ function handleActivePathChange(filePath: string | null) {
   queuePersistWorkspaceState({ selectedFile: filePath })
 }
 
+async function openWorkspaceFile(relativePath: string) {
+  selectedPath.value = relativePath
+  queuePersistWorkspaceState({ selectedFile: relativePath })
+  await fileTreeRef.value?.refresh()
+}
+
+function handleArtifactSaved() {
+  fileTreeRef.value?.refresh().catch(() => {})
+  if (selectedEntry.value) {
+    selectedEntry.value = {
+      ...selectedEntry.value,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+}
+
+function handleSessionChanged(sessionId: string | null) {
+  queuePersistWorkspaceState({ lastSessionId: sessionId })
+}
+
 onMounted(() => {
   loadWorkspace().catch(() => {})
 })
@@ -200,6 +278,9 @@ onMounted(() => {
               <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'">
                 {{ workspace.workspaceType }}
               </NTag>
+              <NTag v-if="workspace.workspaceType === 'local_shell' && workspace.shellName" size="small" type="warning">
+                {{ workspace.shellName }}
+              </NTag>
             </div>
             <div class="mt-2 text-sm text-stone-500">
               {{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定路径' }}
@@ -211,6 +292,20 @@ onMounted(() => {
           <div class="flex flex-wrap gap-2">
             <NButton v-if="canEditWorkspace" type="primary" strong @click="openFileDialog('create_file')">新建文件</NButton>
             <NButton v-if="canEditWorkspace" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
+            <NButton
+              v-if="workspace.workspaceType === 'local_temp'"
+              tertiary
+              @click="openUpgradeShellModal"
+            >
+              注册为本地 Shell
+            </NButton>
+            <NButton
+              v-if="workspace.workspaceType === 'local_shell'"
+              tertiary
+              @click="openCloneWorkspaceModal"
+            >
+              克隆为临时工作区
+            </NButton>
             <NButton v-if="canEditWorkspace" tertiary @click="renameWorkspaceVisible = true">重命名工作区</NButton>
             <NButton v-if="canEditWorkspace" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
             <NButton v-if="canEditWorkspace" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
@@ -221,7 +316,7 @@ onMounted(() => {
 
       <div
         v-if="workspace.workspaceType !== 'remote_shell'"
-        class="grid h-[calc(100vh-13.5rem)] min-h-[520px] grid-cols-[280px_minmax(0,1fr)_320px] gap-4"
+        class="grid h-[calc(100vh-13.5rem)] min-h-[520px] grid-cols-[260px_minmax(0,1.1fr)_minmax(520px,0.95fr)] gap-4"
       >
         <DesktopFileTree
           ref="fileTreeRef"
@@ -240,17 +335,14 @@ onMounted(() => {
           @state-change="handlePreviewStateChange"
           @active-path-change="handleActivePathChange"
         />
-        <div class="flex h-full flex-col rounded-3xl border border-stone-200 bg-white p-5">
-          <div class="text-sm font-medium text-stone-700">{{ panelTitle }}</div>
-          <div class="mt-3 text-sm leading-7 text-stone-500">{{ panelDescription }}</div>
-          <div class="mt-6 rounded-2xl border border-dashed border-stone-200 bg-stone-50 p-4 text-sm leading-7 text-stone-600">
-            <div>当前 Sprint A 已交付重点：</div>
-            <div>1. 工作区对象模型与本地状态恢复</div>
-            <div>2. 文件树、编辑器、脏状态与页签恢复</div>
-            <div>3. 正式文件操作交互与回收区删除</div>
-            <div>4. 本地设置、诊断和版本信息基础</div>
-          </div>
-        </div>
+        <DesktopAssistantPanel
+          :workspace="workspace"
+          :current-entry="selectedEntry"
+          :initial-session-id="workspaceState?.lastSessionId || null"
+          @artifact-saved="handleArtifactSaved"
+          @open-file="openWorkspaceFile"
+          @session-changed="handleSessionChanged"
+        />
       </div>
       <div v-else class="grid gap-4 md:grid-cols-2">
         <div class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
@@ -324,5 +416,54 @@ onMounted(() => {
       danger
       @confirm="removeWorkspace"
     />
+    <NModal v-model:show="upgradeShellVisible" preset="card" class="w-[560px]" title="注册为本地 Shell">
+      <NForm label-placement="top">
+        <NFormItem label="Shell 名称">
+          <NInput v-model:value="upgradeShellForm.shellName" placeholder="例如：活动复盘助手" />
+        </NFormItem>
+        <NFormItem label="角色描述">
+          <NInput
+            v-model:value="upgradeShellForm.shellDescription"
+            type="textarea"
+            :autosize="{ minRows: 3, maxRows: 5 }"
+            placeholder="描述这个本地 Shell 的长期职责和工作边界"
+          />
+        </NFormItem>
+        <NFormItem label="记忆策略">
+          <NSelect
+            v-model:value="upgradeShellForm.memoryPolicy"
+            :options="[
+              { label: '本地持久记忆', value: 'local_persistent' },
+              { label: '本地轻量记忆', value: 'local_lightweight' },
+            ]"
+          />
+        </NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="upgradeShellVisible = false">取消</NButton>
+          <NButton type="primary" strong @click="submitUpgradeShell">确认升级</NButton>
+        </div>
+      </template>
+    </NModal>
+    <NModal v-model:show="cloneWorkspaceVisible" preset="card" class="w-[560px]" title="克隆为临时工作区">
+      <NForm label-placement="top">
+        <NFormItem label="新工作区名称">
+          <NInput v-model:value="cloneWorkspaceForm.name" placeholder="例如：活动复盘助手 副本" />
+        </NFormItem>
+        <NFormItem label="目标目录">
+          <div class="flex gap-2">
+            <NInput v-model:value="cloneWorkspaceForm.targetRootPath" readonly placeholder="选择克隆目录" />
+            <NButton tertiary @click="pickCloneDirectory">选择目录</NButton>
+          </div>
+        </NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="cloneWorkspaceVisible = false">取消</NButton>
+          <NButton type="primary" strong @click="submitCloneWorkspace">开始克隆</NButton>
+        </div>
+      </template>
+    </NModal>
   </NSpin>
 </template>

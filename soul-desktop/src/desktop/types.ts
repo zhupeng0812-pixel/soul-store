@@ -4,9 +4,11 @@ export type DesktopWorkspaceType = 'local_temp' | 'local_shell' | 'remote_shell'
 export type DesktopShellBindingType = 'none' | 'local' | 'remote'
 export type DesktopSessionMode = 'ask' | 'plan' | 'agent'
 export type DesktopRunOrigin = 'local' | 'remote'
+export type DesktopModelApiType = 'openai_compatible' | 'ollama'
 export type DesktopRunState =
   | 'created'
   | 'planning'
+  | 'tool_pending'
   | 'waiting_for_approval'
   | 'running'
   | 'completed'
@@ -25,9 +27,12 @@ export type DesktopSensitiveActionStatus =
   | 'failed'
 export type DesktopRuntimeEventType =
   | 'run.created'
+  | 'run.state_changed'
   | 'run.mode_selected'
   | 'run.planning_started'
   | 'run.plan_ready'
+  | 'step.started'
+  | 'step.completed'
   | 'message.delta'
   | 'message.completed'
   | 'tool.proposed'
@@ -71,16 +76,34 @@ export interface DesktopShellBinding {
   orgId: string | null
 }
 
-export interface DesktopModelProfile {
-  profileId: string
+export interface DesktopModelProvider {
+  providerId: string
   name: string
-  providerType: string
+  displayName: string
+  apiType: DesktopModelApiType
   baseUrl: string
-  modelName: string
   apiKeyRef: string
+  enabled: boolean
+  config?: Record<string, unknown>
+}
+
+export interface DesktopModelConfig {
+  modelId: string
+  providerId: string
+  name: string
+  displayName: string
+  description: string
   supportsTools: boolean
   temperature?: number
-  enabled?: boolean
+  maxTokens?: number | null
+  enabled: boolean
+  sortOrder: number
+  config?: Record<string, unknown>
+}
+
+export interface DesktopResolvedModelConfig {
+  provider: DesktopModelProvider
+  model: DesktopModelConfig
 }
 
 export interface DesktopSettings {
@@ -98,7 +121,8 @@ export interface DesktopSettings {
     confirmBeforeDiscardingChanges: boolean
     showHiddenFiles?: boolean
   }
-  modelProfiles: DesktopModelProfile[]
+  modelProviders: DesktopModelProvider[]
+  models: DesktopModelConfig[]
 }
 
 export interface DesktopFileEntry {
@@ -147,7 +171,8 @@ export interface DesktopSession {
   backendSessionKey: string | null
   title: string
   mode: DesktopSessionMode
-  modelProfileId: string | null
+  modelId: string | null
+  modelProfileId?: string | null
   contextRefs: string[]
   createdAt: string
   updatedAt: string
@@ -359,7 +384,7 @@ export interface DesktopBridge {
       workspaceId: string
       title: string
       mode?: DesktopSessionMode
-      modelProfileId?: string | null
+      modelId?: string | null
       contextRefs?: string[]
       backendSessionKey?: string | null
     }): Promise<DesktopSession>
@@ -391,7 +416,7 @@ export interface DesktopBridge {
       sessionId?: string | null
       mode: DesktopSessionMode
       message: string
-      modelProfileId: string
+      modelId: string
       contextRefs: string[]
     }): Promise<{ session: DesktopSession; run: DesktopRun }>
     cancelRun(runId: string): Promise<{ ok: true }>
@@ -401,7 +426,8 @@ export interface DesktopBridge {
       decision: 'approve' | 'reject'
       targetRelativePath?: string
     }): Promise<{ ok: true }>
-    testModel(profileId: string): Promise<DesktopLocalRuntimeTestResult>
+    testProvider(providerId: string): Promise<DesktopLocalRuntimeTestResult>
+    testModel(modelId: string): Promise<DesktopLocalRuntimeTestResult>
     onEvent(listener: (event: DesktopRuntimeEvent) => void): () => void
   }
   cloud: {

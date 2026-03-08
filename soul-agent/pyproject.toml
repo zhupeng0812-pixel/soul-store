@@ -9,6 +9,7 @@ dependencies = [
     "rich>=13.0",
     "httpx>=0.28",
     "pydantic>=2.10",
+    "pydantic-ai-slim[openai]>=1.0.10",
     "pydantic-settings>=2.7",
     "aiosqlite>=0.20",
     "watchfiles>=0.22",
