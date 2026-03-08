@@ -26,7 +26,7 @@ const message = useMessage()
 const loading = ref(true)
 const providers = ref<ModelProviderResponse[]>([])
 const models = ref<ModelResponse[]>([])
-const expandedNames = ref<string[]>([])
+const expandedProviderId = ref<string | null>(null)
 
 const breadcrumbItems = [
   { label: '总览', path: '/' },
@@ -80,6 +80,14 @@ function getProviderModelCount(providerId: string) {
   return modelsByProvider.value.get(providerId)?.length ?? 0
 }
 
+function getEnabledModelCount(providerId: string) {
+  return modelsByProvider.value.get(providerId)?.filter((model) => model.enabled).length ?? 0
+}
+
+function getReasoningModelCount(providerId: string) {
+  return modelsByProvider.value.get(providerId)?.filter((model) => model.reasoning).length ?? 0
+}
+
 function getProviderHealthType(provider: ModelProviderResponse): 'default' | 'success' | 'error' {
   if (provider.last_check_ok === null) return 'default'
   return provider.last_check_ok ? 'success' : 'error'
@@ -90,14 +98,27 @@ function getProviderHealthLabel(provider: ModelProviderResponse) {
   return provider.last_check_ok ? '● 正常' : '✕ 异常'
 }
 
-function getCapabilityTags(model: ModelResponse) {
-  const tags: Array<{ label: string; type: 'info' | 'success' | 'warning' }> = []
-  if (model.reasoning) tags.push({ label: 'reasoning', type: 'warning' })
-  if (model.input_modalities.includes('image')) tags.push({ label: 'vision', type: 'info' })
-  if (model.input_modalities.includes('audio') || model.output_modalities.includes('audio')) {
-    tags.push({ label: 'audio', type: 'success' })
+function getCapabilityLabels(model: ModelResponse) {
+  const inputModalities = new Set(model.input_modalities.map((item) => item.toLowerCase()))
+  const outputModalities = new Set(model.output_modalities.map((item) => item.toLowerCase()))
+  const labels: string[] = []
+
+  if (model.reasoning) labels.push('reasoning')
+
+  for (const modality of ['text', 'image', 'audio', 'video']) {
+    const hasInput = inputModalities.has(modality)
+    const hasOutput = outputModalities.has(modality)
+    if (!hasInput && !hasOutput) continue
+    if (hasInput && hasOutput) {
+      labels.push(modality)
+    } else if (hasInput) {
+      labels.push(`${modality}-in`)
+    } else {
+      labels.push(`${modality}-out`)
+    }
   }
-  return tags
+
+  return labels
 }
 
 function formatCost(value: number | null): string {
@@ -112,12 +133,34 @@ function formatNumber(value: number | null): string {
   return String(value)
 }
 
+function getProviderInitial(provider: ModelProviderResponse): string {
+  return provider.display_name.trim().slice(0, 1).toUpperCase() || 'M'
+}
+
+function truncateMiddle(value: string, head = 28, tail = 18): string {
+  if (value.length <= head + tail + 3) return value
+  return `${value.slice(0, head)}...${value.slice(-tail)}`
+}
+
+const providerStats = computed(() => {
+  const totalProviders = providers.value.length
+  const enabledProviders = providers.value.filter((provider) => provider.enabled).length
+  const healthyProviders = providers.value.filter((provider) => provider.last_check_ok === true).length
+  const totalModels = models.value.length
+  return {
+    totalProviders,
+    enabledProviders,
+    healthyProviders,
+    totalModels,
+  }
+})
+
 function handleExpandedNamesUpdate(names: string | number | Array<string | number> | null) {
   if (Array.isArray(names)) {
-    expandedNames.value = names.map(String)
+    expandedProviderId.value = names.length > 0 ? String(names[0]) : null
     return
   }
-  expandedNames.value = names == null ? [] : [String(names)]
+  expandedProviderId.value = names == null ? null : String(names)
 }
 
 const showProviderModal = ref(false)
@@ -486,12 +529,15 @@ const modelColumns: DataTableColumns<ModelResponse> = [
   {
     title: '能力',
     key: 'capabilities',
-    width: 180,
+    width: 220,
     render: (row) => {
-      const tags = getCapabilityTags(row)
-      if (!tags.length) return '-'
-      return h(NSpace, { size: 4 }, () =>
-        tags.map((tag) => h(NTag, { size: 'small', type: tag.type, bordered: false, key: tag.label }, () => tag.label)),
+      const labels = getCapabilityLabels(row)
+      if (!labels.length) return '-'
+      const summary = labels.join(' / ')
+      return h(
+        'div',
+        { class: 'truncate text-xs text-gray-600', title: summary },
+        summary,
       )
     },
   },
@@ -556,12 +602,16 @@ async function load() {
   loading.value = true
   try {
     const [providerList, modelList] = await Promise.all([listProviders(), listModels()])
-    const previousExpanded = new Set(expandedNames.value)
+    const previousExpanded = expandedProviderId.value
     providers.value = providerList
     models.value = modelList
-    expandedNames.value = previousExpanded.size
-      ? providerList.filter((provider) => previousExpanded.has(provider.id)).map((provider) => provider.id)
-      : providerList.map((provider) => provider.id)
+    if (providerList.length === 0) {
+      expandedProviderId.value = null
+    } else if (previousExpanded && providerList.some((provider) => provider.id === previousExpanded)) {
+      expandedProviderId.value = previousExpanded
+    } else {
+      expandedProviderId.value = providerList[0]?.id ?? null
+    }
   } finally {
     loading.value = false
   }
@@ -574,12 +624,45 @@ onMounted(load)
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex items-center justify-between gap-3">
-      <p class="text-sm text-gray-500">供应商是一层列表，模型在各供应商下统一管理。</p>
+    <div class="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
+      <div class="space-y-1">
+        <div>
+          <h1 class="text-xl font-semibold text-gray-900">模型供应商与模型目录</h1>
+          <p class="mt-1 text-sm leading-6 text-gray-500">
+            供应商负责连接与鉴权，模型负责能力、成本与排序。页面按单开手风琴组织，一次聚焦一个 Provider。
+          </p>
+        </div>
+      </div>
       <NSpace>
         <NButton :loading="probingAll" @click="handleProbeAll">批量健康检测</NButton>
         <NButton type="primary" @click="openCreateProvider">添加供应商</NButton>
       </NSpace>
+    </div>
+
+    <div
+      v-if="providers.length > 0"
+      class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+    >
+      <div class="border border-gray-200 bg-white px-4 py-3 shadow-sm">
+        <div class="text-xs uppercase tracking-wide text-gray-400">Providers</div>
+        <div class="mt-1 text-2xl font-semibold text-gray-900">{{ providerStats.totalProviders }}</div>
+        <div class="mt-0.5 text-sm text-gray-500">当前已配置的模型供应商</div>
+      </div>
+      <div class="border border-gray-200 bg-white px-4 py-3 shadow-sm">
+        <div class="text-xs uppercase tracking-wide text-gray-400">Enabled</div>
+        <div class="mt-1 text-2xl font-semibold text-emerald-600">{{ providerStats.enabledProviders }}</div>
+        <div class="mt-0.5 text-sm text-gray-500">处于启用状态的供应商</div>
+      </div>
+      <div class="border border-gray-200 bg-white px-4 py-3 shadow-sm">
+        <div class="text-xs uppercase tracking-wide text-gray-400">Healthy</div>
+        <div class="mt-1 text-2xl font-semibold text-sky-600">{{ providerStats.healthyProviders }}</div>
+        <div class="mt-0.5 text-sm text-gray-500">最近健康检测通过</div>
+      </div>
+      <div class="border border-gray-200 bg-white px-4 py-3 shadow-sm">
+        <div class="text-xs uppercase tracking-wide text-gray-400">Models</div>
+        <div class="mt-1 text-2xl font-semibold text-violet-600">{{ providerStats.totalModels }}</div>
+        <div class="mt-0.5 text-sm text-gray-500">所有 Provider 下的模型总数</div>
+      </div>
     </div>
 
     <NSpin :show="loading">
@@ -592,7 +675,9 @@ onMounted(load)
 
       <NCollapse
         v-else
-        :expanded-names="expandedNames"
+        accordion
+        class="provider-collapse"
+        :expanded-names="expandedProviderId"
         @update:expanded-names="handleExpandedNamesUpdate"
       >
         <NCollapseItem
@@ -601,70 +686,131 @@ onMounted(load)
           :name="provider.id"
         >
           <template #header>
-            <div class="flex min-w-0 items-center gap-2 overflow-hidden">
-              <span class="truncate font-medium">{{ provider.display_name }}</span>
-              <NTag size="small" :bordered="false">{{ provider.name }}</NTag>
-              <NTag size="small" type="info" :bordered="false">{{ provider.api_type }}</NTag>
-              <NTooltip v-if="provider.last_check_at" trigger="hover">
-                <template #trigger>
-                  <NTag size="small" :type="getProviderHealthType(provider)" :bordered="false">
-                    {{ getProviderHealthLabel(provider) }}
+            <div class="flex min-w-0 flex-1 items-start gap-3 overflow-hidden">
+              <div class="flex h-10 w-10 shrink-0 items-center justify-center border border-slate-200 bg-slate-100 text-sm font-semibold text-slate-700">
+                {{ getProviderInitial(provider) }}
+              </div>
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <span class="truncate text-sm font-semibold text-gray-900">{{ provider.display_name }}</span>
+                  <NTag size="small" :bordered="false">{{ provider.name }}</NTag>
+                  <NTag size="small" type="info" :bordered="false">{{ provider.api_type }}</NTag>
+                  <NTooltip v-if="provider.last_check_at" trigger="hover">
+                    <template #trigger>
+                      <NTag size="small" :type="getProviderHealthType(provider)" :bordered="false">
+                        {{ getProviderHealthLabel(provider) }}
+                      </NTag>
+                    </template>
+                    上次检测：{{ formatDate(provider.last_check_at) }}
+                  </NTooltip>
+                  <NTag v-else size="small" :bordered="false">未检测</NTag>
+                  <NTag v-if="provider.is_builtin" size="small" type="success" :bordered="false">
+                    内置
                   </NTag>
-                </template>
-                上次检测：{{ formatDate(provider.last_check_at) }}
-              </NTooltip>
-              <NTag v-else size="small" :bordered="false">未检测</NTag>
-              <NTag v-if="!provider.enabled" size="small" type="warning" :bordered="false">
-                已禁用
-              </NTag>
+                  <NTag v-if="!provider.enabled" size="small" type="warning" :bordered="false">
+                    已禁用
+                  </NTag>
+                </div>
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+                  <span class="max-w-full truncate">Base URL: {{ truncateMiddle(provider.base_url) }}</span>
+                  <span>{{ getProviderModelCount(provider.id) }} 个模型</span>
+                  <span>{{ getEnabledModelCount(provider.id) }} 个启用</span>
+                  <span>{{ getReasoningModelCount(provider.id) }} 个 reasoning</span>
+                  <span>更新于 {{ formatDate(provider.updated_at) }}</span>
+                </div>
+              </div>
             </div>
           </template>
           <template #header-extra>
-            <span class="text-xs text-gray-500">{{ getProviderModelCount(provider.id) }} 个模型</span>
+            <div class="hidden text-right sm:block">
+              <div class="text-xs font-medium text-gray-700">{{ getProviderModelCount(provider.id) }} 个模型</div>
+              <div class="mt-1 text-[11px] text-gray-400">{{ getEnabledModelCount(provider.id) }} 个启用中</div>
+            </div>
           </template>
 
-          <div class="space-y-4">
-            <div class="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
-              <div class="min-w-0 flex-1 space-y-2 text-sm text-gray-600">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-gray-400">Base URL</span>
-                  <code class="break-all rounded bg-white px-2 py-1 text-xs text-gray-700">{{ provider.base_url }}</code>
+          <div class="space-y-3">
+            <div class="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+              <div class="border border-gray-200 bg-slate-50/80 p-3">
+                <div class="flex items-center justify-between gap-3">
+                  <h3 class="text-sm font-semibold text-gray-800">连接与基础信息</h3>
+                  <NTag size="small" :type="getProviderHealthType(provider)" :bordered="false">
+                    {{ getProviderHealthLabel(provider) }}
+                  </NTag>
                 </div>
-                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
-                  <span>模型数：{{ getProviderModelCount(provider.id) }}</span>
-                  <span>创建于：{{ formatDate(provider.created_at) }}</span>
-                  <span>更新于：{{ formatDate(provider.updated_at) }}</span>
-                  <span v-if="provider.last_check_at">最近检测：{{ formatDate(provider.last_check_at) }}</span>
+                <div class="mt-3 border border-white bg-white px-3 py-2.5">
+                  <div class="text-[11px] uppercase tracking-wide text-gray-400">Base URL</div>
+                  <code class="mt-1.5 block break-all text-xs leading-5 text-gray-700">{{ provider.base_url }}</code>
+                </div>
+                <div class="mt-3 grid gap-x-4 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">
+                  <div class="border-t border-white pt-2">
+                    <div class="text-[11px] uppercase tracking-wide text-gray-400">API Type</div>
+                    <div class="mt-1 text-sm font-medium text-gray-800">{{ provider.api_type }}</div>
+                  </div>
+                  <div class="border-t border-white pt-2">
+                    <div class="text-[11px] uppercase tracking-wide text-gray-400">Created</div>
+                    <div class="mt-1 text-sm font-medium text-gray-800">{{ formatDate(provider.created_at) }}</div>
+                  </div>
+                  <div class="border-t border-white pt-2">
+                    <div class="text-[11px] uppercase tracking-wide text-gray-400">Updated</div>
+                    <div class="mt-1 text-sm font-medium text-gray-800">{{ formatDate(provider.updated_at) }}</div>
+                  </div>
+                  <div class="border-t border-white pt-2">
+                    <div class="text-[11px] uppercase tracking-wide text-gray-400">Models</div>
+                    <div class="mt-1 text-sm font-medium text-gray-800">{{ getProviderModelCount(provider.id) }}</div>
+                  </div>
+                  <div class="border-t border-white pt-2">
+                    <div class="text-[11px] uppercase tracking-wide text-gray-400">Enabled Models</div>
+                    <div class="mt-1 text-sm font-medium text-gray-800">{{ getEnabledModelCount(provider.id) }}</div>
+                  </div>
+                  <div class="border-t border-white pt-2">
+                    <div class="text-[11px] uppercase tracking-wide text-gray-400">Last Probe</div>
+                    <div class="mt-1 text-sm font-medium text-gray-800">
+                      {{ provider.last_check_at ? formatDate(provider.last_check_at) : '未检测' }}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-sm text-gray-500">启用</span>
-                <NSwitch
-                  :value="provider.enabled"
-                  @update:value="(value: boolean) => handleToggleProviderEnabled(provider, value)"
-                />
-                <NButton size="small" :loading="probingId === provider.id" @click="handleProbe(provider)">
-                  探测
-                </NButton>
-                <NButton size="small" @click="openEditProvider(provider)">编辑</NButton>
-                <NButton size="small" type="primary" @click="openAddModel(provider.id)">
-                  添加模型
-                </NButton>
-                <NButton v-if="provider.is_builtin" size="small" disabled>内置</NButton>
-                <NPopconfirm v-else @positive-click="handleDeleteProvider(provider.id)">
-                  <template #trigger>
-                    <NButton size="small" type="error">删除</NButton>
-                  </template>
-                  确认删除此供应商？关联的模型也将被删除。
-                </NPopconfirm>
+              <div class="border border-gray-200 bg-white p-3">
+                <div class="flex items-center justify-between gap-3">
+                  <h3 class="text-sm font-semibold text-gray-800">操作面板</h3>
+                  <NSwitch
+                    :value="provider.enabled"
+                    @update:value="(value: boolean) => handleToggleProviderEnabled(provider, value)"
+                  />
+                </div>
+                <div class="mt-3 grid gap-2 sm:grid-cols-2">
+                  <NButton size="small" :loading="probingId === provider.id" @click="handleProbe(provider)">
+                    探测连接
+                  </NButton>
+                  <NButton size="small" @click="openEditProvider(provider)">编辑供应商</NButton>
+                  <NButton size="small" type="primary" @click="openAddModel(provider.id)">
+                    添加模型
+                  </NButton>
+                  <NButton v-if="provider.is_builtin" size="small" disabled>内置 Provider</NButton>
+                  <NPopconfirm v-else @positive-click="handleDeleteProvider(provider.id)">
+                    <template #trigger>
+                      <NButton size="small" type="error">删除供应商</NButton>
+                    </template>
+                    确认删除此供应商？关联的模型也将被删除。
+                  </NPopconfirm>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
+                  <span>Provider：{{ provider.name }}</span>
+                  <span>状态：{{ provider.enabled ? '已启用' : '已禁用' }}</span>
+                  <span>健康：{{ getProviderHealthLabel(provider) }}</span>
+                </div>
               </div>
             </div>
 
-            <div class="space-y-3">
-              <div class="flex items-center justify-between">
-                <h3 class="text-sm font-medium text-gray-700">模型列表</h3>
-                <span class="text-xs text-gray-400">共 {{ getProviderModelCount(provider.id) }} 个</span>
+            <div class="overflow-hidden border border-gray-200 bg-white">
+              <div class="flex flex-col gap-2 border-b border-gray-100 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <h3 class="text-sm font-semibold text-gray-800">模型列表</h3>
+                <div class="flex flex-wrap gap-2">
+                  <NTag size="small" :bordered="false">共 {{ getProviderModelCount(provider.id) }} 个</NTag>
+                  <NTag size="small" type="success" :bordered="false">启用 {{ getEnabledModelCount(provider.id) }}</NTag>
+                  <NTag size="small" type="warning" :bordered="false">reasoning {{ getReasoningModelCount(provider.id) }}</NTag>
+                </div>
               </div>
 
               <NDataTable
@@ -674,10 +820,11 @@ onMounted(load)
                 :row-key="(row: ModelResponse) => row.id"
                 :bordered="false"
                 size="small"
+                :scroll-x="1150"
               />
               <div
                 v-else
-                class="rounded-lg border border-dashed border-gray-200 px-4 py-10 text-center text-sm text-gray-500"
+                class="px-4 py-8 text-center text-sm text-gray-500"
               >
                 暂无模型，点击“添加模型”开始配置。
               </div>
@@ -943,3 +1090,46 @@ onMounted(load)
     </NModal>
   </div>
 </template>
+
+<style scoped>
+.provider-collapse {
+  padding-top: 8px;
+}
+
+.provider-collapse :deep(.n-collapse-item) {
+  border: 1px solid #e5e7eb;
+  border-radius: 0;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.provider-collapse :deep(.n-collapse-item + .n-collapse-item) {
+  margin-top: 10px;
+}
+
+.provider-collapse :deep(.n-collapse-item:first-child) {
+  margin-top: 0 !important;
+}
+
+.provider-collapse :deep(.n-collapse-item:first-child .n-collapse-item__header) {
+  padding-top: 16px;
+}
+
+.provider-collapse :deep(.n-collapse-item__header) {
+  padding: 14px 16px;
+  align-items: flex-start;
+}
+
+.provider-collapse :deep(.n-collapse-item__header-main) {
+  min-width: 0;
+}
+
+.provider-collapse :deep(.n-collapse-item__content-wrapper) {
+  border-top: 1px solid #eef2f7;
+}
+
+.provider-collapse :deep(.n-collapse-item__content-inner) {
+  padding: 14px 16px 16px;
+}
+</style>
