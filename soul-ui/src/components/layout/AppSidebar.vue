@@ -28,41 +28,60 @@ watch(isNarrowScreen, (narrow) => {
 }, { immediate: true })
 
 const iconMap: Record<string, string> = {
-  dashboard: '📊',
-  'souls-templates': '🌀',
-  souls: '🌀',
-  'souls-list': '🌀',
-  'souls-create': '➕',
-  templates: '📄',
-  'templates-list': '📄',
-  'templates-create': '➕',
-  shells: '🖥️',
-  'shells-list': '📋',
-  openclaw: '🤖',
-  'openclaw-list': '📋',
-  'openclaw-create': '➕',
-  ecs: '☁️',
-  'ecs-list': '📋',
-  'ecs-create': '➕',
-  chat: '💬',
-  skills: '🧩',
-  'skills-list': '📋',
-  'skills-create': '➕',
-  models: '🔬',
-  'model-providers': '🔌',
-  'openclaw-images': '📦',
-  playground: '🧪',
-  'token-usage': '🪙',
-  graph: '🔗',
-  'graph-topology': '🌐',
-  'graph-org-tree': '🏢',
+  // 顶级菜单
+  dashboard: '🏠',        // 总览 — 首页
+  chat: '💬',             // 聊天 — 对话气泡
+  graph: '🕸️',           // 数据图 — 网络拓扑
+  'souls-templates': '✨', // 灵魂与模板 — 创造/魂
+  shells: '🐚',           // 壳 — 字面壳
+  openclaw: '🦞',         // OpenClaw — 小龙虾
+  skills: '🧩',           // 技能库 — 拼图/组件
+  models: '🧠',           // 模型 — 大脑/AI
+  ecs: '🗄️',             // ECS — 服务器机柜
+  settings: '🏛️',        // 组织管理 — 机构/柱廊
+  profile: '👤',          // 个人设置 — 单人
+
+  // 灵魂与模板 子项
+  souls: '✨',
+  'souls-list': '🕊️',    // 灵魂列表 — 鸽/自由
+  'souls-create': '🌱',  // 创建灵魂 — 萌芽
+  templates: '📐',
+  'templates-list': '📐', // 模板列表 — 尺规/蓝图
+  'templates-create': '📝', // 创建模板 — 写作
+
+  // 壳 子项
+  'shells-list': '💻',   // 壳列表 — 终端/电脑
+
+  // OpenClaw 子项
+  'openclaw-list': '🤖', // 实例列表 — 机器人
+  'openclaw-create': '⚡', // 创建实例 — 闪电/部署
+  'openclaw-images': '🐳', // 镜像管理 — Docker鲸鱼
+
+  // 技能库 子项
+  'skills-list': '📚',   // 技能列表 — 书库
+  'skills-create': '📤', // 上传技能 — 上传
+
+  // 模型 子项
+  'model-providers': '🔌', // 模型管理 — 插件/供应商
+  playground: '🧪',      // 模型测试 — 实验烧杯
+  'token-usage': '📊',   // Token 统计 — 图表
+
+  // 数据图 子项
+  'graph-topology': '🌐', // 关系图 — 全球网络
+  'graph-org-tree': '🌳', // 组织架构 — 树形结构
+
+  // ECS 子项
+  'ecs-list': '🖥️',     // ECS 列表 — 显示器
+  'ecs-create': '☁️',   // 创建 ECS — 云
+
+  // 组织管理 子项
+  users: '👥',           // 用户 — 多人
+  orgs: '🏢',            // 组织与部门 — 楼宇
+  roles: '🎭',           // 角色 — 面具/权限
+  apikeys: '🔑',         // API Key — 钥匙
+
+  // 其他
   monitoring: '📈',
-  settings: '🏛️',
-  users: '👥',
-  orgs: '🏢',
-  roles: '🔐',
-  apikeys: '🔑',
-  profile: '👤',
 }
 
 function renderIcon(key: string) {
