@@ -3,57 +3,39 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpin } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
-import type { DesktopRemoteWorkspaceSummary, DesktopWorkspace, DesktopWorkspaceType } from '../types'
+import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
+import DesktopWorkspaceCreateModal from '../components/DesktopWorkspaceCreateModal.vue'
+import type { DesktopWorkspace, DesktopWorkspaceType } from '../types'
 
 const router = useRouter()
 const loading = ref(true)
 const workspaces = ref<DesktopWorkspace[]>([])
-const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
-const cloudLoggedIn = ref(false)
+const createModalVisible = ref(false)
+const createModalType = ref<DesktopWorkspaceType>('local_temp')
+const deletingWorkspace = ref<DesktopWorkspace | null>(null)
 
 const grouped = computed(() => ({
   local_temp: workspaces.value.filter((item) => item.workspaceType === 'local_temp'),
   local_shell: workspaces.value.filter((item) => item.workspaceType === 'local_shell'),
-  remote_shell: remoteWorkspaces.value.map((item) => item.workspace),
 }))
-
-function basename(targetPath: string) {
-  return targetPath.split(/[\\/]/).filter(Boolean).pop() || '新工作区'
-}
 
 async function load() {
   loading.value = true
   try {
-    const [allWorkspaces, cloudSession] = await Promise.all([
-      desktopApi.workspaces.list(),
-      desktopApi.cloud.getSession(),
-    ])
+    const allWorkspaces = await desktopApi.workspaces.list()
     workspaces.value = allWorkspaces.filter((item) => item.workspaceType !== 'remote_shell')
-    cloudLoggedIn.value = cloudSession.loggedIn
-    remoteWorkspaces.value = cloudSession.loggedIn
-      ? await desktopApi.cloud.listRemoteWorkspaces()
-      : []
   } finally {
     loading.value = false
   }
 }
 
-async function createWorkspace(workspaceType: DesktopWorkspaceType) {
-  const selected = await desktopApi.app.selectDirectory()
-  if (!selected) return
-  const name = window.prompt('工作区名称', basename(selected))?.trim()
-  if (!name) return
-  const shellName = workspaceType === 'local_shell'
-    ? window.prompt('本地 Shell 名称', `${name} Assistant`)?.trim() || `${name} Assistant`
-    : null
-  const workspace = await desktopApi.workspaces.create({
-    name,
-    workspaceType,
-    shellBindingType: workspaceType === 'local_shell' ? 'local' : 'none',
-    shellName,
-    localRootPath: selected,
-  })
+function openCreateModal(workspaceType: DesktopWorkspaceType) {
+  createModalType.value = workspaceType
+  createModalVisible.value = true
+}
+
+function handleWorkspaceCreated(workspace: DesktopWorkspace) {
   router.push(`/desktop/workspaces/${workspace.workspaceId}`)
 }
 
@@ -62,13 +44,16 @@ async function toggleFavorite(workspace: DesktopWorkspace) {
   await load()
 }
 
-async function removeWorkspace(workspace: DesktopWorkspace) {
-  if (!window.confirm(`确认移除工作区「${workspace.name}」？`)) return
-  await desktopApi.workspaces.delete(workspace.workspaceId)
+async function removeWorkspace() {
+  if (!deletingWorkspace.value) return
+  await desktopApi.workspaces.delete(deletingWorkspace.value.workspaceId)
+  deletingWorkspace.value = null
   await load()
 }
 
-onMounted(load)
+onMounted(() => {
+  load().catch(() => {})
+})
 </script>
 
 <template>
@@ -76,11 +61,13 @@ onMounted(load)
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
       <div>
         <div class="text-lg font-semibold">工作区总览</div>
-        <div class="text-sm text-stone-500">工作区是桌面端的一级对象，每个工作区绑定一个智能体容器。</div>
+        <div class="text-sm text-stone-500">
+          Sprint A 只交付本地工作区闭环。远程 Shell 工作区将在 Sprint C 补强。
+        </div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <NButton type="primary" strong @click="createWorkspace('local_temp')">新建临时工作区</NButton>
-        <NButton tertiary strong @click="createWorkspace('local_shell')">新建本地 Shell 工作区</NButton>
+        <NButton type="primary" strong @click="openCreateModal('local_temp')">新建临时工作区</NButton>
+        <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
       </div>
     </div>
 
@@ -95,7 +82,7 @@ onMounted(load)
               :workspace="workspace"
               @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
               @favorite="toggleFavorite"
-              @delete="removeWorkspace"
+              @delete="deletingWorkspace = workspace"
             />
           </div>
           <NEmpty v-else description="暂无本地临时工作区" />
@@ -110,7 +97,7 @@ onMounted(load)
               :workspace="workspace"
               @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
               @favorite="toggleFavorite"
-              @delete="removeWorkspace"
+              @delete="deletingWorkspace = workspace"
             />
           </div>
           <NEmpty v-else description="暂无本地 Shell 工作区" />
@@ -118,21 +105,27 @@ onMounted(load)
 
         <section class="space-y-4">
           <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">远程 Shell 工作区</div>
-          <div v-if="grouped.remote_shell.length" class="grid gap-4 xl:grid-cols-2">
-            <DesktopWorkspaceCard
-              v-for="workspace in grouped.remote_shell"
-              :key="workspace.workspaceId"
-              :workspace="workspace"
-              @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
-            />
+          <div class="rounded-[1.5rem] border border-dashed border-stone-200 bg-stone-50 p-5 text-sm leading-7 text-stone-600">
+            远程工作区列表、实例绑定和云端协作将放到 Sprint C 交付。本轮只冻结对象模型和入口位置，不做真实联通验收。
           </div>
-          <NEmpty
-            v-else
-            :description="cloudLoggedIn ? '当前账号没有可见的远程实例' : '先去设置页登录云端账号，再加载远程工作区'"
-          />
         </section>
       </template>
       <NEmpty v-else description="还没有工作区，先创建一个开始" />
     </NSpin>
+
+    <DesktopWorkspaceCreateModal
+      v-model:show="createModalVisible"
+      :workspace-type="createModalType"
+      @created="handleWorkspaceCreated"
+    />
+    <DesktopConfirmModal
+      :show="!!deletingWorkspace"
+      title="移除工作区"
+      message="这只会移除桌面端索引，不会删除原始文件目录。"
+      confirm-text="确认移除"
+      danger
+      @update:show="(value) => { if (!value) deletingWorkspace = null }"
+      @confirm="removeWorkspace"
+    />
   </div>
 </template>

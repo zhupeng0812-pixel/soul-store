@@ -1,26 +1,49 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { NButton, NEmpty, NInput, NSpin, NTag, useMessage } from 'naive-ui'
+import { computed, reactive, ref, watch } from 'vue'
+import { NButton, NEmpty, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { Marked } from 'marked'
-import { desktopApi } from '../api/desktop'
-import type { DesktopFileContent, DesktopFileEntry } from '../types'
+import type { DesktopFileAdapter } from '../files/adapters'
+import type { DesktopEditorTab, DesktopFileContent, DesktopFileEntry, DesktopWorkspaceViewState } from '../types'
+import {
+  closeEditorTab,
+  createEditorTabsState,
+  ensureEditorTab,
+  loadEditorTabContent,
+  markEditorTabSaved,
+  serializeEditorTabsState,
+  setActiveEditorTab,
+  updateEditorTabDraft,
+} from '../utils/editor-tabs.mjs'
+import DesktopCodeEditor from './DesktopCodeEditor.vue'
+import DesktopConfirmModal from './DesktopConfirmModal.vue'
 
 const props = defineProps<{
-  workspaceId: string
+  adapter: DesktopFileAdapter
   entry: DesktopFileEntry | null
+  workspaceState?: DesktopWorkspaceViewState | null
+  confirmBeforeDiscarding?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'saved'): void
+  (e: 'state-change', patch: Partial<DesktopWorkspaceViewState>): void
+  (e: 'active-path-change', filePath: string | null): void
 }>()
 
 const message = useMessage()
 const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
-const draft = ref('')
 const saving = ref(false)
+const confirmingClose = ref(false)
+const closingTabPath = ref<string | null>(null)
+const editorState = reactive(createEditorTabsState())
+const fileCache = ref<Record<string, DesktopFileContent>>({})
 
 const marked = new Marked()
+
+const activeTab = computed<DesktopEditorTab | null>(
+  () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
+)
 
 const isTextLike = computed(() => {
   const kind = current.value?.kind
@@ -29,22 +52,41 @@ const isTextLike = computed(() => {
 
 const markdownHtml = computed(() => {
   if (current.value?.kind !== 'markdown') return ''
-  return marked.parse(draft.value) as string
+  return marked.parse(activeTab.value?.draft || '') as string
 })
 
-async function loadFile() {
-  if (!props.entry || props.entry.isDir) {
+function emitState() {
+  const serialized = serializeEditorTabsState(editorState)
+  emit('state-change', {
+    openTabs: serialized.openTabs,
+    activeTab: serialized.activeTab,
+    selectedFile: serialized.activeTab,
+  })
+  emit('active-path-change', serialized.activeTab)
+}
+
+async function loadFile(relativePath: string) {
+  if (!relativePath) {
     current.value = null
-    draft.value = ''
     return
   }
   loading.value = true
   try {
-    current.value = await desktopApi.files.read(props.workspaceId, props.entry.relativePath)
-    draft.value = current.value.content || ''
+    const file = await props.adapter.read(relativePath)
+    fileCache.value = {
+      ...fileCache.value,
+      [relativePath]: file,
+    }
+    current.value = file
+    loadEditorTabContent(editorState, relativePath, {
+      title: relativePath.split('/').pop() || relativePath,
+      kind: file.kind,
+      content: file.content || '',
+      absolutePath: file.absolutePath || null,
+    })
+    emitState()
   } catch (error) {
     current.value = null
-    draft.value = ''
     message.error(error instanceof Error ? error.message : '读取文件失败')
   } finally {
     loading.value = false
@@ -52,11 +94,23 @@ async function loadFile() {
 }
 
 async function saveFile() {
-  if (!props.entry || !isTextLike.value) return
+  if (!activeTab.value || !isTextLike.value) return
   saving.value = true
   try {
-    await desktopApi.files.write(props.workspaceId, props.entry.relativePath, draft.value)
+    await props.adapter.write(activeTab.value.filePath, activeTab.value.draft)
+    markEditorTabSaved(editorState, activeTab.value.filePath, activeTab.value.draft)
+    fileCache.value = {
+      ...fileCache.value,
+      [activeTab.value.filePath]: {
+        ...(fileCache.value[activeTab.value.filePath] || {}),
+        kind: current.value?.kind || activeTab.value.kind,
+        size: activeTab.value.draft.length,
+        content: activeTab.value.draft,
+        absolutePath: activeTab.value.absolutePath || undefined,
+      },
+    }
     message.success('文件已保存')
+    emitState()
     emit('saved')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '保存失败')
@@ -66,29 +120,133 @@ async function saveFile() {
 }
 
 async function openExternally() {
-  if (!current.value?.absolutePath) return
-  await desktopApi.app.openPath(current.value.absolutePath)
+  if (!activeTab.value || !current.value) return
+  await props.adapter.openExternal(activeTab.value.filePath, current.value)
 }
 
-watch(() => [props.workspaceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
+async function revealExternally() {
+  if (!activeTab.value || !current.value) return
+  await props.adapter.reveal(activeTab.value.filePath, current.value)
+}
+
+async function activateTab(filePath: string | null) {
+  if (!filePath) {
+    current.value = null
+    return
+  }
+  setActiveEditorTab(editorState, filePath)
+  current.value = fileCache.value[filePath] || null
+  if (!current.value) {
+    await loadFile(filePath)
+    return
+  }
+  emitState()
+}
+
+function handleDraftChange(value: string) {
+  if (!activeTab.value) return
+  updateEditorTabDraft(editorState, activeTab.value.filePath, value)
+  emitState()
+}
+
+function requestCloseTab(filePath: string) {
+  const target = editorState.tabs.find((tab) => tab.filePath === filePath)
+  if (!target) return
+  if (props.confirmBeforeDiscarding && target.dirty) {
+    closingTabPath.value = filePath
+    confirmingClose.value = true
+    return
+  }
+  closeEditorTab(editorState, filePath)
+  activateTab(editorState.activePath).catch(() => {})
+}
+
+function confirmCloseTab() {
+  if (!closingTabPath.value) return
+  closeEditorTab(editorState, closingTabPath.value)
+  closingTabPath.value = null
+  confirmingClose.value = false
+  activateTab(editorState.activePath).catch(() => {})
+}
+
+async function restoreTabs() {
+  editorState.tabs = []
+  editorState.activePath = null
+  fileCache.value = {}
+  current.value = null
+
+  const restorableTabs = props.workspaceState?.openTabs || []
+  for (const filePath of restorableTabs) {
+    ensureEditorTab(editorState, filePath)
+  }
+  const activePath = props.workspaceState?.activeTab || restorableTabs[0] || null
+  if (activePath) {
+    await loadFile(activePath)
+    for (const filePath of restorableTabs) {
+      if (filePath !== activePath) {
+        ensureEditorTab(editorState, filePath)
+      }
+    }
+    setActiveEditorTab(editorState, activePath)
+    current.value = fileCache.value[activePath] || current.value
+    emitState()
+  }
+}
+
+watch(
+  () => props.adapter.id,
+  () => {
+    restoreTabs().catch(() => {})
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.entry?.relativePath,
+  (relativePath) => {
+    if (!relativePath || props.entry?.isDir) {
+      return
+    }
+    loadFile(relativePath).catch(() => {})
+  },
+)
 </script>
 
 <template>
   <div class="flex h-full flex-col rounded-3xl border border-stone-200 bg-white">
     <div class="flex items-center justify-between border-b border-stone-100 px-4 py-3">
       <div>
-        <div class="text-sm font-medium text-stone-700">{{ entry?.name || '预览区' }}</div>
-        <div class="text-xs text-stone-400">{{ entry?.relativePath || '选择一个文件开始预览' }}</div>
+        <div class="text-sm font-medium text-stone-700">{{ activeTab?.title || '预览区' }}</div>
+        <div class="text-xs text-stone-400">{{ activeTab?.filePath || '选择一个文件开始预览或编辑' }}</div>
       </div>
       <div class="flex gap-2">
         <NTag v-if="current" size="small">{{ current.kind }}</NTag>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
-        <NButton v-if="current?.absolutePath" size="small" tertiary @click="openExternally">外部打开</NButton>
+        <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton>
+        <NButton v-if="current" size="small" tertiary @click="revealExternally">显示位置</NButton>
       </div>
+    </div>
+    <div class="border-b border-stone-100 px-3 py-2">
+      <NTabs
+        type="card"
+        size="small"
+        :value="editorState.activePath"
+        closable
+        @update:value="(value: string) => activateTab(value)"
+        @close="requestCloseTab"
+      >
+        <NTabPane
+          v-for="tab in editorState.tabs"
+          :key="tab.filePath"
+          :name="tab.filePath"
+          :tab="tab.dirty ? `${tab.title} *` : tab.title"
+          closable
+        />
+      </NTabs>
     </div>
     <div class="flex-1 overflow-auto p-4">
       <NSpin :show="loading">
-        <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
+        <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
         <div v-else-if="current?.kind === 'image'" class="flex h-full items-center justify-center">
           <img :src="current.dataUrl" class="max-h-[70vh] rounded-2xl border border-stone-100 object-contain" />
         </div>
@@ -96,10 +254,15 @@ watch(() => [props.workspaceId, props.entry?.relativePath].join('::'), loadFile,
           <iframe :src="current.dataUrl" class="h-full w-full" />
         </div>
         <div v-else-if="isTextLike" class="grid h-full grid-cols-1 gap-4 xl:grid-cols-2">
-          <NInput v-model:value="draft" type="textarea" :autosize="{ minRows: 20, maxRows: 40 }" />
+          <DesktopCodeEditor
+            :model-value="activeTab?.draft || ''"
+            :file-path="activeTab?.filePath || ''"
+            :kind="current?.kind || 'text'"
+            @update:model-value="handleDraftChange"
+          />
           <div class="rounded-2xl border border-stone-100 bg-stone-50 p-4">
             <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
-            <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
+            <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ activeTab?.draft }}</pre>
           </div>
         </div>
         <div v-else class="flex h-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-stone-200 bg-stone-50">
@@ -108,5 +271,13 @@ watch(() => [props.workspaceId, props.entry?.relativePath].join('::'), loadFile,
         </div>
       </NSpin>
     </div>
+    <DesktopConfirmModal
+      v-model:show="confirmingClose"
+      title="关闭未保存的文件页签"
+      message="当前文件还有未保存的修改。确认关闭后，本地未保存内容将被丢弃。"
+      confirm-text="仍然关闭"
+      danger
+      @confirm="confirmCloseTab"
+    />
   </div>
 </template>

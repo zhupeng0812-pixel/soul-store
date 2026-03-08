@@ -27,6 +27,8 @@
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
 - 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
+- 桌面端 Alpha Baseline 总结：`docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md`
+- 桌面端 Rebaseline 执行计划：`docs/plans/desktop/desktop-001-soul-desktop-rebaseline-plan-v1.md`
 - 桌面端交互设计基线：`docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md`
 - 桌面端技术可行性分析：`docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md`
 - 桌面端本地 Shell 持久化与记忆模型：`docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md`

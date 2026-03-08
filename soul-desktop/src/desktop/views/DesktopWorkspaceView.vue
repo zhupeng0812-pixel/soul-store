@@ -1,237 +1,328 @@
 <script setup lang="ts">
-import { onMounted, ref, computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NForm, NFormItem, NInput, NModal, NSpin, NTag, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
-import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
+import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopFileTree from '../components/DesktopFileTree.vue'
 import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
-import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
-import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
-import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
-import type { DesktopFileEntry, DesktopWorkspace } from '../types'
+import { createWorkspaceFileAdapter } from '../files/adapters'
+import type { DesktopFileEntry, DesktopSettings, DesktopWorkspace, DesktopWorkspaceViewState } from '../types'
 
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 
 const workspace = ref<DesktopWorkspace | null>(null)
+const workspaceState = ref<DesktopWorkspaceViewState | null>(null)
+const settings = ref<DesktopSettings | null>(null)
 const selectedEntry = ref<DesktopFileEntry | null>(null)
+const selectedPath = ref<string | null>(null)
 const loading = ref(true)
 const fileTreeRef = ref<InstanceType<typeof DesktopFileTree> | null>(null)
-const remoteFileTreeRef = ref<InstanceType<typeof DesktopRemoteFileTree> | null>(null)
+
+const renameWorkspaceVisible = ref(false)
+const workspaceDeleteVisible = ref(false)
+const fileDialogVisible = ref(false)
+const fileDeleteVisible = ref(false)
+const fileDialogMode = ref<'create_file' | 'create_dir' | 'rename'>('create_file')
+const workspaceForm = ref({
+  name: '',
+})
+const fileForm = ref({
+  relativePath: '',
+})
+
+let persistTimer: ReturnType<typeof setTimeout> | null = null
 
 const workspaceId = computed(() => String(route.params.workspaceId || ''))
-const isLocalWorkspace = computed(() => !!workspace.value?.localRootPath)
-const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
-const canUpgradeToLocalShell = computed(() => workspace.value?.workspaceType === 'local_temp')
-const canCloneWorkspace = computed(() => workspace.value?.workspaceType === 'local_shell')
+const adapter = computed(() => (workspace.value ? createWorkspaceFileAdapter(workspace.value) : null))
+const canEditWorkspace = computed(() => workspace.value?.workspaceType !== 'remote_shell')
+const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
+const panelTitle = computed(() => {
+  if (workspace.value?.workspaceType === 'remote_shell') {
+    return '远程协作将在 Sprint C 补强'
+  }
+  return '本地会话与任务面板将在 Sprint B 补强'
+})
+const panelDescription = computed(() => {
+  if (workspace.value?.workspaceType === 'remote_shell') {
+    return '本轮只冻结远程工作区对象模型和文件适配接口，不在 Sprint A 交付远程消息流与协作面板。'
+  }
+  return '本轮先把工作区、文件系统、编辑器、恢复和设置做实，不提前把 Runtime 原型当成功能完成。'
+})
+
+function defaultSiblingPath(filename: string) {
+  if (!selectedEntry.value?.relativePath) return filename
+  const parts = selectedEntry.value.relativePath.split('/')
+  if (!selectedEntry.value.isDir) {
+    parts.pop()
+  }
+  return [...parts, filename].filter(Boolean).join('/')
+}
+
+function queuePersistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
+  if (!workspace.value) return
+  workspaceState.value = {
+    workspaceId: workspace.value.workspaceId,
+    selectedFile: workspaceState.value?.selectedFile || null,
+    expandedKeys: workspaceState.value?.expandedKeys || [],
+    openTabs: workspaceState.value?.openTabs || [],
+    activeTab: workspaceState.value?.activeTab || null,
+    lastSessionId: workspaceState.value?.lastSessionId || null,
+    updatedAt: new Date().toISOString(),
+    ...workspaceState.value,
+    ...patch,
+  }
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+  }
+  persistTimer = setTimeout(() => {
+    desktopApi.workspaceView.updateState(workspace.value!.workspaceId, workspaceState.value || {}).catch(() => {})
+  }, 120)
+}
 
 async function loadWorkspace() {
   loading.value = true
   try {
-    workspace.value = await desktopApi.workspaces.get(workspaceId.value)
-    if (workspace.value) {
-      await desktopApi.workspaces.touch(workspace.value.workspaceId)
+    const [nextWorkspace, nextSettings] = await Promise.all([
+      desktopApi.workspaces.get(workspaceId.value),
+      desktopApi.settings.get(),
+    ])
+    workspace.value = nextWorkspace
+    settings.value = nextSettings
+    if (!workspace.value) {
+      return
     }
+    await desktopApi.workspaces.touch(workspace.value.workspaceId)
+    workspaceState.value = await desktopApi.workspaceView.getState(workspace.value.workspaceId)
+    selectedPath.value = workspaceState.value.selectedFile
+    workspaceForm.value.name = workspace.value.name
   } finally {
     loading.value = false
   }
 }
 
-function defaultSiblingPath(filename: string) {
-  if (!selectedEntry.value?.relativePath) return filename
-  const parts = selectedEntry.value.relativePath.split('/')
-  parts.pop()
-  return [...parts, filename].filter(Boolean).join('/')
+function openFileDialog(mode: 'create_file' | 'create_dir' | 'rename') {
+  fileDialogMode.value = mode
+  if (mode === 'create_file') {
+    fileForm.value.relativePath = defaultSiblingPath('untitled.md')
+  } else if (mode === 'create_dir') {
+    fileForm.value.relativePath = defaultSiblingPath('new-folder')
+  } else {
+    fileForm.value.relativePath = selectedEntry.value?.relativePath || ''
+  }
+  fileDialogVisible.value = true
 }
 
-async function createFile() {
-  if (!workspace.value) return
-  const relativePath = window.prompt('输入新文件路径', defaultSiblingPath('untitled.md'))?.trim()
-  if (!relativePath) return
-  if (isRemoteWorkspace.value && workspace.value.remoteInstanceId) {
-    await desktopApi.cloud.writeFile(workspace.value.remoteInstanceId, relativePath, '')
-    await remoteFileTreeRef.value?.refresh()
-  } else {
-    await desktopApi.files.write(workspace.value.workspaceId, relativePath, '')
-    await fileTreeRef.value?.refresh()
+async function submitFileDialog() {
+  if (!adapter.value || !fileForm.value.relativePath.trim()) {
+    return
   }
-  message.success('文件已创建')
-}
-
-async function createDirectory() {
-  if (!workspace.value) return
-  const relativePath = window.prompt('输入新目录路径', defaultSiblingPath('new-folder'))?.trim()
-  if (!relativePath) return
-  if (isRemoteWorkspace.value && workspace.value.remoteInstanceId) {
-    await desktopApi.cloud.mkdir(workspace.value.remoteInstanceId, relativePath)
-    await remoteFileTreeRef.value?.refresh()
-  } else {
-    await desktopApi.files.mkdir(workspace.value.workspaceId, relativePath)
-    await fileTreeRef.value?.refresh()
+  const targetPath = fileForm.value.relativePath.trim()
+  if (fileDialogMode.value === 'create_file') {
+    await adapter.value.write(targetPath, '')
+    message.success('文件已创建')
+  } else if (fileDialogMode.value === 'create_dir') {
+    await adapter.value.mkdir(targetPath)
+    message.success('目录已创建')
+  } else if (selectedEntry.value) {
+    await adapter.value.rename(selectedEntry.value.relativePath, targetPath)
+    message.success('已重命名')
   }
-  message.success('目录已创建')
-}
-
-async function renameSelected() {
-  if (!workspace.value || !selectedEntry.value) return
-  const nextPath = window.prompt('输入新的路径', selectedEntry.value.relativePath)?.trim()
-  if (!nextPath || nextPath === selectedEntry.value.relativePath) return
-  if (isRemoteWorkspace.value && workspace.value.remoteInstanceId) {
-    await desktopApi.cloud.renameFile(
-      workspace.value.remoteInstanceId,
-      selectedEntry.value.relativePath,
-      nextPath,
-    )
-    await remoteFileTreeRef.value?.refresh()
-  } else {
-    await desktopApi.files.rename(workspace.value.workspaceId, selectedEntry.value.relativePath, nextPath)
-    await fileTreeRef.value?.refresh()
-  }
-  message.success('已重命名')
-  selectedEntry.value = null
+  fileDialogVisible.value = false
+  await fileTreeRef.value?.refresh()
+  selectedPath.value = targetPath
+  queuePersistWorkspaceState({ selectedFile: targetPath })
 }
 
 async function deleteSelected() {
-  if (!workspace.value || !selectedEntry.value) return
-  if (!window.confirm(`确认删除 ${selectedEntry.value.name}？该操作会移动到工作区回收区。`)) return
-  if (isRemoteWorkspace.value && workspace.value.remoteInstanceId) {
-    await desktopApi.cloud.deleteFile(workspace.value.remoteInstanceId, selectedEntry.value.relativePath)
-    await remoteFileTreeRef.value?.refresh()
-    message.success('远程文件已删除')
-  } else {
-    await desktopApi.files.delete(workspace.value.workspaceId, selectedEntry.value.relativePath)
-    await fileTreeRef.value?.refresh()
-    message.success('已移动到回收区')
-  }
+  if (!adapter.value || !selectedEntry.value) return
+  await adapter.value.delete(selectedEntry.value.relativePath)
+  fileDeleteVisible.value = false
+  message.success(workspace.value?.workspaceType === 'remote_shell' ? '远程文件已删除' : '已移动到工作区回收区')
   selectedEntry.value = null
+  selectedPath.value = null
+  queuePersistWorkspaceState({ selectedFile: null })
+  await fileTreeRef.value?.refresh()
 }
 
-async function openSelectedExternally() {
-  if (!workspace.value || !selectedEntry.value) return
-  if (isRemoteWorkspace.value) {
-    const targetDir = await desktopApi.app.selectDirectory()
-    if (!targetDir || !workspace.value.remoteInstanceId) return
-    const result = await desktopApi.cloud.downloadFile(
-      workspace.value.remoteInstanceId,
-      selectedEntry.value.relativePath,
-      targetDir,
-    )
-    await desktopApi.app.openPath(result.savedTo)
-    return
-  }
-  const file = await desktopApi.files.read(workspace.value.workspaceId, selectedEntry.value.relativePath)
-  if (file.absolutePath) {
-    await desktopApi.app.openPath(file.absolutePath)
-  }
-}
-
-async function revealSelected() {
-  if (!workspace.value || !selectedEntry.value) return
-  if (isRemoteWorkspace.value) {
-    const targetDir = await desktopApi.app.selectDirectory()
-    if (!targetDir || !workspace.value.remoteInstanceId) return
-    const result = await desktopApi.cloud.downloadFile(
-      workspace.value.remoteInstanceId,
-      selectedEntry.value.relativePath,
-      targetDir,
-    )
-    await desktopApi.app.revealPath(result.savedTo)
-    return
-  }
-  const file = await desktopApi.files.read(workspace.value.workspaceId, selectedEntry.value.relativePath)
-  if (file.absolutePath) {
-    await desktopApi.app.revealPath(file.absolutePath)
-  }
-}
-
-async function upgradeToLocalShell() {
-  if (!workspace.value || !canUpgradeToLocalShell.value) return
-  const shellName = window.prompt('输入本地 Shell 名称', `${workspace.value.name} Assistant`)?.trim()
-  if (!shellName) return
-  const shellDescription = window.prompt('输入本地 Shell 描述', '长期使用的有记忆工作区')?.trim() || ''
-  workspace.value = await desktopApi.workspaces.upgradeToLocalShell(workspace.value.workspaceId, {
-    shellName,
-    shellDescription,
-    memoryPolicy: 'local_persistent',
+async function renameWorkspace() {
+  if (!workspace.value || !workspaceForm.value.name.trim()) return
+  workspace.value = await desktopApi.workspaces.update(workspace.value.workspaceId, {
+    name: workspaceForm.value.name.trim(),
   })
-  message.success('已升级为本地 Shell 工作区')
+  renameWorkspaceVisible.value = false
+  message.success('工作区名称已更新')
 }
 
-async function cloneWorkspace() {
-  if (!workspace.value || !canCloneWorkspace.value) return
-  const targetRootPath = await desktopApi.app.selectDirectory()
-  if (!targetRootPath) return
-  const name = window.prompt('克隆后的工作区名称', `${workspace.value.name} Copy`)?.trim()
-  if (!name) return
-  const clone = await desktopApi.workspaces.cloneToLocalTemp(workspace.value.workspaceId, {
-    targetRootPath,
-    name,
-    shellName: null,
-  })
-  message.success('已克隆为本地临时工作区')
-  await router.push(`/desktop/workspaces/${clone.workspaceId}`)
+async function removeWorkspace() {
+  if (!workspace.value) return
+  await desktopApi.workspaces.delete(workspace.value.workspaceId)
+  message.success('工作区已移除')
+  router.push('/desktop/workspaces')
 }
 
-onMounted(loadWorkspace)
+function handleSelected(entry: DesktopFileEntry | null) {
+  selectedEntry.value = entry
+  if (entry && !entry.isDir) {
+    selectedPath.value = entry.relativePath
+    queuePersistWorkspaceState({ selectedFile: entry.relativePath })
+  }
+}
+
+function handleExpandedChange(keys: string[]) {
+  queuePersistWorkspaceState({ expandedKeys: keys })
+}
+
+function handlePreviewStateChange(patch: Partial<DesktopWorkspaceViewState>) {
+  queuePersistWorkspaceState(patch)
+}
+
+function handleActivePathChange(filePath: string | null) {
+  selectedPath.value = filePath
+  queuePersistWorkspaceState({ selectedFile: filePath })
+}
+
+onMounted(() => {
+  loadWorkspace().catch(() => {})
+})
 </script>
 
 <template>
   <NSpin :show="loading">
-    <div v-if="workspace" class="space-y-4">
+    <div v-if="workspace && adapter" class="space-y-4">
       <div class="rounded-[2rem] border border-stone-200 bg-white px-6 py-5 shadow-sm">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div class="flex items-center gap-2">
               <div class="text-2xl font-semibold">{{ workspace.name }}</div>
-              <NTag size="small" type="info">{{ workspace.workspaceType }}</NTag>
+              <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'">
+                {{ workspace.workspaceType }}
+              </NTag>
             </div>
             <div class="mt-2 text-sm text-stone-500">
               {{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定路径' }}
             </div>
+            <div class="mt-1 text-xs text-stone-400">
+              最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
+            </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <NButton type="primary" strong :disabled="!isLocalWorkspace" @click="createFile">新建文件</NButton>
-            <NButton tertiary :disabled="!isLocalWorkspace" @click="createDirectory">新建目录</NButton>
-            <NButton tertiary v-if="canUpgradeToLocalShell" @click="upgradeToLocalShell">注册为本地 Shell</NButton>
-            <NButton tertiary v-if="canCloneWorkspace" @click="cloneWorkspace">克隆为临时工作区</NButton>
-            <NButton tertiary :disabled="!selectedEntry" @click="renameSelected">重命名</NButton>
-            <NButton tertiary :disabled="!selectedEntry" @click="deleteSelected">删除</NButton>
-            <NButton tertiary :disabled="!selectedEntry" @click="openSelectedExternally">外部打开</NButton>
-            <NButton tertiary :disabled="!selectedEntry" @click="revealSelected">显示位置</NButton>
+            <NButton v-if="canEditWorkspace" type="primary" strong @click="openFileDialog('create_file')">新建文件</NButton>
+            <NButton v-if="canEditWorkspace" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
+            <NButton v-if="canEditWorkspace" tertiary @click="renameWorkspaceVisible = true">重命名工作区</NButton>
+            <NButton v-if="canEditWorkspace" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
+            <NButton v-if="canEditWorkspace" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
+            <NButton tertiary @click="workspaceDeleteVisible = true">移除工作区</NButton>
           </div>
         </div>
       </div>
 
-      <div v-if="isLocalWorkspace" class="grid h-[76vh] grid-cols-[280px_minmax(0,1fr)_320px] gap-4">
-        <DesktopFileTree ref="fileTreeRef" :workspace-id="workspace.workspaceId" @selected="selectedEntry = $event" />
-        <DesktopPreviewPane :workspace-id="workspace.workspaceId" :entry="selectedEntry" @saved="fileTreeRef?.refresh()" />
-        <DesktopAssistantPanel
-          :workspace="workspace"
-          :current-entry="selectedEntry"
-          @artifact-saved="fileTreeRef?.refresh()"
+      <div
+        v-if="workspace.workspaceType !== 'remote_shell'"
+        class="grid h-[76vh] grid-cols-[280px_minmax(0,1fr)_320px] gap-4"
+      >
+        <DesktopFileTree
+          ref="fileTreeRef"
+          :adapter="adapter"
+          :selected-path="selectedPath"
+          :expanded-paths="activeExpandedPaths"
+          @selected="handleSelected"
+          @expanded-change="handleExpandedChange"
         />
-      </div>
-
-      <div v-else class="grid h-[76vh] grid-cols-[280px_minmax(0,1fr)_320px] gap-4">
-        <DesktopRemoteFileTree
-          ref="remoteFileTreeRef"
-          :instance-id="workspace.remoteInstanceId || ''"
-          @selected="selectedEntry = $event"
-        />
-        <DesktopRemotePreviewPane
-          :instance-id="workspace.remoteInstanceId || ''"
+        <DesktopPreviewPane
+          :adapter="adapter"
           :entry="selectedEntry"
-          @saved="remoteFileTreeRef?.refresh()"
+          :workspace-state="workspaceState"
+          :confirm-before-discarding="settings?.workspace.confirmBeforeDiscardingChanges"
+          @saved="fileTreeRef?.refresh()"
+          @state-change="handlePreviewStateChange"
+          @active-path-change="handleActivePathChange"
         />
-        <DesktopRemoteAssistantPanel
-          :workspace="workspace"
-          :current-entry="selectedEntry"
-        />
+        <div class="flex h-full flex-col rounded-3xl border border-stone-200 bg-white p-5">
+          <div class="text-sm font-medium text-stone-700">{{ panelTitle }}</div>
+          <div class="mt-3 text-sm leading-7 text-stone-500">{{ panelDescription }}</div>
+          <div class="mt-6 rounded-2xl border border-dashed border-stone-200 bg-stone-50 p-4 text-sm leading-7 text-stone-600">
+            <div>当前 Sprint A 已交付重点：</div>
+            <div>1. 工作区对象模型与本地状态恢复</div>
+            <div>2. 文件树、编辑器、脏状态与页签恢复</div>
+            <div>3. 正式文件操作交互与回收区删除</div>
+            <div>4. 本地设置、诊断和版本信息基础</div>
+          </div>
+        </div>
+      </div>
+      <div v-else class="grid gap-4 md:grid-cols-2">
+        <div class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
+          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">Sprint A Freeze</div>
+          <div class="mt-3 text-lg font-semibold">远程工作区对象模型已冻结</div>
+          <div class="mt-3 text-sm leading-7 text-stone-600">
+            当前版本只保留远程工作区在桌面端的信息架构位置，不交付真实远程文件操作、消息流和协作会话。
+          </div>
+        </div>
+        <div class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
+          <div class="text-sm font-medium uppercase tracking-[0.25em] text-stone-500">Sprint C</div>
+          <div class="mt-3 text-lg font-semibold">后续补强项</div>
+          <div class="mt-3 space-y-2 text-sm leading-7 text-stone-600">
+            <div>1. 云端登录、权限校验与实例绑定</div>
+            <div>2. 远程文件树、文本编辑、上传下载</div>
+            <div>3. 远程消息流、本地索引和最近结果入口</div>
+            <div>4. 远程错误上下文和恢复链路</div>
+          </div>
+        </div>
       </div>
     </div>
 
     <NEmpty v-else description="工作区不存在或已被移除" />
+
+    <NModal v-model:show="renameWorkspaceVisible" preset="card" class="w-[480px]" title="重命名工作区">
+      <NForm label-placement="top">
+        <NFormItem label="工作区名称">
+          <NInput v-model:value="workspaceForm.name" placeholder="输入新的工作区名称" />
+        </NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="renameWorkspaceVisible = false">取消</NButton>
+          <NButton type="primary" strong @click="renameWorkspace">保存</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="fileDialogVisible"
+      preset="card"
+      class="w-[520px]"
+      :title="fileDialogMode === 'create_file' ? '新建文件' : fileDialogMode === 'create_dir' ? '新建目录' : '重命名文件或目录'"
+    >
+      <NForm label-placement="top">
+        <NFormItem label="相对路径">
+          <NInput v-model:value="fileForm.relativePath" placeholder="例如：outputs/weekly-summary.md" />
+        </NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="fileDialogVisible = false">取消</NButton>
+          <NButton type="primary" strong @click="submitFileDialog">确认</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <DesktopConfirmModal
+      v-model:show="fileDeleteVisible"
+      title="删除当前文件"
+      message="当前删除会先移动到工作区回收区，不会直接永久删除。"
+      confirm-text="移动到回收区"
+      danger
+      @confirm="deleteSelected"
+    />
+    <DesktopConfirmModal
+      v-model:show="workspaceDeleteVisible"
+      title="移除工作区"
+      message="这只会移除桌面端索引，不会删除原始文件目录。"
+      confirm-text="确认移除"
+      danger
+      @confirm="removeWorkspace"
+    />
   </NSpin>
 </template>

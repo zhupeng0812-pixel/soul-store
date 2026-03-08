@@ -15,6 +15,8 @@ export const desktopApi = {
   bridge,
   app: {
     getVersion: () => bridge().app.getVersion(),
+    getLaunchState: () => bridge().app.getLaunchState(),
+    getPaths: () => bridge().app.getPaths(),
     checkForUpdates: () => bridge().app.checkForUpdates(),
     selectDirectory: () => bridge().app.selectDirectory(),
     selectFiles: () => bridge().app.selectFiles(),
@@ -44,6 +46,11 @@ export const desktopApi = {
       workspaceId: string,
       payload: { targetRootPath: string; name: string; shellName?: string | null },
     ) => bridge().workspaces.cloneToLocalTemp(workspaceId, payload),
+  },
+  workspaceView: {
+    getState: (workspaceId: string) => bridge().workspaceView.getState(workspaceId),
+    updateState: (workspaceId: string, patch: Record<string, unknown>) =>
+      bridge().workspaceView.updateState(workspaceId, patch),
   },
   sessions: {
     list: (workspaceId: string) => bridge().sessions.list(workspaceId),

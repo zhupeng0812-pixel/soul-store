@@ -1,34 +1,40 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
-import type { DesktopRemoteWorkspaceSummary, DesktopWorkspace, DesktopWorkspaceType } from '../types'
+import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
+import DesktopWorkspaceCreateModal from '../components/DesktopWorkspaceCreateModal.vue'
+import type { DesktopLaunchState, DesktopWorkspace, DesktopWorkspaceType } from '../types'
 
 const router = useRouter()
 const message = useMessage()
 const loading = ref(true)
 const recentWorkspaces = ref<DesktopWorkspace[]>([])
-const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
 const onboardingCompleted = ref(false)
+const createModalVisible = ref(false)
+const createModalType = ref<DesktopWorkspaceType>('local_temp')
+const deletingWorkspace = ref<DesktopWorkspace | null>(null)
+const launchState = ref<DesktopLaunchState | null>(null)
 
-function basename(targetPath: string) {
-  return targetPath.split(/[\\/]/).filter(Boolean).pop() || '新工作区'
-}
+const canResumeLastWorkspace = computed(
+  () => !!launchState.value?.lastOpenedWorkspaceId && recentWorkspaces.value.some(
+    (item) => item.workspaceId === launchState.value?.lastOpenedWorkspaceId,
+  ),
+)
 
 async function load() {
   loading.value = true
   try {
-    const [recent, cloudSession] = await Promise.all([
+    const [recent, settings, nextLaunchState] = await Promise.all([
       desktopApi.workspaces.listRecent(6),
-      desktopApi.cloud.getSession(),
+      desktopApi.settings.get(),
+      desktopApi.app.getLaunchState(),
     ])
-    recentWorkspaces.value = recent
-    onboardingCompleted.value = (await desktopApi.settings.get()).onboardingCompleted
-    remoteWorkspaces.value = cloudSession.loggedIn
-      ? await desktopApi.cloud.listRemoteWorkspaces()
-      : []
+    recentWorkspaces.value = recent.filter((item) => item.workspaceType !== 'remote_shell')
+    onboardingCompleted.value = settings.onboardingCompleted
+    launchState.value = nextLaunchState
   } finally {
     loading.value = false
   }
@@ -40,22 +46,12 @@ async function completeOnboarding() {
   message.success('已完成桌面端引导')
 }
 
-async function createWorkspace(workspaceType: DesktopWorkspaceType) {
-  const selected = await desktopApi.app.selectDirectory()
-  if (!selected) return
-  const defaultName = basename(selected)
-  const name = window.prompt('工作区名称', defaultName)?.trim()
-  if (!name) return
-  const shellName = workspaceType === 'local_shell'
-    ? window.prompt('本地 Shell 名称', `${name} Assistant`)?.trim() || `${name} Assistant`
-    : null
-  const workspace = await desktopApi.workspaces.create({
-    name,
-    workspaceType,
-    shellBindingType: workspaceType === 'local_shell' ? 'local' : 'none',
-    shellName,
-    localRootPath: selected,
-  })
+function openCreateModal(workspaceType: DesktopWorkspaceType) {
+  createModalType.value = workspaceType
+  createModalVisible.value = true
+}
+
+async function handleWorkspaceCreated(workspace: DesktopWorkspace) {
   await desktopApi.settings.set({ onboardingCompleted: true })
   message.success('工作区已创建')
   router.push(`/desktop/workspaces/${workspace.workspaceId}`)
@@ -66,28 +62,37 @@ async function toggleFavorite(workspace: DesktopWorkspace) {
   await load()
 }
 
-async function removeWorkspace(workspace: DesktopWorkspace) {
-  if (!window.confirm(`确认移除工作区「${workspace.name}」？这不会删除本地文件。`)) return
-  await desktopApi.workspaces.delete(workspace.workspaceId)
+async function removeWorkspace() {
+  if (!deletingWorkspace.value) return
+  await desktopApi.workspaces.delete(deletingWorkspace.value.workspaceId)
+  deletingWorkspace.value = null
   await load()
 }
 
-onMounted(load)
+function resumeLastWorkspace() {
+  if (!launchState.value?.lastOpenedWorkspaceId) return
+  router.push(`/desktop/workspaces/${launchState.value.lastOpenedWorkspaceId}`)
+}
+
+onMounted(() => {
+  load().catch(() => {})
+})
 </script>
 
 <template>
   <div class="space-y-6">
     <section class="rounded-[2rem] bg-gradient-to-br from-[#f2dcc8] via-[#f8efe7] to-[#d8e6f2] p-8 shadow-sm">
       <div class="max-w-3xl">
-        <div class="text-xs uppercase tracking-[0.35em] text-stone-500">Soul Desktop</div>
-        <h1 class="mt-3 text-4xl font-semibold tracking-tight text-stone-900">今天从哪个工作区开始？</h1>
+        <div class="text-xs uppercase tracking-[0.35em] text-stone-500">Soul Desktop Sprint A</div>
+        <h1 class="mt-3 text-4xl font-semibold tracking-tight text-stone-900">先把工作区和文件系统做成稳定工作台</h1>
         <p class="mt-4 max-w-2xl text-base leading-7 text-stone-600">
-          当前版本已经支持本地工作区、ask / plan / agent 共创、远程 Shell 工作区、技能中心和交接导出。
+          当前迭代只聚焦本地工作区、文件编辑、恢复链路和设置基础，不把后续 Sprint 的能力提前包装成已完成。
         </p>
         <div class="mt-6 flex flex-wrap gap-3">
-          <NButton type="primary" strong @click="createWorkspace('local_temp')">新建临时工作区</NButton>
-          <NButton tertiary strong @click="createWorkspace('local_shell')">新建本地 Shell 工作区</NButton>
+          <NButton type="primary" strong @click="openCreateModal('local_temp')">新建临时工作区</NButton>
+          <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
           <NButton secondary @click="router.push('/desktop/settings')">打开设置</NButton>
+          <NButton v-if="canResumeLastWorkspace" secondary @click="resumeLastWorkspace">继续上次工作</NButton>
         </div>
       </div>
     </section>
@@ -102,32 +107,27 @@ onMounted(load)
           <div class="mt-3 space-y-2 text-sm leading-7 text-amber-900">
             <div>1. 本地临时工作区：快速共创，不保留长期身份。</div>
             <div>2. 本地 Shell 工作区：有长期记忆，适合持续使用。</div>
-            <div>3. 远程 Shell 工作区：复用云端实例，只展示消息流和日志摘要。</div>
+            <div>3. 远程 Shell 工作区将在 Sprint C 补强。</div>
           </div>
         </div>
         <NButton type="primary" strong @click="completeOnboarding">我知道了</NButton>
       </div>
     </section>
 
-    <section class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
-      <div class="mb-4 flex items-center justify-between">
+    <section
+      v-if="launchState && !launchState.previousExitWasClean && canResumeLastWorkspace"
+      class="rounded-[2rem] border border-rose-200 bg-rose-50 p-6 shadow-sm"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div class="text-lg font-semibold">远程协作入口</div>
-          <div class="text-sm text-stone-500">登录云端账号后，桌面端可以直接进入你有权限的远程实例。</div>
+          <div class="text-lg font-semibold text-rose-900">检测到上次退出可能不完整</div>
+          <div class="mt-2 text-sm leading-7 text-rose-900">
+            可以从最近的工作区继续恢复。上次文件入口：
+            <span class="font-medium">{{ launchState.lastOpenedFile || '未记录具体文件' }}</span>
+          </div>
         </div>
-        <NButton tertiary @click="router.push('/desktop/workspaces')">查看远程工作区</NButton>
+        <NButton type="primary" strong @click="resumeLastWorkspace">恢复上次工作区</NButton>
       </div>
-      <NSpin :show="loading">
-        <NEmpty v-if="remoteWorkspaces.length === 0" description="暂无远程工作区，或当前还未登录云端账号" />
-        <div v-else class="grid gap-4 xl:grid-cols-2">
-          <DesktopWorkspaceCard
-            v-for="item in remoteWorkspaces.slice(0, 4)"
-            :key="item.workspace.workspaceId"
-            :workspace="item.workspace"
-            @open="router.push(`/desktop/workspaces/${item.workspace.workspaceId}`)"
-          />
-        </div>
-      </NSpin>
     </section>
 
     <section class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
@@ -148,10 +148,34 @@ onMounted(load)
             :workspace="workspace"
             @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
             @favorite="toggleFavorite"
-            @delete="removeWorkspace"
+            @delete="deletingWorkspace = workspace"
           />
         </div>
       </NSpin>
     </section>
+
+    <section class="rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm">
+      <div class="text-lg font-semibold">后续 Sprint 入口</div>
+      <div class="mt-3 space-y-2 text-sm leading-7 text-stone-600">
+        <div>Sprint B：本地 Runtime、ask / plan / agent 和任务步骤流。</div>
+        <div>Sprint C：远程 Shell 工作区、远程消息流与云端协作。</div>
+        <div>Sprint D：技能中心、交接导出、打包发布与诊断收口。</div>
+      </div>
+    </section>
+
+    <DesktopWorkspaceCreateModal
+      v-model:show="createModalVisible"
+      :workspace-type="createModalType"
+      @created="handleWorkspaceCreated"
+    />
+    <DesktopConfirmModal
+      :show="!!deletingWorkspace"
+      title="移除工作区"
+      message="这只会移除桌面端索引，不会删除原始文件目录。"
+      confirm-text="确认移除"
+      danger
+      @update:show="(value) => { if (!value) deletingWorkspace = null }"
+      @confirm="removeWorkspace"
+    />
   </div>
 </template>

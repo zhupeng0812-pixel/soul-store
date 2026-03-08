@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
 import { NAlert, NEmpty, NSpin, NTree, type TreeOption } from 'naive-ui'
-import { desktopApi } from '../api/desktop'
+import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopFileEntry } from '../types'
 
 interface FileTreeNode extends TreeOption {
@@ -14,11 +14,14 @@ interface FileTreeNode extends TreeOption {
 }
 
 const props = defineProps<{
-  workspaceId: string
+  adapter: DesktopFileAdapter
+  selectedPath?: string | null
+  expandedPaths?: string[]
 }>()
 
 const emit = defineEmits<{
   (e: 'selected', entry: DesktopFileEntry | null): void
+  (e: 'expanded-change', keys: string[]): void
 }>()
 
 const loading = ref(false)
@@ -51,13 +54,54 @@ function findNode(nodes: FileTreeNode[], key: string): FileTreeNode | null {
   return null
 }
 
+async function loadChildren(node: FileTreeNode) {
+  if (!node.isDir || loadedKeys.value.has(node.relativePath)) return
+  const entries = await props.adapter.list(node.relativePath)
+  node.children = entriesToNodes(entries)
+  loadedKeys.value.add(node.relativePath)
+  treeData.value = [...treeData.value]
+}
+
+async function restoreSelection(targetPath: string | null) {
+  if (!targetPath) {
+    selectedKeys.value = []
+    return
+  }
+  const parts = targetPath.split('/').filter(Boolean)
+  let currentPath = ''
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    const segment = parts[index]
+    if (!segment) continue
+    currentPath = currentPath ? `${currentPath}/${segment}` : segment
+    if (!expandedKeys.value.includes(currentPath)) {
+      expandedKeys.value = [...expandedKeys.value, currentPath]
+    }
+    const node = findNode(treeData.value, currentPath)
+    if (node) {
+      await loadChildren(node)
+    }
+  }
+  selectedKeys.value = [targetPath]
+}
+
 async function loadRoot() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const entries = await desktopApi.files.list(props.workspaceId)
+    const entries = await props.adapter.list()
     treeData.value = entriesToNodes(entries)
     loadedKeys.value = new Set([''])
+    expandedKeys.value = [...(props.expandedPaths || [])]
+    if (expandedKeys.value.length) {
+      emit('expanded-change', expandedKeys.value)
+      for (const key of expandedKeys.value) {
+        const node = findNode(treeData.value, key)
+        if (node) {
+          await loadChildren(node)
+        }
+      }
+    }
+    await restoreSelection(props.selectedPath || null)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '加载文件树失败'
   } finally {
@@ -65,16 +109,9 @@ async function loadRoot() {
   }
 }
 
-async function loadChildren(node: FileTreeNode) {
-  if (!node.isDir || loadedKeys.value.has(node.relativePath)) return
-  const entries = await desktopApi.files.list(props.workspaceId, node.relativePath)
-  node.children = entriesToNodes(entries)
-  loadedKeys.value.add(node.relativePath)
-  treeData.value = [...treeData.value]
-}
-
 function onExpand(keys: Array<string | number>) {
   expandedKeys.value = keys.map(String)
+  emit('expanded-change', expandedKeys.value)
   for (const key of expandedKeys.value) {
     const node = findNode(treeData.value, key)
     if (node) {
@@ -109,16 +146,28 @@ async function onSelect(keys: Array<string | number>) {
   })
 }
 
-watch(() => props.workspaceId, () => {
-  treeData.value = []
-  expandedKeys.value = []
-  selectedKeys.value = []
-  loadedKeys.value = new Set()
-  emit('selected', null)
-  loadRoot()
-})
+watch(
+  () => props.adapter.id,
+  () => {
+    treeData.value = []
+    expandedKeys.value = []
+    selectedKeys.value = []
+    loadedKeys.value = new Set()
+    emit('selected', null)
+    loadRoot().catch(() => {})
+  },
+)
 
-onMounted(loadRoot)
+watch(
+  () => props.selectedPath,
+  (targetPath) => {
+    restoreSelection(targetPath || null).catch(() => {})
+  },
+)
+
+onMounted(() => {
+  loadRoot().catch(() => {})
+})
 
 defineExpose({ refresh: loadRoot })
 </script>

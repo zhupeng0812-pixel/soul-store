@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   app: {
     getVersion: () => ipcRenderer.invoke('desktop:app:get-version'),
+    getLaunchState: () => ipcRenderer.invoke('desktop:app:get-launch-state'),
+    getPaths: () => ipcRenderer.invoke('desktop:app:get-paths'),
     checkForUpdates: () => ipcRenderer.invoke('desktop:app:check-updates'),
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
@@ -24,6 +26,10 @@ contextBridge.exposeInMainWorld('desktop', {
     touch: (workspaceId) => ipcRenderer.invoke('desktop:workspaces:touch', workspaceId),
     upgradeToLocalShell: (workspaceId, payload) => ipcRenderer.invoke('desktop:workspaces:upgrade-local-shell', workspaceId, payload),
     cloneToLocalTemp: (workspaceId, payload) => ipcRenderer.invoke('desktop:workspaces:clone-local-temp', workspaceId, payload),
+  },
+  workspaceView: {
+    getState: (workspaceId) => ipcRenderer.invoke('desktop:workspace-view:get-state', workspaceId),
+    updateState: (workspaceId, patch) => ipcRenderer.invoke('desktop:workspace-view:update-state', workspaceId, patch),
   },
   sessions: {
     list: (workspaceId) => ipcRenderer.invoke('desktop:sessions:list', workspaceId),

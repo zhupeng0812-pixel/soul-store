@@ -1,13 +1,24 @@
 import { app, safeStorage } from 'electron'
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-
-const TEXT_EXTENSIONS = new Set([
-  '.txt', '.md', '.markdown', '.json', '.yaml', '.yml', '.csv', '.tsv',
-  '.js', '.ts', '.tsx', '.jsx', '.py', '.java', '.go', '.rs', '.css',
-  '.html', '.xml', '.ini', '.toml', '.sql', '.sh', '.bat',
-])
+import {
+  defaultState,
+  getLaunchStateSnapshot,
+  markLaunchExitedClean,
+  markLaunchStarted,
+  mergeState,
+  removeWorkspaceViewState,
+  updateWorkspaceViewStateInMemory,
+  withWorkspaceDefaults,
+} from './state-model.mjs'
+import {
+  deleteWorkspacePathOnDisk,
+  listWorkspaceFilesOnDisk,
+  mkdirWorkspacePathOnDisk,
+  readWorkspaceFileFromDisk,
+  renameWorkspacePathOnDisk,
+  writeWorkspaceFileToDisk,
+} from './workspace-files.mjs'
 
 function nowIso() {
   return new Date().toISOString()
@@ -30,65 +41,6 @@ async function ensureDesktopHome() {
   await fs.mkdir(paths.diagnosticsDir, { recursive: true })
   await fs.mkdir(paths.handoffsDir, { recursive: true })
   return paths
-}
-
-function defaultState() {
-  return {
-    workspaces: [],
-    sessions: [],
-    messages: [],
-    runs: [],
-    runEvents: [],
-    artifacts: [],
-    actionRecords: [],
-    settings: {
-      onboardingCompleted: false,
-      uiScale: 1,
-      locale: 'zh-CN',
-      theme: 'system',
-      defaultWorkspaceType: 'local_temp',
-      account: {
-        serverUrl: '',
-      },
-      modelProfiles: [],
-    },
-    meta: {
-      lastOpenedWorkspaceId: null,
-      updatedAt: nowIso(),
-    },
-  }
-}
-
-function asArray(value) {
-  return Array.isArray(value) ? value : []
-}
-
-function mergeState(parsed) {
-  const defaults = defaultState()
-  return {
-    ...defaults,
-    ...parsed,
-    workspaces: asArray(parsed.workspaces),
-    sessions: asArray(parsed.sessions),
-    messages: asArray(parsed.messages),
-    runs: asArray(parsed.runs),
-    runEvents: asArray(parsed.runEvents),
-    artifacts: asArray(parsed.artifacts),
-    actionRecords: asArray(parsed.actionRecords),
-    settings: {
-      ...defaults.settings,
-      ...(parsed.settings || {}),
-      account: {
-        ...defaults.settings.account,
-        ...((parsed.settings && parsed.settings.account) || {}),
-      },
-      modelProfiles: asArray(parsed.settings?.modelProfiles),
-    },
-    meta: {
-      ...defaults.meta,
-      ...(parsed.meta || {}),
-    },
-  }
 }
 
 export async function readState() {
@@ -144,32 +96,6 @@ async function writeSecrets(nextSecrets) {
     : Buffer.from(raw, 'utf-8')
   await fs.writeFile(paths.secretsFile, payload)
   return nextSecrets
-}
-
-function withWorkspaceDefaults(input) {
-  const timestamp = nowIso()
-  return {
-    workspaceId: input.workspaceId || randomUUID(),
-    name: input.name,
-    workspaceType: input.workspaceType,
-    shellBindingType:
-      input.shellBindingType || (input.workspaceType === 'remote_shell' ? 'remote' : 'none'),
-    shellName: input.shellName || null,
-    shellDescription: input.shellDescription || '',
-    memoryPolicy:
-      input.memoryPolicy || (input.workspaceType === 'local_shell' ? 'local_persistent' : 'none'),
-    localRootPath: input.localRootPath || null,
-    remoteInstanceId: input.remoteInstanceId || null,
-    remoteRootPath: input.remoteRootPath || '',
-    serverOrigin: input.serverOrigin || '',
-    accountId: input.accountId || '',
-    materialRoot: input.materialRoot || 'materials',
-    outputRoot: input.outputRoot || 'outputs',
-    favorite: Boolean(input.favorite),
-    lastOpenedAt: input.lastOpenedAt || timestamp,
-    createdAt: input.createdAt || timestamp,
-    updatedAt: timestamp,
-  }
 }
 
 async function ensureLocalWorkspaceSkeleton(workspace) {
@@ -275,6 +201,7 @@ function deleteWorkspaceCascade(state, workspaceId) {
   state.runEvents = state.runEvents.filter((item) => !runIds.includes(item.runId))
   state.artifacts = state.artifacts.filter((item) => item.workspaceId !== workspaceId)
   state.actionRecords = state.actionRecords.filter((item) => item.workspaceId !== workspaceId)
+  removeWorkspaceViewState(state, workspaceId)
 }
 
 export async function deleteWorkspace(workspaceId) {
@@ -288,7 +215,14 @@ export async function deleteWorkspace(workspaceId) {
 }
 
 export async function touchWorkspace(workspaceId) {
-  return updateWorkspace(workspaceId, { lastOpenedAt: nowIso() })
+  return mutateState((state) => {
+    const target = state.workspaces.find((item) => item.workspaceId === workspaceId)
+    if (!target) throw new Error('Workspace not found')
+    target.lastOpenedAt = nowIso()
+    target.updatedAt = nowIso()
+    state.meta.lastOpenedWorkspaceId = workspaceId
+    return target
+  })
 }
 
 export async function listRecentWorkspaces(limit = 8) {
@@ -355,6 +289,40 @@ export async function upsertRemoteWorkspace(input) {
   })
 }
 
+export async function getWorkspaceViewState(workspaceId) {
+  const state = await readState()
+  return updateWorkspaceViewStateInMemory(state, workspaceId, {})
+}
+
+export async function updateWorkspaceViewState(workspaceId, patch) {
+  return mutateState((state) => updateWorkspaceViewStateInMemory(state, workspaceId, patch))
+}
+
+export async function getLaunchState() {
+  const state = await readState()
+  return getLaunchStateSnapshot(state)
+}
+
+export async function markAppLaunch() {
+  return mutateState((state) => markLaunchStarted(state))
+}
+
+export async function markAppExitClean() {
+  return mutateState((state) => markLaunchExitedClean(state))
+}
+
+export async function getDesktopPathInfo() {
+  const paths = await ensureDesktopHome()
+  return {
+    userData: app.getPath('userData'),
+    desktopHome: paths.root,
+    diagnosticsDir: paths.diagnosticsDir,
+    handoffsDir: paths.handoffsDir,
+    stateFile: paths.stateFile,
+    secretsFile: paths.secretsFile,
+  }
+}
+
 export async function getSettings() {
   const state = await readState()
   return state.settings
@@ -368,6 +336,10 @@ export async function updateSettings(patch) {
       account: {
         ...(state.settings.account || {}),
         ...((patch && patch.account) || {}),
+      },
+      workspace: {
+        ...(state.settings.workspace || {}),
+        ...((patch && patch.workspace) || {}),
       },
       modelProfiles: Array.isArray(patch?.modelProfiles)
         ? patch.modelProfiles
@@ -652,126 +624,53 @@ function ensureLocalWorkspace(workspace) {
   }
 }
 
-function resolveWorkspacePath(workspace, relativePath = '') {
-  ensureLocalWorkspace(workspace)
-  const root = path.resolve(workspace.localRootPath)
-  const target = path.resolve(root, relativePath || '.')
-  if (!(target === root || target.startsWith(`${root}${path.sep}`))) {
-    throw new Error('Path escapes workspace root')
-  }
-  return target
-}
-
-function fileKindForPath(filePath) {
-  const ext = path.extname(filePath).toLowerCase()
-  if (ext === '.md' || ext === '.markdown') return 'markdown'
-  if (ext === '.json') return 'json'
-  if (ext === '.csv' || ext === '.tsv') return 'csv'
-  if (ext === '.pdf') return 'pdf'
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) return 'image'
-  if (TEXT_EXTENSIONS.has(ext)) return 'text'
-  return 'binary'
-}
-
 export async function listWorkspaceFiles(workspaceId, relativePath = '') {
-  const workspace = await getWorkspace(workspaceId)
-  const target = resolveWorkspacePath(workspace, relativePath)
-  const entries = await fs.readdir(target, { withFileTypes: true })
-  const sorted = [...entries].sort((a, b) => {
-    if (a.isDirectory() && !b.isDirectory()) return -1
-    if (!a.isDirectory() && b.isDirectory()) return 1
-    return a.name.localeCompare(b.name)
+  const [workspace, settings] = await Promise.all([
+    getWorkspace(workspaceId),
+    getSettings(),
+  ])
+  ensureLocalWorkspace(workspace)
+  return listWorkspaceFilesOnDisk(workspace.localRootPath, relativePath, {
+    showHiddenFiles: Boolean(settings.workspace?.showHiddenFiles),
   })
-  return Promise.all(sorted.map(async (entry) => {
-    const entryPath = path.join(target, entry.name)
-    const stat = await fs.stat(entryPath)
-    return {
-      key: path.posix.join(relativePath.replace(/\\/g, '/'), entry.name).replace(/^\//, ''),
-      name: entry.name,
-      relativePath: path.posix.join(relativePath.replace(/\\/g, '/'), entry.name).replace(/^\//, ''),
-      isDir: entry.isDirectory(),
-      size: stat.size,
-      updatedAt: stat.mtime.toISOString(),
-      previewKind: entry.isDirectory() ? 'directory' : fileKindForPath(entry.name),
-    }
-  }))
 }
 
 export async function readWorkspaceFile(workspaceId, relativePath) {
   const workspace = await getWorkspace(workspaceId)
-  const target = resolveWorkspacePath(workspace, relativePath)
-  const stat = await fs.stat(target)
-  const kind = fileKindForPath(target)
-  if (kind === 'image' || kind === 'pdf') {
-    const buffer = await fs.readFile(target)
-    const mimeType = kind === 'pdf'
-      ? 'application/pdf'
-      : target.endsWith('.svg')
-        ? 'image/svg+xml'
-        : target.endsWith('.png')
-          ? 'image/png'
-          : 'image/jpeg'
-    return {
-      kind,
-      size: stat.size,
-      mimeType,
-      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
-      absolutePath: target,
-    }
-  }
-  if (kind === 'binary') {
-    return {
-      kind,
-      size: stat.size,
-      absolutePath: target,
-    }
-  }
-  const content = await fs.readFile(target, 'utf-8')
-  return {
-    kind,
-    size: stat.size,
-    content,
-    absolutePath: target,
-  }
+  ensureLocalWorkspace(workspace)
+  return readWorkspaceFileFromDisk(workspace.localRootPath, relativePath)
 }
 
 export async function writeWorkspaceFile(workspaceId, relativePath, content) {
   const workspace = await getWorkspace(workspaceId)
-  const target = resolveWorkspacePath(workspace, relativePath)
-  await fs.mkdir(path.dirname(target), { recursive: true })
-  await fs.writeFile(target, content ?? '', 'utf-8')
+  ensureLocalWorkspace(workspace)
+  await writeWorkspaceFileToDisk(workspace.localRootPath, relativePath, content)
   await touchWorkspace(workspaceId)
   return { ok: true }
 }
 
 export async function mkdirWorkspacePath(workspaceId, relativePath) {
   const workspace = await getWorkspace(workspaceId)
-  const target = resolveWorkspacePath(workspace, relativePath)
-  await fs.mkdir(target, { recursive: true })
+  ensureLocalWorkspace(workspace)
+  await mkdirWorkspacePathOnDisk(workspace.localRootPath, relativePath)
   await touchWorkspace(workspaceId)
   return { ok: true }
 }
 
 export async function renameWorkspacePath(workspaceId, fromRelativePath, toRelativePath) {
   const workspace = await getWorkspace(workspaceId)
-  const fromTarget = resolveWorkspacePath(workspace, fromRelativePath)
-  const toTarget = resolveWorkspacePath(workspace, toRelativePath)
-  await fs.mkdir(path.dirname(toTarget), { recursive: true })
-  await fs.rename(fromTarget, toTarget)
+  ensureLocalWorkspace(workspace)
+  await renameWorkspacePathOnDisk(workspace.localRootPath, fromRelativePath, toRelativePath)
   await touchWorkspace(workspaceId)
   return { ok: true }
 }
 
 export async function deleteWorkspacePath(workspaceId, relativePath) {
   const workspace = await getWorkspace(workspaceId)
-  const target = resolveWorkspacePath(workspace, relativePath)
-  const trashRoot = resolveWorkspacePath(workspace, '.trash')
-  await fs.mkdir(trashRoot, { recursive: true })
-  const trashName = `${path.basename(relativePath)}-${Date.now()}`
-  const trashTarget = path.join(trashRoot, trashName)
-  await fs.rename(target, trashTarget)
+  ensureLocalWorkspace(workspace)
+  const result = await deleteWorkspacePathOnDisk(workspace.localRootPath, relativePath)
   await touchWorkspace(workspaceId)
-  return { ok: true, trashedTo: trashTarget }
+  return result
 }
 
 export async function exportDiagnostics() {

@@ -7,10 +7,13 @@ import {
   deleteWorkspace,
   deleteSession,
   exportDiagnostics,
+  getDesktopPathInfo,
+  getLaunchState,
   getSecret,
   getSettings,
   getSession,
   getWorkspace,
+  getWorkspaceViewState,
   listRunEvents,
   listSessionArtifacts,
   listSessionMessages,
@@ -20,6 +23,8 @@ import {
   listRecentWorkspaces,
   listWorkspaceFiles,
   listWorkspaces,
+  markAppExitClean,
+  markAppLaunch,
   mkdirWorkspacePath,
   readWorkspaceFile,
   cloneWorkspaceToLocalTemp,
@@ -29,6 +34,7 @@ import {
   touchWorkspace,
   updateSettings,
   updateSession,
+  updateWorkspaceViewState,
   updateWorkspace,
   writeWorkspaceFile,
   deleteWorkspacePath,
@@ -110,6 +116,8 @@ function createMainWindow() {
 
 function registerHandlers() {
   ipcMain.handle('desktop:app:get-version', () => app.getVersion())
+  ipcMain.handle('desktop:app:get-launch-state', () => getLaunchState())
+  ipcMain.handle('desktop:app:get-paths', () => getDesktopPathInfo())
   ipcMain.handle('desktop:app:check-updates', () => ({
     supported: false,
     currentVersion: app.getVersion(),
@@ -145,6 +153,12 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:workspaces:clone-local-temp', (_event, workspaceId, payload) =>
     cloneWorkspaceToLocalTemp(workspaceId, payload),
+  )
+  ipcMain.handle('desktop:workspace-view:get-state', (_event, workspaceId) =>
+    getWorkspaceViewState(workspaceId),
+  )
+  ipcMain.handle('desktop:workspace-view:update-state', (_event, workspaceId, patch) =>
+    updateWorkspaceViewState(workspaceId, patch),
   )
 
   ipcMain.handle('desktop:sessions:list', (_event, workspaceId) => listWorkspaceSessions(workspaceId))
@@ -207,7 +221,8 @@ function registerHandlers() {
   ipcMain.handle('desktop:handoff:export', (_event, payload) => exportDesktopHandoff(payload, mainWindow))
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await markAppLaunch()
   registerHandlers()
   setRuntimeEventBroadcaster((event) => {
     mainWindow?.webContents.send('desktop:runtime:event', event)
@@ -222,6 +237,10 @@ app.whenReady().then(() => {
       createMainWindow()
     }
   })
+})
+
+app.on('before-quit', () => {
+  markAppExitClean().catch(() => {})
 })
 
 app.on('window-all-closed', () => {

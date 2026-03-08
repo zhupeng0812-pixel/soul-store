@@ -92,6 +92,12 @@ export interface DesktopSettings {
   account: {
     serverUrl: string
   }
+  workspace: {
+    reopenLastWorkspaceOnLaunch: boolean
+    restoreTabsOnLaunch: boolean
+    confirmBeforeDiscardingChanges: boolean
+    showHiddenFiles?: boolean
+  }
   modelProfiles: DesktopModelProfile[]
 }
 
@@ -112,6 +118,27 @@ export interface DesktopFileContent {
   dataUrl?: string
   mimeType?: string
   absolutePath?: string
+}
+
+export interface DesktopEditorTab {
+  filePath: string
+  title: string
+  kind: string
+  draft: string
+  savedContent: string
+  dirty: boolean
+  absolutePath: string | null
+  updatedAt: string
+}
+
+export interface DesktopWorkspaceViewState {
+  workspaceId: string
+  selectedFile: string | null
+  expandedKeys: string[]
+  openTabs: string[]
+  activeTab: string | null
+  lastSessionId: string | null
+  updatedAt: string
 }
 
 export interface DesktopSession {
@@ -267,6 +294,24 @@ export interface DesktopUpdateCheck {
   detail: string
 }
 
+export interface DesktopLaunchState {
+  previousExitWasClean: boolean
+  launchInProgress: boolean
+  lastLaunchAt: string | null
+  lastExitAt: string | null
+  lastOpenedWorkspaceId: string | null
+  lastOpenedFile: string | null
+}
+
+export interface DesktopAppPaths {
+  userData: string
+  desktopHome: string
+  diagnosticsDir: string
+  handoffsDir: string
+  stateFile: string
+  secretsFile: string
+}
+
 export interface DesktopBridge {
   env: {
     isDesktop: boolean
@@ -274,6 +319,8 @@ export interface DesktopBridge {
   }
   app: {
     getVersion(): Promise<string>
+    getLaunchState(): Promise<DesktopLaunchState>
+    getPaths(): Promise<DesktopAppPaths>
     checkForUpdates(): Promise<DesktopUpdateCheck>
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
@@ -294,6 +341,13 @@ export interface DesktopBridge {
       workspaceId: string,
       payload: { targetRootPath: string; name: string; shellName?: string | null },
     ): Promise<DesktopWorkspace>
+  }
+  workspaceView: {
+    getState(workspaceId: string): Promise<DesktopWorkspaceViewState>
+    updateState(
+      workspaceId: string,
+      patch: Partial<DesktopWorkspaceViewState>,
+    ): Promise<DesktopWorkspaceViewState>
   }
   sessions: {
     list(workspaceId: string): Promise<DesktopSession[]>

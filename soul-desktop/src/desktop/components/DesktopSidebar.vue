@@ -9,10 +9,10 @@ const router = useRouter()
 const version = ref('')
 
 const navItems = [
-  { label: 'Home', path: '/desktop/home' },
-  { label: 'Workspaces', path: '/desktop/workspaces' },
-  { label: 'Skills', path: '/desktop/skills' },
-  { label: 'Settings', path: '/desktop/settings' },
+  { label: '首页', path: '/desktop/home' },
+  { label: '工作区', path: '/desktop/workspaces' },
+  { label: '技能', path: '/desktop/skills' },
+  { label: '设置', path: '/desktop/settings' },
 ]
 
 const activePath = computed(() => route.path)
@@ -27,7 +27,7 @@ onMounted(async () => {
     <div class="mb-6">
       <div class="text-xs uppercase tracking-[0.35em] text-amber-200/70">Soul</div>
       <div class="mt-2 text-2xl font-semibold tracking-tight">Desktop</div>
-      <div class="mt-1 text-sm text-stone-400">与智能体共创的工作台</div>
+      <div class="mt-1 text-sm text-stone-400">Sprint A: 工作区与文件基础</div>
     </div>
 
     <nav class="flex flex-1 flex-col gap-2">
@@ -46,7 +46,7 @@ onMounted(async () => {
     <div class="mt-6 rounded-2xl border border-white/10 bg-white/5 p-4">
       <div class="text-xs uppercase tracking-[0.25em] text-stone-500">Soul Desktop</div>
       <div class="mt-2 text-sm leading-6 text-stone-300">
-        已支持本地共创、远程工作区、技能中心和交接导出。
+        当前只冻结桌面工作区、文件编辑、恢复与设置基础。Runtime、远程协作和技能中心按后续 Sprint 逐步补强。
       </div>
       <NButton class="mt-3" block secondary strong @click="router.push('/desktop/workspaces')">
         打开工作区
