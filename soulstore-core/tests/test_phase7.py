@@ -22,6 +22,13 @@ class TestDashboardAPI:
         assert "instances_count" in data
         assert "instances_online" in data
         assert "ecs_count" in data
+        assert "status_summary" in data
+        assert "deploy_status_breakdown" in data
+        assert "ecs_status_breakdown" in data
+        assert "model_breakdown" in data
+        assert "attention_instances" in data
+        assert "ecs_overview" in data
+        assert "recent_activity_summary" in data
         assert "recent_activities" in data
         
         # 验证数据类型
@@ -29,6 +36,13 @@ class TestDashboardAPI:
         assert isinstance(data["instances_count"], int)
         assert isinstance(data["instances_online"], int)
         assert isinstance(data["ecs_count"], int)
+        assert isinstance(data["status_summary"], dict)
+        assert isinstance(data["deploy_status_breakdown"], list)
+        assert isinstance(data["ecs_status_breakdown"], list)
+        assert isinstance(data["model_breakdown"], list)
+        assert isinstance(data["attention_instances"], list)
+        assert isinstance(data["ecs_overview"], list)
+        assert isinstance(data["recent_activity_summary"], dict)
         assert isinstance(data["recent_activities"], list)
 
     async def test_dashboard_stats_requires_auth(self, client: AsyncClient):
@@ -79,6 +93,60 @@ class TestDashboardAPI:
             assert "title" in activity
             assert "created_at" in activity
             assert activity["type"] in ["deploy", "sync", "chat", "create"]
+
+    async def test_dashboard_operational_sections_format(self, client_with_auth: AsyncClient):
+        """测试首屏运维聚合字段格式"""
+        response = await client_with_auth.get("/api/v1/dashboard/stats")
+        assert response.status_code == 200
+
+        data = response.json()
+        summary = data["status_summary"]
+        assert {
+            "online_rate",
+            "healthy_instances",
+            "attention_instances",
+            "failed_instances",
+            "offline_instances",
+            "redeploy_required",
+            "stopped_instances",
+            "deploying_instances",
+            "active_models",
+            "ecs_abnormal",
+            "ecs_running",
+        }.issubset(summary.keys())
+
+        recent_summary = data["recent_activity_summary"]
+        assert {"deploy_count_24h", "sync_count_24h", "chat_count_24h"}.issubset(recent_summary.keys())
+
+        for item in data["deploy_status_breakdown"]:
+            assert {"status", "count"}.issubset(item.keys())
+
+        for item in data["ecs_status_breakdown"]:
+            assert {"status", "count"}.issubset(item.keys())
+
+        for item in data["model_breakdown"]:
+            assert {"name", "count"}.issubset(item.keys())
+
+        for item in data["attention_instances"]:
+            assert {
+                "id",
+                "name",
+                "reason",
+                "deploy_status",
+                "bridge_connected",
+                "updated_at",
+            }.issubset(item.keys())
+
+        for item in data["ecs_overview"]:
+            assert {
+                "id",
+                "name",
+                "status",
+                "provider",
+                "region",
+                "instance_count",
+                "updated_at",
+            }.issubset(item.keys())
 
 
 class TestResponsiveUI:
