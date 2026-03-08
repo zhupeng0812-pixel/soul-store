@@ -81,6 +81,7 @@ class OpenClawInstanceCreate(BaseModel):
     ecs_id: uuid.UUID
     soul_id: uuid.UUID | None = None
     org_id: uuid.UUID | None = None
+    image_id: uuid.UUID | None = None
 
     # AI 模型配置
     model_provider: str = "anthropic"
@@ -99,6 +100,7 @@ class OpenClawInstanceCreate(BaseModel):
 class OpenClawInstanceUpdate(BaseModel):
     name: str | None = None
     soul_id: uuid.UUID | None = None
+    image_id: uuid.UUID | None = None
     model_provider: str | None = None
     model_name: str | None = None
     api_key: str | None = None
@@ -109,6 +111,10 @@ class OpenClawInstanceResponse(ShellResponse):
     """Shell 基础字段 + OpenClaw 扩展字段"""
     gateway_token: str | None = None
     bridge_token: str | None = None
+    image_id: uuid.UUID | None = None
+    image_name: str | None = None
+    image_source_type: str | None = None
+    image_ref: str | None = None
     model_provider: str | None = None
     model_name: str | None = None
     deploy_status: str = "pending"
@@ -119,6 +125,10 @@ class OpenClawInstanceResponse(ShellResponse):
 
 
 class OpenClawInstanceListResponse(ShellListResponse):
+    image_id: uuid.UUID | None = None
+    image_name: str | None = None
+    image_source_type: str | None = None
+    image_ref: str | None = None
     deploy_status: str = "pending"
     bridge_connected: bool = False
     model_provider: str | None = None

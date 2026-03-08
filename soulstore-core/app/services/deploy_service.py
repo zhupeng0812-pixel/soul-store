@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import shlex
 import tempfile
 import uuid
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ from app.schemas.apikey import ApiKeyCreate
 from app.services import apikey_service
 from app.services import ecs_service as ecs_svc
 from app.services import model_service as model_svc
+from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
@@ -92,6 +94,10 @@ def _sidecar_host_port(uid: uuid.UUID) -> int:
     Collision probability per ECS: ~0.45% for 10 instances, ~4% for 30.
     """
     return 20000 + (int.from_bytes(uid.bytes[:2], "big") % 10000)
+
+
+def _resolve_instance_image_ref(instance: OpenClawInstance) -> str:
+    return instance.image.image_ref if instance.image and instance.image.image_ref else IMAGE
 
 
 # ── soul-agent Image Build & Transfer ────────────────────────────
@@ -351,6 +357,7 @@ def generate_compose(
         inst_short = _short_id(inst.id)
         gateway_token = decrypt_credential(inst.gateway_token or "")
         api_key = decrypt_credential(inst.api_key_encrypted or "")
+        runtime_image = _resolve_instance_image_ref(inst)
 
         env_lines = [
             f"      HOME: /home/node",
@@ -362,7 +369,7 @@ def generate_compose(
 
         svc_block = f"""\
   openclaw-{inst_short}:
-    image: {IMAGE}
+    image: {json.dumps(runtime_image)}
     container_name: openclaw-{inst_short}
     restart: unless-stopped
     environment:
@@ -640,6 +647,58 @@ async def _resolve_base_dir(db: AsyncSession, ecs_id: uuid.UUID) -> str:
     return DEFAULT_BASE_DIR
 
 
+async def _ensure_openclaw_image_on_ecs(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    image,
+) -> None:
+    if not image or image.source_type == "registry":
+        return
+
+    remote_tmp = f"/tmp/openclaw-image-{uuid.uuid4().hex[:12]}.tar"
+    quoted_tmp = shlex.quote(remote_tmp)
+
+    if image.source_type == "uploaded_archive":
+        if not image.stored_path:
+            raise RuntimeError("image archive path is missing")
+        local_path = image_svc.resolve_archive_path(image.stored_path)
+        if not local_path.exists():
+            raise RuntimeError(f"image archive not found on core: {image.stored_path}")
+        await ssh_service.upload_file(db, ecs_id, str(local_path), remote_tmp)
+        load = await ssh_service.execute_command(
+            db,
+            ecs_id,
+            f"{SSH_PATH_PREFIX} && docker load -i {quoted_tmp} && rm -f {quoted_tmp}",
+            timeout=300,
+        )
+        if load.exit_code != 0:
+            raise RuntimeError(f"docker load failed: {load.stderr[-300:]}")
+        return
+
+    if image.source_type == "remote_archive":
+        if not image.archive_url:
+            raise RuntimeError("remote archive url is missing")
+        quoted_url = shlex.quote(image.archive_url)
+        load = await ssh_service.execute_command(
+            db,
+            ecs_id,
+            (
+                f"{SSH_PATH_PREFIX} && "
+                f"rm -f {quoted_tmp} && "
+                f"if command -v curl >/dev/null 2>&1; then "
+                f"curl -fsSL {quoted_url} -o {quoted_tmp}; "
+                f"else wget -qO {quoted_tmp} {quoted_url}; fi && "
+                f"docker load -i {quoted_tmp} && rm -f {quoted_tmp}"
+            ),
+            timeout=600,
+        )
+        if load.exit_code != 0:
+            raise RuntimeError(f"remote archive load failed: {load.stderr[-300:]}")
+        return
+
+    raise RuntimeError(f"unsupported image source type: {image.source_type}")
+
+
 async def _inject_soul_to_workspace(
     db: AsyncSession,
     instance: OpenClawInstance,
@@ -732,6 +791,16 @@ async def deploy_instance(
         actual_bridge_url = core_bridge_ws_url
 
     logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
+
+    # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
+    try:
+        await _ensure_openclaw_image_on_ecs(db, instance.ecs_id, instance.image)
+    except Exception as e:
+        logger.error(f"[deploy] openclaw image prepare failed: {e}")
+        instance.health = {"error": f"Image prepare failed: {e}"}
+        await oc_svc.update_deploy_status(db, instance, "failed")
+        await _finish_deploy_log(db, deploy_log, False, f"=== image-prepare ===\n{e}")
+        return False
 
     # ── soul-agent sidecar token / container name ─────────────────────────
     soul_agent_tokens: dict[uuid.UUID, str] = {}

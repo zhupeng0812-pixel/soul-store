@@ -87,7 +87,7 @@ export async function getOpenClawInstanceLogs(
 
 export async function patchOpenClawInstance(
   id: string,
-  body: { name?: string; soul_id?: string | null },
+  body: { name?: string; soul_id?: string | null; image_id?: string | null },
 ): Promise<OpenClawInstanceResponse> {
   const { data } = await apiClient.patch<OpenClawInstanceResponse>(
     `/api/v1/shells/openclaw/${id}`,

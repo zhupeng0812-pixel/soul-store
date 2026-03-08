@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.access import org_scope, owner_scope
+from app.auth.access import is_admin, org_scope, owner_scope
 from app.auth.deps import get_current_user, require_permissions
 from app.db.database import get_db
 from app.models.user import User
@@ -20,6 +20,7 @@ from app.schemas.shell import (
 )
 from app.services import ecs_service as ecs_svc
 from app.services import deploy_service
+from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import shell_service as svc
 from app.services import soul_service as soul_svc
@@ -56,6 +57,25 @@ async def _validate_shell_dependencies(
         )
         if not soul:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+
+
+async def _resolve_openclaw_image_id(
+    db: AsyncSession,
+    current_user: User,
+    image_id: uuid.UUID | None,
+) -> uuid.UUID:
+    if image_id is None:
+        image = await image_svc.get_default_image(db)
+        return image.id
+    image = await image_svc.get_image(
+        db,
+        image_id,
+        org_id=org_scope(current_user),
+        enabled_only=not is_admin(current_user),
+    )
+    if not image:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw image not found")
+    return image.id
 
 
 # ── Generic Shell CRUD ──────────────────────────────────────────
@@ -184,20 +204,27 @@ async def create_openclaw_instance(
 ):
     scoped_org_id = org_scope(current_user)
     org_id = body.org_id if scoped_org_id is None else scoped_org_id
+    image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
     await _validate_shell_dependencies(
         db,
         current_user,
         ecs_id=body.ecs_id,
         soul_id=body.soul_id,
     )
+    body = body.model_copy(update={"org_id": org_id, "image_id": image_id})
     instance = await oc_svc.create_openclaw_instance(
         db,
         body,
         org_id=org_id,
         owner_id=current_user.id,
     )
-    await db.refresh(instance)
-    return instance
+    reloaded = await oc_svc.get_openclaw_instance(
+        db,
+        instance.id,
+        org_id=org_id,
+        owner_id=current_user.id,
+    )
+    return reloaded or instance
 
 
 @router.get("/openclaw/list", response_model=list[OpenClawInstanceListResponse])
@@ -256,9 +283,17 @@ async def update_openclaw_instance(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     if body.soul_id is not None:
         await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
+    if body.image_id is not None:
+        image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
+        body = body.model_copy(update={"image_id": image_id})
     instance = await oc_svc.update_openclaw_instance(db, instance, body)
-    await db.refresh(instance)
-    return instance
+    reloaded = await oc_svc.get_openclaw_instance(
+        db,
+        instance.id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    return reloaded or instance
 
 
 @router.patch("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)
@@ -280,10 +315,18 @@ async def patch_openclaw_instance(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     if body.soul_id is not None:
         await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
+    if "image_id" in body.model_fields_set:
+        image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
+        body = body.model_copy(update={"image_id": image_id})
     instance = await oc_svc.patch_openclaw_instance(db, instance, body)
     await db.commit()
-    await db.refresh(instance)
-    return instance
+    reloaded = await oc_svc.get_openclaw_instance(
+        db,
+        instance.id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    return reloaded or instance
 
 
 @router.post("/openclaw/{shell_id}/deploy", response_model=OpenClawInstanceResponse)
@@ -311,7 +354,15 @@ async def deploy_openclaw_instance(
     core_ws_url = getattr(settings, "bridge_ws_url", "ws://localhost:8000/api/v1/bridge/ws")
 
     ok = await deploy_service.deploy_instance(db, instance, core_ws_url)
-    await db.refresh(instance)
+    instance = (
+        await oc_svc.get_openclaw_instance(
+            db,
+            instance.id,
+            org_id=scoped_org_id,
+            owner_id=scoped_owner_id,
+        )
+        or instance
+    )
     if not ok:
         error_msg = (instance.health or {}).get("error", "Deploy failed")
         raise HTTPException(
@@ -343,8 +394,13 @@ async def stop_openclaw_instance(
     if not ok:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Stop failed")
 
-    await db.refresh(instance)
-    return instance
+    reloaded = await oc_svc.get_openclaw_instance(
+        db,
+        instance.id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    return reloaded or instance
 
 
 @router.post("/openclaw/{shell_id}/restart", response_model=OpenClawInstanceResponse)
@@ -368,8 +424,13 @@ async def restart_openclaw_instance(
     if not ok:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Restart failed")
 
-    await db.refresh(instance)
-    return instance
+    reloaded = await oc_svc.get_openclaw_instance(
+        db,
+        instance.id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    return reloaded or instance
 
 
 @router.get("/openclaw/{shell_id}/logs")

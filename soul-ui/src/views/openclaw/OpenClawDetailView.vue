@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, h } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -20,12 +20,8 @@ import {
   NCheckbox,
   NRadio,
   NRadioGroup,
-  NCollapse,
-  NCollapseItem,
   NDivider,
   NModal,
-  NForm,
-  NFormItem,
   useMessage,
   useDialog,
 } from 'naive-ui'
@@ -38,13 +34,14 @@ import {
   patchOpenClawInstance,
   getDeployLogs,
 } from '../../api/openclaw'
+import { listOpenClawImages } from '../../api/openclawImages'
 import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
 import { getInstanceModels, setInstanceModels, listModels } from '../../api/models'
 import { listProviders } from '../../api/modelProviders'
 import type {
   OpenClawInstanceResponse, SoulListResponse, DeployLogResponse,
-  ModelResponse, ModelProviderResponse, InstanceModelResponse,
+  ModelResponse, ModelProviderResponse, InstanceModelResponse, OpenClawImageResponse,
 } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -81,8 +78,37 @@ const soulOptions = computed(() =>
   ]
 )
 
-// Soul-changed redeploy prompt
-const soulChangedNeedRedeploy = ref(false)
+// Image editing
+const editingImage = ref(false)
+const editImageValue = ref<string | null>(null)
+const imageSaveLoading = ref(false)
+const imageList = ref<OpenClawImageResponse[]>([])
+const sourceTypeLabel = {
+  registry: '仓库镜像',
+  uploaded_archive: '上传归档',
+  remote_archive: '远端归档',
+} as const
+const currentImageRefLabel = computed(() =>
+  instance.value?.image_source_type === 'registry' ? '镜像引用' : '加载后镜像名',
+)
+const imageOptions = computed(() => {
+  const options = imageList.value.map((image) => ({
+    label: `${image.name} · ${sourceTypeLabel[image.source_type]}`,
+    value: image.id,
+  }))
+  if (
+    instance.value?.image_id
+    && !imageList.value.some((image) => image.id === instance.value?.image_id)
+  ) {
+    options.unshift({
+      label: `${instance.value.image_name || '当前镜像'} · ${sourceTypeLabel[(instance.value.image_source_type || 'registry') as keyof typeof sourceTypeLabel]}`,
+      value: instance.value.image_id,
+    })
+  }
+  return options
+})
+
+const redeployNotice = ref('')
 
 // ── Model Config Tab ─────────────────────────────────────────
 const instanceModels = ref<InstanceModelResponse[]>([])
@@ -150,7 +176,7 @@ async function confirmAddModels() {
       api_key: null,
       config: im.config || {},
     }))
-    const added = [...pendingChecked.value].map((id, i) => ({
+    const added = [...pendingChecked.value].map((id) => ({
       model_id: id,
       is_default: pendingDefault.value === id,
       api_key: null as string | null,
@@ -224,6 +250,7 @@ const breadcrumbItems = [
 
 function deployStatusType(s: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
   if (s === 'online') return 'success'
+  if (s === 'needs_redeploy') return 'warning'
   if (s === 'deployed' || s === 'connecting') return 'info'
   if (s === 'deploying' || s === 'configuring') return 'warning'
   if (s === 'failed') return 'error'
@@ -237,6 +264,7 @@ const deployStatusLabel: Record<string, string> = {
   deployed: '已部署',
   connecting: '连接中',
   online: '在线',
+  needs_redeploy: '待重部署',
   failed: '失败',
   stopped: '已停止',
 }
@@ -273,11 +301,40 @@ async function refresh() {
   loading.value = true
   try {
     instance.value = await getOpenClawInstance(instanceId)
+    ensureCurrentImageOption()
   } catch {
     message.error('加载失败')
   } finally {
     loading.value = false
   }
+}
+
+function ensureCurrentImageOption() {
+  if (!instance.value?.image_id) return
+  if (imageList.value.some((image) => image.id === instance.value?.image_id)) return
+  imageList.value = [
+    {
+      id: instance.value.image_id,
+      org_id: null,
+      name: instance.value.image_name || '当前镜像',
+      source_type: (instance.value.image_source_type || 'registry') as OpenClawImageResponse['source_type'],
+      image_ref: instance.value.image_ref || '',
+      archive_url: null,
+      original_file_name: null,
+      stored_path: null,
+      file_size_bytes: null,
+      file_sha256: null,
+      note: '当前实例使用的镜像',
+      uploaded_by: null,
+      uploaded_by_name: null,
+      is_builtin: false,
+      enabled: false,
+      instance_count: 0,
+      created_at: instance.value.created_at,
+      updated_at: instance.value.updated_at,
+    },
+    ...imageList.value,
+  ]
 }
 
 function startPolling() {
@@ -470,7 +527,7 @@ async function saveSoul() {
     instance.value = updated
     editingSoul.value = false
     message.success('灵魂绑定已更新')
-    if (soulChanged) soulChangedNeedRedeploy.value = true
+    if (soulChanged) redeployNotice.value = '灵魂绑定已更新，实例需重新部署才能生效。'
   } catch {
     message.error('保存失败')
   } finally {
@@ -478,11 +535,51 @@ async function saveSoul() {
   }
 }
 
+function startEditImage() {
+  if (!instance.value) return
+  editImageValue.value = instance.value.image_id
+  editingImage.value = true
+}
+
+function cancelEditImage() {
+  editingImage.value = false
+}
+
+async function saveImage() {
+  if (!editImageValue.value) {
+    message.warning('请选择镜像')
+    return
+  }
+  if (editImageValue.value === instance.value?.image_id) {
+    editingImage.value = false
+    return
+  }
+  imageSaveLoading.value = true
+  try {
+    const updated = await patchOpenClawInstance(instanceId, { image_id: editImageValue.value })
+    instance.value = updated
+    ensureCurrentImageOption()
+    editingImage.value = false
+    redeployNotice.value = 'OpenClaw 镜像已更新，实例需重新部署才能生效。'
+    message.success('镜像已更新')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    imageSaveLoading.value = false
+  }
+}
+
 onMounted(async () => {
   await refresh()
   if (isDeploying.value) startPolling()
   try {
-    soulList.value = await listSouls({ limit: 200 })
+    const [souls, images] = await Promise.all([
+      listSouls({ limit: 200 }),
+      listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
+    ])
+    soulList.value = souls
+    imageList.value = images
+    ensureCurrentImageOption()
   } catch { /* ignore */ }
   loadDeployLogs()
   loadInstanceModels()
@@ -565,14 +662,14 @@ onUnmounted(() => {
 
         <!-- Soul-changed redeploy alert -->
         <NAlert
-          v-if="soulChangedNeedRedeploy"
+          v-if="redeployNotice"
           type="warning"
           class="mt-2"
-          title="Soul 绑定已更新"
+          title="配置已更新"
           closable
-          @close="soulChangedNeedRedeploy = false"
+          @close="redeployNotice = ''"
         >
-          实例需重新部署才能生效。
+          {{ redeployNotice }}
           <NButton size="small" type="primary" :loading="actionLoading" class="ml-3" @click="handleDeploy">
             立即部署
           </NButton>
@@ -649,6 +746,30 @@ onUnmounted(() => {
                   </div>
                   <div v-if="editingSoul" class="mt-1 text-xs text-orange-500">
                     更换灵魂后需重新部署才能生效
+                  </div>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="OpenClaw 镜像">
+                  <div class="flex items-center gap-2">
+                    <template v-if="!editingImage">
+                      <span>{{ instance.image_name || '—' }}</span>
+                      <NTag v-if="instance.image_source_type" size="small">
+                        {{ sourceTypeLabel[instance.image_source_type] }}
+                      </NTag>
+                      <NButton size="tiny" @click="startEditImage">更换</NButton>
+                    </template>
+                    <template v-else>
+                      <NSelect
+                        v-model:value="editImageValue"
+                        :options="imageOptions"
+                        placeholder="选择镜像"
+                        style="width: 280px"
+                      />
+                      <NButton size="tiny" type="primary" :loading="imageSaveLoading" @click="saveImage">确定</NButton>
+                      <NButton size="tiny" @click="cancelEditImage">取消</NButton>
+                    </template>
+                  </div>
+                  <div class="mt-1 text-xs text-gray-500">
+                    {{ currentImageRefLabel }}：{{ instance.image_ref || '—' }}
                   </div>
                 </NDescriptionsItem>
                 <NDescriptionsItem label="模型提供商">

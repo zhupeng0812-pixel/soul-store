@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     # 留空时使用 monorepo 自动检测路径（{repo_root}/soul-agent）
     soul_agent_source_dir: str = str(_REPO_ROOT / "soul-agent")
 
+    # OpenClaw 镜像归档在 Core 上的受控存储目录
+    openclaw_image_storage_dir: str = str(_REPO_ROOT / "output" / "openclaw-images")
+    openclaw_image_max_upload_bytes: int = 8 * 1024 * 1024 * 1024
+
     # 钉钉 SSO 登录
     dingtalk_app_key: str = ""           # 钉钉应用 AppKey (client_id)
     dingtalk_app_secret: str = ""        # 钉钉应用 AppSecret (client_secret)

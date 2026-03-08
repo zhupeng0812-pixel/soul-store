@@ -344,11 +344,35 @@ export interface ApiKeyCreateResponse {
   created_at: string
 }
 
+export type OpenClawImageSourceType = 'registry' | 'uploaded_archive' | 'remote_archive'
+
+export interface OpenClawImageResponse {
+  id: string
+  org_id: string | null
+  name: string
+  source_type: OpenClawImageSourceType
+  image_ref: string
+  archive_url: string | null
+  original_file_name: string | null
+  stored_path: string | null
+  file_size_bytes: number | null
+  file_sha256: string | null
+  note: string | null
+  uploaded_by: string | null
+  uploaded_by_name: string | null
+  is_builtin: boolean
+  enabled: boolean
+  instance_count: number
+  created_at: string
+  updated_at: string
+}
+
 // OpenClaw Instance
 export interface OpenClawInstanceCreate {
   name: string
   ecs_id: string
   soul_id?: string | null
+  image_id?: string | null
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -357,6 +381,7 @@ export interface OpenClawInstanceCreate {
 export interface OpenClawInstanceUpdate {
   name?: string
   soul_id?: string | null
+  image_id?: string | null
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -382,6 +407,10 @@ export interface OpenClawInstanceResponse {
   updated_at: string
   gateway_token: string | null
   bridge_token: string | null
+  image_id: string | null
+  image_name: string | null
+  image_source_type: OpenClawImageSourceType | null
+  image_ref: string | null
   model_provider: string | null
   model_name: string | null
   deploy_status: string
@@ -404,6 +433,10 @@ export interface OpenClawInstanceListResponse {
   soul_id: string | null
   created_at: string
   updated_at: string
+  image_id: string | null
+  image_name: string | null
+  image_source_type: OpenClawImageSourceType | null
+  image_ref: string | null
   deploy_status: string
   bridge_connected: boolean
   model_provider: string | null

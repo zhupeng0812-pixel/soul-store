@@ -4,10 +4,11 @@ import { useRouter } from 'vue-router'
 import {
   NSteps, NStep, NForm, NFormItem, NInput, NButton, NSpace, NCard,
   NSelect, NRadio, NRadioGroup, NDescriptions, NDescriptionsItem,
-  NTag, NDivider, NCollapse, NCollapseItem, NCheckbox, NCheckboxGroup,
+  NTag, NDivider, NCollapse, NCollapseItem, NCheckbox,
   useMessage, useDialog,
 } from 'naive-ui'
 import { createOpenClawInstance, deployOpenClawInstance } from '../../api/openclaw'
+import { listOpenClawImages } from '../../api/openclawImages'
 import { listEcs } from '../../api/ecs'
 import { listSouls } from '../../api/souls'
 import { listModels } from '../../api/models'
@@ -15,7 +16,7 @@ import { listProviders } from '../../api/modelProviders'
 import { setInstanceModels } from '../../api/models'
 import type {
   EcsListResponse, SoulListResponse,
-  ModelResponse, ModelProviderResponse, InstanceModelItem,
+  ModelResponse, ModelProviderResponse, InstanceModelItem, OpenClawImageResponse,
 } from '../../types'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
@@ -35,6 +36,27 @@ const ecsList = ref<EcsListResponse[]>([])
 const soulList = ref<SoulListResponse[]>([])
 const ecsOptions = ref<Array<{ label: string; value: string }>>([])
 const soulOptions = ref<Array<{ label: string; value: string }>>([])
+const imageList = ref<OpenClawImageResponse[]>([])
+
+const sourceTypeLabel = {
+  registry: '仓库镜像',
+  uploaded_archive: '上传归档',
+  remote_archive: '远端归档',
+} as const
+
+const imageOptions = computed(() =>
+  imageList.value.map((image) => ({
+    label: `${image.name} · ${sourceTypeLabel[image.source_type]}`,
+    value: image.id,
+  })),
+)
+
+const selectedImage = computed(() =>
+  imageList.value.find((image) => image.id === form.image_id) ?? null,
+)
+const selectedImageRefLabel = computed(() =>
+  selectedImage.value?.source_type === 'registry' ? '镜像引用' : '加载后镜像名',
+)
 
 // Model catalog data
 const catalogModels = ref<ModelResponse[]>([])
@@ -110,6 +132,7 @@ const form = reactive({
   name: '',
   ecs_id: '' as string,
   soul_id: null as string | null,
+  image_id: '' as string,
   // Legacy fallback fields
   provider_mode: 'google' as string,
   custom_provider_id: '',
@@ -157,7 +180,7 @@ const providerRadioOptions = computed(() => [
   { label: '自定义', value: 'custom' },
 ])
 
-const step1Valid = computed(() => form.name.trim() && form.ecs_id)
+const step1Valid = computed(() => form.name.trim() && form.ecs_id && form.image_id)
 const step2Valid = computed(() => {
   if (hasCatalogModels.value) {
     return selectedModelIds.value.length > 0 && !!defaultModelId.value
@@ -176,6 +199,10 @@ function selectedEcsName() {
 function selectedSoulName() {
   if (!form.soul_id) return '未绑定'
   return soulList.value.find((s) => s.id === form.soul_id)?.name || form.soul_id
+}
+
+function selectedImageName() {
+  return selectedImage.value?.name || '—'
 }
 
 function getModelById(id: string): ModelResponse | undefined {
@@ -213,18 +240,22 @@ function toggleApiKeyField(modelId: string) {
 
 onMounted(async () => {
   try {
-    const [ecsData, soulData, modelData, providerData] = await Promise.all([
+    const [ecsData, soulData, modelData, providerData, imageData] = await Promise.all([
       listEcs(),
       listSouls(),
       listModels({ enabled: true }).catch(() => [] as ModelResponse[]),
       listProviders({ enabled: true }).catch(() => [] as ModelProviderResponse[]),
+      listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
     ])
     ecsList.value = ecsData
     soulList.value = soulData
     catalogModels.value = modelData
     catalogProviders.value = providerData
+    imageList.value = imageData
     ecsOptions.value = ecsData.map((e) => ({ label: `${e.name} (${e.region || '—'})`, value: e.id }))
     soulOptions.value = soulData.map((s) => ({ label: s.name, value: s.id }))
+    const defaultImage = imageData.find((image) => image.is_builtin) || imageData[0]
+    form.image_id = defaultImage?.id || ''
 
     // Set legacy default
     if (!hasCatalogModels.value) {
@@ -262,6 +293,7 @@ async function handleCreate(deploy: boolean) {
       name: form.name,
       ecs_id: form.ecs_id,
       soul_id: form.soul_id,
+      image_id: form.image_id || undefined,
       model_provider: modelProvider,
       model_name: modelName,
       api_key: apiKey,
@@ -363,6 +395,23 @@ async function handleCreate(deploy: boolean) {
               >
                 去创建
               </NButton>
+            </NFormItem>
+            <NFormItem label="OpenClaw 镜像" required>
+              <div class="w-full">
+                <NSelect
+                  v-model:value="form.image_id"
+                  :options="imageOptions"
+                  placeholder="选择 OpenClaw 镜像"
+                />
+                <div
+                  v-if="selectedImage"
+                  class="mt-2 rounded border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500"
+                >
+                  <div>来源：{{ sourceTypeLabel[selectedImage.source_type] }}</div>
+                  <div class="truncate">{{ selectedImageRefLabel }}：{{ selectedImage.image_ref }}</div>
+                  <div v-if="selectedImage.note" class="mt-1 truncate">备注：{{ selectedImage.note }}</div>
+                </div>
+              </div>
             </NFormItem>
             <NFormItem>
               <NSpace>
@@ -548,6 +597,10 @@ async function handleCreate(deploy: boolean) {
             <NDescriptionsItem label="实例名称">{{ form.name }}</NDescriptionsItem>
             <NDescriptionsItem label="ECS 节点">{{ selectedEcsName() }}</NDescriptionsItem>
             <NDescriptionsItem label="绑定灵魂">{{ selectedSoulName() }}</NDescriptionsItem>
+            <NDescriptionsItem label="OpenClaw 镜像">{{ selectedImageName() }}</NDescriptionsItem>
+            <NDescriptionsItem v-if="selectedImage" :label="selectedImageRefLabel">
+              {{ selectedImage.image_ref }}
+            </NDescriptionsItem>
             <template v-if="hasCatalogModels">
               <NDescriptionsItem label="默认模型">
                 <NTag size="small" type="primary">{{ getDefaultModelDisplayName() }}</NTag>

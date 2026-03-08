@@ -5,9 +5,12 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.models.openclaw_image import OpenClawImage
 from app.models.openclaw_instance import OpenClawInstance
 from app.schemas.shell import OpenClawInstanceCreate, OpenClawInstanceUpdate
+from app.services import openclaw_image_service as image_svc
 from app.utils.crypto import encrypt_credential
 
 
@@ -28,6 +31,12 @@ async def create_openclaw_instance(
     if data.model_base_url:
         endpoints["model_base_url"] = data.model_base_url
 
+    image: OpenClawImage | None = None
+    if data.image_id:
+        image = await image_svc.get_image(db, data.image_id, org_id=data.org_id or org_id)
+    if image is None:
+        image = await image_svc.get_default_image(db)
+
     instance = OpenClawInstance(
         name=data.name,
         shell_type="openclaw",
@@ -43,6 +52,7 @@ async def create_openclaw_instance(
         owner_id=owner_id,
         ecs_id=data.ecs_id,
         soul_id=data.soul_id,
+        image_id=image.id if image else None,
         gateway_token=encrypt_credential(gateway_token),
         bridge_token=bridge_token,
         model_provider=data.model_provider,
@@ -67,7 +77,9 @@ async def get_openclaw_instance(
     owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance | None:
     result = await db.execute(
-        select(OpenClawInstance).where(OpenClawInstance.id == shell_id)
+        select(OpenClawInstance)
+        .options(selectinload(OpenClawInstance.image))
+        .where(OpenClawInstance.id == shell_id)
     )
     instance = result.scalar_one_or_none()
     if not instance:
@@ -87,7 +99,11 @@ async def list_openclaw_instances(
     limit: int = 50,
     offset: int = 0,
 ) -> list[OpenClawInstance]:
-    q = select(OpenClawInstance).order_by(OpenClawInstance.updated_at.desc())
+    q = (
+        select(OpenClawInstance)
+        .options(selectinload(OpenClawInstance.image))
+        .order_by(OpenClawInstance.updated_at.desc())
+    )
     if org_id is not None:
         q = q.where(
             (OpenClawInstance.org_id == org_id) | (OpenClawInstance.org_id.is_(None))
@@ -110,6 +126,9 @@ async def update_openclaw_instance(
         instance.name = data.name
     if data.soul_id is not None:
         instance.soul_id = data.soul_id
+    if data.image_id is not None:
+        instance.image_id = data.image_id
+        instance.deploy_status = "needs_redeploy"
     if data.model_provider is not None:
         instance.model_provider = data.model_provider
     if data.model_name is not None:
@@ -139,6 +158,9 @@ async def patch_openclaw_instance(
             # 解绑 Soul：清除 soul-agent 凭证，下次部署不再生成 sidecar
             instance.soul_agent_token = None
         instance.deploy_status = "needs_redeploy"
+    if "image_id" in fields_set:
+        instance.image_id = data.image_id
+        instance.deploy_status = "needs_redeploy"
     if "model_provider" in fields_set and data.model_provider is not None:
         instance.model_provider = data.model_provider
     if "model_name" in fields_set and data.model_name is not None:
@@ -159,7 +181,9 @@ async def list_instances_by_soul_id(
 ) -> list[OpenClawInstance]:
     """查找所有绑定指定 Soul 的实例（用于 soul.sync 推送）。"""
     result = await db.execute(
-        select(OpenClawInstance).where(OpenClawInstance.soul_id == soul_id)
+        select(OpenClawInstance)
+        .options(selectinload(OpenClawInstance.image))
+        .where(OpenClawInstance.soul_id == soul_id)
     )
     return list(result.scalars().all())
 
@@ -190,6 +214,8 @@ async def get_instance_by_bridge_token(
 ) -> OpenClawInstance | None:
     """通过 bridge_token 查找实例（plugin WS 连接认证时使用）。"""
     result = await db.execute(
-        select(OpenClawInstance).where(OpenClawInstance.bridge_token == bridge_token)
+        select(OpenClawInstance)
+        .options(selectinload(OpenClawInstance.image))
+        .where(OpenClawInstance.bridge_token == bridge_token)
     )
     return result.scalar_one_or_none()

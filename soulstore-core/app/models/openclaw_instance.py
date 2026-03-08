@@ -1,11 +1,15 @@
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import ARRAY, JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.shell import Shell
+
+if TYPE_CHECKING:
+    from app.models.openclaw_image import OpenClawImage
 
 
 class OpenClawInstance(Shell):
@@ -18,6 +22,10 @@ class OpenClawInstance(Shell):
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("shells.id", ondelete="CASCADE"), primary_key=True
+    )
+
+    image_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("openclaw_images.id", ondelete="SET NULL"), nullable=True
     )
 
     # Gateway 配置
@@ -59,6 +67,24 @@ class OpenClawInstance(Shell):
         String(32), nullable=False, default="linux", server_default="linux"
     )
 
+    image: Mapped["OpenClawImage | None"] = relationship(
+        "OpenClawImage",
+        back_populates="instances",
+        lazy="selectin",
+    )
+
     __mapper_args__ = {
         "polymorphic_identity": "openclaw",
     }
+
+    @property
+    def image_name(self) -> str | None:
+        return self.image.name if self.image else None
+
+    @property
+    def image_source_type(self) -> str | None:
+        return self.image.source_type if self.image else None
+
+    @property
+    def image_ref(self) -> str | None:
+        return self.image.image_ref if self.image else None

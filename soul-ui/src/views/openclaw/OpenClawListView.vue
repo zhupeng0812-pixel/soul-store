@@ -28,6 +28,7 @@ const filteredList = computed(() =>
 
 function deployStatusType(status: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
   if (status === 'online') return 'success'
+  if (status === 'needs_redeploy') return 'warning'
   if (status === 'deployed' || status === 'connecting') return 'info'
   if (status === 'deploying' || status === 'configuring') return 'warning'
   if (status === 'failed') return 'error'
@@ -41,6 +42,7 @@ const deployStatusLabel: Record<string, string> = {
   deployed: '已部署',
   connecting: '连接中',
   online: '在线',
+  needs_redeploy: '待重部署',
   failed: '失败',
   stopped: '已停止',
 }
@@ -60,6 +62,13 @@ const columns: DataTableColumns<OpenClawInstanceListResponse> = [
         },
         r.name,
       ),
+  },
+  {
+    title: '镜像',
+    key: 'image_name',
+    width: 180,
+    ellipsis: { tooltip: true },
+    render: (r) => r.image_name || r.image_ref || '—',
   },
   {
     title: '模型',

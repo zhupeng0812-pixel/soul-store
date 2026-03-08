@@ -16,6 +16,7 @@ from app.api.departments import router as departments_router
 from app.api.graph import router as graph_router
 from app.api.ecs import router as ecs_router
 from app.api.openclaw_files import router as openclaw_files_router
+from app.api.openclaw_images import router as openclaw_images_router
 from app.api.orgs import router as orgs_router
 from app.api.possessions import router as possessions_router
 from app.api.roles import router as roles_router
@@ -43,6 +44,7 @@ api.include_router(apikeys_router)
 api.include_router(bridge_router)
 api.include_router(chat_router)
 api.include_router(openclaw_files_router)
+api.include_router(openclaw_images_router)
 api.include_router(dashboard_router)
 api.include_router(skills_router)
 api.include_router(token_usage_router)

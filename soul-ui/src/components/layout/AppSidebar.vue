@@ -48,6 +48,7 @@ const iconMap: Record<string, string> = {
   'skills-list': '📋',
   'skills-create': '➕',
   'model-providers': '🔌',
+  'openclaw-images': '📦',
   playground: '🧪',
   graph: '🔗',
   'graph-topology': '🌐',
@@ -114,15 +115,24 @@ const menuOptions = computed(() => {
     })
   }
   if (canAccessShells(auth.user)) {
+    const openclawChildren = [
+      { label: '实例列表', key: 'openclaw-list', path: '/openclaw', icon: renderIcon('openclaw-list') },
+      { label: '创建实例', key: 'openclaw-create', path: '/openclaw/create', icon: renderIcon('openclaw-create') },
+    ]
+    if (canAccessSettings(auth.user)) {
+      openclawChildren.push({
+        label: '镜像管理',
+        key: 'openclaw-images',
+        path: '/openclaw/images',
+        icon: renderIcon('openclaw-images'),
+      })
+    }
     items.push({
       label: 'OpenClaw',
       key: 'openclaw',
       path: '/openclaw',
       icon: renderIcon('openclaw'),
-      children: [
-        { label: '实例列表', key: 'openclaw-list', path: '/openclaw', icon: renderIcon('openclaw-list') },
-        { label: '创建实例', key: 'openclaw-create', path: '/openclaw/create', icon: renderIcon('openclaw-create') },
-      ],
+      children: openclawChildren,
     })
   }
   if (canAccessShells(auth.user)) {
@@ -228,6 +238,7 @@ const keyToPath: Record<string, string> = {
   roles: '/settings/roles',
   apikeys: '/settings/apikeys',
   'model-providers': '/settings/model-providers',
+  'openclaw-images': '/openclaw/images',
   playground: '/playground',
   profile: '/profile',
 }
@@ -240,6 +251,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/souls')) return path === '/souls' ? 'souls-list' : 'souls'
   if (path.startsWith('/templates')) return path === '/templates' ? 'templates-list' : path === '/templates/create' ? 'templates-create' : 'templates'
   if (path.startsWith('/shells')) return path === '/shells' ? 'shells-list' : 'shells'
+  if (path.startsWith('/openclaw/images')) return 'openclaw-images'
   if (path.startsWith('/openclaw')) return path === '/openclaw' ? 'openclaw-list' : path === '/openclaw/create' ? 'openclaw-create' : 'openclaw'
   if (path.startsWith('/chat')) return 'chat'
   if (path.startsWith('/skills')) return path === '/skills' ? 'skills-list' : path === '/skills/new' ? 'skills-new' : 'skills'
@@ -248,6 +260,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/monitoring/tokens')) return 'token-usage'
   if (path.startsWith('/ecs')) return path === '/ecs' ? 'ecs-list' : path === '/ecs/create' ? 'ecs-create' : 'ecs'
   if (path.startsWith('/settings/model-providers')) return 'model-providers'
+  if (path.startsWith('/settings/openclaw-images')) return 'openclaw-images'
   if (path.startsWith('/settings/models')) return 'model-providers'
   if (path.startsWith('/playground')) return 'playground'
   if (path.startsWith('/settings/users')) return 'users'
