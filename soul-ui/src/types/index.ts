@@ -83,6 +83,10 @@ export interface SoulListResponse {
   version: number
   template_id: string | null
   owner_id: string
+  owner_display_name?: string | null
+  owner_username?: string | null
+  owner_department_ids?: string[]
+  owner_department_names?: string[]
   org_id: string | null
   created_at: string
   updated_at: string

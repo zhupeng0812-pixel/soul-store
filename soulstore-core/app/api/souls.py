@@ -68,20 +68,24 @@ async def create_soul(
 
 @router.get("", response_model=list[SoulListResponse])
 async def list_souls(
+    search: str = "",
+    department_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     owner_id = owner_scope(current_user)
-    souls = await svc.list_souls(
+    souls = await svc.list_soul_summaries(
         db,
         owner_id=owner_id,
         org_id=org_scope(current_user),
+        search=search,
+        department_id=department_id,
         limit=min(limit, 100),
         offset=offset,
     )
-    return souls
+    return [SoulListResponse(**item) for item in souls]
 
 
 @router.post("/import", response_model=SoulResponse)

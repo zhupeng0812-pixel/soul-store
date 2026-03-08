@@ -51,6 +51,10 @@ class SoulListResponse(BaseModel):
     version: int
     template_id: uuid.UUID | None
     owner_id: uuid.UUID
+    owner_display_name: str | None = None
+    owner_username: str | None = None
+    owner_department_ids: list[uuid.UUID] = []
+    owner_department_names: list[str] = []
     org_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
