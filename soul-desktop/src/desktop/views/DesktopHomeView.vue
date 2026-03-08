@@ -84,24 +84,25 @@ onMounted(() => {
     <section class="desktop-panel overflow-hidden p-6 md:p-7">
       <div class="grid gap-6 md:grid-cols-[minmax(0,1.2fr)_280px]">
         <div class="max-w-2xl">
-          <div class="desktop-kicker">Soul Desktop Sprint B</div>
-          <h1 class="mt-3 text-3xl font-semibold tracking-[-0.05em] text-stone-900 md:text-[2.1rem]">让工作区、文件和本地智能体成为一体化工作台</h1>
+          <div class="desktop-kicker">Soul Desktop Sprint C</div>
+          <h1 class="mt-3 text-3xl font-semibold tracking-[-0.05em] text-stone-900 md:text-[2.1rem]">让本地共创和远程 Shell 工作区进入同一套桌面工作流</h1>
           <p class="mt-3 max-w-xl text-sm leading-7 text-[var(--desktop-muted)] md:text-[15px]">
-            当前迭代只聚焦本地工作区、文件编辑、恢复链路和设置基础，不把后续 Sprint 的能力提前包装成已完成。
+            当前版本已经支持本地工作区与远程 Shell 工作区共用同一套工作区骨架，远程侧重点交付登录、文件、消息流和恢复入口。
           </p>
           <div class="mt-5 flex flex-wrap gap-3">
             <NButton type="primary" strong class="desktop-elevated-button" @click="openCreateModal('local_temp')">新建临时工作区</NButton>
             <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
+            <NButton secondary @click="router.push('/desktop/workspaces')">打开工作区</NButton>
             <NButton secondary @click="router.push('/desktop/settings')">打开设置</NButton>
             <NButton v-if="canResumeLastWorkspace" secondary @click="resumeLastWorkspace">继续上次工作</NButton>
           </div>
         </div>
         <div class="desktop-panel-muted p-5">
           <div class="desktop-kicker">当前焦点</div>
-          <div class="mt-2 text-lg font-semibold tracking-[-0.03em]">先把本地共创体验做深</div>
+          <div class="mt-2 text-lg font-semibold tracking-[-0.03em]">本地共创 + 远程协作共用一套工作区骨架</div>
           <div class="mt-3 space-y-2 text-sm leading-7 text-[var(--desktop-muted)]">
-            <div>工作区、文件和会话共用一套空间，不做割裂页面。</div>
-            <div>后续远程协作和技能中心继续沿同一骨架补强。</div>
+            <div>本地和远程都围绕工作区、文件、会话三栏展开，不再拆成两套产品入口。</div>
+            <div>远程侧先交付消息流、连接状态、日志摘要和文件协作，后续再补技能与产品化收口。</div>
           </div>
         </div>
       </div>
@@ -117,7 +118,7 @@ onMounted(() => {
           <div class="mt-3 space-y-2 text-sm leading-7 text-amber-900">
             <div>1. 本地临时工作区：快速共创，不保留长期身份。</div>
             <div>2. 本地 Shell 工作区：有长期记忆，适合持续使用。</div>
-            <div>3. 远程 Shell 工作区将在 Sprint C 补强。</div>
+            <div>3. 远程 Shell 工作区：登录云端后可在工作区列表中打开。</div>
           </div>
         </div>
         <NButton type="primary" strong @click="completeOnboarding">我知道了</NButton>

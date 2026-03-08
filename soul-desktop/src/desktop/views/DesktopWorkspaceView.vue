@@ -1,14 +1,37 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NEmpty, NForm, NFormItem, NInput, NModal, NSelect, NSpin, NTag, useMessage } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NEmpty,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
+  NSelect,
+  NSpin,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopFileTree from '../components/DesktopFileTree.vue'
 import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
+import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
 import { createWorkspaceFileAdapter } from '../files/adapters'
-import type { DesktopFileEntry, DesktopSettings, DesktopWorkspace, DesktopWorkspaceViewState } from '../types'
+import type {
+  DesktopFileEntry,
+  DesktopRemoteWorkspaceSummary,
+  DesktopSettings,
+  DesktopWorkspace,
+  DesktopWorkspaceViewState,
+} from '../types'
+import {
+  deriveRemoteUploadDir,
+  isFatalRemoteWorkspaceError,
+} from '../utils/remote-workspace.mjs'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,7 +43,11 @@ const settings = ref<DesktopSettings | null>(null)
 const selectedEntry = ref<DesktopFileEntry | null>(null)
 const selectedPath = ref<string | null>(null)
 const loading = ref(true)
+const refreshingRemote = ref(false)
 const fileTreeRef = ref<InstanceType<typeof DesktopFileTree> | null>(null)
+const remoteWorkspaceSummary = ref<DesktopRemoteWorkspaceSummary | null>(null)
+const remoteFatalError = ref<string | null>(null)
+const remoteWarning = ref<string | null>(null)
 
 const renameWorkspaceVisible = ref(false)
 const workspaceDeleteVisible = ref(false)
@@ -49,7 +76,9 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null
 
 const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const adapter = computed(() => (workspace.value ? createWorkspaceFileAdapter(workspace.value) : null))
-const canEditWorkspace = computed(() => workspace.value?.workspaceType !== 'remote_shell')
+const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
+const canManageFiles = computed(() => Boolean(workspace.value && adapter.value && !remoteFatalError.value))
+const canRenameWorkspace = computed(() => workspace.value?.workspaceType !== 'remote_shell')
 const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
 
 function defaultSiblingPath(filename: string) {
@@ -98,6 +127,35 @@ async function loadWorkspace() {
     if (!workspace.value) {
       return
     }
+    remoteWorkspaceSummary.value = null
+    remoteFatalError.value = null
+    remoteWarning.value = null
+
+    if (workspace.value.workspaceType === 'remote_shell' && workspace.value.remoteInstanceId) {
+      const cloudSession = await desktopApi.cloud.getSession()
+      if (cloudSession.loggedIn) {
+        try {
+          const summaries = await desktopApi.cloud.listRemoteWorkspaces()
+          const matched =
+            summaries.find(
+              (item) => item.workspace.remoteInstanceId === workspace.value?.remoteInstanceId,
+            ) || null
+          if (!matched) {
+            remoteFatalError.value = '远程资源不存在或当前账号不可见'
+          } else {
+            remoteWorkspaceSummary.value = matched
+            workspace.value = matched.workspace
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : '远程工作区校验失败'
+          if (isFatalRemoteWorkspaceError(detail)) {
+            remoteFatalError.value = detail
+          } else {
+            remoteWarning.value = detail
+          }
+        }
+      }
+    }
     await desktopApi.workspaces.touch(workspace.value.workspaceId)
     workspaceState.value = await desktopApi.workspaceView.getState(workspace.value.workspaceId)
     selectedPath.value = workspaceState.value.selectedFile
@@ -138,6 +196,51 @@ async function submitFileDialog() {
   await fileTreeRef.value?.refresh()
   selectedPath.value = targetPath
   queuePersistWorkspaceState({ selectedFile: targetPath })
+}
+
+async function refreshRemoteWorkspace() {
+  if (!workspace.value?.remoteInstanceId) return
+  refreshingRemote.value = true
+  try {
+    const summaries = await desktopApi.cloud.listRemoteWorkspaces()
+    const matched =
+      summaries.find((item) => item.workspace.remoteInstanceId === workspace.value?.remoteInstanceId) ||
+      null
+    remoteWorkspaceSummary.value = matched
+    remoteFatalError.value = matched ? null : '远程资源不存在或当前账号不可见'
+    remoteWarning.value = null
+    if (matched) {
+      workspace.value = matched.workspace
+      await fileTreeRef.value?.refresh()
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : '刷新远程工作区失败'
+    if (isFatalRemoteWorkspaceError(detail)) {
+      remoteFatalError.value = detail
+    } else {
+      remoteWarning.value = detail
+    }
+  } finally {
+    refreshingRemote.value = false
+  }
+}
+
+async function uploadToRemoteWorkspace() {
+  if (!workspace.value?.remoteInstanceId) return
+  const localPaths = await desktopApi.app.selectFiles()
+  if (!localPaths.length) return
+  const targetDir = deriveRemoteUploadDir(selectedEntry.value, workspace.value.remoteRootPath || '')
+  const result = await desktopApi.cloud.uploadFiles(
+    workspace.value.remoteInstanceId,
+    localPaths,
+    targetDir,
+  )
+  message.success(`已上传 ${result.uploaded.length} 个文件到远程工作区`)
+  await fileTreeRef.value?.refresh()
+  if (result.uploaded[0]) {
+    selectedPath.value = result.uploaded[0]
+    queuePersistWorkspaceState({ selectedFile: result.uploaded[0] })
+  }
 }
 
 async function deleteSelected() {
@@ -258,6 +361,10 @@ function handleArtifactSaved() {
   }
 }
 
+function handleRemoteFilesChanged() {
+  fileTreeRef.value?.refresh().catch(() => {})
+}
+
 function handleSessionChanged(sessionId: string | null) {
   queuePersistWorkspaceState({ lastSessionId: sessionId })
 }
@@ -279,6 +386,14 @@ onMounted(() => {
                 {{ workspace.workspaceType }}
               </NTag>
               <NTag
+                v-if="isRemoteWorkspace && remoteWorkspaceSummary"
+                size="small"
+                :type="remoteWorkspaceSummary.bridgeConnected ? 'success' : 'warning'"
+                :bordered="false"
+              >
+                {{ remoteWorkspaceSummary.bridgeConnected ? 'bridge 已连接' : 'bridge 离线' }}
+              </NTag>
+              <NTag
                 v-if="workspace.workspaceType === 'local_shell' && workspace.shellName"
                 size="small"
                 type="warning"
@@ -291,11 +406,26 @@ onMounted(() => {
               <span class="truncate">{{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定路径' }}</span>
               <span class="hidden sm:inline">•</span>
               最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
+              <template v-if="isRemoteWorkspace && remoteWorkspaceSummary?.deployStatus">
+                <span class="hidden sm:inline">•</span>
+                状态：{{ remoteWorkspaceSummary.deployStatus }}
+              </template>
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <NButton v-if="canEditWorkspace" type="primary" strong class="desktop-elevated-button" @click="openFileDialog('create_file')">新建文件</NButton>
-            <NButton v-if="canEditWorkspace" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
+            <NButton v-if="canManageFiles" type="primary" strong class="desktop-elevated-button" @click="openFileDialog('create_file')">新建文件</NButton>
+            <NButton v-if="canManageFiles" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
+            <NButton
+              v-if="isRemoteWorkspace"
+              tertiary
+              :loading="refreshingRemote"
+              @click="refreshRemoteWorkspace"
+            >
+              刷新远程
+            </NButton>
+            <NButton v-if="isRemoteWorkspace" tertiary @click="uploadToRemoteWorkspace">
+              上传本地文件
+            </NButton>
             <NButton
               v-if="workspace.workspaceType === 'local_temp'"
               tertiary
@@ -310,13 +440,17 @@ onMounted(() => {
             >
               克隆为临时工作区
             </NButton>
-            <NButton v-if="canEditWorkspace" tertiary @click="renameWorkspaceVisible = true">重命名工作区</NButton>
-            <NButton v-if="canEditWorkspace" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
-            <NButton v-if="canEditWorkspace" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
+            <NButton v-if="canRenameWorkspace" tertiary @click="renameWorkspaceVisible = true">重命名工作区</NButton>
+            <NButton v-if="canManageFiles" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
+            <NButton v-if="canManageFiles" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
             <NButton tertiary @click="workspaceDeleteVisible = true">移除工作区</NButton>
           </div>
         </div>
       </div>
+
+      <NAlert v-if="remoteWarning" type="warning" :show-icon="false">
+        {{ remoteWarning }}
+      </NAlert>
 
       <div
         v-if="workspace.workspaceType !== 'remote_shell'"
@@ -348,24 +482,48 @@ onMounted(() => {
           @session-changed="handleSessionChanged"
         />
       </div>
-      <div v-else class="grid gap-4 md:grid-cols-2">
-        <div class="desktop-panel-strong p-6">
-          <div class="desktop-kicker">Sprint A Freeze</div>
-          <div class="mt-3 text-lg font-semibold tracking-[-0.03em]">远程工作区对象模型已冻结</div>
-          <div class="mt-3 text-sm leading-7 text-[var(--desktop-muted)]">
-            当前版本只保留远程工作区在桌面端的信息架构位置，不交付真实远程文件操作、消息流和协作会话。
-          </div>
+      <div
+        v-else-if="remoteFatalError"
+        class="desktop-panel-strong flex flex-1 flex-col items-start justify-center gap-4 p-6"
+      >
+        <div class="desktop-kicker">Remote Workspace</div>
+        <div class="text-lg font-semibold tracking-[-0.03em]">当前远程工作区不可访问</div>
+        <div class="max-w-xl text-sm leading-7 text-[var(--desktop-muted)]">
+          {{ remoteFatalError }}
         </div>
-        <div class="desktop-panel-strong p-6">
-          <div class="desktop-kicker">Sprint C</div>
-          <div class="mt-3 text-lg font-semibold tracking-[-0.03em]">后续补强项</div>
-          <div class="mt-3 space-y-2 text-sm leading-7 text-[var(--desktop-muted)]">
-            <div>1. 云端登录、权限校验与实例绑定</div>
-            <div>2. 远程文件树、文本编辑、上传下载</div>
-            <div>3. 远程消息流、本地索引和最近结果入口</div>
-            <div>4. 远程错误上下文和恢复链路</div>
-          </div>
+        <div class="flex gap-2">
+          <NButton tertiary @click="router.push('/desktop/workspaces')">返回工作区列表</NButton>
+          <NButton type="primary" strong @click="router.push('/desktop/settings')">去设置页</NButton>
         </div>
+      </div>
+      <div
+        v-else
+        class="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1.08fr)_minmax(420px,0.96fr)] gap-3"
+      >
+        <DesktopFileTree
+          ref="fileTreeRef"
+          :adapter="adapter"
+          :selected-path="selectedPath"
+          :expanded-paths="activeExpandedPaths"
+          @selected="handleSelected"
+          @expanded-change="handleExpandedChange"
+        />
+        <DesktopPreviewPane
+          :adapter="adapter"
+          :entry="selectedEntry"
+          :workspace-state="workspaceState"
+          :confirm-before-discarding="settings?.workspace.confirmBeforeDiscardingChanges"
+          @saved="fileTreeRef?.refresh()"
+          @state-change="handlePreviewStateChange"
+          @active-path-change="handleActivePathChange"
+        />
+        <DesktopRemoteAssistantPanel
+          :workspace="workspace"
+          :current-entry="selectedEntry"
+          :initial-session-id="workspaceState?.lastSessionId || null"
+          @session-changed="handleSessionChanged"
+          @files-changed="handleRemoteFilesChanged"
+        />
       </div>
     </div>
 

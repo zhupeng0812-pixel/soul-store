@@ -30,6 +30,8 @@ const message = useMessage()
 const loading = ref(false)
 const exporting = ref(false)
 const checkingUpdates = ref(false)
+const loggingInCloud = ref(false)
+const loggingOutCloud = ref(false)
 const savingModels = ref(false)
 const savingProvider = ref(false)
 const savingModel = ref(false)
@@ -38,9 +40,15 @@ const testingModelId = ref<string | null>(null)
 const settings = ref<DesktopSettings | null>(null)
 const updateInfo = ref<DesktopUpdateCheck | null>(null)
 const localPaths = ref<DesktopAppPaths | null>(null)
+const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
 const draftApiKeys = ref<Record<string, string>>({})
 const providerApiKeyDraft = ref('')
 const expandedProviders = ref<string[]>([])
+const cloudForm = reactive({
+  serverUrl: '',
+  username: '',
+  password: '',
+})
 
 const providerModalVisible = ref(false)
 const providerModalTitle = ref('新增 Provider')
@@ -134,16 +142,24 @@ function createModelDraft(providerId = ''): DesktopModelConfig {
 async function load() {
   loading.value = true
   try {
-    settings.value = await desktopApi.settings.get()
-    updateInfo.value = await desktopApi.app.checkForUpdates()
-    localPaths.value = await desktopApi.app.getPaths()
+    const [nextSettings, nextUpdateInfo, nextLocalPaths, nextCloudSession] = await Promise.all([
+      desktopApi.settings.get(),
+      desktopApi.app.checkForUpdates(),
+      desktopApi.app.getPaths(),
+      desktopApi.cloud.getSession(),
+    ])
+    settings.value = nextSettings
+    updateInfo.value = nextUpdateInfo
+    localPaths.value = nextLocalPaths
+    cloudSession.value = nextCloudSession
+    cloudForm.serverUrl = nextSettings.account?.serverUrl || nextCloudSession.serverUrl || ''
     const nextKeys: Record<string, string> = {}
-    for (const provider of settings.value.modelProviders) {
+    for (const provider of nextSettings.modelProviders) {
       nextKeys[provider.providerId] =
         (provider.apiKeyRef && (await desktopApi.settings.getSecret(provider.apiKeyRef))) || ''
     }
     draftApiKeys.value = nextKeys
-    expandedProviders.value = settings.value.modelProviders.map((provider) => provider.providerId)
+    expandedProviders.value = nextSettings.modelProviders.map((provider) => provider.providerId)
   } finally {
     loading.value = false
   }
@@ -222,6 +238,44 @@ async function openDesktopHome() {
 async function revealStateFile() {
   if (!localPaths.value) return
   await desktopApi.app.revealPath(localPaths.value.stateFile)
+}
+
+async function loginCloud() {
+  if (!cloudForm.serverUrl.trim() || !cloudForm.username.trim() || !cloudForm.password.trim()) {
+    message.warning('请先填写服务地址、用户名和密码')
+    return
+  }
+  loggingInCloud.value = true
+  try {
+    cloudSession.value = await desktopApi.cloud.login({
+      serverUrl: cloudForm.serverUrl.trim(),
+      username: cloudForm.username.trim(),
+      password: cloudForm.password,
+    })
+    cloudForm.password = ''
+    if (settings.value) {
+      settings.value.account.serverUrl = cloudSession.value.serverUrl
+    }
+    message.success('云端账号已连接')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '云端登录失败')
+  } finally {
+    loggingInCloud.value = false
+  }
+}
+
+async function logoutCloud() {
+  loggingOutCloud.value = true
+  try {
+    await desktopApi.cloud.logout()
+    cloudSession.value = await desktopApi.cloud.getSession()
+    cloudForm.password = ''
+    message.success('已退出云端账号')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '退出云端失败')
+  } finally {
+    loggingOutCloud.value = false
+  }
 }
 
 function resetProviderForm(nextValue = createProviderDraft()) {
@@ -461,27 +515,97 @@ onMounted(() => {
         </NForm>
       </NCard>
 
-      <NCard title="版本与本地数据" class="rounded-[2rem] shadow-none">
-        <div class="space-y-4 text-sm leading-7 text-[var(--desktop-muted)]">
-          <div>
-            <div class="font-medium text-stone-800">当前版本</div>
-            <div>{{ updateInfo?.currentVersion || '加载中' }}</div>
+      <div class="space-y-4">
+        <NCard title="云端账号" class="rounded-[2rem] shadow-none">
+          <div class="space-y-4">
+            <div class="text-sm leading-7 text-[var(--desktop-muted)]">
+              Sprint C 的远程工作区、远程文件和远程会话都依赖同一套云端登录态。
+            </div>
+            <template v-if="cloudSession?.loggedIn">
+              <div class="desktop-panel-muted p-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="font-medium text-stone-800">
+                      {{ cloudSession.user?.display_name || cloudSession.user?.username || '已登录' }}
+                    </div>
+                    <div class="mt-1 text-xs text-stone-500">
+                      {{ cloudSession.user?.type || 'normal' }} · org {{ cloudSession.user?.org_id || 'none' }}
+                    </div>
+                  </div>
+                  <NTag size="small" type="success" :bordered="false">已连接</NTag>
+                </div>
+                <div class="mt-3 break-all text-xs text-stone-500">
+                  {{ cloudSession.serverUrl }}
+                </div>
+              </div>
+              <div class="flex gap-2">
+                <NButton tertiary @click="load">刷新状态</NButton>
+                <NButton
+                  type="primary"
+                  strong
+                  secondary
+                  :loading="loggingOutCloud"
+                  @click="logoutCloud"
+                >
+                  退出登录
+                </NButton>
+              </div>
+            </template>
+            <NForm v-else label-placement="top">
+              <NFormItem label="服务地址">
+                <NInput
+                  v-model:value="cloudForm.serverUrl"
+                  placeholder="如：https://soul.example.com"
+                />
+              </NFormItem>
+              <NFormItem label="用户名">
+                <NInput v-model:value="cloudForm.username" placeholder="输入登录用户名" />
+              </NFormItem>
+              <NFormItem label="密码">
+                <NInput
+                  v-model:value="cloudForm.password"
+                  type="password"
+                  show-password-on="click"
+                  placeholder="输入登录密码"
+                  @keydown.enter.prevent="loginCloud"
+                />
+              </NFormItem>
+              <div class="flex gap-2">
+                <NButton
+                  type="primary"
+                  strong
+                  :loading="loggingInCloud"
+                  @click="loginCloud"
+                >
+                  登录云端
+                </NButton>
+              </div>
+            </NForm>
           </div>
-          <div>
-            <div class="font-medium text-stone-800">更新状态</div>
-            <div>{{ updateInfo?.detail || '正在检查' }}</div>
+        </NCard>
+
+        <NCard title="版本与本地数据" class="rounded-[2rem] shadow-none">
+          <div class="space-y-4 text-sm leading-7 text-[var(--desktop-muted)]">
+            <div>
+              <div class="font-medium text-stone-800">当前版本</div>
+              <div>{{ updateInfo?.currentVersion || '加载中' }}</div>
+            </div>
+            <div>
+              <div class="font-medium text-stone-800">更新状态</div>
+              <div>{{ updateInfo?.detail || '正在检查' }}</div>
+            </div>
+            <div>
+              <div class="font-medium text-stone-800">本地数据目录</div>
+              <div class="break-all">{{ localPaths?.desktopHome || '加载中' }}</div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <NButton tertiary :loading="checkingUpdates" @click="checkUpdates">重新检查更新</NButton>
+              <NButton tertiary @click="openDesktopHome">打开数据目录</NButton>
+              <NButton tertiary @click="revealStateFile">定位状态文件</NButton>
+            </div>
           </div>
-          <div>
-            <div class="font-medium text-stone-800">本地数据目录</div>
-            <div class="break-all">{{ localPaths?.desktopHome || '加载中' }}</div>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <NButton tertiary :loading="checkingUpdates" @click="checkUpdates">重新检查更新</NButton>
-            <NButton tertiary @click="openDesktopHome">打开数据目录</NButton>
-            <NButton tertiary @click="revealStateFile">定位状态文件</NButton>
-          </div>
-        </div>
-      </NCard>
+        </NCard>
+      </div>
     </div>
 
     <NCard title="本地模型目录" class="rounded-[2rem] shadow-none">

@@ -18,6 +18,7 @@
 ## 当前建议入口
 
 - 文档规范：`docs/helps/documentation-process-spec.md`
+- MCP 协议与工程实践参考：`docs/helps/mcp-protocol-best-practices-and-tooling-reference.md`
 - 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
 - MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
 - 产品路线图：`docs/pmm/product-roadmap-20260307.md`
@@ -31,6 +32,7 @@
 - 桌面端 Rebaseline 执行计划：`docs/plans/desktop/desktop-001-soul-desktop-rebaseline-plan-v1.md`
 - 桌面端 Sprint A 验收记录：`docs/tests/desktop/desktop-001-sprint-a-acceptance-log-20260308.md`
 - 桌面端 Sprint B 验收记录：`docs/tests/desktop/desktop-001-sprint-b-acceptance-log-20260308.md`
+- 桌面端 Sprint C 验收记录：`docs/tests/desktop/desktop-001-sprint-c-acceptance-log-20260308.md`
 - 桌面端交互设计基线：`docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md`
 - 桌面端技术可行性分析：`docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md`
 - 桌面端本地 Shell 持久化与记忆模型：`docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md`
