@@ -103,26 +103,34 @@ onMounted(() => {
 
 <template>
   <div class="desktop-page">
-    <div class="desktop-panel-strong flex flex-wrap items-center justify-between gap-3 p-5">
+    <!-- 页头 -->
+    <div class="desktop-panel-strong shrink-0 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
       <div>
-        <div class="desktop-section-title">工作区总览</div>
-        <div class="desktop-section-copy">
-          Sprint A 只交付本地工作区闭环。远程 Shell 工作区将在 Sprint C 补强。
-        </div>
+        <div class="desktop-section-title">工作区</div>
+        <div class="desktop-section-copy mt-0.5">本地临时 · 本地 Shell · 远程 Shell</div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <NButton type="primary" strong class="desktop-elevated-button" @click="openCreateModal('local_temp')">新建临时工作区</NButton>
-        <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
+        <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="openCreateModal('local_temp')">
+          新建临时工作区
+        </NButton>
+        <NButton size="small" tertiary strong @click="openCreateModal('local_shell')">
+          新建 Shell 工作区
+        </NButton>
       </div>
     </div>
 
-    <NSpin :show="loading">
-      <template v-if="workspaces.length">
-        <section class="space-y-4">
-          <div class="desktop-kicker">本地临时工作区</div>
+    <NSpin :show="loading" class="min-h-0 flex-1">
+      <div v-if="workspaces.length" class="space-y-5">
+
+        <!-- 本地临时工作区 -->
+        <section class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="desktop-kicker">本地临时工作区</div>
+            <span class="text-xs text-[var(--desktop-soft)]">{{ grouped.local_temp.length }} 个</span>
+          </div>
           <div
             v-if="grouped.local_temp.length"
-            class="grid items-stretch gap-4 [grid-template-columns:repeat(auto-fit,minmax(240px,1fr))]"
+            class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]"
           >
             <DesktopWorkspaceCard
               v-for="workspace in grouped.local_temp"
@@ -136,11 +144,15 @@ onMounted(() => {
           <NEmpty v-else description="暂无本地临时工作区" />
         </section>
 
-        <section class="space-y-4">
-          <div class="desktop-kicker">本地 Shell 工作区</div>
+        <!-- 本地 Shell 工作区 -->
+        <section class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="desktop-kicker">本地 Shell 工作区</div>
+            <span class="text-xs text-[var(--desktop-soft)]">{{ grouped.local_shell.length }} 个</span>
+          </div>
           <div
             v-if="grouped.local_shell.length"
-            class="grid items-stretch gap-4 [grid-template-columns:repeat(auto-fit,minmax(240px,1fr))]"
+            class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]"
           >
             <DesktopWorkspaceCard
               v-for="workspace in grouped.local_shell"
@@ -154,38 +166,42 @@ onMounted(() => {
           <NEmpty v-else description="暂无本地 Shell 工作区" />
         </section>
 
-        <section class="space-y-4">
-          <div class="desktop-kicker">远程 Shell 工作区</div>
-          <div class="desktop-panel-muted p-5">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div class="text-sm font-medium text-[var(--desktop-text)]">云端实例工作区</div>
-                <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
-                  只展示当前账号有权限访问的远程 Shell 实例。远程工作区统一复用桌面端工作区骨架。
-                </div>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <NButton v-if="!cloudSession?.loggedIn" tertiary @click="router.push('/desktop/settings')">
-                  去登录云端
-                </NButton>
-                <NButton v-else tertiary :loading="remoteLoading" @click="loadRemoteWorkspaces">
-                  刷新远程列表
-                </NButton>
-              </div>
+        <!-- 远程 Shell 工作区 -->
+        <section class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="desktop-kicker">远程 Shell 工作区</div>
+            <div class="flex items-center gap-2">
+              <NButton
+                v-if="!cloudSession?.loggedIn"
+                size="small"
+                tertiary
+                @click="router.push('/desktop/settings')"
+              >
+                去登录云端
+              </NButton>
+              <NButton
+                v-else
+                size="small"
+                tertiary
+                :loading="remoteLoading"
+                @click="loadRemoteWorkspaces"
+              >
+                刷新
+              </NButton>
             </div>
           </div>
 
-          <NAlert v-if="remoteErrorMessage" type="error">
+          <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="rounded-2xl">
             {{ remoteErrorMessage }}
           </NAlert>
           <NEmpty
             v-else-if="!cloudSession?.loggedIn"
-            description="当前未登录云端账号，登录后可浏览远程 Shell 工作区。"
+            description="未登录云端账号，登录后可浏览远程 Shell 工作区"
           />
           <NSpin v-else :show="remoteLoading">
             <div
               v-if="remoteWorkspaces.length"
-              class="grid items-stretch gap-4 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]"
+              class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]"
             >
               <DesktopRemoteWorkspaceCard
                 v-for="summary in remoteWorkspaces"
@@ -198,7 +214,7 @@ onMounted(() => {
             <NEmpty v-else description="当前账号还没有可用的远程 Shell 工作区" />
           </NSpin>
         </section>
-      </template>
+      </div>
       <NEmpty v-else description="还没有工作区，先创建一个开始" />
     </NSpin>
 

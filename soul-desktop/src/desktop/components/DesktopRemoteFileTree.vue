@@ -454,15 +454,10 @@ defineExpose({ refresh: loadRoot })
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
-    <div class="border-b border-[var(--desktop-border)] px-4 py-3">
+    <div class="border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="flex items-center justify-between gap-2">
-        <div>
-          <div class="desktop-kicker">Remote Files</div>
-          <div class="mt-1 text-sm font-semibold tracking-[-0.02em] text-[var(--desktop-text)]">
-            远程文件树
-          </div>
-        </div>
-        <div class="flex gap-2">
+        <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>
+        <div class="flex gap-1">
           <NButton size="small" tertiary :loading="loading" @click="loadRoot">刷新</NButton>
           <NButton size="small" tertiary :disabled="!props.bridgeConnected" @click="startCreateDir">
             新建目录

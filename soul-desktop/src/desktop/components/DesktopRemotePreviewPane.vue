@@ -82,18 +82,13 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
-    <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-4 py-3">
-      <div>
-        <div class="desktop-kicker">Remote Preview</div>
-        <div class="mt-1 text-sm font-semibold text-[var(--desktop-text)]">
-          {{ entry?.name || '远程预览区' }}
-        </div>
-        <div class="text-xs text-[var(--desktop-soft)]">
-          {{ entry?.relativePath || '选择一个远程文件开始预览' }}
-        </div>
-      </div>
-      <div class="flex gap-2">
+    <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2">
+      <div class="flex min-w-0 flex-1 items-center gap-2">
+        <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Preview</span>
+        <span class="truncate text-[12px] font-medium text-[var(--desktop-text)]">{{ entry?.name || '' }}</span>
         <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
+      </div>
+      <div class="flex shrink-0 gap-1">
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
         <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="downloadFile">下载</NButton>
       </div>

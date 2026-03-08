@@ -420,20 +420,17 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-4 py-3">
-      <div class="min-w-0">
-        <div class="desktop-kicker">Remote Chat</div>
-        <div class="mt-1 text-sm font-semibold text-[var(--desktop-text)]">
-          {{ workspace.shellName || workspace.name }}
-        </div>
-        <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--desktop-soft)]">
-          <span>{{ workspace.remoteInstanceId }}</span>
+    <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Chat</span>
+          <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">{{ workspace.shellName || workspace.name }}</span>
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
         </div>
       </div>
-      <div class="flex gap-2">
+      <div class="flex shrink-0 gap-1">
         <NButton size="small" tertiary @click="refresh">刷新</NButton>
         <NButton size="small" tertiary :disabled="!currentSessionKey" @click="exportHandoff">
           导出交接

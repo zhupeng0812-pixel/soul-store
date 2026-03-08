@@ -81,80 +81,124 @@ onMounted(() => {
 
 <template>
   <div class="desktop-page">
-    <section class="desktop-panel overflow-hidden p-6 md:p-7">
-      <div class="grid gap-6 md:grid-cols-[minmax(0,1.2fr)_280px]">
-        <div class="max-w-2xl">
-          <div class="desktop-kicker">Soul Desktop Sprint C</div>
-          <h1 class="mt-3 text-3xl font-semibold tracking-[-0.05em] text-stone-900 md:text-[2.1rem]">让本地共创和远程 Shell 工作区进入同一套桌面工作流</h1>
-          <p class="mt-3 max-w-xl text-sm leading-7 text-[var(--desktop-muted)] md:text-[15px]">
-            当前版本已经支持本地工作区与远程 Shell 工作区共用同一套工作区骨架，远程侧重点交付登录、文件、消息流和恢复入口。
-          </p>
-          <div class="mt-5 flex flex-wrap gap-3">
-            <NButton type="primary" strong class="desktop-elevated-button" @click="openCreateModal('local_temp')">新建临时工作区</NButton>
-            <NButton tertiary strong @click="openCreateModal('local_shell')">新建本地 Shell 工作区</NButton>
-            <NButton secondary @click="router.push('/desktop/workspaces')">打开工作区</NButton>
-            <NButton secondary @click="router.push('/desktop/settings')">打开设置</NButton>
-            <NButton v-if="canResumeLastWorkspace" secondary @click="resumeLastWorkspace">继续上次工作</NButton>
+
+    <!-- 上次退出异常提示 -->
+    <section
+      v-if="launchState && !launchState.previousExitWasClean && canResumeLastWorkspace"
+      class="desktop-panel-strong shrink-0 border-rose-200 bg-rose-50/85 px-5 py-3.5"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-sm font-semibold text-rose-900">检测到上次退出可能不完整</div>
+          <div class="mt-0.5 text-xs leading-6 text-rose-800">
+            上次文件：<span class="font-medium">{{ launchState.lastOpenedFile || '未记录' }}</span>
           </div>
         </div>
-        <div class="desktop-panel-muted p-5">
-          <div class="desktop-kicker">当前焦点</div>
-          <div class="mt-2 text-lg font-semibold tracking-[-0.03em]">本地共创 + 远程协作共用一套工作区骨架</div>
-          <div class="mt-3 space-y-2 text-sm leading-7 text-[var(--desktop-muted)]">
-            <div>本地和远程都围绕工作区、文件、会话三栏展开，不再拆成两套产品入口。</div>
-            <div>远程侧先交付消息流、连接状态、日志摘要和文件协作，后续再补技能与产品化收口。</div>
-          </div>
-        </div>
+        <NButton size="small" type="primary" strong @click="resumeLastWorkspace">恢复工作区</NButton>
       </div>
     </section>
 
+    <!-- 初次引导 -->
     <section
       v-if="!onboardingCompleted"
-      class="desktop-panel-strong border-amber-200 bg-amber-50/85 p-5"
+      class="desktop-panel-strong shrink-0 border-amber-200 bg-amber-50/85 px-5 py-4"
     >
       <div class="flex items-start justify-between gap-4">
         <div>
-          <div class="desktop-section-title text-amber-950">初次使用引导</div>
-          <div class="mt-3 space-y-2 text-sm leading-7 text-amber-900">
-            <div>1. 本地临时工作区：快速共创，不保留长期身份。</div>
-            <div>2. 本地 Shell 工作区：有长期记忆，适合持续使用。</div>
-            <div>3. 远程 Shell 工作区：登录云端后可在工作区列表中打开。</div>
+          <div class="text-sm font-semibold text-amber-950">初次使用引导</div>
+          <div class="mt-2 space-y-1 text-xs leading-6 text-amber-900">
+            <div>· 本地临时工作区：快速共创，不保留长期身份。</div>
+            <div>· 本地 Shell 工作区：有长期记忆，适合持续使用。</div>
+            <div>· 远程 Shell 工作区：登录云端后可在工作区列表中打开。</div>
           </div>
         </div>
-        <NButton type="primary" strong @click="completeOnboarding">我知道了</NButton>
+        <NButton size="small" type="primary" strong @click="completeOnboarding">知道了</NButton>
       </div>
     </section>
 
-    <section
-      v-if="launchState && !launchState.previousExitWasClean && canResumeLastWorkspace"
-      class="desktop-panel-strong border-rose-200 bg-rose-50/90 p-5"
-    >
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div class="desktop-section-title text-rose-900">检测到上次退出可能不完整</div>
-          <div class="mt-2 text-sm leading-7 text-rose-900">
-            可以从最近的工作区继续恢复。上次文件入口：
-            <span class="font-medium">{{ launchState.lastOpenedFile || '未记录具体文件' }}</span>
+    <!-- Hero 区 -->
+    <section class="desktop-panel shrink-0 overflow-hidden px-6 py-5">
+      <div class="flex flex-wrap items-start justify-between gap-5">
+        <div class="min-w-0">
+          <div class="desktop-kicker">Soul Desktop</div>
+          <h1 class="mt-1.5 text-[22px] font-semibold tracking-[-0.04em] text-stone-900">
+            本地共创 · 远程协作
+          </h1>
+          <p class="mt-2 max-w-lg text-[13px] leading-6 text-[var(--desktop-muted)]">
+            支持本地工作区与远程 Shell 工作区共用同一套工作骨架，文件、会话、智能体一体化。
+          </p>
+          <div class="mt-4 flex flex-wrap gap-2">
+            <NButton
+              type="primary"
+              strong
+              size="small"
+              class="desktop-elevated-button"
+              @click="openCreateModal('local_temp')"
+            >
+              新建临时工作区
+            </NButton>
+            <NButton size="small" tertiary strong @click="openCreateModal('local_shell')">
+              新建 Shell 工作区
+            </NButton>
+            <NButton size="small" secondary @click="router.push('/desktop/workspaces')">
+              全部工作区
+            </NButton>
+            <NButton
+              v-if="canResumeLastWorkspace"
+              size="small"
+              secondary
+              @click="resumeLastWorkspace"
+            >
+              继续上次工作
+            </NButton>
           </div>
         </div>
-        <NButton type="primary" strong @click="resumeLastWorkspace">恢复上次工作区</NButton>
+        <div class="shrink-0">
+          <div class="desktop-panel-muted w-[200px] px-4 py-3.5">
+            <div class="desktop-kicker">快速入口</div>
+            <div class="mt-2 space-y-1.5 text-xs text-[var(--desktop-muted)]">
+              <button
+                type="button"
+                class="w-full rounded-xl px-2 py-1.5 text-left transition hover:bg-black/5"
+                @click="router.push('/desktop/workspaces')"
+              >
+                → 工作区列表
+              </button>
+              <button
+                type="button"
+                class="w-full rounded-xl px-2 py-1.5 text-left transition hover:bg-black/5"
+                @click="router.push('/desktop/skills')"
+              >
+                → 技能中心
+              </button>
+              <button
+                type="button"
+                class="w-full rounded-xl px-2 py-1.5 text-left transition hover:bg-black/5"
+                @click="router.push('/desktop/settings')"
+              >
+                → 设置 / 模型配置
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <section class="desktop-panel-strong p-5">
-      <div class="mb-4 flex items-center justify-between">
+    <!-- 最近工作区 -->
+    <section class="desktop-panel-strong flex-1 overflow-auto p-5">
+      <div class="mb-3.5 flex items-center justify-between">
         <div>
-          <div class="desktop-section-title">最近工作</div>
-          <div class="desktop-section-copy">从最近打开的工作区继续工作</div>
+          <div class="desktop-section-title">最近工作区</div>
+          <div class="desktop-section-copy mt-0.5">从最近打开的工作区快速继续</div>
         </div>
-        <NButton tertiary @click="router.push('/desktop/workspaces')">查看全部</NButton>
+        <NButton size="small" tertiary @click="router.push('/desktop/workspaces')">查看全部</NButton>
       </div>
 
       <NSpin :show="loading">
-        <NEmpty v-if="recentWorkspaces.length === 0" description="还没有工作区，先创建一个开始" />
+        <NEmpty v-if="recentWorkspaces.length === 0" description="还没有工作区，先创建一个" />
         <div
           v-else
-          class="grid items-stretch gap-4 [grid-template-columns:repeat(auto-fit,minmax(240px,1fr))]"
+          class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]"
         >
           <DesktopWorkspaceCard
             v-for="workspace in recentWorkspaces"
@@ -166,15 +210,6 @@ onMounted(() => {
           />
         </div>
       </NSpin>
-    </section>
-
-    <section class="desktop-panel-strong p-5">
-      <div class="desktop-section-title">后续 Sprint 入口</div>
-      <div class="mt-3 space-y-2 text-sm leading-7 text-[var(--desktop-muted)]">
-        <div>Sprint B：本地 Runtime、ask / plan / agent 和任务步骤流。</div>
-        <div>Sprint C：远程 Shell 工作区、远程消息流与云端协作。</div>
-        <div>Sprint D：技能中心、交接导出、打包发布与诊断收口。</div>
-      </div>
     </section>
 
     <DesktopWorkspaceCreateModal

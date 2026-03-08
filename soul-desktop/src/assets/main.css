@@ -1,19 +1,41 @@
 @import "tailwindcss";
 
 :root {
+  /* 背景层 */
   --desktop-bg: #f3efe8;
   --desktop-bg-accent: #efe7db;
+
+  /* 面板 */
   --desktop-panel: rgba(255, 252, 247, 0.92);
   --desktop-panel-strong: #fffdf9;
+
+  /* 边框 */
   --desktop-border: rgba(36, 31, 28, 0.08);
   --desktop-border-strong: rgba(36, 31, 28, 0.14);
+
+  /* 文字 */
   --desktop-text: #191613;
   --desktop-muted: #6d655d;
   --desktop-soft: #8e847a;
+
+  /* 品牌色 */
   --desktop-brand: #1d2630;
   --desktop-brand-soft: #eef3f7;
   --desktop-highlight: #d1dddf;
-  --desktop-shadow: 0 14px 40px rgba(39, 30, 23, 0.08);
+
+  /* 阴影 */
+  --desktop-shadow: 0 12px 32px rgba(39, 30, 23, 0.07);
+  --desktop-shadow-strong: 0 18px 48px rgba(15, 18, 23, 0.12);
+
+  /* 侧边栏 */
+  --desktop-sidebar-bg: #171b22;
+  --desktop-sidebar-active-bg: #eef3f7;
+  --desktop-sidebar-active-text: #171b22;
+  --desktop-sidebar-icon-active: #d7e4ea;
+  --desktop-sidebar-text: #8a9aaa;
+
+  /* 标题栏高度（macOS hiddenInset 安全区） */
+  --desktop-titlebar-height: 38px;
 }
 
 html {

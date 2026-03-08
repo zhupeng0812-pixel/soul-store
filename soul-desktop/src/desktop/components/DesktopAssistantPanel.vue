@@ -446,76 +446,83 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 overflow-hidden">
-    <div class="flex w-[172px] flex-col border-r border-[var(--desktop-border)] bg-[#f4efe8]/90">
-      <div class="border-b border-[var(--desktop-border)] px-3 py-3">
-        <div class="desktop-kicker">Sessions</div>
-        <div class="mt-2 flex gap-2">
-          <NInput
-            v-model:value="sessionFilter"
-            size="small"
-            placeholder="搜索会话"
-            clearable
-          />
-          <NButton size="small" tertiary :loading="creatingSession" @click="createSession">新建</NButton>
+    <!-- 左侧会话列表 -->
+    <div class="flex w-[148px] shrink-0 flex-col border-r border-[var(--desktop-border)] bg-[#f5f0e9]/80">
+      <div class="border-b border-[var(--desktop-border)] px-2.5 py-2">
+        <div class="flex items-center gap-1.5">
+          <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Sessions</span>
+          <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">+</NButton>
         </div>
+        <NInput
+          v-model:value="sessionFilter"
+          size="tiny"
+          placeholder="搜索…"
+          clearable
+          class="mt-1.5"
+        />
       </div>
       <NScrollbar class="flex-1">
-        <div class="space-y-2 p-3">
+        <div class="space-y-1 p-2">
           <button
             v-for="session in filteredSessions"
             :key="session.sessionId"
             type="button"
-            class="w-full rounded-[18px] border px-3 py-2.5 text-left transition"
+            class="w-full rounded-[14px] border px-2.5 py-2 text-left transition"
             :class="
               session.sessionId === currentSessionId
-                ? 'border-[#1d2630] bg-[#1d2630] text-white shadow-[0_12px_24px_rgba(22,29,37,0.16)]'
-                : 'border-[var(--desktop-border)] bg-white/90 text-stone-700 hover:border-[var(--desktop-border-strong)] hover:bg-white'
+                ? 'border-[#1d2630] bg-[#1d2630] text-white shadow-[0_8px_18px_rgba(22,29,37,0.14)]'
+                : 'border-[var(--desktop-border)] bg-white/80 text-stone-700 hover:bg-white'
             "
             @click="currentSessionId = session.sessionId"
           >
-            <div class="line-clamp-2 text-sm font-medium">{{ session.title }}</div>
-            <div class="mt-2 flex items-center justify-between text-[11px] opacity-80">
+            <div class="line-clamp-2 text-[12px] font-medium leading-5">{{ session.title }}</div>
+            <div class="mt-1 flex items-center justify-between text-[10px] opacity-70">
               <span>{{ session.mode }}</span>
               <span>{{ formatTime(session.updatedAt) }}</span>
             </div>
           </button>
-          <NEmpty v-if="!filteredSessions.length" description="还没有本地会话" />
+          <NEmpty v-if="!filteredSessions.length" description="还没有会话" />
         </div>
       </NScrollbar>
     </div>
 
+    <!-- 右侧：会话详情 + 消息流 -->
     <div class="flex min-w-0 flex-1 flex-col">
-      <div class="border-b border-[var(--desktop-border)] px-4 py-3">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div class="desktop-kicker">Local Agent</div>
-            <div class="truncate text-sm font-semibold text-stone-800">
-              {{ currentSession?.title || '本地智能体' }}
-            </div>
-            <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--desktop-muted)]">
+      <!-- 工具栏 -->
+      <div class="border-b border-[var(--desktop-border)] px-3 py-2">
+        <!-- 会话标题与状态行 -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="truncate text-[12px] font-semibold text-stone-800">
+                {{ currentSession?.title || '本地智能体' }}
+              </span>
               <NTag size="small" :bordered="false" type="info">{{ selectedMode }}</NTag>
-              <NTag
-                v-if="currentResolvedModel"
-                size="small"
-                :bordered="false"
-              >
-                {{ currentResolvedModel.provider.displayName }} / {{ currentResolvedModel.model.displayName }}
+              <NTag v-if="currentResolvedModel" size="small" :bordered="false">
+                {{ currentResolvedModel.model.displayName }}
               </NTag>
-              <span v-if="currentRun?.latestSummary" class="truncate">{{ currentRun.latestSummary }}</span>
+            </div>
+            <div v-if="currentRun?.latestSummary" class="mt-0.5 truncate text-[11px] text-[var(--desktop-muted)]">
+              {{ currentRun.latestSummary }}
             </div>
           </div>
-          <div class="flex flex-wrap gap-2">
-            <NButton size="small" tertiary :disabled="!currentSession" @click="openRenameSessionModal">重命名</NButton>
-            <NButton size="small" tertiary :disabled="!currentSession" @click="deleteSessionVisible = true">删除</NButton>
+          <div class="flex shrink-0 gap-1">
+            <NButton size="tiny" quaternary :disabled="!currentSession" @click="openRenameSessionModal">重命名</NButton>
+            <NButton size="tiny" quaternary :disabled="!currentSession" @click="deleteSessionVisible = true">删除</NButton>
           </div>
         </div>
-        <div class="mt-3 grid gap-2 xl:grid-cols-[minmax(0,1fr)_122px_118px_auto]">
+
+        <!-- 模型 + 模式选择 -->
+        <div class="mt-2 flex items-center gap-1.5">
           <NSelect
             v-model:value="selectedModelId"
             :options="modelOptions"
             placeholder="选择模型"
+            size="small"
+            class="flex-1"
           />
-          <div class="flex gap-1 rounded-[16px] bg-[#f1ece5] p-1">
+          <!-- 模式选择器 -->
+          <div class="flex gap-0.5 rounded-[12px] bg-[#ede8e1] px-1 py-1 shrink-0">
             <NButton
               size="small"
               quaternary
@@ -541,14 +548,14 @@ onBeforeUnmount(() => {
               Agent
             </NButton>
           </div>
-          <NButton size="small" tertiary :loading="testingModel" :disabled="!selectedModelId" @click="testModel">
-            测试
-          </NButton>
+          <NButton size="small" tertiary :loading="testingModel" :disabled="!selectedModelId" @click="testModel">测试</NButton>
           <NButton size="small" tertiary :disabled="!currentEntry || currentEntry.isDir" @click="addCurrentEntry">
-            加入当前文件
+            + 文件
           </NButton>
         </div>
-        <div class="mt-3 flex flex-wrap gap-2">
+
+        <!-- 上下文标签 -->
+        <div v-if="contextRefs.length" class="mt-1.5 flex flex-wrap gap-1">
           <NTag
             v-for="refPath in contextRefs"
             :key="refPath"
@@ -559,17 +566,19 @@ onBeforeUnmount(() => {
             {{ refPath }}
           </NTag>
         </div>
-        <NAlert v-if="!modelCount" type="warning" class="mt-3">
-          当前还没有可用模型。先到设置页配置 Provider 和 Models。
+
+        <NAlert v-if="!modelCount" type="warning" class="mt-2" :show-icon="false">
+          当前无可用模型，请先到设置页配置 Provider 和模型。
         </NAlert>
-        <NAlert v-else-if="modelTestResult" :type="modelTestResult.ok ? 'success' : 'error'" class="mt-3">
+        <NAlert v-else-if="modelTestResult" :type="modelTestResult.ok ? 'success' : 'error'" class="mt-2" :show-icon="false">
           {{ modelTestResult.detail }}
         </NAlert>
       </div>
 
+      <!-- 消息流区域 -->
       <div class="flex min-h-0 flex-1 flex-col">
-        <NScrollbar class="flex-1 px-4 py-3">
-          <div class="mx-auto w-full max-w-[760px] space-y-4">
+        <NScrollbar class="flex-1 px-3 py-3">
+          <div class="space-y-3">
             <NEmpty
               v-if="!sessionMessages.length && !liveAssistantMessage && !loading"
               description="从当前工作区开始一次共创会话"
@@ -581,7 +590,7 @@ onBeforeUnmount(() => {
               :class="item.role === 'user' ? 'justify-end' : 'justify-start'"
             >
               <div
-                class="max-w-[88%] rounded-[1.4rem] px-4 py-3 text-sm leading-7 shadow-sm"
+                class="max-w-[92%] rounded-[18px] px-3.5 py-2.5 text-[13px] leading-[1.65] shadow-sm"
                 :class="
                   item.role === 'user'
                     ? 'bg-[#1d2630] text-white'
@@ -593,7 +602,7 @@ onBeforeUnmount(() => {
                 <div class="whitespace-pre-wrap break-words">{{ item.content }}</div>
                 <div
                   v-if="item.attachments?.length"
-                  class="mt-3 flex flex-wrap gap-2 border-t border-black/10 pt-2 text-xs opacity-80"
+                  class="mt-2 flex flex-wrap gap-1.5 border-t border-black/8 pt-2 text-xs opacity-80"
                 >
                   <NTag
                     v-for="attachment in item.attachments"
@@ -604,79 +613,82 @@ onBeforeUnmount(() => {
                     {{ attachment.name }}
                   </NTag>
                 </div>
-                <div class="mt-2 text-[11px] opacity-70">{{ formatTime(item.createdAt) }}</div>
+                <div class="mt-1.5 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
               </div>
             </div>
 
+            <!-- 实时流式消息 -->
             <div v-if="liveAssistantMessage" class="flex justify-start">
-              <div class="max-w-[88%] rounded-[1.4rem] border border-[var(--desktop-border)] bg-white px-4 py-3 text-sm leading-7 text-stone-700 shadow-sm">
+              <div class="max-w-[92%] rounded-[18px] border border-[var(--desktop-border)] bg-white px-3.5 py-2.5 text-[13px] leading-[1.65] text-stone-700 shadow-sm">
                 <div class="whitespace-pre-wrap break-words">{{ liveAssistantMessage }}</div>
-                <div class="mt-2 text-[11px] text-stone-400">生成中…</div>
+                <div class="mt-1.5 text-[10px] text-stone-400">生成中…</div>
               </div>
             </div>
           </div>
         </NScrollbar>
 
-        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/50 px-4 py-3">
-          <div class="rounded-[20px] border border-amber-200 bg-white p-4">
-            <div class="text-sm font-medium text-stone-800">待确认文件改动</div>
-            <div class="mt-2 text-sm leading-7 text-stone-600">{{ pendingTool.summary }}</div>
-            <div class="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <!-- 待确认文件改动 -->
+        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-3 py-2.5">
+          <div class="rounded-[16px] border border-amber-200 bg-white p-3.5">
+            <div class="text-[13px] font-medium text-stone-800">待确认文件改动</div>
+            <div class="mt-1.5 text-[13px] leading-6 text-stone-600">{{ pendingTool.summary }}</div>
+            <div class="mt-2.5 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div>
-                <div class="mb-2 text-xs font-medium uppercase tracking-[0.18em] text-stone-400">目标路径</div>
-                <NInput v-model:value="pendingToolTarget" />
-                <div v-if="pendingTool.overwrite" class="mt-2 text-xs text-amber-700">
+                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">目标路径</div>
+                <NInput v-model:value="pendingToolTarget" size="small" />
+                <div v-if="pendingTool.overwrite" class="mt-1.5 text-xs text-amber-700">
                   目标文件已存在，批准后会覆盖。
                 </div>
               </div>
               <div>
-                <div class="mb-2 text-xs font-medium uppercase tracking-[0.18em] text-stone-400">内容预览</div>
-                <pre class="max-h-48 overflow-auto rounded-[16px] bg-stone-950/90 p-3 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
+                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">内容预览</div>
+                <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2.5 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
               </div>
             </div>
-            <div v-if="pendingTool.existingPreview" class="mt-3">
-              <div class="mb-2 text-xs font-medium uppercase tracking-[0.18em] text-stone-400">现有内容</div>
-              <pre class="max-h-40 overflow-auto rounded-[16px] bg-stone-100 p-3 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
+            <div v-if="pendingTool.existingPreview" class="mt-2.5">
+              <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">现有内容</div>
+              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2.5 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
             </div>
-            <div class="mt-4 flex justify-end gap-2">
-              <NButton tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
-              <NButton type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
+            <div class="mt-3 flex justify-end gap-2">
+              <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
+              <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
             </div>
           </div>
         </div>
 
-        <div class="border-t border-[var(--desktop-border)] px-4 py-2.5">
+        <!-- 活动面板：运行活动 / 产物 / 审批 -->
+        <div class="border-t border-[var(--desktop-border)] px-3 py-2">
           <NTabs v-model:value="activityTab" type="line" size="small">
-            <NTabPane name="activity" tab="运行活动">
-              <div class="max-h-44 space-y-2 overflow-auto pr-1">
+            <NTabPane name="activity" tab="活动">
+              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
                 <div
-                  v-for="event in sortedEvents.slice(-12)"
+                  v-for="event in sortedEvents.slice(-10)"
                   :key="event.eventId"
-                  class="rounded-[16px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-3 py-2 text-xs leading-6 text-stone-600"
+                  class="rounded-[12px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2.5 py-1.5 text-xs leading-5 text-stone-600"
                 >
                   <div class="font-medium text-stone-700">{{ formatEventLabel(event) }}</div>
-                  <div class="text-stone-400">{{ formatTime(event.createdAt) }}</div>
+                  <div class="text-[10px] text-stone-400">{{ formatTime(event.createdAt) }}</div>
                 </div>
                 <NEmpty v-if="!sortedEvents.length" description="还没有运行事件" />
               </div>
             </NTabPane>
-            <NTabPane name="artifacts" tab="产物与文件">
-              <div class="max-h-44 space-y-2 overflow-auto pr-1">
+            <NTabPane name="artifacts" tab="产物">
+              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
                 <div
                   v-for="artifact in sessionArtifacts"
                   :key="artifact.artifactId"
-                  class="rounded-[16px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-3 py-2 text-xs leading-6 text-stone-600"
+                  class="rounded-[12px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2.5 py-1.5 text-xs leading-5 text-stone-600"
                 >
                   <div class="flex items-center justify-between gap-2">
                     <div class="font-medium text-stone-700">{{ artifact.title }}</div>
-                    <div class="flex gap-2">
+                    <div class="flex gap-1">
                       <NButton
                         size="tiny"
                         tertiary
                         :disabled="artifact.storageKind !== 'local'"
                         @click="addArtifactRef(artifact)"
                       >
-                        加入上下文
+                        入上下文
                       </NButton>
                       <NButton
                         size="tiny"
@@ -684,27 +696,27 @@ onBeforeUnmount(() => {
                         :disabled="artifact.storageKind !== 'local'"
                         @click="emit('openFile', artifact.pathOrRef)"
                       >
-                        打开文件
+                        打开
                       </NButton>
                     </div>
                   </div>
-                  <div class="text-stone-400">{{ artifact.pathOrRef }}</div>
+                  <div class="text-[10px] text-stone-400">{{ artifact.pathOrRef }}</div>
                 </div>
                 <NEmpty v-if="!sessionArtifacts.length" description="还没有产物" />
               </div>
             </NTabPane>
-            <NTabPane name="actions" tab="审批记录">
-              <div class="max-h-44 space-y-2 overflow-auto pr-1">
+            <NTabPane name="actions" tab="审批">
+              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
                 <div
                   v-for="action in workspaceActions"
                   :key="action.actionId"
-                  class="rounded-[16px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-3 py-2 text-xs leading-6 text-stone-600"
+                  class="rounded-[12px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2.5 py-1.5 text-xs leading-5 text-stone-600"
                 >
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-1.5">
                     <div class="font-medium text-stone-700">{{ action.summary }}</div>
                     <NTag size="small" :bordered="false">{{ action.status }}</NTag>
                   </div>
-                  <div class="text-stone-400">{{ action.target || '无目标路径' }}</div>
+                  <div class="text-[10px] text-stone-400">{{ action.target || '无目标路径' }}</div>
                 </div>
                 <NEmpty v-if="!workspaceActions.length" description="还没有审批记录" />
               </div>
@@ -712,27 +724,32 @@ onBeforeUnmount(() => {
           </NTabs>
         </div>
 
-        <div class="border-t border-[var(--desktop-border)] px-4 py-3">
-          <div class="mx-auto w-full max-w-[760px]">
-            <NInput
-              v-model:value="composer"
-              type="textarea"
-              :autosize="{ minRows: 2, maxRows: 7 }"
-              :placeholder="composerPlaceholder"
-              @keydown.meta.enter.prevent="submitRun"
-              @keydown.ctrl.enter.prevent="submitRun"
-            />
-            <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <div class="text-xs text-[var(--desktop-soft)]">
-                `Cmd/Ctrl + Enter` 发送。会话会自动保留当前模型、模式和上下文文件。
-              </div>
-              <NSpace :size="8">
-                <NButton v-if="canCancelRun" tertiary :loading="cancelling" @click="cancelRun">取消运行</NButton>
-                <NButton type="primary" strong class="desktop-elevated-button" :disabled="!canSubmit" :loading="sending" @click="submitRun">
-                  发送
-                </NButton>
-              </NSpace>
-            </div>
+        <!-- 输入区 -->
+        <div class="border-t border-[var(--desktop-border)] px-3 py-2.5">
+          <NInput
+            v-model:value="composer"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 6 }"
+            :placeholder="composerPlaceholder"
+            @keydown.meta.enter.prevent="submitRun"
+            @keydown.ctrl.enter.prevent="submitRun"
+          />
+          <div class="mt-2 flex items-center justify-between gap-2">
+            <div class="text-[11px] text-[var(--desktop-soft)]">⌘↵ 发送</div>
+            <NSpace :size="6">
+              <NButton v-if="canCancelRun" size="small" tertiary :loading="cancelling" @click="cancelRun">取消</NButton>
+              <NButton
+                size="small"
+                type="primary"
+                strong
+                class="desktop-elevated-button"
+                :disabled="!canSubmit"
+                :loading="sending"
+                @click="submitRun"
+              >
+                发送
+              </NButton>
+            </NSpace>
           </div>
         </div>
       </div>

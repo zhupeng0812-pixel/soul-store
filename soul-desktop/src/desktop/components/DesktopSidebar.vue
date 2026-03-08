@@ -32,68 +32,75 @@ onMounted(async () => {
 
 <template>
   <aside
-    class="desktop-sidebar flex h-screen shrink-0 flex-col px-2 py-0 text-stone-100 transition-[width] duration-200"
-    :class="props.collapsed ? 'w-[84px]' : 'w-[236px]'"
+    class="flex h-full shrink-0 flex-col py-1 pl-1.5 pr-1 transition-[width] duration-200"
+    :class="props.collapsed ? 'w-[58px]' : 'w-[188px]'"
   >
-    <div class="flex h-full flex-col rounded-[28px] border border-white/8 bg-[#171b22] px-3 py-3 shadow-[0_18px_48px_rgba(15,18,23,0.28)]">
+    <div class="flex h-full flex-col rounded-[20px] border border-white/10 bg-[#171b22] py-2 shadow-[0_16px_40px_rgba(12,15,20,0.26)]">
+
+      <!-- 应用标识区 -->
       <div
-        class="mb-4 flex"
-        :class="props.collapsed ? 'justify-center' : 'items-center justify-between gap-2'"
+        class="mb-1 flex items-center gap-2.5 px-2.5"
+        :class="props.collapsed ? 'justify-center' : ''"
       >
-        <div
-          v-if="!props.collapsed"
-          class="flex h-12 flex-1 min-w-0 items-center gap-3 rounded-[20px] border border-white/10 bg-white/5 px-3"
+        <span
+          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#d7e3e2] shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]"
         >
-          <span class="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#d7e3e2] text-[#171b22] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
-            <DesktopIcon name="app" :size="16" />
-          </span>
-          <span class="min-w-0">
-            <span class="block text-[11px] uppercase tracking-[0.28em] text-[#8da2b5]">Soul</span>
-            <span class="mt-0.5 block truncate text-sm font-semibold tracking-tight text-white">Desktop</span>
-          </span>
+          <DesktopIcon name="app" :size="15" />
+        </span>
+        <div v-if="!props.collapsed" class="min-w-0">
+          <div class="text-[10px] uppercase tracking-[0.26em] text-[#8da2b5]">Soul</div>
+          <div class="text-[13px] font-semibold leading-tight tracking-tight text-white">Desktop</div>
         </div>
-        <button
-          type="button"
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[16px] border border-white/10 bg-white/5 text-[#a8b3bf] transition hover:bg-white/10 hover:text-white"
-          :title="props.collapsed ? '展开导航' : '收起导航'"
-          @click="emit('toggle')"
-        >
-          <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="17" />
-        </button>
       </div>
 
-      <nav
-        class="flex flex-1 flex-col gap-1.5"
-        :class="props.collapsed ? 'items-center' : ''"
-      >
+      <!-- 分割线 -->
+      <div class="mx-2.5 mb-1.5 h-px bg-white/8" />
+
+      <!-- 导航列表 -->
+      <nav class="flex flex-1 flex-col gap-0.5 px-1.5">
         <button
           v-for="item in navItems"
           :key="item.path"
           type="button"
-          class="flex items-center rounded-[18px] text-left text-sm transition"
+          class="flex items-center rounded-[14px] text-left transition"
           :title="props.collapsed ? item.label : undefined"
-          :class="
-            [
-              props.collapsed ? 'h-12 w-12 justify-center px-0' : 'w-full gap-3 px-3 py-2.5',
-              activePath.startsWith(item.path)
-                ? 'bg-[#eef3f7] text-[#171b22] shadow-[0_10px_22px_rgba(18,22,28,0.18)]'
-                : 'bg-transparent text-[#a8b3bf] hover:bg-white/8 hover:text-white',
-            ]
-          "
+          :class="[
+            props.collapsed ? 'h-10 w-10 justify-center mx-auto px-0' : 'w-full gap-2.5 px-2.5 py-2',
+            activePath.startsWith(item.path)
+              ? 'bg-[#eef3f7] text-[#171b22] shadow-[0_6px_16px_rgba(18,22,28,0.14)]'
+              : 'text-[#8a9aaa] hover:bg-white/8 hover:text-white',
+          ]"
           @click="router.push(item.path)"
         >
           <span
-            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl"
-            :class="activePath.startsWith(item.path) ? 'bg-[#d8e4eb]' : 'bg-white/5'"
+            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px]"
+            :class="activePath.startsWith(item.path) ? 'bg-[#d2e2ea]' : 'bg-white/6'"
           >
-            <DesktopIcon :name="item.icon" :size="18" />
+            <DesktopIcon :name="item.icon" :size="15" />
           </span>
-          <span v-if="!props.collapsed" class="truncate font-medium">{{ item.label }}</span>
+          <span v-if="!props.collapsed" class="truncate text-[13px] font-medium">{{ item.label }}</span>
         </button>
       </nav>
 
-      <div class="mt-3 flex items-center justify-center rounded-2xl border border-white/6 bg-white/5 px-3 py-2 text-center text-[11px] text-[#7f8b97]">
-        v{{ version || '0.0.0' }}
+      <!-- 底部：版本 + 折叠按钮 -->
+      <div class="px-1.5 pt-1">
+        <div class="mx-1 mb-1.5 h-px bg-white/8" />
+        <div
+          class="flex items-center px-1"
+          :class="props.collapsed ? 'justify-center' : 'justify-between'"
+        >
+          <span v-if="!props.collapsed" class="pl-1 text-[10px] text-[#485460]">
+            v{{ version || '0.0.0' }}
+          </span>
+          <button
+            type="button"
+            class="flex h-8 w-8 items-center justify-center rounded-xl text-[#485460] transition hover:bg-white/8 hover:text-[#8a9aaa]"
+            :title="props.collapsed ? '展开导航' : '收起导航'"
+            @click="emit('toggle')"
+          >
+            <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="15" />
+          </button>
+        </div>
       </div>
     </div>
   </aside>

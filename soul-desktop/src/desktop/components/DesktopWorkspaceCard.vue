@@ -14,45 +14,77 @@ const emit = defineEmits<{
 }>()
 
 const typeLabel = computed(() => {
-  if (props.workspace.workspaceType === 'local_shell') return '本地 Shell'
-  if (props.workspace.workspaceType === 'remote_shell') return '远程 Shell'
-  return '本地临时'
+  if (props.workspace.workspaceType === 'local_shell') return 'Shell'
+  if (props.workspace.workspaceType === 'remote_shell') return '远程'
+  return '临时'
+})
+
+const typeVariant = computed(() => {
+  if (props.workspace.workspaceType === 'remote_shell') return 'info'
+  if (props.workspace.workspaceType === 'local_shell') return 'warning'
+  return 'success'
 })
 
 const sourceLabel = computed(() => {
   if (props.workspace.localRootPath) return props.workspace.localRootPath
   return props.workspace.remoteInstanceId || '未绑定'
 })
+
+function formatDate(dateStr: string) {
+  try {
+    return new Date(dateStr).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return dateStr
+  }
+}
 </script>
 
 <template>
-  <div class="desktop-panel-strong h-full w-full p-4">
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0">
-        <div class="desktop-kicker">Workspace</div>
-        <div class="mt-1 flex items-center gap-2">
-          <h3 class="truncate text-[17px] font-semibold tracking-[-0.03em]">{{ workspace.name }}</h3>
-          <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'" :bordered="false">
-            {{ typeLabel }}
-          </NTag>
-        </div>
-        <div class="mt-2 break-all text-[13px] leading-6 text-[var(--desktop-muted)]">{{ sourceLabel }}</div>
-        <div class="mt-2 text-xs text-[var(--desktop-soft)]">
-          最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
+  <div class="desktop-panel-strong flex h-full w-full flex-col p-4">
+    <!-- 顶部标题行 -->
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5">
+          <h3 class="truncate text-[14px] font-semibold tracking-[-0.02em]">{{ workspace.name }}</h3>
+          <NTag size="small" :type="typeVariant" :bordered="false">{{ typeLabel }}</NTag>
+          <NTag v-if="workspace.favorite" size="small" :bordered="false">固定</NTag>
         </div>
       </div>
-      <button
-        type="button"
-        class="desktop-chip rounded-full px-3 py-1 text-xs transition hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]"
-        @click="emit('favorite', workspace)"
-      >
-        {{ workspace.favorite ? '已固定' : '固定' }}
-      </button>
     </div>
 
-    <div class="mt-4 flex gap-2">
-      <NButton type="primary" strong class="desktop-elevated-button" @click="emit('open', workspace)">打开</NButton>
-      <NButton tertiary @click="emit('delete', workspace)">移除</NButton>
+    <!-- 路径信息 -->
+    <div class="mt-1.5 min-w-0 break-all text-[12px] leading-5 text-[var(--desktop-muted)]">
+      {{ sourceLabel }}
+    </div>
+    <div class="mt-1 text-[11px] text-[var(--desktop-soft)]">
+      {{ formatDate(workspace.lastOpenedAt) }}
+    </div>
+
+    <!-- 操作按钮 -->
+    <div class="mt-3.5 flex items-center gap-1.5">
+      <NButton
+        size="small"
+        type="primary"
+        strong
+        class="desktop-elevated-button flex-1"
+        @click="emit('open', workspace)"
+      >
+        打开
+      </NButton>
+      <button
+        type="button"
+        class="desktop-chip flex h-7 items-center rounded-full px-2.5 text-[11px] transition hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]"
+        @click="emit('favorite', workspace)"
+      >
+        {{ workspace.favorite ? '取消固定' : '固定' }}
+      </button>
+      <button
+        type="button"
+        class="flex h-7 items-center rounded-xl px-2 text-[11px] text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
+        @click="emit('delete', workspace)"
+      >
+        移除
+      </button>
     </div>
   </div>
 </template>

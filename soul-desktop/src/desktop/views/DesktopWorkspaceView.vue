@@ -375,13 +375,15 @@ onMounted(() => {
 <template>
   <NSpin :show="loading" class="block h-full">
     <div v-if="workspace && adapter" class="desktop-page h-full overflow-hidden">
-      <div class="desktop-panel px-4 py-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+      <!-- 紧凑工作区工具栏 -->
+      <div class="desktop-panel shrink-0 flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+        <!-- 工作区标题与状态标签 -->
+        <div class="flex min-w-0 flex-1 items-center gap-2">
           <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="truncate text-[18px] font-semibold tracking-[-0.03em]">{{ workspace.name }}</div>
+            <div class="flex items-center gap-1.5">
+              <span class="truncate text-[15px] font-semibold tracking-tight">{{ workspace.name }}</span>
               <NTag size="small" :type="workspace.workspaceType === 'remote_shell' ? 'info' : 'success'" :bordered="false">
-                {{ workspace.workspaceType }}
+                {{ workspace.workspaceType === 'local_temp' ? '临时' : workspace.workspaceType === 'local_shell' ? 'Shell' : '远程' }}
               </NTag>
               <NTag
                 v-if="isRemoteWorkspace && remoteWorkspaceSummary"
@@ -389,7 +391,7 @@ onMounted(() => {
                 :type="remoteWorkspaceSummary.bridgeConnected ? 'success' : 'warning'"
                 :bordered="false"
               >
-                {{ remoteWorkspaceSummary.bridgeConnected ? 'bridge 已连接' : 'bridge 离线' }}
+                {{ remoteWorkspaceSummary.bridgeConnected ? '已连接' : '离线' }}
               </NTag>
               <NTag
                 v-if="workspace.workspaceType === 'local_shell' && workspace.shellName"
@@ -400,57 +402,56 @@ onMounted(() => {
                 {{ workspace.shellName }}
               </NTag>
             </div>
-            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--desktop-muted)]">
-              <span class="truncate">{{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定路径' }}</span>
-              <span class="hidden sm:inline">•</span>
-              最近打开：{{ new Date(workspace.lastOpenedAt).toLocaleString() }}
+            <div class="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--desktop-muted)]">
+              <span class="max-w-[280px] truncate">{{ workspace.localRootPath || workspace.remoteInstanceId || '未绑定' }}</span>
               <template v-if="isRemoteWorkspace && remoteWorkspaceSummary?.deployStatus">
-                <span class="hidden sm:inline">•</span>
-                状态：{{ remoteWorkspaceSummary.deployStatus }}
+                <span class="opacity-50">·</span>
+                <span>{{ remoteWorkspaceSummary.deployStatus }}</span>
               </template>
             </div>
           </div>
-          <div class="flex flex-wrap gap-2">
-            <NButton
-              v-if="canManageFiles && !isRemoteWorkspace"
-              type="primary"
-              strong
-              class="desktop-elevated-button"
-              @click="openFileDialog('create_file')"
-            >
+        </div>
+
+        <!-- 文件操作按钮组 -->
+        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+          <!-- 本地文件操作 -->
+          <template v-if="canManageFiles && !isRemoteWorkspace">
+            <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="openFileDialog('create_file')">
               新建文件
             </NButton>
-            <NButton v-if="canManageFiles && !isRemoteWorkspace" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
-            <NButton
-              v-if="isRemoteWorkspace"
-              tertiary
-              :loading="refreshingRemote"
-              @click="refreshRemoteWorkspace"
-            >
-              刷新远程
-            </NButton>
-            <NButton v-if="isRemoteWorkspace" tertiary @click="uploadToRemoteWorkspace">
-              上传本地文件
-            </NButton>
-            <NButton
-              v-if="workspace.workspaceType === 'local_temp'"
-              tertiary
-              @click="openUpgradeShellModal"
-            >
-              注册为本地 Shell
-            </NButton>
-            <NButton
-              v-if="workspace.workspaceType === 'local_shell'"
-              tertiary
-              @click="openCloneWorkspaceModal"
-            >
-              克隆为临时工作区
-            </NButton>
-            <NButton v-if="canRenameWorkspace" tertiary @click="renameWorkspaceVisible = true">重命名工作区</NButton>
-            <NButton v-if="canManageFiles && !isRemoteWorkspace" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
-            <NButton v-if="canManageFiles && !isRemoteWorkspace" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
-            <NButton tertiary @click="workspaceDeleteVisible = true">移除工作区</NButton>
-          </div>
+            <NButton size="small" tertiary @click="openFileDialog('create_dir')">新建目录</NButton>
+            <NButton size="small" tertiary :disabled="!selectedEntry" @click="openFileDialog('rename')">重命名</NButton>
+            <NButton size="small" tertiary :disabled="!selectedEntry" @click="fileDeleteVisible = true">删除</NButton>
+          </template>
+
+          <!-- 远程工作区操作 -->
+          <template v-if="isRemoteWorkspace">
+            <NButton size="small" tertiary :loading="refreshingRemote" @click="refreshRemoteWorkspace">刷新远程</NButton>
+            <NButton size="small" tertiary @click="uploadToRemoteWorkspace">上传文件</NButton>
+          </template>
+
+          <!-- 分割线 -->
+          <div class="h-5 w-px bg-[var(--desktop-border)]" />
+
+          <!-- 工作区管理 -->
+          <NButton v-if="canRenameWorkspace" size="small" tertiary @click="renameWorkspaceVisible = true">重命名</NButton>
+          <NButton
+            v-if="workspace.workspaceType === 'local_temp'"
+            size="small"
+            tertiary
+            @click="openUpgradeShellModal"
+          >
+            注册 Shell
+          </NButton>
+          <NButton
+            v-if="workspace.workspaceType === 'local_shell'"
+            size="small"
+            tertiary
+            @click="openCloneWorkspaceModal"
+          >
+            克隆
+          </NButton>
+          <NButton size="small" tertiary @click="workspaceDeleteVisible = true">移除</NButton>
         </div>
       </div>
 
