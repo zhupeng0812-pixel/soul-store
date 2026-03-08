@@ -258,6 +258,31 @@
 - 手动验收：
   - 需要验证：
     - 在本地工作区输入一条消息并发送，不再立刻报错
+
+### 2026-03-08 14:02
+
+- 问题/调整：
+  - `ask` 模式发出一条消息后，UI 经常仍停留在“运行中/可取消”状态，导致必须先取消后才能继续输入下一轮。
+  - 继续排查状态文件后确认，这不是 Python runtime 没有完成，而是桌面端对 `run.completed` 的处理顺序不稳定，旧的 `running` 状态会覆盖终态，面板又完全依赖持久化 `run.state` 判断是否允许继续发送。
+- 处理结果：
+  - 在 `runtime-manager` 增加运行时事件串行队列，确保 `run.state_changed -> run.completed` 这类事件按收到顺序依次持久化和广播，不再并发写状态。
+  - 将“当前 run 的有效状态”抽成 `deriveRunState(...)` helper，优先根据最新事件推导终态，而不是盲信旧的 `run.state`。
+  - `DesktopAssistantPanel` 现在会在收到 `run.completed / run.failed / tool.rejected / tool.proposed` 等事件时立即补丁更新当前 run，本轮响应结束后立刻解除“运行中”锁定。
+  - 结果上，`ask` 模式现在回到持续多轮会话模型：上一轮完成后，不需要手动取消，直接继续发下一条消息即可。
+- 自动测试：
+  - `cd soul-desktop && npm test`：`16 passed`
+  - `cd soul-desktop && npm run build`：通过
+  - `git diff --check`：通过
+- 手动验收：
+  - 需要验证：
+    - `ask` 模式发送一条消息并等待结束后，不用点取消就能继续发送第二条
+    - 第二条消息仍进入同一 session，并能正常返回响应
+    - `agent` 模式的审批流不受这次状态修复影响
+- 结论：
+  - 这次修的是 Sprint B 本地会话的状态机问题，不是单纯调按钮显隐。
+  - ask 多轮交互现在已经回到正确模型：完成即解锁，而不是“完成了但状态还卡着”。
+- 下一步：
+  - 继续做手动验收，重点看真实模型下的 ask 多轮连续对话、plan 模式和 agent 审批是否都保持一致状态语义。
     - 发送后能创建 session、写入 user message，并出现 run
     - `ask / plan / agent` 三种模式至少各完成一次启动
 - 结论：

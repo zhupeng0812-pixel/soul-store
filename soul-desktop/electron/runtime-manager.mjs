@@ -35,6 +35,7 @@ const pendingCalls = new Map()
 const assistantMessageIds = new Map()
 const assistantBuffers = new Map()
 let broadcastEvent = () => {}
+let runtimeEventQueue = Promise.resolve()
 
 function nowIso() {
   return new Date().toISOString()
@@ -71,10 +72,14 @@ function handleRuntimeMessage(message) {
   }
 
   if (message?.type === 'event' && message.event) {
-    persistRuntimeEvent(message.event).catch((error) => {
-      console.error('[desktop-runtime] persist event failed', error)
-    })
-    broadcastEvent(message.event)
+    runtimeEventQueue = runtimeEventQueue
+      .then(async () => {
+        await persistRuntimeEvent(message.event)
+        broadcastEvent(message.event)
+      })
+      .catch((error) => {
+        console.error('[desktop-runtime] persist event failed', error)
+      })
   }
 }
 

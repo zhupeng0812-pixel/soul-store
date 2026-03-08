@@ -28,6 +28,7 @@ import type {
   DesktopWorkspace,
 } from '../types'
 import { buildModelOptions, getFirstAvailableModelId, resolveModelConfig } from '../utils/model-catalog'
+import { deriveRunState } from '../utils/runtime-state.mjs'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 
 const props = defineProps<{
@@ -86,6 +87,9 @@ const currentSession = computed(
   () => sessions.value.find((item) => item.sessionId === currentSessionId.value) || null,
 )
 const currentRun = computed(() => sessionRuns.value[0] || null)
+const currentRunState = computed<DesktopRun['state'] | null>(() => {
+  return deriveRunState(currentRun.value, sortedEvents.value) as DesktopRun['state'] | null
+})
 const currentResolvedModel = computed(() => resolveModelConfig(settings.value, selectedModelId.value))
 const modelCount = computed(() => settings.value?.models.length || 0)
 const modelOptions = computed(() => buildModelOptions(settings.value))
@@ -102,9 +106,9 @@ const sortedEvents = computed(() => {
   return [...persisted, ...pending].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 })
 const canCancelRun = computed(() => {
-  if (!currentRun.value) return false
+  if (!currentRunState.value) return false
   return ['created', 'planning', 'tool_pending', 'waiting_for_approval', 'running'].includes(
-    currentRun.value.state,
+    currentRunState.value,
   )
 })
 const canSubmit = computed(
@@ -133,6 +137,15 @@ function formatEventLabel(event: DesktopRuntimeEvent) {
   const title = String(event.payload.title || '')
   const detail = String(event.payload.detail || event.payload.summary || '')
   return [title || event.type, detail].filter(Boolean).join(' · ')
+}
+
+function patchCurrentRun(patch: Partial<DesktopRun>) {
+  if (!currentRun.value) return
+  sessionRuns.value = sessionRuns.value.map((item) =>
+    item.runId === currentRun.value?.runId
+      ? { ...item, ...patch }
+      : item,
+  )
 }
 
 async function loadSettings() {
@@ -304,6 +317,28 @@ async function cancelRun() {
 function handleRuntimeEvent(event: DesktopRuntimeEvent) {
   if (!props.workspace || event.workspaceId !== props.workspace.workspaceId) return
   liveEvents.value = [...liveEvents.value, event]
+
+  if (currentRun.value && event.runId === currentRun.value.runId) {
+    if (event.type === 'run.state_changed') {
+      patchCurrentRun({
+        state: String(event.payload.state || currentRun.value.state) as DesktopRun['state'],
+        latestSummary: String(event.payload.summary || currentRun.value.latestSummary || ''),
+      })
+    }
+    if (event.type === 'tool.proposed') {
+      patchCurrentRun({ state: 'tool_pending' })
+    }
+    if (event.type === 'tool.started') {
+      patchCurrentRun({ state: 'running' })
+    }
+    if (event.type === 'tool.rejected' || event.type === 'run.completed') {
+      patchCurrentRun({ state: 'completed' })
+    }
+    if (event.type === 'run.failed' || event.type === 'tool.failed') {
+      patchCurrentRun({ state: 'failed' })
+    }
+  }
+
   if (event.sessionId !== currentSessionId.value) {
     if (['run.completed', 'run.failed'].includes(event.type)) {
       loadSessions().catch(() => {})
