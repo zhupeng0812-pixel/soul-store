@@ -3818,3 +3818,1045 @@ class LocalDatabase {
 - 最后更新：2026-03-07
 - 作者：AI Assistant
 
+
+
+---
+
+## 附录 B：Agent 编排框架深度对比分析
+
+> 本章节专门针对竞品项目的 Agent 编排框架进行深度技术分析，为 Soul Desktop 的 AI 运行时架构设计提供决策依据。
+
+### B.1 各项目编排框架分析
+
+#### B.1.1 UI-TARS Desktop - 视觉-动作循环框架
+
+**编排架构**：基于计算机视觉的感知-动作循环（Perception-Action Loop）
+
+```
+UI-TARS 编排模型：
+┌─────────────────────────────────────────────────────────────┐
+│                    Perception Layer                         │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Screen Capture → Vision Model → Element Detection    │  │
+│  │  - Screenshot acquisition                             │  │
+│  │  - UI element recognition (button, input, text, etc.) │  │
+│  │  - Screen semantics understanding                     │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                    Reasoning Layer                          │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  LLM Planning → Action Prediction                     │  │
+│  │  - Task decomposition                                 │  │
+│  │  - Next action prediction                             │  │
+│  │  - Error recovery strategy                            │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                    Action Layer                             │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Action Execution → Feedback Collection               │  │
+│  │  - Mouse/Keyboard simulation                          │  │
+│  │  - Window management                                  │  │
+│  │  - Execution verification                             │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                       Loop Back                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心技术栈**：
+- **视觉模型**：基于 Qwen2-VL 或类似的多模态大模型
+- **动作空间**：预定义的 GUI 原子操作集合
+- **循环机制**：观察→思考→行动→验证的闭环
+
+**编排特点**：
+
+| 特性 | 实现方式 | 优缺点 |
+|------|---------|--------|
+| 任务分解 | 隐式，模型自主规划 | 灵活但不可控 |
+| 工具调用 | GUI 原子操作（click/type/scroll） | 通用但效率低 |
+| 状态管理 | 基于截图的视觉状态 | 直观但开销大 |
+| 错误恢复 | 截图对比+重试 | 简单但可能陷入循环 |
+| 人机协作 | 暂停/恢复机制 | 基础但安全 |
+
+**代码结构分析**（基于开源实现推断）：
+
+```python
+# UI-TARS 核心编排伪代码
+class UITARSAgent:
+    def __init__(self, vision_model, action_model):
+        self.vision = vision_model  # 视觉理解模型
+        self.action = action_model  # 动作预测模型
+        self.action_space = ActionSpace([
+            ClickAction(),
+            TypeAction(),
+            ScrollAction(),
+            WaitAction(),
+            ScreenshotAction()
+        ])
+    
+    async def execute_task(self, instruction: str, max_steps: int = 50):
+        """执行任务的主循环"""
+        history = []
+        
+        for step in range(max_steps):
+            # 1. 感知：捕获屏幕
+            screenshot = await self.capture_screen()
+            elements = self.vision.detect_elements(screenshot)
+            
+            # 2. 推理：决定下一步
+            context = {
+                'instruction': instruction,
+                'history': history,
+                'current_screen': screenshot,
+                'detected_elements': elements
+            }
+            
+            thought = self.action.generate_thought(context)
+            action = self.action.predict_action(context, thought)
+            
+            # 3. 执行动作
+            result = await self.action_space.execute(action)
+            
+            # 4. 记录历史
+            history.append({
+                'step': step,
+                'thought': thought,
+                'action': action,
+                'result': result
+            })
+            
+            # 5. 检查完成
+            if self.is_task_completed(context):
+                return TaskResult(success=True, history=history)
+        
+        return TaskResult(success=False, history=history, reason='max_steps_reached')
+```
+
+**对 Soul Desktop 的启示**：
+- **可视化执行**：让用户看到 AI 看到的屏幕和计划的动作
+- **安全确认**：关键操作前的确认机制
+- **避免采用**：实时屏幕捕获的性能开销不适合 Soul Desktop 的文件协作场景
+
+---
+
+#### B.1.2 Aion UI - 工作流引擎框架
+
+**编排架构**：基于规则的工作流引擎 + LLM 增强
+
+```
+Aion UI 编排模型：
+┌─────────────────────────────────────────────────────────────┐
+│                   Workflow Definition                       │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Declarative Workflow (YAML/JSON)                     │  │
+│  │  - Nodes: Input, Process, LLM Call, Output            │  │
+│  │  - Edges: Data flow connections                       │  │
+│  │  - Conditions: Branching logic                        │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Workflow Engine                           │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  DAG Executor                                         │  │
+│  │  - Topological sort                                   │  │
+│  │  - Parallel execution                                 │  │
+│  │  - State persistence                                  │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Node Runtime                              │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Node Types:                                          │  │
+│  │  - Document Processor: Parse/Generate Office docs     │  │
+│  │  - LLM Node: Call OpenAI/Claude/Local models          │  │
+│  │  - Code Node: Execute Python/JS snippets              │  │
+│  │  - API Node: HTTP requests                            │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心技术栈**：
+- **工作流定义**：声明式 YAML/JSON 配置
+- **执行引擎**：DAG（有向无环图）执行器
+- **节点类型**：文档处理、LLM 调用、代码执行、API 调用
+- **状态管理**：基于 SQLite 的任务状态持久化
+
+**编排特点**：
+
+| 特性 | 实现方式 | 优缺点 |
+|------|---------|--------|
+| 任务分解 | 显式工作流定义 | 可控但不够灵活 |
+| 工具调用 | 预定义节点类型 | 有限但稳定 |
+| 状态管理 | 数据库持久化 | 可靠但增加复杂度 |
+| 错误恢复 | 重试机制+人工干预 | 健壮但需设计 |
+| 人机协作 | 审批节点 | 明确但打断流程 |
+
+**工作流定义示例**（推断）：
+
+```yaml
+# Aion UI 工作流定义示例
+workflow:
+  name: 文档生成流程
+  version: "1.0"
+  
+  nodes:
+    - id: input
+      type: input
+      params:
+        prompt: "请输入文档主题"
+    
+    - id: research
+      type: llm
+      params:
+        model: gpt-4
+        prompt: |
+          研究主题：{{input.value}}
+          请收集相关信息并整理成大纲。
+    
+    - id: generate_doc
+      type: document
+      params:
+        template: report_template.docx
+        content: "{{research.output}}"
+    
+    - id: review
+      type: approval
+      params:
+        message: "请审核生成的文档"
+        timeout: 3600
+    
+    - id: save
+      type: output
+      params:
+        path: "./output/{{input.value}}.docx"
+        source: generate_doc.document
+  
+  edges:
+    - from: input
+      to: research
+    - from: research
+      to: generate_doc
+    - from: generate_doc
+      to: review
+    - from: review
+      to: save
+      condition: review.approved == true
+```
+
+**对 Soul Desktop 的启示**：
+- **显式工作流**：技能的编排可以考虑可视化工作流
+- **审批节点**：人机协作中的人工确认点设计
+- **DAG 执行**：任务依赖关系的并行执行优化
+
+---
+
+#### B.1.3 Eigent - 可视化 DAG 编排框架
+
+**编排架构**：可视化节点编辑器 + DAG 执行引擎
+
+```
+Eigent 编排模型：
+┌─────────────────────────────────────────────────────────────┐
+│                  Visual Editor Layer                        │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Node Palette    │    Canvas    │   Property Panel   │  │
+│  │                  │              │                    │  │
+│  │ [Input]          │  ┌─────┐     │  Name: LLM Call    │  │
+│  │ [LLM]            │  │     │──┐  │  Model: gpt-4      │  │
+│  │ [Code]           │  └──┬──┘  │  │  Prompt: ...       │  │
+│  │ [Condition]      │     │     ▼  │                    │  │
+│  │ [Loop]           │     └──►┌────┐│  Temperature: 0.7  │  │
+│  │ [Output]         │         │    ││                    │  │
+│  │                  │         └────┘│  [Save] [Cancel]   │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                  Workflow Engine                            │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  DAG Builder → Execution Plan → Runtime               │  │
+│  │  - Node validation                                    │  │
+│  │  - Dependency resolution                              │  │
+│  │  - Parallel scheduling                                │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                  Node Runtime Registry                      │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Node Types:                                          │  │
+│  │  - TriggerNode: HTTP, Schedule, Manual                │  │
+│  │  - LLMNode: OpenAI, Anthropic, Local                  │  │
+│  │  - CodeNode: Python, JavaScript, SQL                  │  │
+│  │  - DataNode: Transform, Filter, Aggregate             │  │
+│  │  - LogicNode: If/Else, Loop, Try/Catch                │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心技术栈**：
+- **前端**：React + React Flow（可视化编辑器）
+- **执行引擎**：Node.js/Python 混合运行时
+- **状态存储**：Redis（运行时状态）+ PostgreSQL（持久化）
+- **任务队列**：Bull/BullMQ（基于 Redis）
+
+**编排特点**：
+
+| 特性 | 实现方式 | 优缺点 |
+|------|---------|--------|
+| 任务分解 | 可视化节点编排 | 直观但学习成本 |
+| 工具调用 | 节点即工具 | 模块化但需预定义 |
+| 状态管理 | 分布式状态存储 | 可扩展但复杂 |
+| 错误恢复 | 断点续传+重试 | 健壮但实现复杂 |
+| 人机协作 | 人工节点介入 | 灵活但打断自动流程 |
+
+**节点执行模型**：
+
+```typescript
+// Eigent 节点接口定义
+interface Node {
+  id: string;
+  type: string;
+  inputs: Record<string, InputPort>;
+  outputs: Record<string, OutputPort>;
+  params: Record<string, any>;
+  execute(context: ExecutionContext): Promise<NodeOutput>;
+}
+
+interface ExecutionContext {
+  workflowId: string;
+  runId: string;
+  nodeId: string;
+  inputs: Record<string, any>;
+  state: StateManager;
+  logger: Logger;
+}
+
+// LLM 节点示例
+class LLMNode implements Node {
+  type = 'llm';
+  
+  async execute(context: ExecutionContext): Promise<NodeOutput> {
+    const { model, prompt, temperature } = context.inputs;
+    
+    // 调用 LLM API
+    const response = await this.llmClient.complete({
+      model,
+      prompt,
+      temperature,
+      stream: true  // 支持流式输出
+    });
+    
+    return {
+      output: response.text,
+      tokens: response.usage,
+      metadata: response.metadata
+    };
+  }
+}
+```
+
+**对 Soul Desktop 的启示**：
+- **可视化编排**：技能编排可以考虑可视化节点编辑器
+- **节点标准化**：统一的节点接口设计
+- **流式执行**：支持长任务的流式处理和进度反馈
+
+---
+
+#### B.1.4 OpenWork - 文件触发式编排框架
+
+**编排架构**：文件系统事件驱动 + Markdown 注释触发
+
+```
+OpenWork 编排模型：
+┌─────────────────────────────────────────────────────────────┐
+│                   File System Watcher                       │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  - Monitor workspace directory changes                │  │
+│  │  - Detect special annotations (<!-- @ai: ... -->)     │  │
+│  │  - Trigger corresponding workflows                    │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Annotation Parser                         │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Parse Markdown comments:                             │  │
+│  │  <!-- @ai: summarize -->                              │  │
+│  │  <!-- @ai: generate from outline -->                  │  │
+│  │  <!-- @ai: translate to English -->                   │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Task Executor                             │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  - Load context files                                 │  │
+│  │  - Call LLM with constructed prompt                   │  │
+│  │  - Write result back to file system                   │  │
+│  │  - Update annotation with link to result              │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心技术栈**：
+- **文件监听**：chokidar（Node.js 文件监听库）
+- **Markdown 解析**：unified/remark 生态
+- **模板引擎**：Handlebars / EJS
+- **Git 集成**：simple-git
+
+**编排特点**：
+
+| 特性 | 实现方式 | 优缺点 |
+|------|---------|--------|
+| 任务触发 | 文件事件 + 注释触发 | 自然但隐式 |
+| 上下文获取 | 当前文件 + 相关文件 | 简单但有限 |
+| 工具调用 | 文件读写 + Git 操作 | 基础但通用 |
+| 状态管理 | Git 版本历史 | 天然但粗粒度 |
+| 人机协作 | 文件编辑即为协作 | 无缝但需理解模式 |
+
+**触发模式示例**：
+
+```markdown
+# OpenWork 触发示例
+
+## 需求文档
+
+当前产品存在以下问题：
+- 问题 1
+- 问题 2
+
+<!-- @ai: 基于以上内容生成用户故事，保存到 stories.md -->
+
+---
+
+AI 处理后会：
+1. 读取当前文件内容
+2. 生成用户故事
+3. 创建 stories.md 文件
+4. 更新注释：
+
+<!-- @ai: 基于以上内容生成用户故事，保存到 stories.md 
+     ✅ 已完成：生成了 5 个用户故事 → [查看 stories.md](stories.md)
+-->
+```
+
+**对 Soul Desktop 的启示**：
+- **文件即接口**：AI 通过文件系统与用户协作
+- **Git 原生集成**：版本控制作为基础设施
+- **避免采用**：隐式触发对用户不够友好，Soul Desktop 应采用显式触发
+
+---
+
+#### B.1.5 Composio / Open Claude Cowork - 工具编排框架
+
+**编排架构**：MCP（Model Context Protocol）兼容的工具编排
+
+```
+Composio/Open Claude Cowork 编排模型：
+┌─────────────────────────────────────────────────────────────┐
+│                   Tool Registry                             │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Tool Schema Definition                               │  │
+│  │  - OpenAPI/Swagger specs                              │  │
+│  │  - Function calling schemas                           │  │
+│  │  - Authentication configs                             │  │
+│  │  - Rate limiting rules                                │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Agent Runtime                             │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  ReAct / Plan-and-Execute Loop                        │  │
+│  │                                                       │  │
+│  │  1. Observation: User query + Available tools         │  │
+│  │  2. Thought: LLM reasons about next action            │  │
+│  │  3. Action: Call tool or generate response            │  │
+│  │  4. Observation: Tool result                          │  │
+│  │  5. ... Repeat until done                             │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Tool Execution Layer                      │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Tool Connectors:                                     │  │
+│  │  - GitHub, GitLab, Bitbucket                          │  │
+│  │  - Slack, Discord, Teams                              │  │
+│  │  - Notion, Confluence, Google Docs                    │  │
+│  │  - Jira, Linear, Asana                                │  │
+│  │  - 200+ integrations                                  │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心技术栈**：
+- **协议**：MCP（Model Context Protocol）或 Function Calling
+- **运行时**：LangChain / LlamaIndex（推断）
+- **工具认证**：OAuth 2.0, API Keys, JWT
+- **工具发现**：动态工具注册和发现机制
+
+**编排特点**：
+
+| 特性 | 实现方式 | 优缺点 |
+|------|---------|--------|
+| 任务分解 | ReAct / Plan-and-Solve | 灵活但需要 Prompt 工程 |
+| 工具调用 | Function Calling / MCP | 标准化但依赖模型能力 |
+| 状态管理 | 对话历史 + 工具结果 | 简单但有上下文限制 |
+| 工具生态 | 200+ 预集成工具 | 丰富但需维护 |
+| 人机协作 | 工具结果确认 | 可选但增加延迟 |
+
+**ReAct 循环示例**：
+
+```python
+# ReAct (Reasoning + Acting) 模式
+class ReActAgent:
+    def run(self, query: str, tools: List[Tool]):
+        thought_history = []
+        action_history = []
+        
+        for step in range(max_steps):
+            # 构造 Prompt
+            prompt = f"""
+Question: {query}
+Thought history: {thought_history}
+Action history: {action_history}
+Available tools: {[t.name for t in tools]}
+
+You should respond in this format:
+Thought: [your reasoning about what to do next]
+Action: [tool_name]([parameters])
+OR
+Thought: [your reasoning]
+Final Answer: [your final answer]
+"""
+            
+            # 调用 LLM
+            response = self.llm.complete(prompt)
+            
+            # 解析响应
+            thought, action, final_answer = self.parse_response(response)
+            
+            if final_answer:
+                return final_answer
+            
+            # 执行工具
+            tool_result = self.execute_tool(action, tools)
+            
+            # 更新历史
+            thought_history.append(thought)
+            action_history.append({
+                'action': action,
+                'result': tool_result
+            })
+        
+        return "Max steps reached"
+```
+
+**对 Soul Desktop 的启示**：
+- **MCP 协议**：采用标准化的工具调用协议
+- **工具生态**：设计可扩展的工具/技能注册机制
+- **ReAct 模式**：借鉴推理+行动的循环模式
+
+---
+
+#### B.1.6 DeepSeek Cowork - 本地优先的代码协作框架
+
+**编排架构**：本地模型 + 代码为中心的工作流
+
+```
+DeepSeek Cowork 编排模型：
+┌─────────────────────────────────────────────────────────────┐
+│                   Local Model Runtime                       │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  - Ollama integration                                 │  │
+│  │  - Local model management (DeepSeek, CodeLlama, etc.) │  │
+│  │  - Quantization support (4-bit, 8-bit)                │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Code Context Builder                      │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  - Git repository analysis                            │  │
+│  │  - AST parsing for code structure                     │  │
+│  │  - Import/dependency graph                            │  │
+│  │  - Symbol indexing                                    │  │
+│  └───────────────────────────────────────────────────────┘  │
+│                              ↓                              │
+│                   Task Executor                             │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Code Tasks:                                          │  │
+│  │  - Code generation with context                       │  │
+│  │  - Code review and suggestion                         │  │
+│  │  - Refactoring assistance                             │  │
+│  │  - Documentation generation                           │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**核心技术栈**：
+- **本地模型**：Ollama, LM Studio, LocalAI
+- **代码解析**：Tree-sitter（多语言 AST 解析）
+- **上下文构建**：RAG（检索增强生成）+ 代码图谱
+- **Git 集成**：代码变更感知
+
+**编排特点**：
+
+| 特性 | 实现方式 | 优缺点 |
+|------|---------|--------|
+| 任务分解 | 基于代码结构的分解 | 专业但局限 |
+| 工具调用 | 代码编辑工具 | 精准但需上下文 |
+| 状态管理 | Git 状态 + 文件状态 | 自然但粗粒度 |
+| 本地优先 | 完全本地运行 | 私密但硬件要求高 |
+| 人机协作 | Inline Diff + 确认 | 精确但频繁交互 |
+
+**对 Soul Desktop 的启示**：
+- **本地模型支持**：集成 Ollama 等本地模型运行时
+- **上下文构建**：文件依赖图谱分析
+- **代码友好**：如果涉及代码编辑，采用 Inline Diff 模式
+
+---
+
+### B.2 主流 Agent 编排框架对比
+
+#### B.2.1 框架概览
+
+| 框架 | 类型 | 语言 | 核心特点 | 适用场景 |
+|------|------|------|---------|---------|
+| **LangChain** | 编排框架 | Python/JS | 模块化、生态丰富、抽象层次多 | 通用 AI 应用 |
+| **LlamaIndex** | RAG 框架 | Python/JS | 数据索引、检索增强、知识库 | 知识管理、问答 |
+| **AutoGen** | 多智能体 | Python | 对话式多智能体、角色扮演 | 复杂协作任务 |
+| **MetaGPT** | 多智能体 | Python | 软件工程 SOP、角色分工 | 软件开发 |
+| **CrewAI** | 多智能体 | Python | 简单多智能体、流程化 | 工作流自动化 |
+| **Dify** | 低代码平台 | Python/JS | 可视化编排、API 集成 | 快速原型、API 服务 |
+| **Flowise** | 低代码平台 | JS | 可视化节点、LangChain 集成 | 可视化工作流 |
+| **n8n** | 工作流引擎 | JS | 自动化工作流、200+ 集成 | 业务流程自动化 |
+
+#### B.2.2 深度对比分析
+
+**1. LangChain**
+
+```python
+# LangChain 核心概念
+from langchain import OpenAI, LLMChain, PromptTemplate
+from langchain.agents import Tool, AgentExecutor, create_react_agent
+from langchain.memory import ConversationBufferMemory
+
+# 链式调用
+prompt = PromptTemplate(
+    input_variables=["product"],
+    template="What is a good name for a company that makes {product}?"
+)
+llm = OpenAI(temperature=0.9)
+chain = LLMChain(llm=llm, prompt=prompt)
+result = chain.predict(product="colorful socks")
+
+# Agent 编排
+tools = [
+    Tool(
+        name="Search",
+        func=search_engine.run,
+        description="Useful for searching information"
+    ),
+    Tool(
+        name="Calculator", 
+        func=calculator.run,
+        description="Useful for math calculations"
+    )
+]
+
+agent = create_react_agent(llm, tools, prompt)
+agent_executor = AgentExecutor(agent=agent, tools=tools)
+agent_executor.invoke({"input": "What is the weather in NYC?"})
+```
+
+**优点**：
+- 生态最丰富，集成最多
+- 抽象层次清晰（Chains → Agents → Tools）
+- Python/JS 双语言支持
+- 文档完善，社区活跃
+
+**缺点**：
+- 抽象过度，学习曲线陡峭
+- 版本迭代快，API 变化大
+- 性能开销较大
+
+---
+
+**2. LlamaIndex**
+
+```python
+# LlamaIndex 核心概念
+from llama_index import VectorStoreIndex, SimpleDirectoryReader, ServiceContext
+from llama_index.llms import OpenAI
+
+# 数据索引
+documents = SimpleDirectoryReader('data').load_data()
+index = VectorStoreIndex.from_documents(documents)
+
+# 查询引擎
+query_engine = index.as_query_engine()
+response = query_engine.query("What did the author do growing up?")
+
+# Agent 编排
+from llama_index.agent import OpenAIAgent
+from llama_index.tools import QueryEngineTool
+
+tool = QueryEngineTool.from_defaults(
+    query_engine=query_engine,
+    name="knowledge_base",
+    description="Useful for answering questions about the documents"
+)
+
+agent = OpenAIAgent.from_tools([tool], verbose=True)
+response = agent.chat("Summarize the main points from the documents")
+```
+
+**优点**：
+- RAG 能力最强
+- 数据连接器丰富
+- 查询优化智能
+
+**缺点**：
+- 偏重知识检索
+- 一般任务编排能力较弱
+
+---
+
+**3. AutoGen**
+
+```python
+# AutoGen 多智能体编排
+import autogen
+
+# 配置智能体
+config_list = [
+    {
+        'model': 'gpt-4',
+        'api_key': 'your-api-key',
+    }
+]
+
+llm_config = {"config_list": config_list, "seed": 42}
+
+# 创建智能体
+assistant = autogen.AssistantAgent(
+    name="assistant",
+    llm_config=llm_config,
+    system_message="You are a helpful AI assistant."
+)
+
+user_proxy = autogen.UserProxyAgent(
+    name="user_proxy",
+    human_input_mode="TERMINATE",
+    max_consecutive_auto_reply=10,
+    code_execution_config={"work_dir": "coding"}
+)
+
+# 启动对话
+user_proxy.initiate_chat(
+    assistant,
+    message="Write a python script to plot stock prices for AAPL."
+)
+```
+
+**优点**：
+- 多智能体对话模式自然
+- 代码执行集成
+- 人机协作设计好
+
+**缺点**：
+- 概念复杂（GroupChat、Manager 等）
+- Python 独占
+- 调试困难
+
+---
+
+**4. Dify / Flowise（低代码平台）**
+
+```
+Dify 架构：
+┌─────────────────────────────────────────┐
+│           Frontend (React)              │
+│  - Visual Workflow Builder              │
+│  - Prompt Editor                        │
+│  - Chat Interface                       │
+└─────────────────────────────────────────┘
+                   ↑↓
+┌─────────────────────────────────────────┐
+│           Backend (Python/FastAPI)      │
+│  - Workflow Engine                      │
+│  - Model Provider Management            │
+│  - Dataset/Retrieval                    │
+│  - API Gateway                          │
+└─────────────────────────────────────────┘
+```
+
+**优点**：
+- 可视化编排，无需代码
+- 快速原型验证
+- 内置知识库、对话管理
+
+**缺点**：
+- 灵活性受限
+- 自定义扩展困难
+- 不适合深度定制
+
+---
+
+### B.3 Soul Desktop 编排框架选型建议
+
+#### B.3.1 架构设计
+
+```
+Soul Desktop Agent Runtime Architecture:
+┌─────────────────────────────────────────────────────────────┐
+│                    User Interface Layer                     │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  - Chat Interface                                     │  │
+│  │  - Visual Workflow Editor (optional)                  │  │
+│  │  - Execution Monitor                                  │  │
+│  └───────────────────────────────────────────────────────┘  │
+├─────────────────────────────────────────────────────────────┤
+│                    Orchestration Layer                      │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Task Orchestrator                                    │  │
+│  │  ├─ Session Manager (对话上下文)                      │  │
+│  │  ├─ Task Planner (任务规划)                           │  │
+│  │  ├─ Tool Router (工具路由)                            │  │
+│  │  └─ Execution Engine (执行引擎)                       │  │
+│  └───────────────────────────────────────────────────────┘  │
+├─────────────────────────────────────────────────────────────┤
+│                    Capability Layer                         │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Skill Registry                                       │  │
+│  │  ├─ Core Skills (文件操作、代码执行)                   │  │
+│  │  ├─ Cloud Skills (从 SoulStore 拉取)                  │  │
+│  │  └─ MCP Tools (第三方工具)                             │  │
+│  └───────────────────────────────────────────────────────┘  │
+├─────────────────────────────────────────────────────────────┤
+│                    Model Adapter Layer                      │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  Model Provider                                       │  │
+│  │  ├─ OpenAI Adapter                                    │  │
+│  │  ├─ Anthropic Adapter                                 │  │
+│  │  ├─ Local Model Adapter (Ollama)                      │  │
+│  │  └─ SoulStore Core Adapter                            │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+#### B.3.2 技术选型建议
+
+**核心编排框架**：自研轻量级编排 + 借鉴 LangChain 概念
+
+理由：
+1. Soul Desktop 需求特殊（文件为中心 + 人机协作）
+2. 现有框架要么过重（LangChain），要么不匹配（LlamaIndex）
+3. 自研可以精准控制交互体验
+
+**技术实现建议**：
+
+```typescript
+// Soul Desktop 编排核心接口
+
+// 1. 任务定义
+interface Task {
+  id: string;
+  type: 'chat' | 'execution' | 'workflow';
+  instruction: string;
+  context: TaskContext;
+  steps: Step[];
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed';
+}
+
+interface TaskContext {
+  workspace: Workspace;
+  files: FileReference[];
+  conversation: Message[];
+  variables: Record<string, any>;
+}
+
+// 2. 步骤定义
+interface Step {
+  id: string;
+  type: 'llm' | 'tool' | 'approval' | 'condition';
+  config: StepConfig;
+  status: StepStatus;
+  input: any;
+  output: any;
+}
+
+// 3. 工具/技能接口
+interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  parameters: ParameterSchema;
+  execute(context: ExecutionContext, params: any): Promise<SkillResult>;
+}
+
+// 4. 执行引擎
+class TaskExecutor {
+  async execute(task: Task, callbacks: ExecutionCallbacks): Promise<TaskResult> {
+    for (const step of task.steps) {
+      // 检查是否暂停
+      if (task.status === 'paused') {
+        await this.waitForResume(task);
+      }
+      
+      // 执行步骤
+      callbacks.onStepStart(step);
+      
+      try {
+        const result = await this.executeStep(step, task.context);
+        step.output = result;
+        step.status = 'completed';
+        callbacks.onStepComplete(step, result);
+      } catch (error) {
+        step.status = 'failed';
+        callbacks.onStepError(step, error);
+        
+        // 错误恢复策略
+        if (step.config.retry && step.config.retry.count > 0) {
+          await this.retryStep(step);
+        } else {
+          throw error;
+        }
+      }
+    }
+    
+    return { task, success: true };
+  }
+}
+
+// 5. LLM 调用
+interface LLMProvider {
+  complete(params: CompletionParams): Promise<CompletionResult>;
+  stream(params: CompletionParams): AsyncIterable<StreamChunk>;
+}
+
+// 6. ReAct Agent 实现
+class ReActAgent {
+  constructor(
+    private llm: LLMProvider,
+    private skills: Skill[],
+    private maxIterations: number = 10
+  ) {}
+  
+  async run(instruction: string, context: TaskContext): Promise<AgentResult> {
+    const history: ThoughtAction[] = [];
+    
+    for (let i = 0; i < this.maxIterations; i++) {
+      // 构建 ReAct Prompt
+      const prompt = this.buildReActPrompt(instruction, history, this.skills);
+      
+      // 调用 LLM
+      const response = await this.llm.complete({ prompt, temperature: 0.7 });
+      
+      // 解析 Thought/Action
+      const { thought, action, finalAnswer } = this.parseResponse(response.text);
+      
+      if (finalAnswer) {
+        return { answer: finalAnswer, history };
+      }
+      
+      // 执行工具
+      const skillResult = await this.executeSkill(action, context);
+      
+      // 记录历史
+      history.push({ thought, action, result: skillResult });
+    }
+    
+    return { answer: 'Max iterations reached', history };
+  }
+}
+```
+
+#### B.3.3 与竞品的差异化设计
+
+| 维度 | UI-TARS | Aion/Eigent | Composio | Soul Desktop |
+|------|---------|-------------|----------|--------------|
+| **核心交互** | 视觉-动作循环 | 可视化工作流 | 工具调用 | 文件为中心 |
+| **人机协作** | 暂停/恢复 | 审批节点 | 结果确认 | 会话式协作 |
+| **任务粒度** | 原子操作 | 预定义节点 | 工具调用 | 文件级操作 |
+| **上下文** | 屏幕截图 | 数据流 | 对话历史 | 工作区文件 |
+| **状态管理** | 视觉状态 | 数据库 | 对话状态 | 文件系统+Git |
+
+**Soul Desktop 的独特设计**：
+
+1. **文件为中心的编排**：
+   - 文件是任务的自然边界
+   - 文件变更触发工作流
+   - 结果写入文件系统
+
+2. **会话式人机协作**：
+   - 对话中自然插入确认点
+   - 支持"继续"、"重试"、"修改后执行"
+   - 会话历史即为工作记录
+
+3. **技能即文件操作**：
+   ```typescript
+   // 技能抽象为文件操作
+   interface FileSkill extends Skill {
+     inputFiles: FilePattern[];
+     outputFiles: FilePattern[];
+     transform: (input: FileContent[]) => Promise<FileContent[]>;
+   }
+   
+   // 示例：文档整理技能
+   const documentOrganizerSkill: FileSkill = {
+     id: 'doc-organizer',
+     inputFiles: ['*.md', '*.txt'],
+     outputFiles: ['organized/{filename}'],
+     async transform(inputs) {
+       // 调用 LLM 整理文档
+       const organized = await llm.organize(inputs);
+       return organized;
+     }
+   };
+   ```
+
+4. **本地优先执行**：
+   - 任务状态本地持久化
+   - 支持离线执行本地任务
+   - 同步时解决冲突
+
+---
+
+### B.4 总结与建议
+
+#### B.4.1 各项目编排框架总结
+
+| 项目 | 编排框架类型 | 核心特点 | 适用性评估 |
+|------|-------------|---------|-----------|
+| **UI-TARS Desktop** | 视觉-动作循环 | 通用 GUI 自动化，视觉理解 | ⭐⭐ 不适合文件协作场景 |
+| **Aion UI** | 规则工作流 | 办公文档处理，审批流程 | ⭐⭐⭐ 可参考审批节点设计 |
+| **Eigent** | 可视化 DAG | 复杂工作流编排，数据流 | ⭐⭐⭐ 可参考可视化技能编排 |
+| **OpenWork** | 文件事件驱动 | 本地优先，Git 集成 | ⭐⭐⭐⭐ 理念高度契合 |
+| **Composio** | MCP 工具编排 | 丰富工具集成，ReAct 模式 | ⭐⭐⭐⭐ 技能系统参考 |
+| **DeepSeek Cowork** | 本地代码协作 | 本地模型，代码上下文 | ⭐⭐⭐ 本地模式参考 |
+
+#### B.4.2 Soul Desktop 编排框架关键决策
+
+| 决策点 | 选择 | 理由 |
+|--------|------|------|
+| **核心框架** | 自研轻量编排 | 需求特殊，现有框架不匹配 |
+| **任务模型** | 会话式 + 文件操作 | 符合非程序员用户习惯 |
+| **人机协作** | 对话中确认 | 自然、低打扰 |
+| **技能系统** | MCP 兼容 + 自研扩展 | 生态 + 定制 |
+| **本地支持** | Ollama 集成 | 隐私 + 成本 |
+| **状态管理** | 文件系统 + SQLite | 本地优先 + 查询能力 |
+
+#### B.4.3 实现路线图
+
+**Phase 1: 基础编排（1.0.0）**
+- 实现基础的 ReAct Agent
+- 支持文件读写技能
+- 简单的对话式确认
+
+**Phase 2: 技能生态（1.0.x）**
+- MCP 协议兼容
+- 技能注册和发现
+- 云端技能拉取
+
+**Phase 3: 可视化编排（1.1）**
+- 可视化工作流编辑器
+- 复杂任务编排
+- 技能组合
+
+**Phase 4: 高级协作（1.2）**
+- 多智能体协作
+- 长期任务管理
+- 知识库集成
+
+---
+
+*附录 B 完成*
+

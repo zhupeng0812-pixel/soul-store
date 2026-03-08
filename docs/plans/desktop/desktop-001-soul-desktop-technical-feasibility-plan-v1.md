@@ -6,11 +6,12 @@ status: draft
 track: desktop
 owner: damon
 created: 2026-03-07
-updated: 2026-03-07
+updated: 2026-03-08
 related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
+  - docs/plans/desktop/desktop-001-local-runtime-ask-plan-agent-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/pmm/soul-desktop-competitor-research-report.md
   - docs/summary/release-1.0-foundation-summary-20260303.md
@@ -26,7 +27,7 @@ related_docs:
 当前最合理的 `1.0` 技术路线不是重新引入一套重型 Agent 平台，而是：
 
 1. 以 `Electron + Vue 3` 作为桌面壳和工作台
-2. 复用现有 `soul-agent` 的底层模块，但新增独立的 `Local Runtime Daemon`
+2. 将本地 Python runtime 内聚到 `soul-desktop/runtime-python`，并与 `soul-agent` CLI / sidecar 解耦
 3. 以 Python 侧工具注册和事件流作为本地智能体执行底座
 4. 在 Agent 编排层优先采用 `PydanticAI`，但把工具协议、事件协议和权限边界掌握在我们自己手里
 5. `1.0.0` 文件支持坚持“文本类文件内建共创，Office 文件外部打开为主，提取阅读为辅”
@@ -37,28 +38,36 @@ related_docs:
 - `1.0` 先做“可控、本地优先、文本共创优先”的智能体桌面工作台
 - 不要在 `1.0` 就做动态插件市场、任意 pip 安装、复杂多 Agent 编排
 
+## 实现更新
+
+截至 `2026-03-08`，本地 ask / plan / agent runtime 已从 `soul-agent` 目录迁移到 `soul-desktop/runtime-python`。
+
+这意味着：
+
+1. `soul-agent` 保持 `CLI / sidecar / 远程相关` 角色
+2. 桌面本地 Python daemon 现在作为 `soul-desktop` 的内部子包维护
+3. 本文中仍提到 `soul-agent` 的部分，主要表示历史选型背景和可复用能力来源，不再表示当前代码入口位置
+
 ## 2. 现有仓库可直接复用的基础
 
-### 2.1 `soul-agent` 已有能力
+### 2.1 当前边界：`soul-agent` 与 `soul-desktop/runtime-python`
 
-需要先明确：当前仓库里的 `soul-agent` 主要还是 `CLI / sidecar`，不是桌面端本地智能体本身。
+需要先明确：当前仓库里已经形成了两条清晰边界。
 
-但它已经具备几个非常关键、可以拆出来复用的基础：
+`soul-desktop/runtime-python` 当前负责：
 
-1. 本地 Python Runtime 容器
-2. 文件服务：
-   - `GET/PUT/POST/PATCH/DELETE /files`
-   - 路径沙箱校验
-3. 本地文件变化监听
-4. 本地缓存
-5. 与 `soulstore-core` 的认证与 API 客户端
-6. `OpenClaw` 文件适配器：
-   - `SOUL.md`
-   - `AGENTS.md`
-   - `TOOLS.md`
-   - `MEMORY.md`
+1. 桌面端本地 ask / plan / agent 的 Python daemon
+2. `PydanticAI` Agent、工具注册、结构化输出和事件流
+3. 本地 runtime 的独立测试与打包
 
-这意味着桌面端本地智能体不需要从零写“本地文件服务”和“Python runtime 宿主”，但也不应该直接把现有 `login / init / sync / register shell` CLI 当成桌面端 Agent。
+`soul-agent` 当前仍主要负责：
+
+1. `CLI / sidecar`
+2. 文件服务与路径沙箱
+3. 认证、缓存、同步
+4. 远程 Shell / OpenClaw 相关能力
+
+这意味着桌面端本地智能体的运行入口已经不在 `soul-agent`，但两者仍然共享同一仓库中的 Python 生态和设计经验。
 
 ### 2.2 `soulstore-core` 已有能力
 
@@ -98,22 +107,22 @@ related_docs:
    - 技能 / MCP 工具
    - 外部程序打开工具
 
-## 3.2 为什么优先复用 `soul-agent` 的底层模块
+## 3.2 为什么将本地 runtime 独立到 `soul-desktop/runtime-python`
 
-相比另起一个新的本地后端服务，复用 `soul-agent` 的底层模块收益更直接：
+相比继续把桌面本地 runtime 挂在 `soul-agent` 目录下，独立到 `soul-desktop/runtime-python` 的收益更直接：
 
-1. 已有 Python 运行环境和 CLI 骨架
-2. 已有本地文件服务和沙箱路径校验
-3. 已有与 `soulstore-core` 的认证链路
-4. 已有 workspace 观察与同步逻辑
-5. 后续若本地工作区升级为云端形态，更容易复用已有对象模型
+1. 代码归属更清晰，桌面专用 runtime 与 sidecar/CLI 职责不再混杂
+2. Electron 启动链路与 Python 包入口一一对应，发布与调试更直接
+3. 本地 ask / plan / agent 的依赖、测试和问题定位可以独立演进
+4. `soul-agent` 继续专注远程 sidecar、同步、文件服务，不被桌面本地逻辑侵入
+5. 后续若有共用模块，再按能力提取，而不是继续靠目录混挂
 
 推荐做法：
 
 1. 保留现有 `soul-agent` CLI，继续承担登录、同步、sidecar、shell 注册等职责
-2. 新增独立的 `desktop local runtime daemon` 运行入口
-3. 将 `soul-agent` 中可复用的文件服务、认证、缓存、adapter、watcher 模块下沉给该 daemon 使用
-4. 将本地文件工具、模型适配、事件流输出整合进该 daemon，而不是整合进 CLI 命令本身
+2. 以 `soul-desktop/runtime-python` 作为桌面本地 runtime 的唯一 Python package 与启动目标
+3. 如需复用文件服务、认证、缓存、adapter、watcher，再以共享模块方式抽取
+4. 将本地文件工具、模型适配、事件流输出整合进桌面 runtime，而不是整合进 CLI 命令本身
 
 ## 3.3 本地模型接入方案
 
@@ -236,7 +245,7 @@ related_docs:
 1. 是否适合 Python 本地 Runtime
 2. 是否适合多模型 provider
 3. 是否适合工具审批与事件可视化
-4. 是否能和现有 `soul-agent / llm_adapter` 共存
+4. 是否能和现有 `soul-agent` sidecar 体系及多 provider 模型体系共存
 
 ### 方案比较
 
@@ -251,7 +260,7 @@ related_docs:
 
 `1.0` 推荐路线：
 
-1. 运行时宿主：基于 `soul-agent` 底层模块拆出独立 daemon
+1. 运行时宿主：独立 Python daemon package `soul-desktop/runtime-python`
 2. Agent 编排层：优先采用 `PydanticAI`
 3. 我们自己保留：
    - 工具权限模型
@@ -595,7 +604,7 @@ created
 
 进入开发前建议锁定以下决策：
 
-1. 本地 Runtime 是否基于 `soul-agent` 底层模块拆分为独立 daemon
+1. 本地 Runtime 是否固定以内聚到 `soul-desktop/runtime-python` 的独立 Python package 形式维护
 2. `1.0` Agent 编排层是否采用 `PydanticAI`
 3. Office 文件是否统一采用“外部打开 + 上下文快照”策略
 4. ask / plan / agent 的统一事件协议是否按本文定义收口
