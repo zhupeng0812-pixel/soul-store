@@ -49,8 +49,20 @@ async def subscribe(session_id: str) -> AsyncIterator[str]:
 
 
 async def publish(session_id: str, event: str, data: dict) -> None:
-    """Push an SSE event to all subscribers of a session."""
+    """Push an SSE event to all subscribers of a session.
+
+    For critical events (error, done) that carry final state, waits up to 2s
+    for a subscriber to appear before giving up, so they are not silently
+    dropped if the SSE connection is slightly delayed.
+    """
     queues = _subscribers.get(session_id, [])
+    if not queues and event in ("error", "done"):
+        # Wait up to 2s for the SSE subscriber to connect
+        for _ in range(20):
+            await asyncio.sleep(0.1)
+            queues = _subscribers.get(session_id, [])
+            if queues:
+                break
     if not queues:
         return
     payload = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"

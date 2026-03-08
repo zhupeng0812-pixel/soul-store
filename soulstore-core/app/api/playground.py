@@ -185,8 +185,10 @@ async def send_message(
     if session.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Session deleted")
 
-    # Save user message
+    # Save user message and commit immediately so the background task (which
+    # opens its own DB session) can read the message from a fresh connection.
     user_msg = await pg_svc.create_message(db, session_id, role="user", content=body.message)
+    await db.commit()
 
     # Resolve model + provider for the background task
     model_record = session.model_record
@@ -248,6 +250,11 @@ async def _run_llm_stream(
 ) -> None:
     """Background task: call LLM, stream tokens via SSE, save assistant message."""
     sid = str(session_id)
+    # Small delay to ensure the SSE subscriber (GET /stream) is registered before
+    # we start publishing tokens. The client opens the SSE connection immediately
+    # after receiving the POST /send response; this gap covers network round-trip.
+    await asyncio.sleep(0.15)
+
     start = time.monotonic()
     first_token_ms: int | None = None
     full_content = ""

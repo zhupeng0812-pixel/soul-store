@@ -299,16 +299,28 @@ class LLMAdapter:
             url = f"{base_url.rstrip('/')}/responses"
             payload = {
                 "model": model_id,
-                "max_output_tokens": max_tokens,
                 "temperature": temperature,
                 "top_p": top_p,
                 "stream": True,
                 "input": [{"role": m["role"], "content": m["content"]} for m in messages],
             }
+            if max_tokens:
+                payload["max_output_tokens"] = max_tokens
             async with self._client.stream(
                 "POST", url, json=payload, headers=headers, timeout=120.0
             ) as response:
-                response.raise_for_status()
+                if not response.is_success:
+                    body = await response.aread()
+                    body_text = body.decode(errors="replace")[:1000]
+                    logger.error(
+                        f"[llm-adapter] OpenAI responses stream error {response.status_code} "
+                        f"url={url} model={model_id} body={body_text}"
+                    )
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {response.status_code}: {body_text}",
+                        request=response.request,
+                        response=response,
+                    )
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
                         continue
@@ -334,19 +346,36 @@ class LLMAdapter:
                             }
         else:
             url = f"{base_url.rstrip('/')}/chat/completions"
-            payload = {
+            payload: dict = {
                 "model": model_id,
                 "messages": messages,
-                "max_tokens": max_tokens,
                 "temperature": temperature,
                 "top_p": top_p,
                 "stream": True,
-                "stream_options": {"include_usage": True},
             }
+            # Only include max_tokens when it has a valid value; some providers
+            # reject the field when it is null / 0.
+            if max_tokens:
+                payload["max_tokens"] = max_tokens
+            # stream_options.include_usage is an OpenAI-specific extension;
+            # many OpenAI-compatible providers (StepFun, etc.) return 400 if present.
+            if "openai.com" in base_url:
+                payload["stream_options"] = {"include_usage": True}
             async with self._client.stream(
                 "POST", url, json=payload, headers=headers, timeout=120.0
             ) as response:
-                response.raise_for_status()
+                if not response.is_success:
+                    body = await response.aread()
+                    body_text = body.decode(errors="replace")[:1000]
+                    logger.error(
+                        f"[llm-adapter] OpenAI stream error {response.status_code} "
+                        f"url={url} model={model_id} body={body_text}"
+                    )
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {response.status_code}: {body_text}",
+                        request=response.request,
+                        response=response,
+                    )
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
                         continue

@@ -138,6 +138,6 @@ async def build_messages_for_llm(
     if system_prompt:
         result.append({"role": "system", "content": system_prompt})
     for m in msgs:
-        if m.content is not None:
+        if m.content:  # skip None and empty string — both rejected by LLM APIs
             result.append({"role": m.role, "content": m.content})
     return result

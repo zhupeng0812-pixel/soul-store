@@ -345,21 +345,52 @@ async function streamSession(
             }
             scrollToBottom(scrollbarInst)
           } else if (currentEvent === 'error') {
-            try { message.error(JSON.parse(rawData).message || '流式响应错误') } catch { message.error(rawData) }
+            let errText = '流式响应错误'
+            try { errText = JSON.parse(rawData).error || errText } catch { errText = rawData || errText }
+            message.error(errText)
+            msgsList.push({
+              id: `stream-error-${Date.now()}`,
+              session_id: sessionId,
+              role: 'assistant',
+              content: null,
+              token_input: null, token_output: null,
+              latency_ms: null, first_token_ms: null,
+              error: errText,
+              cost_usd: null,
+              created_at: new Date().toISOString(),
+            })
             isStreamingRef.value = false
             streamingRef.value = ''
           } else if (currentEvent === 'done') {
+            let doneData: { error?: string; latency_ms?: number | null; first_token_ms?: number | null; usage?: { input_tokens?: number; output_tokens?: number } | null } = {}
+            try { doneData = JSON.parse(rawData) } catch { /* ignore */ }
             if (streamingRef.value) {
               msgsList.push({
                 id: `stream-done-${Date.now()}`,
                 session_id: sessionId,
                 role: 'assistant',
                 content: streamingRef.value,
-                token_input: null, token_output: null,
-                latency_ms: null, first_token_ms: null, error: null, cost_usd: null,
+                token_input: doneData.usage?.input_tokens ?? null,
+                token_output: doneData.usage?.output_tokens ?? null,
+                latency_ms: doneData.latency_ms ?? null,
+                first_token_ms: doneData.first_token_ms ?? null,
+                error: null,
+                cost_usd: null,
                 created_at: new Date().toISOString(),
               })
               streamingRef.value = ''
+            } else if (doneData.error && !msgsList.some((m) => m.id.startsWith('stream-error-'))) {
+              msgsList.push({
+                id: `stream-done-err-${Date.now()}`,
+                session_id: sessionId,
+                role: 'assistant',
+                content: null,
+                token_input: null, token_output: null,
+                latency_ms: null, first_token_ms: null,
+                error: doneData.error,
+                cost_usd: null,
+                created_at: new Date().toISOString(),
+              })
             }
             isStreamingRef.value = false
             scrollToBottom(scrollbarInst)
