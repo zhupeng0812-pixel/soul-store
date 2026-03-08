@@ -29,7 +29,7 @@ class Shell(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
     ecs_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("ecs_instances.id"), nullable=True
+        UUID(as_uuid=True), ForeignKey("ecs_instances.id", ondelete="SET NULL"), nullable=True
     )
     soul_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("souls.id"), nullable=True

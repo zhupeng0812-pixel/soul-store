@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ecs import EcsInstance, EcsSshCredential
+from app.models.shell import Shell
 from app.schemas.ecs import EcsCreate, EcsSshConfig, EcsUpdate
 from app.utils.crypto import decrypt_credential, encrypt_credential
 
@@ -160,6 +161,15 @@ async def delete_ecs(db: AsyncSession, ecs: EcsInstance) -> None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="ECS is registered as a shell, unregister the shell first",
+        )
+    # Check for shells that reference this ECS via ecs_id (reverse FK without CASCADE)
+    linked_shell = await db.scalar(
+        select(Shell).where(Shell.ecs_id == ecs.id).limit(1)
+    )
+    if linked_shell is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"ECS is linked to shell「{linked_shell.name}」, unlink the shell first",
         )
     await db.delete(ecs)
     await db.flush()
