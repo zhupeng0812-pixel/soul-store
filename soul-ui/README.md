@@ -17,7 +17,7 @@ SoulStore 的 Web 管理界面，基于 Vue 3 + TypeScript + Naive UI，对接 S
 # 安装依赖
 npm install
 
-# 启动开发服务器（默认 http://localhost:5174）
+# 启动开发服务器（默认 http://127.0.0.1:7174）
 npm run dev
 ```
 

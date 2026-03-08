@@ -10,7 +10,9 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5175,
+    host: '127.0.0.1',
+    port: 7175,
+    strictPort: true,
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',
