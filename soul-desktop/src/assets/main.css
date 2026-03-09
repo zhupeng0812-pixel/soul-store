@@ -1,50 +1,43 @@
 @import "tailwindcss";
 
 :root {
-  /* 背景层 */
-  --desktop-bg: #f3efe8;
-  --desktop-bg-accent: #efe7db;
+  --desktop-bg: #f8fafc;
+  --desktop-bg-accent: #f1f5f9;
 
-  /* 面板 */
-  --desktop-panel: rgba(255, 252, 247, 0.92);
-  --desktop-panel-strong: #fffdf9;
+  --desktop-panel: rgba(255, 255, 255, 0.92);
+  --desktop-panel-strong: #ffffff;
 
-  /* 边框 */
-  --desktop-border: rgba(36, 31, 28, 0.08);
-  --desktop-border-strong: rgba(36, 31, 28, 0.14);
+  --desktop-border: rgba(15, 23, 42, 0.08);
+  --desktop-border-strong: rgba(15, 23, 42, 0.14);
 
-  /* 文字 */
-  --desktop-text: #191613;
-  --desktop-muted: #6d655d;
-  --desktop-soft: #8e847a;
+  --desktop-text: #111827;
+  --desktop-muted: #6b7280;
+  --desktop-soft: #94a3b8;
 
-  /* 品牌色 */
-  --desktop-brand: #1d2630;
-  --desktop-brand-soft: #eef3f7;
-  --desktop-highlight: #d1dddf;
+  --desktop-brand: #18a058;
+  --desktop-brand-strong: #0f7a43;
+  --desktop-brand-soft: rgba(24, 160, 88, 0.12);
+  --desktop-highlight: #eefbf4;
 
-  /* 阴影 */
-  --desktop-shadow: 0 12px 32px rgba(39, 30, 23, 0.07);
-  --desktop-shadow-strong: 0 18px 48px rgba(15, 18, 23, 0.12);
+  --desktop-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+  --desktop-shadow-strong: 0 18px 40px rgba(15, 23, 42, 0.08);
 
-  /* 侧边栏 */
-  --desktop-sidebar-bg: #171b22;
-  --desktop-sidebar-active-bg: #eef3f7;
-  --desktop-sidebar-active-text: #171b22;
-  --desktop-sidebar-icon-active: #d7e4ea;
-  --desktop-sidebar-text: #8a9aaa;
+  --desktop-sidebar-bg: rgba(255, 255, 255, 0.84);
+  --desktop-sidebar-active-bg: rgba(24, 160, 88, 0.12);
+  --desktop-sidebar-active-text: #11663a;
+  --desktop-sidebar-icon-active: rgba(24, 160, 88, 0.18);
+  --desktop-sidebar-text: #64748b;
 
-  /* 标题栏高度（macOS hiddenInset 安全区） */
-  --desktop-titlebar-height: 38px;
+  --desktop-titlebar-height: 56px;
 }
 
 html {
   height: 100vh;
   overflow: hidden;
   background:
-    radial-gradient(circle at top left, rgba(223, 234, 235, 0.9), transparent 26%),
-    radial-gradient(circle at top right, rgba(241, 220, 198, 0.8), transparent 28%),
-    linear-gradient(180deg, #f7f3ec 0%, #f1ece4 100%);
+    radial-gradient(circle at top left, rgba(24, 160, 88, 0.08), transparent 24%),
+    radial-gradient(circle at top right, rgba(59, 130, 246, 0.07), transparent 22%),
+    linear-gradient(180deg, #f8fafc 0%, #f3f6fb 100%);
 }
 
 body {
@@ -53,7 +46,7 @@ body {
   overflow: hidden;
   color: var(--desktop-text);
   background: transparent;
-  font-family: "Avenir Next", "SF Pro Display", "IBM Plex Sans", "PingFang SC", sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -73,41 +66,42 @@ select {
 .desktop-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   min-height: 0;
   height: 100%;
 }
 
 .desktop-panel {
   border: 1px solid var(--desktop-border);
-  background: var(--desktop-panel);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, #ffffff 100%);
   box-shadow: var(--desktop-shadow);
-  border-radius: 24px;
-  backdrop-filter: blur(16px);
+  border-radius: 18px;
+  backdrop-filter: blur(18px);
 }
 
 .desktop-panel-strong {
-  border: 1px solid var(--desktop-border-strong);
+  border: 1px solid var(--desktop-border);
   background: var(--desktop-panel-strong);
   box-shadow: var(--desktop-shadow);
-  border-radius: 24px;
+  border-radius: 18px;
 }
 
 .desktop-panel-muted {
-  border: 1px solid rgba(36, 31, 28, 0.07);
-  background: rgba(245, 239, 232, 0.9);
-  border-radius: 20px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  background: rgba(248, 250, 252, 0.94);
+  border-radius: 16px;
 }
 
 .desktop-kicker {
   font-size: 11px;
-  letter-spacing: 0.22em;
+  font-weight: 600;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--desktop-soft);
 }
 
 .desktop-section-title {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -115,20 +109,30 @@ select {
 .desktop-section-copy {
   color: var(--desktop-muted);
   font-size: 13px;
-  line-height: 1.75;
+  line-height: 1.7;
 }
 
 .desktop-divider {
-  border-color: rgba(36, 31, 28, 0.08);
+  border-color: rgba(15, 23, 42, 0.08);
 }
 
 .desktop-chip {
-  border: 1px solid rgba(36, 31, 28, 0.08);
-  background: rgba(243, 237, 230, 0.9);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.94);
   color: var(--desktop-muted);
   border-radius: 999px;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    color 0.18s ease;
+}
+
+.desktop-chip:hover {
+  border-color: rgba(24, 160, 88, 0.24);
+  background: rgba(24, 160, 88, 0.08);
+  color: var(--desktop-brand-strong);
 }
 
 .desktop-elevated-button {
-  box-shadow: 0 8px 20px rgba(23, 22, 19, 0.08);
+  box-shadow: 0 10px 22px rgba(24, 160, 88, 0.18);
 }
