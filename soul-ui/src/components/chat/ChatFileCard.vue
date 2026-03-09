@@ -168,17 +168,24 @@ async function downloadFile() {
   <div
     v-else
     class="mt-1 flex items-center gap-2 rounded-lg px-3 py-2 max-w-[240px]"
-    :class="role === 'user' ? 'bg-blue-400 text-white' : 'bg-white border border-gray-200 text-gray-700'"
+    :class="role === 'user' ? 'bg-white/20 border border-white/30 text-white' : 'bg-white border border-gray-200 text-gray-700'"
   >
     <span class="text-xl leading-none">{{ fileIcon }}</span>
     <div class="flex-1 min-w-0">
       <div class="text-sm font-medium truncate">{{ attachment.name }}</div>
       <div class="text-xs opacity-70">{{ formattedSize }}</div>
     </div>
+    <button
+      v-if="role === 'user'"
+      class="shrink-0 rounded px-1.5 py-0.5 text-xs border border-white/50 text-white/90 hover:bg-white/20 transition-colors"
+      @click="downloadFile"
+    >
+      下载
+    </button>
     <NButton
+      v-else
       size="tiny"
-      :type="role === 'user' ? 'default' : 'primary'"
-      :ghost="role === 'user'"
+      type="primary"
       @click="downloadFile"
     >
       下载

@@ -30,6 +30,7 @@
 - 权限矩阵：`docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md`
 - OpenClaw 镜像治理：`docs/requirements/sec/sec-003-openclaw-image-governance-requirement.md`
 - 用户资源概览需求：`docs/requirements/sec/sec-006-user-resource-overview-requirement.md`
+- LLM Token 用量治理与用户配额需求：`docs/requirements/sec/sec-008-llm-token-governance-requirement.md`
 - 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`

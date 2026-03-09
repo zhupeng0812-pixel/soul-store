@@ -49,7 +49,7 @@ onMounted(async () => {
   <div class="space-y-4">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex justify-end">
+    <div v-if="!loading && instances.length > 0" class="flex items-center">
       <NInput
         v-model:value="search"
         placeholder="搜索实例名称"
@@ -71,7 +71,10 @@ onMounted(async () => {
       </NEmpty>
 
       <template v-if="filteredOnline.length > 0">
-        <h3 class="text-sm font-medium text-gray-500">在线实例</h3>
+        <h3 class="mb-3 text-base font-semibold text-gray-800">
+          在线实例
+          <span class="ml-2 text-sm font-normal text-green-500">{{ filteredOnline.length }}</span>
+        </h3>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <NCard
             v-for="inst in filteredOnline"
@@ -92,7 +95,10 @@ onMounted(async () => {
       </template>
 
       <template v-if="filteredOffline.length > 0">
-        <h3 class="mt-4 text-sm font-medium text-gray-500">已部署（离线）</h3>
+        <h3 class="mb-3 mt-6 text-base font-semibold text-gray-800">
+          已部署（离线）
+          <span class="ml-2 text-sm font-normal text-gray-400">{{ filteredOffline.length }}</span>
+        </h3>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <NCard
             v-for="inst in filteredOffline"
