@@ -575,6 +575,7 @@ onMounted(async () => {
         优先处理 Bridge 离线、失败部署或待重部署实例。
       </div>
 
+      <!-- 第一行：实例状态（待处理 + 在线） -->
       <NGrid class="mt-6" :cols="overviewCols" :x-gap="16" :y-gap="16">
         <NGi>
           <NCard title="待处理实例" size="small">
@@ -584,47 +585,87 @@ onMounted(async () => {
               </NTag>
             </template>
 
-            <NEmpty
-              v-if="attentionInstances.length === 0"
-              description="当前没有需要优先处理的实例"
-              class="py-8"
-            />
+            <div class="min-h-[160px]">
+              <NEmpty
+                v-if="attentionInstances.length === 0"
+                description="当前没有需要优先处理的实例"
+                class="py-8"
+              />
 
-            <ul v-else class="space-y-3">
-              <li
-                v-for="item in attentionInstances"
-                :key="item.id"
-                class="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-              >
-                <div class="flex items-start justify-between gap-3">
-                  <div class="min-w-0">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="font-medium text-slate-900">{{ item.name }}</span>
-                      <NTag :type="getDeployStatusType(item.deploy_status)" size="small">
-                        {{ getDeployStatusLabel(item.deploy_status) }}
-                      </NTag>
-                      <NTag :type="item.bridge_connected ? 'success' : 'error'" size="small">
-                        {{ item.bridge_connected ? 'Bridge 在线' : 'Bridge 离线' }}
-                      </NTag>
+              <ul v-else class="space-y-3">
+                <li
+                  v-for="item in attentionInstances"
+                  :key="item.id"
+                  class="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                >
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-medium text-slate-900">{{ item.name }}</span>
+                        <NTag :type="getDeployStatusType(item.deploy_status)" size="small">
+                          {{ getDeployStatusLabel(item.deploy_status) }}
+                        </NTag>
+                        <NTag :type="item.bridge_connected ? 'success' : 'error'" size="small">
+                          {{ item.bridge_connected ? 'Bridge 在线' : 'Bridge 离线' }}
+                        </NTag>
+                      </div>
+                      <p class="mt-2 text-sm text-slate-600">
+                        {{ item.reason }}
+                        <span v-if="item.model_name"> · {{ item.model_name }}</span>
+                      </p>
+                      <p class="mt-1 text-xs text-slate-400">
+                        最近变更 {{ formatRelative(item.updated_at) }}
+                      </p>
                     </div>
-                    <p class="mt-2 text-sm text-slate-600">
-                      {{ item.reason }}
-                      <span v-if="item.model_name"> · {{ item.model_name }}</span>
-                    </p>
-                    <p class="mt-1 text-xs text-slate-400">
-                      最近变更 {{ formatRelative(item.updated_at) }}
-                    </p>
+                    <NButton size="small" quaternary @click="router.push(`/openclaw/${item.id}`)">
+                      查看
+                    </NButton>
                   </div>
-                  <NButton size="small" quaternary @click="router.push(`/openclaw/${item.id}`)">
-                    查看
-                  </NButton>
-                </div>
-              </li>
-            </ul>
+                </li>
+              </ul>
+            </div>
           </NCard>
         </NGi>
 
-        <NGi class="space-y-6">
+        <NGi>
+          <NCard title="在线实例" size="small">
+            <template #header-extra>
+              <NTag v-if="onlineInstances.length > 0" type="success" size="small">
+                {{ onlineInstances.length }} 个在线
+              </NTag>
+            </template>
+
+            <div class="min-h-[160px]">
+              <NEmpty
+                v-if="!loading && onlineInstances.length === 0"
+                description="暂无在线实例"
+                class="py-8"
+              />
+              <div v-else-if="loading" class="flex min-h-[120px] items-center justify-center">
+                <NSpin size="small" />
+              </div>
+              <ul v-else class="space-y-2">
+                <li
+                  v-for="inst in onlineInstances.slice(0, 5)"
+                  :key="inst.id"
+                  class="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3"
+                >
+                  <div class="flex min-w-0 items-center gap-2">
+                    <NTag type="success" size="small">在线</NTag>
+                    <span class="truncate font-medium text-slate-900">{{ inst.name }}</span>
+                    <span v-if="inst.model_name" class="truncate text-sm text-slate-400">{{ inst.model_name }}</span>
+                  </div>
+                  <NButton size="small" @click="router.push(`/chat/${inst.id}`)">聊天</NButton>
+                </li>
+              </ul>
+            </div>
+          </NCard>
+        </NGi>
+      </NGrid>
+
+      <!-- 第二行：分布统计 -->
+      <NGrid class="mt-4" :cols="overviewCols" :x-gap="16" :y-gap="16">
+        <NGi>
           <NCard title="部署与模型分布" size="small">
             <div class="space-y-5">
               <div class="space-y-3">
@@ -673,7 +714,9 @@ onMounted(async () => {
               </div>
             </div>
           </NCard>
+        </NGi>
 
+        <NGi>
           <NCard title="24 小时运行活动" size="small">
             <div class="grid grid-cols-3 gap-3">
               <div class="activity-box">
@@ -832,22 +875,6 @@ onMounted(async () => {
         </NGrid>
       </NCard>
 
-      <NCard v-if="!loading && onlineInstances.length > 0" class="mt-6" title="在线实例" size="small">
-        <ul class="space-y-2">
-          <li
-            v-for="inst in onlineInstances.slice(0, 5)"
-            :key="inst.id"
-            class="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3"
-          >
-            <div class="flex min-w-0 items-center gap-2">
-              <NTag type="success" size="small">在线</NTag>
-              <span class="truncate font-medium text-slate-900">{{ inst.name }}</span>
-              <span v-if="inst.model_name" class="truncate text-sm text-slate-400">{{ inst.model_name }}</span>
-            </div>
-            <NButton size="small" @click="router.push(`/chat/${inst.id}`)">聊天</NButton>
-          </li>
-        </ul>
-      </NCard>
 
       <NCard v-if="stats?.recent_activities?.length" class="mt-6" title="最近活动" size="small">
         <NTimeline>
