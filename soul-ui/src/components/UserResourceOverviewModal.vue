@@ -532,10 +532,10 @@ const detailSections = computed(() => {
                 <NFormItem label="Playground 预留 Tokens">
                   <NInputNumber v-model:value="quotaForm.default_playground_reservation_tokens" :min="1" style="width: 100%" />
                 </NFormItem>
-                <NFormItem label="启用硬限额">
+                <NFormItem label="超额后阻断请求">
                   <NSwitch v-model:value="quotaForm.hard_limit_enabled" />
                 </NFormItem>
-                <NFormItem label="配置启用">
+                <NFormItem label="启用该配额规则">
                   <NSwitch v-model:value="quotaForm.active" />
                 </NFormItem>
                 <NFormItem label="备注">
