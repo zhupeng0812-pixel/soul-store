@@ -21,6 +21,7 @@
 - MCP 协议与工程实践参考：`docs/helps/mcp-protocol-best-practices-and-tooling-reference.md`
 - 服务端统一部署指南：`docs/helps/server-deployment-guide.md`
 - OpenClaw 插件交付策略：`docs/helps/openclaw-plugin-delivery-strategy.md`
+- `soulstore-core` 100 并发性能评估：`docs/issues/iss-002-soulstore-core-100-concurrency-performance-assessment-20260309.md`
 - 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
 - MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
 - 产品路线图：`docs/pmm/product-roadmap-20260307.md`
@@ -29,9 +30,11 @@
 - 权限矩阵：`docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md`
 - OpenClaw 镜像治理：`docs/requirements/sec/sec-003-openclaw-image-governance-requirement.md`
 - 用户资源概览需求：`docs/requirements/sec/sec-006-user-resource-overview-requirement.md`
+- 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`
 - 用户资源概览计划：`docs/plans/sec/sec-006-user-resource-overview-plan-v1.md`
+- 用户行为统计计划（post-1.0.x）：`docs/plans/sec/sec-007-user-behavior-analytics-plan-v1.md`
 - 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
 - 桌面端 Alpha Baseline 总结：`docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md`
