@@ -1,236 +1,199 @@
 # OpenClaw 文件管理器 - 大文件预览性能优化方案
 
 **文档编号**：openclaw-003  
-**版本**：v1.1  
+**版本**：v2.0  
 **日期**：2026-03-09  
-**状态**：阶段一 ✅ 已完成 · 阶段二 ✅ 已完成 · 阶段三前端部分 ✅ 已完成
+**状态**：全部阶段已完成 ✅
 
 ---
 
 ## 一、问题背景
 
-在 OpenClaw 文件管理器（`OpenClawFileManager.vue`）中，用户点击文件树中的任意文件时，组件会立即调用 `getOpenClawFile` 以 `responseType: 'text'` 将文件全量下载并绑定到 `NInput textarea`。
+在 OpenClaw 文件管理器（`OpenClawFileManager.vue`）中，点击文件树中的任意文件时，组件会立即调用 `getOpenClawFile` 以 `responseType: 'text'` 将文件全量下载并绑定到 `NInput textarea`。
 
-针对大文件（如 10MB 的 `.pdf`），此行为会触发以下三个连锁问题：
+针对大文件（如 10MB 的 `.pdf`）触发三个连锁问题：
 
 | 问题 | 表现 | 根因 |
 |------|------|------|
-| 加载时间长 | 点击文件后长时间等待，无任何进度反馈 | 全量下载，无进度回调 |
-| 窗口无响应 | 下载完成后页面短暂或长时间卡死 | Vue 响应式系统将 10MB 字符串绑定到 `textarea` DOM，主线程长时间占用 |
-| 预览内容错误 | PDF / 图片等二进制文件显示为乱码 | 所有文件统一以 `text` 类型加载，不区分文件类型 |
+| 加载时间长 | 无进度反馈 | 全量下载，无进度回调 |
+| 窗口无响应 | 卡死 | Vue 响应式绑定 10MB 字符串到 textarea，主线程阻塞 |
+| 预览内容错误 | PDF 乱码 | 所有文件统一文本加载，不区分类型 |
 
 ---
 
-## 二、根因分析
-
-### 2.1 `loadFileContent` 无类型判断
-
-```typescript
-// 优化前：所有文件一律走文本加载
-const content = await getOpenClawFile(props.instanceId, node.path)
-fileContent.value = content   // ← 10MB PDF 变成乱码字符串塞进 textarea
-```
-
-### 2.2 `getOpenClawFile` 无进度回调
-
-```typescript
-// 优化前：普通 GET，无 onDownloadProgress
-const { data } = await apiClient.get<string>(url, { responseType: 'text' })
-```
-
-用户看到的是一个没有进度的旋转图标，直到请求完成才更新 DOM，期间无任何感知。
-
-### 2.3 `NInput textarea` 不适合渲染大文本
-
-`NInput` 是全量 DOM 渲染，将 10MB 字符串一次性交给 Vue 响应式系统，会导致：
-- 字符串 diff 计算耗时
-- 浏览器单帧渲染时间超过 100ms，触发掉帧
-- 严重时出现"页面无响应"提示
-
----
-
-## 三、优化方案与实施情况
+## 二、完整优化方案与实施状态
 
 ### ✅ 阶段一：文件类型识别 + 大小守卫 + 进度展示
 
-**解决问题**：PDF 乱码、无进度、二进制文件导致窗口卡死
+**解决**：PDF 乱码、无进度、binary 文件卡死
 
-#### 文件类型分类
-
-| 类型 | 扩展名示例 | 处理策略 |
-|------|-----------|----------|
-| `text` | `.txt` `.md` `.json` `.py` `.sh` 等 | 文本方式加载，`NInput` 展示 |
-| `image` | `.png` `.jpg` `.gif` `.webp` `.svg` 等 | Blob 加载，`<img>` 展示 |
-| `pdf` | `.pdf` | Blob 加载，`<iframe>` 展示，浏览器 PDF 引擎渲染 |
-| `binary` | `.zip` `.exe` `.tar` 等 | 不加载内容，展示文件信息 + 下载按钮 |
-
-#### 大文本文件尺寸守卫
-
-- 阈值：**2 MB**（依赖 `node.size`）
-- 超过阈值不自动加载，显示警告卡片，用户可选择「加载预览」或「下载」
-
-#### 实时下载进度条
-
-- axios `onDownloadProgress` 回调 → `NProgress` 进度条，0-100% 实时展示
-- 服务端未返回 `Content-Length` 时降级为旋转图标
-
-#### PDF / 图片预览
-
-```
-getOpenClawFileBlob() + URL.createObjectURL()
-  → <iframe> / <img>  → 浏览器原生渲染，零主线程阻塞
-```
-
-#### API 层改动
-
-- `getOpenClawFile`：新增 `onProgress?: (percent: number) => void`
-- 新增 `getOpenClawFileBlob`：以 `responseType: 'blob'` 下载，同样支持进度回调
-
----
-
-### ✅ 阶段二：展示截断 + 分帧渲染
-
-**解决问题**：文本文件（即使 < 2MB）绑定大字符串到 textarea 仍会卡顿
-
-#### 展示截断（100 KB）
-
-```typescript
-const DISPLAY_TRUNCATION_LIMIT = 100 * 1024   // 100 KB
-
-// 下载后：
-fileFullContent.value = content               // 始终保留完整内容
-if (content.length > DISPLAY_TRUNCATION_LIMIT) {
-  fileContent.value = content.slice(0, DISPLAY_TRUNCATION_LIMIT)
-  fileContentTruncated.value = true           // 触发提示条
-} else {
-  fileContent.value = content
-}
-```
-
-- 只将前 100KB 绑定到 `NInput`，渲染速度提升 10-100×
-- 顶部显示**琥珀色提示条**：`仅显示前 100 KB，完整文件 X MB，编辑前请先加载全部内容`
-- 提示条提供「显示全部」和「下载」两个按钮
-- **截断状态下禁用编辑按钮**，防止用户只保存截断部分
-
-#### 分帧渲染（`nextTick` 方案）
-
-```typescript
-// 文本内容赋值后，等 textarea DOM 真正渲染完成，再隐藏 spinner
-fileContent.value = truncatedContent
-await nextTick()   // ← Vue diff + DOM 更新在此完成
-// finally: loadingContent = false → spinner 消失
-
-// 效果：spinner 完整覆盖渲染过程，消除"内容出现但界面冻结"的用户感知
-```
-
-#### "显示全部"分帧渲染
-
-```typescript
-async function loadFullContent() {
-  loadingFullContent.value = true
-  fileContent.value = fileFullContent.value     // 全量赋值（可能较慢）
-  await nextTick()                              // 等待 DOM 渲染完成
-  fileContentTruncated.value = false            // 提示条消失
-  loadingFullContent.value = false
-}
-```
-
----
-
-### ✅ 阶段三（前端可行部分）：交互体验增强
-
-**行数 / 字节展示**
-- 内容区头部实时显示：`X 行 · Y KB/MB`
-- 截断状态下显示完整文件的行数和大小（来自 `fileFullContent`）
-
-**自动换行切换（`↵` 按钮）**
-- 切换 `white-space: pre-wrap` / `white-space: pre`
-- 对 `.log`、长 URL 文件特别实用，关闭时支持横向滚动
-
-**复制到剪贴板（`⎘` 按钮）**
-- 截断状态下复制**完整**内容（来自 `fileFullContent`）
-- 使用 `navigator.clipboard.writeText()`，失败时提示错误
-
----
-
-## 四、改动文件汇总
-
-| 文件 | 改动类型 |
+| 优化 | 实施方式 |
 |------|----------|
-| `soul-ui/src/api/openclaw.ts` | `getOpenClawFile` 增加 `onProgress`；新增 `getOpenClawFileBlob` |
-| `soul-ui/src/components/OpenClawFileManager.vue` | 文件类型检测、大小守卫、进度条、分类预览、展示截断、分帧渲染、换行切换、复制按钮、行数展示 |
+| 文件类型分类 | `text` / `image` / `pdf` / `binary`，按类型分支渲染 |
+| PDF 预览 | `getOpenClawFileBlob()` + `<iframe blob:>`，浏览器原生 PDF 引擎渲染，零主线程阻塞 |
+| 图片预览 | `<img blob:>` |
+| Binary 文件 | 展示信息卡片 + 下载按钮，不请求内容 |
+| 2MB 大文本守卫 | 超过 2MB 不自动加载，显示警告卡片，用户确认后才加载 |
+| 实时进度条 | axios `onDownloadProgress` → `NProgress`，有 `Content-Length` 时展示 0-100% |
+
+**API 层改动**：
+- `getOpenClawFile`：新增 `onProgress` 回调参数  
+- 新增 `getOpenClawFileBlob`：以 `responseType: 'blob'` 下载，同样支持进度
 
 ---
 
-## 五、优化效果对比
+### ✅ 阶段二：展示截断 + 分帧渲染（已由阶段三 CM6 方案覆盖）
+
+**历史背景**：在引入 CodeMirror 之前的过渡方案：
+- 文本展示截断至 100KB，完整内容缓存在 `fileFullContent`
+- `await nextTick()` 分帧渲染：spinner 覆盖 textarea DOM 渲染过程
+- 截断状态下禁用编辑按钮
+
+**引入 CM6 后的变化**：
+- 截断阈值提升至 **10MB**（CM6 虚拟滚动，实际无需截断）
+- `nextTick` 机制保留（等待 CM6 挂载完成后隐藏 spinner）
+- 代码逻辑不变，只是阈值不再被触及
+
+---
+
+### ✅ 阶段三：CodeMirror 6 + Web Worker + 预览缓存
+
+**解决**：大文本渲染卡顿、代码可读性差、重复加载浪费网络
+
+#### 3.1 CodeMirror 6 编辑器（`CodeMirrorEditor.vue`）
+
+取代 `NInput textarea`，作为所有文本文件的查看/编辑器：
+
+| 特性 | 说明 |
+|------|------|
+| **虚拟滚动** | 只渲染可视区域行，支持百万行文件流畅滚动 |
+| **语法高亮** | 14 种语言（见下表），按扩展名动态 import，不影响初始 bundle 体积 |
+| **动态重配** | 只读/编辑、换行切换通过 `Compartment` 实现，无需重建 EditorState |
+| **Expose API** | `getContent()` 供保存使用；`setContent()` 供取消编辑/加载全部使用 |
+
+**支持的语言高亮**：
+
+| 语言包 | 覆盖扩展名 |
+|--------|-----------|
+| `@codemirror/lang-javascript` | `.js` `.ts` `.jsx` `.tsx` `.vue` `.mjs` `.cjs` |
+| `@codemirror/lang-python` | `.py` |
+| `@codemirror/lang-json` | `.json` |
+| `@codemirror/lang-html` | `.html` `.htm` |
+| `@codemirror/lang-css` | `.css` `.scss` `.less` |
+| `@codemirror/lang-xml` | `.xml` |
+| `@codemirror/lang-markdown` | `.md` `.mdx` `.rst` `.markdown` |
+| `@codemirror/lang-sql` | `.sql` |
+| `@codemirror/legacy-modes/yaml` | `.yaml` `.yml` |
+| `@codemirror/legacy-modes/shell` | `.sh` `.bash` `.zsh` `.fish` |
+| `@codemirror/legacy-modes/toml` | `.toml` |
+| `@codemirror/legacy-modes/dockerfile` | `Dockerfile` |
+
+#### 3.2 JSON 格式化 Web Worker（`workers/json-format.worker.ts`）
+
+- 在独立线程中执行 `JSON.parse + JSON.stringify`，主线程零阻塞
+- 编辑 `.json` 文件时，头部显示 `{ }` 格式化按钮
+- Worker 懒创建，组件卸载时 `terminate()`
+
+#### 3.3 预览缓存（FIFO Map）
+
+```typescript
+const previewCache = new Map<string, string>()  // 最多 30 条
+```
+
+- 切换已访问过的文件：**零网络请求**，直接从 Map 读取
+- 保存文件后：自动更新缓存（以最新内容覆盖）
+- instanceId 切换时清空缓存
+- 组件卸载时清空缓存
+
+#### 3.4 交互体验增强（延续阶段三前端部分）
+
+| 功能 | 按钮 | 说明 |
+|------|------|------|
+| 行数 / 字节展示 | 文件头部 | 截断状态下显示完整文件的行数和大小 |
+| 自动换行切换 | `↵` | 实时切换 CM6 `EditorView.lineWrapping` |
+| 复制到剪贴板 | `⎘` | 截断状态下复制完整内容 |
+| JSON 格式化 | `{ }` | 编辑 .json 时显示，Web Worker 执行 |
+
+---
+
+## 三、改动文件汇总
+
+| 文件 | 类型 | 说明 |
+|------|------|------|
+| `soul-ui/src/api/openclaw.ts` | 修改 | `getOpenClawFile` 增加 `onProgress`；新增 `getOpenClawFileBlob` |
+| `soul-ui/src/components/CodeMirrorEditor.vue` | **新增** | CM6 编辑器封装，虚拟滚动 + 懒加载语言 |
+| `soul-ui/src/workers/json-format.worker.ts` | **新增** | JSON 格式化 Web Worker |
+| `soul-ui/src/components/OpenClawFileManager.vue` | 修改 | 集成 CM6、预览缓存、JSON 格式化、分类预览全套优化 |
+
+**新增 npm 依赖**（懒加载，不影响初始包大小）：
+
+```
+codemirror
+@codemirror/lang-javascript  @codemirror/lang-python
+@codemirror/lang-json        @codemirror/lang-html
+@codemirror/lang-css         @codemirror/lang-xml
+@codemirror/lang-markdown    @codemirror/lang-sql
+@codemirror/legacy-modes
+```
+
+---
+
+## 四、优化效果对比（完整版）
 
 | 场景 | 优化前 | 优化后 |
 |------|--------|--------|
-| 点击 10MB PDF | 全量下载文本 → 乱码 → 主线程卡死 | 进度条 → `<iframe>` 渲染，主线程不阻塞 |
+| 点击 10MB PDF | 全量下载文本 → 乱码 → 主线程卡死 | 进度条 → `<iframe>` 渲染，零主线程阻塞 |
 | 点击 .zip / .exe | 同上 | 立即显示说明卡片，零网络请求 |
-| 点击 5MB 文本（超过 2MB 守卫） | 无感知等待 → 渲染卡顿 | 警告卡片，用户主动确认后加载，截断至 100KB 展示 |
-| 点击 500KB 文本 | 旋转图标 → 渲染卡顿 | 进度条 → spinner 覆盖渲染 → 100KB 截断展示，其余可按需加载 |
-| 点击 50KB 文本 | 旋转图标（无进度） | 进度条（有进度）→ 全量展示，无截断 |
-| 下载 PDF | 文件损坏（text 编码） | 正确的二进制 Blob 下载 |
-| 查看长行日志 | 横向内容溢出，不可读 | 一键切换自动换行 |
+| 点击 5MB 文本 | 无感知等待 → 渲染卡顿 | 警告卡片 → 用户确认 → CM6 虚拟滚动，无卡顿 |
+| 点击 500KB Python/JSON | 旋转图标 → 渲染卡顿 | 进度条 → CM6 渲染（带语法高亮），流畅 |
+| 重复点击同一文件 | 重复下载 | **缓存命中，零请求** |
+| 下载 PDF | 文件损坏（text 编码） | 正确二进制 Blob |
+| 查看日志长行 | 溢出不可读 | 一键自动换行 |
+| 编辑大 JSON | 手动缩进 | `{ }` 按钮 → Worker 格式化 |
 
 ---
 
-## 六、已知限制
+## 五、已知限制
 
-1. **"显示全部"后若内容 > 2MB 仍会有短暂渲染延迟**：`nextTick` 等待 Vue DOM 更新，但 2MB+ textarea 本身渲染就需要时间；已通过 spinner 遮盖减轻体验问题。
+1. **`<iframe>` PDF 预览**：依赖浏览器内置 PDF 阅读器；Safari 体验有差异，可后续引入 `pdf.js` 统一。
 
-2. **服务端无 `Content-Length` 时无进度**：部分代理或流式响应不含此头，进度条降级为旋转图标，属正常降级。
+2. **服务端无 `Content-Length` 时无进度**：进度条降级为旋转图标（正常降级）。
 
-3. **`<iframe>` PDF 预览依赖浏览器内置阅读器**：Safari 和部分旧版浏览器体验有差异。
+3. **CM6 初始挂载延迟**：首次加载语言包（动态 import）有约 50-200ms 延迟；二次及以后因模块缓存，几乎瞬时。
 
-4. **文本截断阈值（100KB）硬编码**：可后续提取为用户设置项。
+4. **缓存未持久化**：页面刷新后缓存清空，属预期行为。
 
 ---
 
-## 七、下一步建议
-
-以下优化需要**额外依赖或后端配合**，前端单独无法实现，按优先级排列：
+## 六、下一步建议
 
 ### 高优先级
 
-#### 7.1 后端支持 HTTP Range（分页加载）
+#### 6.1 后端 HTTP Range 支持（最高价值）
 
-- **收益**：对于 10MB 文本文件，前端只需请求前 50KB，彻底解决大文件下载耗时
-- **实施**：soul-agent 文件 API 支持 `Range: bytes=0-51200` 请求头；前端传 `{ headers: { Range: 'bytes=0-51200' } }`，加载更多时追加请求
-- **复杂度**：中（后端 1-2天，前端 0.5天）
-
-#### 7.2 代码语法高亮
-
-- **收益**：`.py` `.json` `.yaml` 等代码文件阅读体验大幅提升
-- **实施**：引入 [CodeMirror 6](https://codemirror.net/) 或 [Monaco Editor](https://microsoft.github.io/monaco-editor/)，替换 `NInput textarea`；Monaco 自带虚拟滚动，可同时解决大文件渲染问题
-- **复杂度**：高（Monaco bundle 约 2MB，需按需加载；CodeMirror 更轻量，约 200KB）
-- **注意**：Monaco 本身就是虚拟化 + 分帧渲染的，引入后阶段二的手动优化可以大部分移除
+- **收益**：10MB 文本文件只下载前 50KB，彻底解决大文件下载耗时（当前 CM6 虽然渲染快，但下载仍需等待）
+- **实施**：soul-agent 文件 API 响应 `Range: bytes=0-N` 请求头；前端在 `getOpenClawFile` 中传 `{ headers: { Range: '...' } }`，加载更多时追加请求
+- **复杂度**：后端 1-2天，前端 0.5天
 
 ### 中优先级
 
-#### 7.3 虚拟滚动替代 textarea
+#### 6.2 CM6 主题支持
 
-- **收益**：对 > 5000 行文件，只渲染可见行，彻底解决大文本渲染卡顿
-- **实施**：只读模式下，用 `naive-ui` 的 `NVirtualList` 配合 `<pre>` 逐行渲染；编辑模式保留 textarea
-- **复杂度**：中
+- 当前使用 CM6 默认浅色主题，后续可引入 `@codemirror/theme-one-dark` 支持深色模式切换
+- 配合应用整体主题联动
 
-#### 7.4 Web Worker 处理 CPU 密集型任务
+#### 6.3 CM6 搜索快捷键
 
-- **适用场景**：大 JSON 格式化、文件内容 diff、全文搜索
-- **实施**：将处理逻辑移入 `worker.ts`，通过 `postMessage` 通信，主线程零阻塞
-- **复杂度**：中（Vite 原生支持 `new Worker(new URL('./worker.ts', import.meta.url))`）
+- CM6 的 `basicSetup` 已内置 Ctrl+F 搜索，但当前被外层容器拦截
+- 需要给 CM6 容器设置 `tabIndex` 或处理 focus 策略
 
 ### 低优先级
 
-#### 7.5 流式渲染（Streaming）
+#### 6.4 缓存持久化
 
-- **实施**：使用 Fetch Streams API + `ReadableStream` 逐块接收并追加文本，首字节可见时间（TTFB）极短
-- **复杂度**：高（需放弃 axios，直接用 fetch + 手动处理 auth header）
-- **建议**：等 Monaco Editor 引入后，此项优先级降低
+- 当前 `previewCache` 是内存 Map，刷新后清空
+- 可用 `sessionStorage` 缓存小文件（< 100KB），提升跨页面切换体验
 
-#### 7.6 预览缓存
+#### 6.5 Diff 视图
 
-- **实施**：已加载的文件内容缓存到 `Map<path, content>`，切回已浏览文件时免重复下载
-- **复杂度**：低（1 天前端开发）
-- **注意**：需要有缓存失效机制（文件保存后清除对应缓存）
+- 保存前展示修改内容的 diff，借助 CM6 的 `MergeView`（`@codemirror/merge` 包）

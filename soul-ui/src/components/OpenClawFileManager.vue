@@ -5,6 +5,7 @@ import {
   NPopconfirm, NTooltip, NProgress,
   useMessage, type TreeOption,
 } from 'naive-ui'
+import CodeMirrorEditor from './CodeMirrorEditor.vue'
 import {
   listOpenClawFiles,
   getOpenClawFile,
@@ -72,8 +73,12 @@ const PDF_EXTS = new Set(['pdf'])
 
 /** 大文本自动加载上限：2 MB；超过此值需用户确认 */
 const TEXT_AUTO_LOAD_LIMIT = 2 * 1024 * 1024
-/** 文本展示截断阈值：100 KB；超过此值只渲染前 100KB，其余由"显示全部"按钮加载 */
-const DISPLAY_TRUNCATION_LIMIT = 100 * 1024
+/**
+ * 文本展示截断阈值：10 MB
+ * CodeMirror 6 自带虚拟滚动，无需再为普通大文件截断。
+ * 此阈值仅作极端情况（> 10MB 文本）的最后保障。
+ */
+const DISPLAY_TRUNCATION_LIMIT = 10 * 1024 * 1024
 
 /** 展示截断状态 */
 const fileContentTruncated = ref(false)
@@ -84,6 +89,77 @@ const loadingFullContent = ref(false)
 
 /** 自动换行（对 log / 长行文本有用） */
 const wordWrap = ref(false)
+
+// ── CodeMirror Editor ref ──────────────────────────────────
+const cmEditorRef = ref<InstanceType<typeof CodeMirrorEditor> | null>(null)
+/** 每次文本内容加载完成后递增，触发 CM6 组件 remount */
+const contentLoadKey = ref(0)
+
+// ── 预览缓存（同一 instanceId 内复用，切换 instance 时清空） ──
+const CACHE_MAX_ENTRIES = 30
+const previewCache = new Map<string, string>()
+
+function getCached(path: string): string | null {
+  return previewCache.get(path) ?? null
+}
+
+function setCache(path: string, content: string) {
+  if (previewCache.size >= CACHE_MAX_ENTRIES) {
+    const firstKey = previewCache.keys().next().value as string
+    previewCache.delete(firstKey)
+  }
+  previewCache.set(path, content)
+}
+
+function invalidateCache(path: string) {
+  previewCache.delete(path)
+}
+
+// ── JSON 格式化 Web Worker ─────────────────────────────────
+let jsonWorker: Worker | null = null
+const formattingJson = ref(false)
+/** 仅对 .json 文件显示格式化按钮 */
+const isJsonFile = computed(() =>
+  (String(selectedNode.value?.label ?? '').split('.').pop()?.toLowerCase()) === 'json'
+)
+
+function getJsonWorker(): Worker {
+  if (!jsonWorker) {
+    jsonWorker = new Worker(
+      new URL('../workers/json-format.worker.ts', import.meta.url),
+      { type: 'module' },
+    )
+  }
+  return jsonWorker
+}
+
+async function formatJson() {
+  const content = cmEditorRef.value?.getContent() ?? fileContent.value
+  if (!content) return
+  formattingJson.value = true
+  try {
+    const worker = getJsonWorker()
+    await new Promise<void>((resolve, reject) => {
+      worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: string; error?: string }>) => {
+        if (e.data.ok && e.data.result != null) {
+          cmEditorRef.value?.setContent(e.data.result)
+          fileContent.value = e.data.result
+          resolve()
+        } else {
+          reject(new Error(e.data.error ?? '格式化失败'))
+        }
+      }
+      worker.onerror = (err) => reject(err)
+      worker.postMessage({ content })
+    })
+    message.success('JSON 已格式化')
+  } catch (e: unknown) {
+    const err = e as { message?: string }
+    message.error(`JSON 格式不正确：${err.message ?? '解析失败'}`)
+  } finally {
+    formattingJson.value = false
+  }
+}
 
 function detectViewType(filename: string): FileViewType {
   const ext = (filename.split('.').pop() ?? '').toLowerCase()
@@ -413,6 +489,24 @@ async function loadFileContent(node: FileTreeOption, force = false) {
   }
   largeFileConfirmed.value = true
 
+  // ── 预览缓存命中 ─────────────────────────────────────────
+  if (vtype === 'text') {
+    const cached = getCached(node.path)
+    if (cached) {
+      fileFullContent.value = cached
+      fileContentOriginal.value = cached
+      if (cached.length > DISPLAY_TRUNCATION_LIMIT) {
+        fileContent.value = cached.slice(0, DISPLAY_TRUNCATION_LIMIT)
+        fileContentTruncated.value = true
+      } else {
+        fileContent.value = cached
+        fileContentTruncated.value = false
+      }
+      contentLoadKey.value++
+      return
+    }
+  }
+
   loadingContent.value = true
   try {
     if (vtype === 'pdf' || vtype === 'image') {
@@ -425,8 +519,9 @@ async function loadFileContent(node: FileTreeOption, force = false) {
         downloadProgress.value = p
       })
 
-      // ── 阶段二：展示截断 ──────────────────────────────────
-      // 始终保留完整内容（供"显示全部"和保存使用）
+      // 缓存完整内容
+      setCache(node.path, content)
+
       fileFullContent.value = content
       fileContentOriginal.value = content
 
@@ -438,9 +533,9 @@ async function loadFileContent(node: FileTreeOption, force = false) {
         fileContentTruncated.value = false
       }
 
-      // ── 阶段二：分帧渲染 ──────────────────────────────────
-      // 等 textarea DOM 真正渲染完成后再隐藏加载蒙层
-      // 让 spinner 覆盖整个渲染过程，避免"内容已出现但界面卡顿"
+      // 递增 key → CM6 以新内容重新挂载
+      contentLoadKey.value++
+      // 等 CM6 DOM 渲染完成后再隐藏 spinner（分帧渲染）
       await nextTick()
     }
   } catch {
@@ -451,14 +546,17 @@ async function loadFileContent(node: FileTreeOption, force = false) {
   }
 }
 
-/** 将完整内容渲染到 textarea（用户手动触发） */
+/** 将完整内容推入 CM6 编辑器（用户手动触发） */
 async function loadFullContent() {
   if (!fileFullContent.value) return
   loadingFullContent.value = true
   try {
-    fileContent.value = fileFullContent.value
-    fileContentOriginal.value = fileFullContent.value
-    await nextTick()        // 等 textarea 完成渲染后再取消截断状态
+    const full = fileFullContent.value
+    fileContent.value = full
+    fileContentOriginal.value = full
+    // 通知 CM6 替换文档内容（无需 remount）
+    cmEditorRef.value?.setContent(full)
+    await nextTick()
     fileContentTruncated.value = false
   } finally {
     loadingFullContent.value = false
@@ -467,16 +565,23 @@ async function loadFullContent() {
 
 function cancelEdit() {
   fileContent.value = fileContentOriginal.value
+  cmEditorRef.value?.setContent(fileContentOriginal.value)
   editingContent.value = false
 }
 
 async function saveFile() {
   const node = selectedNode.value
   if (!node || node.isDir) return
+  // 优先从 CM6 读取最新编辑内容
+  const contentToSave = cmEditorRef.value?.getContent() ?? fileContent.value
   saving.value = true
   try {
-    await putOpenClawFile(props.instanceId, node.path, fileContent.value)
-    fileContentOriginal.value = fileContent.value
+    await putOpenClawFile(props.instanceId, node.path, contentToSave)
+    fileContent.value = contentToSave
+    fileContentOriginal.value = contentToSave
+    fileFullContent.value = contentToSave
+    // 更新缓存
+    setCache(node.path, contentToSave)
     editingContent.value = false
     message.success('保存成功')
   } catch {
@@ -696,8 +801,16 @@ function renderLabel({ option }: { option: TreeOption }) {
 }
 
 onMounted(loadRoots)
-onUnmounted(revokeBlobUrl)
-watch(() => props.instanceId, loadRoots)
+onUnmounted(() => {
+  revokeBlobUrl()
+  jsonWorker?.terminate()
+  jsonWorker = null
+  previewCache.clear()
+})
+watch(() => props.instanceId, () => {
+  previewCache.clear()
+  loadRoots()
+})
 
 defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, triggerUpload })
 </script>
@@ -833,13 +946,25 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                   {{ wordWrap ? '关闭自动换行' : '开启自动换行' }}
                 </NTooltip>
 
+                <!-- JSON 格式化（仅 .json 文件 & 编辑模式下显示） -->
+                <NTooltip v-if="isJsonFile && editingContent" trigger="hover">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      :loading="formattingJson"
+                      @click="formatJson"
+                    >{ }</NButton>
+                  </template>
+                  格式化 JSON（Web Worker）
+                </NTooltip>
+
                 <!-- 复制到剪贴板 -->
                 <NTooltip trigger="hover">
                   <template #trigger>
                     <NButton
                       size="small"
                       @click="() => {
-                        const text = fileContentTruncated ? fileFullContent : fileContent
+                        const text = fileContentTruncated ? fileFullContent : (cmEditorRef?.getContent() ?? fileContent)
                         navigator.clipboard.writeText(text).then(() => message.success('已复制到剪贴板')).catch(() => message.error('复制失败'))
                       }"
                     >⎘</NButton>
@@ -983,18 +1108,19 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
               </div>
             </template>
 
-            <!-- ⑤ 普通文本内容 -->
+            <!-- ⑤ 文本内容：CodeMirror 6（虚拟滚动 + 语法高亮） -->
             <template v-else>
               <NSpin :show="loadingContent || loadingFullContent" class="flex-1 min-h-0">
-                <NInput
-                  v-model:value="fileContent"
-                  type="textarea"
+                <CodeMirrorEditor
+                  v-if="fileContent || !loadingContent"
+                  :key="String(selectedNode?.path) + '-' + contentLoadKey"
+                  ref="cmEditorRef"
+                  :content="fileContent"
+                  :filename="String(selectedNode?.label ?? '')"
                   :readonly="!editingContent"
-                  class="font-mono text-sm"
-                  :style="[
-                    editingContent ? 'height:100%' : 'height:100%; background:#f9fafb',
-                    wordWrap ? 'white-space: pre-wrap; word-break: break-all;' : 'white-space: pre; overflow-x: auto;',
-                  ].join(' ')"
+                  :word-wrap="wordWrap"
+                  class="flex-1 min-h-0"
+                  style="height: 100%"
                 />
               </NSpin>
             </template>
@@ -1012,7 +1138,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
   color: #6b7280;
 }
 
-/* 文件内容区：让 NSpin → n-spin-content → NInput → textarea 逐级撑满高度 */
+/* 文件内容区：让 NSpin → n-spin-content 充满高度 */
 .file-content-area :deep(.n-spin-container) {
   display: flex;
   flex-direction: column;
@@ -1023,19 +1149,5 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-.file-content-area :deep(.n-input) {
-  flex: 1;
-  min-height: 0;
-}
-.file-content-area :deep(.n-input-wrapper) {
-  flex: 1;
-  min-height: 0;
-}
-.file-content-area :deep(.n-input__textarea-el) {
-  height: 100% !important;
-  resize: none;
-  overflow-y: auto;
-  overflow-x: auto;
 }
 </style>
