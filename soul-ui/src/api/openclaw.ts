@@ -165,10 +165,33 @@ const encodeFilePath = (p: string) => p.split('/').map((s) => encodeURIComponent
 export async function getOpenClawFile(
   instanceId: string,
   path: string,
+  onProgress?: (percent: number) => void,
 ): Promise<string> {
   const { data } = await apiClient.get<string>(
     `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
-    { responseType: 'text' },
+    {
+      responseType: 'text',
+      onDownloadProgress: onProgress
+        ? (e) => { if (e.total) onProgress(Math.round((e.loaded / e.total) * 100)) }
+        : undefined,
+    },
+  )
+  return data
+}
+
+export async function getOpenClawFileBlob(
+  instanceId: string,
+  path: string,
+  onProgress?: (percent: number) => void,
+): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
+    {
+      responseType: 'blob',
+      onDownloadProgress: onProgress
+        ? (e) => { if (e.total) onProgress(Math.round((e.loaded / e.total) * 100)) }
+        : undefined,
+    },
   )
   return data
 }
