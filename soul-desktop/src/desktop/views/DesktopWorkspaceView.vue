@@ -50,6 +50,9 @@ const fileTreeRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const remoteWorkspaceSummary = ref<DesktopRemoteWorkspaceSummary | null>(null)
 const remoteFatalError = ref<string | null>(null)
 const remoteWarning = ref<string | null>(null)
+const restartingRemoteWorkspace = ref(false)
+const deletingRemoteWorkspace = ref(false)
+const deleteRemoteWorkspaceVisible = ref(false)
 
 const renameWorkspaceVisible = ref(false)
 const workspaceDeleteVisible = ref(false)
@@ -79,6 +82,7 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null
 const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const adapter = computed(() => (workspace.value ? createWorkspaceFileAdapter(workspace.value) : null))
 const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
+const remoteBridgeOffline = computed(() => remoteWorkspaceSummary.value?.bridgeConnected === false)
 const canManageFiles = computed(() => Boolean(workspace.value && adapter.value && !remoteFatalError.value))
 const canRenameWorkspace = computed(() => workspace.value?.workspaceType !== 'remote_shell')
 const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
@@ -227,8 +231,43 @@ async function refreshRemoteWorkspace() {
   }
 }
 
+async function restartCurrentRemoteWorkspace() {
+  if (!workspace.value?.remoteInstanceId) return
+  restartingRemoteWorkspace.value = true
+  try {
+    const nextSummary = await desktopApi.cloud.restartRemoteWorkspace(workspace.value.remoteInstanceId)
+    remoteWorkspaceSummary.value = nextSummary
+    workspace.value = nextSummary.workspace
+    message.success('远程实例已提交重启')
+    await refreshRemoteWorkspace()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '重启远程实例失败')
+  } finally {
+    restartingRemoteWorkspace.value = false
+  }
+}
+
+async function removeCurrentRemoteWorkspace() {
+  if (!workspace.value?.remoteInstanceId) return
+  deletingRemoteWorkspace.value = true
+  try {
+    await desktopApi.cloud.deleteRemoteWorkspace(workspace.value.remoteInstanceId)
+    deleteRemoteWorkspaceVisible.value = false
+    message.success('远程实例已删除')
+    router.push('/desktop/workspaces')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '删除远程实例失败')
+  } finally {
+    deletingRemoteWorkspace.value = false
+  }
+}
+
 async function uploadToRemoteWorkspace() {
   if (!workspace.value?.remoteInstanceId) return
+  if (remoteBridgeOffline.value) {
+    message.warning('远程实例当前离线，请先刷新远程状态或重启实例')
+    return
+  }
   const localPaths = await desktopApi.app.selectFiles()
   if (!localPaths.length) return
   const targetDir = deriveRemoteUploadDir(selectedEntry.value, workspace.value.remoteRootPath || '')
@@ -427,7 +466,15 @@ onMounted(() => {
           <!-- 远程工作区操作 -->
           <template v-if="isRemoteWorkspace">
             <NButton size="small" tertiary :loading="refreshingRemote" @click="refreshRemoteWorkspace">刷新远程</NButton>
-            <NButton size="small" tertiary @click="uploadToRemoteWorkspace">上传文件</NButton>
+            <NButton size="small" tertiary :disabled="remoteBridgeOffline" @click="uploadToRemoteWorkspace">
+              上传文件
+            </NButton>
+            <NButton size="small" tertiary :loading="restartingRemoteWorkspace" @click="restartCurrentRemoteWorkspace">
+              重启实例
+            </NButton>
+            <NButton size="small" tertiary type="error" @click="deleteRemoteWorkspaceVisible = true">
+              删除实例
+            </NButton>
           </template>
 
           <!-- 分割线 -->
@@ -500,7 +547,13 @@ onMounted(() => {
         </div>
         <div class="flex gap-2">
           <NButton tertiary @click="router.push('/desktop/workspaces')">返回工作区列表</NButton>
-          <NButton type="primary" strong @click="router.push('/desktop/settings')">去设置页</NButton>
+          <NButton
+            type="primary"
+            strong
+            @click="router.push({ path: '/desktop/login', query: { redirect: route.fullPath } })"
+          >
+            去登录页
+          </NButton>
         </div>
       </div>
       <div
@@ -585,6 +638,14 @@ onMounted(() => {
       confirm-text="确认移除"
       danger
       @confirm="removeWorkspace"
+    />
+    <DesktopConfirmModal
+      v-model:show="deleteRemoteWorkspaceVisible"
+      title="删除远程实例"
+      message="这会删除当前云端实例，并移除这个远程工作区。"
+      confirm-text="确认删除"
+      danger
+      @confirm="removeCurrentRemoteWorkspace"
     />
     <NModal
       v-model:show="upgradeShellVisible"

@@ -53,19 +53,26 @@ import {
   deleteRemoteChatSession,
   downloadRemoteFile,
   getCloudSession,
+  deleteRemoteInstanceRequest,
+  getRemoteInstanceRequest,
   getRemoteLogSummary,
   installRemoteSkill,
+  deleteRemoteWorkspace,
   listRemoteChatMessages,
   listRemoteChatSessions,
   listRemoteFiles,
+  listRemoteInstanceRequests,
   listRemoteInstanceSkills,
   listRemoteSkills,
   listRemoteWorkspaces,
   mkdirRemoteFile,
   openRemoteWorkspace,
   readRemoteFile,
+  restartRemoteWorkspace,
   renameRemoteChatSession,
   renameRemoteFile,
+  requestRemoteInstance,
+  retryRemoteInstanceRequest,
   sendRemoteChatMessage,
   setCloudEventBroadcaster,
   startRemoteChatStream,
@@ -81,6 +88,8 @@ import { exportDesktopHandoff } from './handoff-manager.mjs'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const isDev = !app.isPackaged
+const isWindows = process.platform === 'win32'
+const initialDesktopHash = '/desktop/home'
 
 let mainWindow = null
 
@@ -91,6 +100,8 @@ function createMainWindow() {
     minWidth: 1200,
     minHeight: 760,
     backgroundColor: '#f4efe5',
+    frame: !isWindows,
+    autoHideMenuBar: isWindows,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     show: false,
     webPreferences: {
@@ -103,11 +114,11 @@ function createMainWindow() {
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL
   if (isDev && devServerUrl) {
-    mainWindow.loadURL(`${devServerUrl}/#/desktop/home`)
+    mainWindow.loadURL(`${devServerUrl}/#${initialDesktopHash}`)
     mainWindow.webContents.openDevTools({ mode: 'detach' })
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'), {
-      hash: '/desktop/home',
+      hash: initialDesktopHash,
     })
   }
 
@@ -214,8 +225,15 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:login', (_event, payload) => cloudLogin(payload))
   ipcMain.handle('desktop:cloud:logout', () => cloudLogout())
   ipcMain.handle('desktop:cloud:get-session', () => getCloudSession())
+  ipcMain.handle('desktop:cloud:request-instance', (_event, payload) => requestRemoteInstance(payload))
+  ipcMain.handle('desktop:cloud:list-instance-requests', (_event, limit) => listRemoteInstanceRequests(limit))
+  ipcMain.handle('desktop:cloud:get-instance-request', (_event, requestId) => getRemoteInstanceRequest(requestId))
+  ipcMain.handle('desktop:cloud:retry-instance-request', (_event, requestId) => retryRemoteInstanceRequest(requestId))
+  ipcMain.handle('desktop:cloud:delete-instance-request', (_event, requestId) => deleteRemoteInstanceRequest(requestId))
   ipcMain.handle('desktop:cloud:list-workspaces', () => listRemoteWorkspaces())
   ipcMain.handle('desktop:cloud:open-workspace', (_event, instanceId) => openRemoteWorkspace(instanceId))
+  ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
+  ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))
   ipcMain.handle('desktop:cloud:list-files', (_event, instanceId, relativePath) => listRemoteFiles(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:read-file', (_event, instanceId, relativePath) => readRemoteFile(instanceId, relativePath))

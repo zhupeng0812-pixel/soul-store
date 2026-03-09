@@ -89,6 +89,7 @@ function removeNode(nodes: FileTreeNode[], key: string): boolean {
 }
 
 async function loadChildren(node: FileTreeNode) {
+  if (props.bridgeConnected === false) return
   if (!node.isDir || loadedKeys.value.has(node.relativePath)) return
   const entries = await desktopApi.cloud.listFiles(props.instanceId, node.relativePath)
   node.children = entriesToNodes(entries)
@@ -131,6 +132,24 @@ async function restoreSelection(targetPath: string | null) {
 }
 
 async function loadRoot() {
+  if (!props.instanceId) {
+    treeData.value = []
+    errorMessage.value = ''
+    loadedKeys.value = new Set()
+    loading.value = false
+    return
+  }
+
+  if (props.bridgeConnected === false) {
+    loading.value = false
+    errorMessage.value = ''
+    treeData.value = []
+    loadedKeys.value = new Set()
+    renamingKey.value = null
+    creatingDirIn.value = null
+    return
+  }
+
   loading.value = true
   errorMessage.value = ''
   try {
@@ -449,6 +468,25 @@ watch(
   },
 )
 
+watch(
+  () => props.bridgeConnected,
+  (connected, previous) => {
+    if (connected === false) {
+      loading.value = false
+      errorMessage.value = ''
+      treeData.value = []
+      loadedKeys.value = new Set()
+      renamingKey.value = null
+      creatingDirIn.value = null
+      return
+    }
+
+    if (connected === true && previous === false) {
+      loadRoot().catch(() => {})
+    }
+  },
+)
+
 defineExpose({ refresh: loadRoot })
 </script>
 
@@ -458,7 +496,9 @@ defineExpose({ refresh: loadRoot })
       <div class="flex items-center justify-between gap-2">
         <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>
         <div class="flex gap-1">
-          <NButton size="small" tertiary :loading="loading" @click="loadRoot">刷新</NButton>
+          <NButton size="small" tertiary :loading="loading" :disabled="props.bridgeConnected === false" @click="loadRoot">
+            刷新
+          </NButton>
           <NButton size="small" tertiary :disabled="!props.bridgeConnected" @click="startCreateDir">
             新建目录
           </NButton>
@@ -482,9 +522,9 @@ defineExpose({ refresh: loadRoot })
     <div class="flex-1 overflow-auto px-2 py-3">
       <NSpin :show="loading">
         <NAlert v-if="props.bridgeConnected === false" type="warning" :show-icon="false" class="mb-3">
-          远程实例离线，文件树暂时不可用。
+          远程实例离线，文件树暂时不可用。请先点击上方“刷新远程”确认状态，必要时重启实例。
         </NAlert>
-        <NAlert v-if="errorMessage" type="error" :show-icon="false" class="mb-3">
+        <NAlert v-else-if="errorMessage" type="error" :show-icon="false" class="mb-3">
           {{ errorMessage }}
         </NAlert>
         <NEmpty v-else-if="treeData.length === 0" description="当前远程工作区暂无文件" />

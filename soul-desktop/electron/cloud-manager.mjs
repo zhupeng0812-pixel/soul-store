@@ -3,6 +3,7 @@ import path from 'node:path'
 import {
   appendMessage,
   createSession,
+  deleteWorkspace,
   getSecret,
   getSettings,
   readState,
@@ -20,8 +21,48 @@ const USER_KEY = 'desktop_cloud_user'
 const streamControllers = new Map()
 let broadcastEvent = () => {}
 
+function hasProtocol(value) {
+  return /^[a-z][a-z\d+\-.]*:\/\//i.test(String(value || '').trim())
+}
+
+function inferProtocol(serverUrl) {
+  const host = String(serverUrl || '')
+    .trim()
+    .split('/')[0]
+    .replace(/:\d+$/, '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase()
+
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return 'http'
+  }
+
+  return 'https'
+}
+
 function normalizeServerUrl(serverUrl) {
-  return String(serverUrl || '').trim().replace(/\/$/, '')
+  const trimmed = String(serverUrl || '').trim()
+  if (!trimmed) return ''
+
+  const candidate = hasProtocol(trimmed) ? trimmed : `${inferProtocol(trimmed)}://${trimmed}`
+
+  try {
+    const url = new URL(candidate)
+    url.hash = ''
+    url.search = ''
+    url.pathname = url.pathname.replace(/\/+$/, '')
+    return `${url.origin}${url.pathname}`.replace(/\/$/, '')
+  } catch {
+    return candidate.replace(/\/$/, '')
+  }
 }
 
 function buildUrl(serverUrl, pathname) {
@@ -351,34 +392,116 @@ export async function getCloudSession() {
   }
 }
 
+function mapRemoteInstanceRequest(item) {
+  return {
+    id: item.id,
+    orgId: item.org_id || null,
+    requesterId: item.requester_id,
+    reviewedBy: item.reviewed_by || null,
+    instanceId: item.instance_id || null,
+    targetEcsId: item.target_ecs_id || null,
+    imageId: item.image_id || null,
+    soulId: item.soul_id || null,
+    name: item.name,
+    reason: item.reason || null,
+    modelProvider: item.model_provider || null,
+    modelName: item.model_name || null,
+    modelBaseUrl: item.model_base_url || null,
+    status: item.status,
+    approvalMode: item.approval_mode || 'auto_default',
+    reviewNote: item.review_note || null,
+    failureReason: item.failure_reason || null,
+    reviewedAt: item.reviewed_at || null,
+    fulfilledAt: item.fulfilled_at || null,
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
+  }
+}
+
+async function mapRemoteWorkspaceSummary(item, auth = null) {
+  const nextAuth = auth || await getCloudAuthContext()
+  const remoteInstanceId = requireInstanceId(item.id)
+  const workspace = await upsertRemoteWorkspace({
+    name: item.name,
+    shellName: item.name,
+    shellDescription: item.deploy_status || '',
+    memoryPolicy: 'remote_managed',
+    remoteInstanceId,
+    remoteRootPath: '',
+    serverOrigin: nextAuth.serverUrl,
+    accountId: nextAuth.user?.id || '',
+  })
+  return {
+    workspace,
+    bridgeConnected: Boolean(item.bridge_connected),
+    deployStatus: item.deploy_status || '',
+    modelName: item.model_name || null,
+    ownerId: item.owner_id || null,
+    orgId: item.org_id || null,
+    updatedAt: item.updated_at || item.created_at,
+  }
+}
+
+export async function requestRemoteInstance(payload) {
+  const data = await fetchJson('/api/v1/openclaw-instance-requests', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: String(payload.name || '').trim(),
+      reason: payload.reason ? String(payload.reason).trim() : undefined,
+    }),
+  })
+  return mapRemoteInstanceRequest(data)
+}
+
+export async function listRemoteInstanceRequests(limit = 10) {
+  const data = await fetchJson(
+    `/api/v1/openclaw-instance-requests?limit=${encodeURIComponent(String(limit || 10))}`,
+  )
+  return data.map((item) => mapRemoteInstanceRequest(item))
+}
+
+export async function getRemoteInstanceRequest(requestId) {
+  const normalizedRequestId = String(requestId || '').trim()
+  if (!normalizedRequestId) {
+    throw new Error('远程申请单标识无效')
+  }
+  const data = await fetchJson(`/api/v1/openclaw-instance-requests/${encodeURIComponent(normalizedRequestId)}`)
+  return mapRemoteInstanceRequest(data)
+}
+
+export async function retryRemoteInstanceRequest(requestId) {
+  const normalizedRequestId = String(requestId || '').trim()
+  if (!normalizedRequestId) {
+    throw new Error('远程申请单标识无效')
+  }
+  const data = await fetchJson(
+    `/api/v1/openclaw-instance-requests/${encodeURIComponent(normalizedRequestId)}/retry`,
+    {
+      method: 'POST',
+    },
+  )
+  return mapRemoteInstanceRequest(data)
+}
+
+export async function deleteRemoteInstanceRequest(requestId) {
+  const normalizedRequestId = String(requestId || '').trim()
+  if (!normalizedRequestId) {
+    throw new Error('远程申请单标识无效')
+  }
+  await fetchJson(`/api/v1/openclaw-instance-requests/${encodeURIComponent(normalizedRequestId)}`, {
+    method: 'DELETE',
+  })
+  return { ok: true }
+}
+
 export async function listRemoteWorkspaces() {
   const auth = await getCloudAuthContext()
   if (!auth.serverUrl) return []
   const items = await fetchJson('/api/v1/shells/openclaw/list')
-  const results = []
-  for (const item of items) {
-    const remoteInstanceId = requireInstanceId(item.id)
-    const workspace = await upsertRemoteWorkspace({
-      name: item.name,
-      shellName: item.name,
-      shellDescription: item.deploy_status || '',
-      memoryPolicy: 'remote_managed',
-      remoteInstanceId,
-      remoteRootPath: '',
-      serverOrigin: auth.serverUrl,
-      accountId: auth.user?.id || '',
-    })
-    results.push({
-      workspace,
-      bridgeConnected: Boolean(item.bridge_connected),
-      deployStatus: item.deploy_status || '',
-      modelName: item.model_name || null,
-      ownerId: item.owner_id || null,
-      orgId: item.org_id || null,
-      updatedAt: item.updated_at || item.created_at,
-    })
-  }
-  return results
+  return Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, auth)))
 }
 
 export async function openRemoteWorkspace(instanceId) {
@@ -388,6 +511,36 @@ export async function openRemoteWorkspace(instanceId) {
   )
   if (!summary) throw new Error('远程实例不存在或不可见')
   return summary.workspace
+}
+
+export async function restartRemoteWorkspace(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/restart`, {
+    method: 'POST',
+  })
+  return mapRemoteWorkspaceSummary(data)
+}
+
+export async function deleteRemoteWorkspace(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const state = await readState()
+  const workspaceIds = state.workspaces
+    .filter(
+      (item) =>
+        item.workspaceType === 'remote_shell' &&
+        normalizeInstanceId(item.remoteInstanceId) === normalizedInstanceId,
+    )
+    .map((item) => item.workspaceId)
+
+  await fetchJson(`/api/v1/shells/${normalizedInstanceId}`, {
+    method: 'DELETE',
+  })
+
+  for (const workspaceId of workspaceIds) {
+    await deleteWorkspace(workspaceId)
+  }
+
+  return { ok: true }
 }
 
 export async function getRemoteLogSummary(instanceId) {

@@ -35,31 +35,6 @@ onMounted(async () => {
     class="desktop-sidebar flex h-full shrink-0 flex-col border-r border-[var(--desktop-border)] transition-[width] duration-200"
     :class="props.collapsed ? 'w-[72px]' : 'w-[224px]'"
   >
-    <div
-      class="flex h-[var(--desktop-titlebar-height)] items-center border-b border-[var(--desktop-border)]"
-      :class="props.collapsed ? 'justify-center px-0' : 'px-4'"
-    >
-      <div
-        v-if="props.collapsed"
-        class="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--desktop-brand-soft)] text-[var(--desktop-brand-strong)]"
-      >
-        <DesktopIcon name="app" :size="16" />
-      </div>
-      <div v-else class="flex min-w-0 items-center gap-3">
-        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--desktop-brand-soft)] text-[var(--desktop-brand-strong)]">
-          <DesktopIcon name="app" :size="16" />
-        </span>
-        <div class="min-w-0">
-          <div class="text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--desktop-soft)]">
-            SoulStore
-          </div>
-          <div class="truncate text-sm font-semibold tracking-[-0.02em] text-slate-900">
-            Desktop
-          </div>
-        </div>
-      </div>
-    </div>
-
     <nav class="flex flex-1 flex-col gap-1 overflow-auto px-3 py-4">
       <button
         v-for="item in navItems"

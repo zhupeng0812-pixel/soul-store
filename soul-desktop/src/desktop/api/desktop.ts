@@ -15,6 +15,16 @@ function toPlainJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
+function requireCloudMethod<K extends keyof DesktopBridge['cloud']>(
+  methodName: K,
+): DesktopBridge['cloud'][K] {
+  const method = bridge().cloud[methodName]
+  if (typeof method !== 'function') {
+    throw new Error('桌面应用桥接已更新，请完全关闭并重新打开 desktop 后再试')
+  }
+  return method
+}
+
 export const desktopApi = {
   bridge,
   app: {
@@ -128,8 +138,20 @@ export const desktopApi = {
       bridge().cloud.login(toPlainJson(payload)),
     logout: () => bridge().cloud.logout(),
     getSession: () => bridge().cloud.getSession(),
+    requestRemoteInstance: (payload: { name: string; reason?: string | null }) =>
+      bridge().cloud.requestRemoteInstance(toPlainJson(payload)),
+    listRemoteInstanceRequests: (limit = 10) => bridge().cloud.listRemoteInstanceRequests(limit),
+    getRemoteInstanceRequest: (requestId: string) => bridge().cloud.getRemoteInstanceRequest(requestId),
+    retryRemoteInstanceRequest: (requestId: string) =>
+      requireCloudMethod('retryRemoteInstanceRequest')(requestId),
+    deleteRemoteInstanceRequest: (requestId: string) =>
+      requireCloudMethod('deleteRemoteInstanceRequest')(requestId),
     listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
     openRemoteWorkspace: (instanceId: string) => bridge().cloud.openRemoteWorkspace(instanceId),
+    restartRemoteWorkspace: (instanceId: string) =>
+      requireCloudMethod('restartRemoteWorkspace')(instanceId),
+    deleteRemoteWorkspace: (instanceId: string) =>
+      requireCloudMethod('deleteRemoteWorkspace')(instanceId),
     getRemoteLogSummary: (instanceId: string) => bridge().cloud.getRemoteLogSummary(instanceId),
     listFiles: (instanceId: string, relativePath = '') => bridge().cloud.listFiles(instanceId, relativePath),
     readFile: (instanceId: string, relativePath: string) => bridge().cloud.readFile(instanceId, relativePath),

@@ -45,6 +45,14 @@ export type DesktopRuntimeEventType =
   | 'run.completed'
   | 'run.failed'
 export type DesktopCloudConnectionStatus = 'disconnected' | 'connected' | 'refreshing' | 'error'
+export type DesktopRemoteInstanceRequestStatus =
+  | 'pending_review'
+  | 'approved'
+  | 'rejected'
+  | 'provisioning'
+  | 'fulfilled'
+  | 'failed'
+  | 'cancelled'
 
 export interface DesktopWorkspace {
   workspaceId: string
@@ -271,6 +279,30 @@ export interface DesktopRemoteWorkspaceSummary {
   updatedAt: string
 }
 
+export interface DesktopRemoteInstanceRequest {
+  id: string
+  orgId: string | null
+  requesterId: string
+  reviewedBy: string | null
+  instanceId: string | null
+  targetEcsId: string | null
+  imageId: string | null
+  soulId: string | null
+  name: string
+  reason: string | null
+  modelProvider: string | null
+  modelName: string | null
+  modelBaseUrl: string | null
+  status: DesktopRemoteInstanceRequestStatus
+  approvalMode: string
+  reviewNote: string | null
+  failureReason: string | null
+  reviewedAt: string | null
+  fulfilledAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export interface DesktopRemoteLogSummary {
   instanceId: string
   logs: string
@@ -436,8 +468,18 @@ export interface DesktopBridge {
     login(payload: { serverUrl: string; username: string; password: string }): Promise<DesktopCloudSession>
     logout(): Promise<{ ok: true }>
     getSession(): Promise<DesktopCloudSession>
+    requestRemoteInstance(payload: {
+      name: string
+      reason?: string | null
+    }): Promise<DesktopRemoteInstanceRequest>
+    listRemoteInstanceRequests(limit?: number): Promise<DesktopRemoteInstanceRequest[]>
+    getRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
+    retryRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
+    deleteRemoteInstanceRequest(requestId: string): Promise<{ ok: true }>
     listRemoteWorkspaces(): Promise<DesktopRemoteWorkspaceSummary[]>
     openRemoteWorkspace(instanceId: string): Promise<DesktopWorkspace>
+    restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
+    deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
     listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>

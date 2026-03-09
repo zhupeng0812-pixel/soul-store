@@ -1,12 +1,14 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import DesktopLayout from '../desktop/components/DesktopLayout.vue'
 
+const defaultDesktopRoute = '/desktop/home'
+
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     {
       path: '/',
-      redirect: '/desktop/home',
+      redirect: defaultDesktopRoute,
     },
     {
       path: '/desktop',
@@ -14,7 +16,17 @@ const router = createRouter({
       children: [
         {
           path: '',
-          redirect: '/desktop/home',
+          redirect: defaultDesktopRoute,
+        },
+        {
+          path: 'login',
+          name: 'DesktopLogin',
+          component: () => import('../desktop/views/DesktopLoginView.vue'),
+          meta: {
+            title: '云端登录',
+            hideSidebar: true,
+            fullBleed: true,
+          },
         },
         {
           path: 'home',
