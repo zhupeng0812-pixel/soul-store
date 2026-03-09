@@ -19,6 +19,7 @@ import { resolveAvatarUrl } from '../api/client'
 import { listOrgs, listDepartments } from '../api/orgs'
 import { listRoles } from '../api/roles'
 import { getMe, patchMe, changeMyPassword } from '../api/users'
+import { getMyQuotaSummary, type UserQuotaSummary } from '../api/monitoring'
 import type { OrgListResponse, DepartmentResponse, RoleListResponse, UserResponse } from '../types'
 import BreadcrumbNav from '../components/layout/BreadcrumbNav.vue'
 
@@ -31,6 +32,7 @@ const loading = ref(false)
 const showEdit = ref(false)
 const editLoading = ref(false)
 const profileData = ref<UserResponse | null>(null)
+const quotaSummary = ref<UserQuotaSummary | null>(null)
 const editForm = ref({
   display_name: '',
   avatar: '',
@@ -73,10 +75,16 @@ const roleNames = computed(() => {
 async function loadRefs() {
   loading.value = true
   try {
-    const [orgsResult, rolesResult, meResult] = await Promise.allSettled([listOrgs(), listRoles(), getMe()])
+    const [orgsResult, rolesResult, meResult, quotaResult] = await Promise.allSettled([
+      listOrgs(),
+      listRoles(),
+      getMe(),
+      getMyQuotaSummary(),
+    ])
     orgs.value = orgsResult.status === 'fulfilled' ? orgsResult.value : []
     roles.value = rolesResult.status === 'fulfilled' ? rolesResult.value : []
     profileData.value = meResult.status === 'fulfilled' ? meResult.value : null
+    quotaSummary.value = quotaResult.status === 'fulfilled' ? quotaResult.value : null
 
     const orgId = profileData.value?.org_id ?? auth.user?.org_id
     if (orgId) {
@@ -90,6 +98,7 @@ async function loadRefs() {
     roles.value = []
     departments.value = []
     profileData.value = null
+    quotaSummary.value = null
   } finally {
     loading.value = false
   }
@@ -151,6 +160,19 @@ async function handleChangePassword() {
 onMounted(() => {
   loadRefs()
 })
+
+function formatNumber(value: number | null | undefined): string {
+  const n = Number(value ?? 0)
+  if (!Number.isFinite(n)) return '0'
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(Math.floor(n))
+}
+
+function formatPeriod(start?: string | null, end?: string | null): string {
+  if (!start || !end) return '—'
+  return `${start.slice(0, 10)} ~ ${end.slice(0, 10)}`
+}
 </script>
 
 <template>
@@ -222,6 +244,40 @@ onMounted(() => {
           </NFormItem>
         </NForm>
       </div>
+    </NCard>
+
+    <NCard title="Token 配额">
+      <NAlert
+        v-if="quotaSummary && quotaSummary.warning_reached && !quotaSummary.hard_limit_reached"
+        type="warning"
+        class="mb-3"
+      >
+        当前 Token 用量已达到预算预警阈值。
+      </NAlert>
+      <NAlert
+        v-if="quotaSummary && quotaSummary.hard_limit_reached"
+        type="error"
+        class="mb-3"
+      >
+        当前 Token 配额已耗尽，新的 LLM 请求会被阻断。
+      </NAlert>
+      <NDescriptions :column="1" label-placement="left">
+        <NDescriptionsItem label="预算">
+          {{ quotaSummary?.is_unlimited ? '未设置 / 不限额' : formatNumber(quotaSummary?.monthly_budget_tokens) }}
+        </NDescriptionsItem>
+        <NDescriptionsItem label="已用">
+          {{ formatNumber(quotaSummary?.used_tokens) }}
+        </NDescriptionsItem>
+        <NDescriptionsItem label="预留中">
+          {{ formatNumber(quotaSummary?.reserved_tokens) }}
+        </NDescriptionsItem>
+        <NDescriptionsItem label="剩余">
+          {{ quotaSummary?.is_unlimited ? '—' : formatNumber(quotaSummary?.remaining_tokens) }}
+        </NDescriptionsItem>
+        <NDescriptionsItem label="周期">
+          {{ formatPeriod(quotaSummary?.period_start, quotaSummary?.period_end) }}
+        </NDescriptionsItem>
+      </NDescriptions>
     </NCard>
 
     <NCard title="快捷入口">

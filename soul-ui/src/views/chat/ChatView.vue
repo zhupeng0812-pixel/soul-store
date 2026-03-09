@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, nextTick, watch, computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   NButton,
   NInput,
@@ -45,7 +45,6 @@ import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
-const router = useRouter()
 const message = useMessage()
 const { isMobile, isTablet, width: windowWidth } = useResponsive()
 const fileManagerDrawerWidth = computed(() => windowWidth.value < 1024 ? windowWidth.value : 1024)

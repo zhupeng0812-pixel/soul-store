@@ -28,6 +28,7 @@ from app.services import chat_service
 from app.services import openclaw_service as oc_svc
 from app.services import session_registry
 from app.services import sse_manager
+from app.services import token_governance_service as quota_svc
 from app.services.bridge_connection_pool import bridge_pool
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -71,6 +72,31 @@ async def send_message(
     # 注册 session → user_id 映射，供 bridge 事件处理器写入 Token 用量时使用
     session_registry.register(instance_id_str, session_key, current_user.id)
 
+    request_id = f"chat-{uuid.uuid4().hex[:8]}"
+    model_ctx = await quota_svc.resolve_instance_model_context(db, instance=instance)
+    try:
+        await quota_svc.reserve_user_quota(
+            db,
+            user_id=current_user.id,
+            org_id=current_user.org_id,
+            source_type="chat_openclaw",
+            source_request_id=request_id,
+            instance_id=instance.id,
+            session_key=session_key,
+            provider=model_ctx.get("provider"),
+            model=model_ctx.get("model"),
+            model_max_tokens=model_ctx.get("max_tokens"),
+        )
+    except quota_svc.QuotaLimitExceededError as exc:
+        remaining = exc.summary.remaining_tokens or 0
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Token quota exceeded: remaining {remaining}, "
+                f"requested {exc.requested_tokens}, resets at {exc.summary.period_end.isoformat()}"
+            ),
+        )
+
     # 构造附件 metadata
     attachments_data = [a.model_dump() for a in body.attachments]
     metadata = {"attachments": attachments_data} if attachments_data else None
@@ -97,7 +123,6 @@ async def send_message(
         ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
 
     # Build OpenClaw req frame and send via bridge
-    request_id = f"chat-{uuid.uuid4().hex[:8]}"
     req_frame = {
         "type": "req",
         "id": request_id,

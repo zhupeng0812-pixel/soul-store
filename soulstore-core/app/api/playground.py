@@ -29,7 +29,9 @@ from app.services import model_service as model_svc
 from app.services import playground_service as pg_svc
 from app.services.llm_adapter import llm_adapter
 from app.services import playground_sse
+from app.services import token_governance_service as quota_svc
 from app.utils.crypto import decrypt_credential
+from app.api.token_usage import record_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -185,12 +187,6 @@ async def send_message(
     if session.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Session deleted")
 
-    # Save user message and commit immediately so the background task (which
-    # opens its own DB session) can read the message from a fresh connection.
-    user_msg = await pg_svc.create_message(db, session_id, role="user", content=body.message)
-    await db.commit()
-
-    # Resolve model + provider for the background task
     model_record = session.model_record
     if not model_record:
         raise HTTPException(
@@ -204,14 +200,42 @@ async def send_message(
             detail="Model has no provider",
         )
 
-    api_key = ""
-    if provider.api_key_encrypted:
-        api_key = decrypt_credential(provider.api_key_encrypted)
-
-    # Merge params
     params = session.params or {}
     if body.params_override:
         params = {**params, **body.params_override}
+
+    source_request_id = f"playground-{uuid.uuid4().hex[:8]}"
+    try:
+        await quota_svc.reserve_user_quota(
+            db,
+            user_id=current_user.id,
+            org_id=current_user.org_id,
+            source_type="playground",
+            source_request_id=source_request_id,
+            session_key=str(session.id),
+            provider=provider.name,
+            model=model_record.model_id,
+            requested_max_tokens=params.get("max_tokens"),
+            model_max_tokens=model_record.max_tokens,
+        )
+    except quota_svc.QuotaLimitExceededError as exc:
+        remaining = exc.summary.remaining_tokens or 0
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Token quota exceeded: remaining {remaining}, "
+                f"requested {exc.requested_tokens}, resets at {exc.summary.period_end.isoformat()}"
+            ),
+        )
+
+    # Save user message and commit immediately so the background task (which
+    # opens its own DB session) can read the message from a fresh connection.
+    user_msg = await pg_svc.create_message(db, session_id, role="user", content=body.message)
+    await db.commit()
+
+    api_key = ""
+    if provider.api_key_encrypted:
+        api_key = decrypt_credential(provider.api_key_encrypted)
 
     # Start background LLM streaming task (skip in test mode to avoid DB lock contention)
     if not os.environ.get("SOULSTORE_TEST"):
@@ -223,7 +247,9 @@ async def send_message(
             api_type=provider.api_type,
             base_url=provider.base_url,
             api_key=api_key,
+            provider_name=provider.name,
             model_id=model_record.model_id,
+            source_request_id=source_request_id,
             system_prompt=params.get("system_prompt"),
             temperature=params.get("temperature", 0.7),
             max_tokens=params.get("max_tokens", 4096),
@@ -240,7 +266,9 @@ async def _run_llm_stream(
     api_type: str,
     base_url: str,
     api_key: str,
+    provider_name: str,
     model_id: str,
+    source_request_id: str | None,
     system_prompt: str | None,
     temperature: float,
     max_tokens: int,
@@ -309,6 +337,8 @@ async def _run_llm_stream(
     # Save assistant message
     try:
         async with async_session() as db:
+            session = await pg_svc.get_session(db, session_id)
+            user = await db.get(User, session.user_id) if session else None
             await pg_svc.create_message(
                 db,
                 session_id,
@@ -321,9 +351,45 @@ async def _run_llm_stream(
                 error=error_msg,
                 cost_usd=cost_usd,
             )
+            if session and usage:
+                await record_token_usage(
+                    db,
+                    org_id=user.org_id if user else None,
+                    user_id=session.user_id,
+                    session_key=str(session.id),
+                    run_id=str(session.id),
+                    source_request_id=source_request_id,
+                    provider=provider_name,
+                    model=model_id,
+                    source_type="playground",
+                    record_status="recorded",
+                    prompt_tokens=int(usage.get("input_tokens", 0) or 0),
+                    completion_tokens=int(usage.get("output_tokens", 0) or 0),
+                    cost_usd_snapshot=cost_usd,
+                    usage_payload_raw=usage,
+                )
+            elif source_request_id:
+                await quota_svc.release_reservation_by_request_id(
+                    db,
+                    source_request_id=source_request_id,
+                    reason="playground_no_usage",
+                )
             await db.commit()
     except Exception:
         logger.exception(f"[playground] Failed to save assistant message for session {session_id}")
+        if source_request_id:
+            try:
+                async with async_session() as db:
+                    await quota_svc.release_reservation_by_request_id(
+                        db,
+                        source_request_id=source_request_id,
+                        reason="playground_persist_failed",
+                    )
+                    await db.commit()
+            except Exception:
+                logger.exception(
+                    f"[playground] Failed to release reservation for session {session_id}"
+                )
 
     await playground_sse.publish(
         sid,

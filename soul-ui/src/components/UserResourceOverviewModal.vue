@@ -11,11 +11,21 @@ import {
   NDrawer,
   NDrawerContent,
   NEmpty,
+  NForm,
+  NFormItem,
+  NInput,
+  NInputNumber,
   NModal,
+  NSelect,
   NSpace,
   NSpin,
+  NSwitch,
   NTag,
+  NTabPane,
+  NTabs,
 } from 'naive-ui'
+import type { SelectOption } from 'naive-ui'
+import type { UserQuotaListItem } from '../api/monitoring'
 import { getOpenClawInstance } from '../api/openclaw'
 import { getShell } from '../api/shells'
 import { getSkill } from '../api/skills'
@@ -28,9 +38,11 @@ import type {
   ShellResponse,
   SoulResponse,
   TemplateResponse,
+  UserResponse,
   UserListResponse,
   UserResourceOverviewResponse,
   UserResourceSummary,
+  UserType,
 } from '../types'
 import { formatDate } from '../utils/format'
 
@@ -40,10 +52,37 @@ const props = defineProps<{
   orgName?: string
   departmentText?: string
   roleText?: string
+  quotaSummary?: UserQuotaListItem | null
+  quotaForm: {
+    monthly_budget_tokens: number
+    warning_threshold_ratio: number
+    hard_limit_enabled: boolean
+    default_chat_reservation_tokens: number | null
+    default_playground_reservation_tokens: number | null
+    active: boolean
+    notes: string
+  }
+  quotaLoading?: boolean
+  editForm: {
+    display_name: string
+    org_id: string | null
+    department_ids: string[]
+    role_ids: string[]
+    type: UserType
+    status: string
+  }
+  editLoading?: boolean
+  orgOptions: SelectOption[]
+  roleOptions: SelectOption[]
+  departmentOptions: SelectOption[]
+  isSuperadmin?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:show': [value: boolean]
+  'submit-edit': []
+  'submit-quota': []
+  'delete-quota': []
 }>()
 
 type ResourceDetailPayload =
@@ -59,6 +98,8 @@ interface DetailEntry {
   value: unknown
 }
 
+type UserProfile = UserListResponse & Partial<Pick<UserResponse, 'email' | 'phone' | 'last_login_at' | 'updated_at'>>
+
 const loading = ref(false)
 const overview = ref<UserResourceOverviewResponse | null>(null)
 const loadError = ref('')
@@ -67,14 +108,30 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const selectedResource = ref<UserResourceSummary | null>(null)
 const selectedDetail = ref<ResourceDetailPayload>(null)
+const activeTab = ref('profile')
 
 const overviewUser = computed(() => overview.value?.user || props.user)
 const overviewGroups = computed(() => overview.value?.groups || [])
 const totalResourceCount = computed(() => overviewGroups.value.reduce((sum, group) => sum + group.count, 0))
+const quotaSummary = computed(() => props.quotaSummary ?? null)
+const profileUser = computed(() => overviewUser.value as UserProfile | null)
+const profileUsername = computed(() => overviewUser.value?.username || '—')
+const profileDisplayName = computed(() => overviewUser.value?.display_name || '—')
+const profileType = computed(() => overviewUser.value?.type || '—')
+const profileStatus = computed(() => overviewUser.value?.status || '—')
+const profileEmail = computed(() => profileUser.value?.email || '—')
+const profilePhone = computed(() => profileUser.value?.phone || '—')
+const profileLastLoginAt = computed(() => formatOptionalDate(profileUser.value?.last_login_at || null))
+const profileCreatedAt = computed(() => formatOptionalDate(profileUser.value?.created_at || null))
+const profileUpdatedAt = computed(() => formatOptionalDate(profileUser.value?.updated_at || null))
 const detailTitle = computed(() => {
   if (!selectedResource.value) return '资源详情'
   return `${resourceTypeLabel(selectedResource.value.resource_type)}详情`
 })
+
+function formatOptionalDate(iso?: string | null): string {
+  return iso ? formatDate(iso) : '—'
+}
 
 watch(
   () => [props.show, props.user?.id] as const,
@@ -82,6 +139,7 @@ watch(
     if (show && userId) {
       void loadOverview()
     } else if (!show) {
+      activeTab.value = 'profile'
       overview.value = null
       loadError.value = ''
       showDetailDrawer.value = false
@@ -173,6 +231,19 @@ function toText(value: unknown): string {
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (typeof value === 'object') return JSON.stringify(maskSensitive(value), null, 2)
   return String(value)
+}
+
+function formatToken(value: number | null | undefined): string {
+  const n = Number(value ?? 0)
+  if (!Number.isFinite(n)) return '0'
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(Math.floor(n))
+}
+
+function formatQuotaPeriod(start?: string | null, end?: string | null): string {
+  if (!start || !end) return '—'
+  return `${start.slice(0, 10)} ~ ${end.slice(0, 10)}`
 }
 
 const detailEntries = computed(() => {
@@ -304,7 +375,7 @@ const detailSections = computed(() => {
     :show="show"
     preset="card"
     title="用户详情"
-    style="width: 1120px; max-width: calc(100vw - 48px)"
+    style="width: 1180px; max-width: calc(100vw - 32px)"
     @update:show="(value: boolean) => emit('update:show', value)"
   >
     <div class="max-h-[78vh] space-y-4 overflow-auto pr-1">
@@ -333,61 +404,208 @@ const detailSections = computed(() => {
 
       <NAlert v-if="loadError" type="error">{{ loadError }}</NAlert>
 
-      <NSpin :show="loading">
-        <div v-if="overview" class="space-y-4">
-          <NCard
-            v-for="group in overviewGroups"
-            :key="group.group_type"
-            size="small"
-            :title="group.label"
-          >
-            <template #header-extra>
-              <NTag :bordered="false" type="info">{{ group.count }}</NTag>
-            </template>
+      <NTabs v-model:value="activeTab" type="line" animated>
+        <NTabPane name="profile" tab="用户信息">
+          <NCard size="small">
+            <NDescriptions :column="2" label-placement="left" bordered>
+              <NDescriptionsItem label="用户名">{{ profileUsername }}</NDescriptionsItem>
+              <NDescriptionsItem label="显示名">{{ profileDisplayName }}</NDescriptionsItem>
+              <NDescriptionsItem label="邮箱">{{ profileEmail }}</NDescriptionsItem>
+              <NDescriptionsItem label="手机号">{{ profilePhone }}</NDescriptionsItem>
+              <NDescriptionsItem label="类型">{{ profileType }}</NDescriptionsItem>
+              <NDescriptionsItem label="状态">{{ profileStatus }}</NDescriptionsItem>
+              <NDescriptionsItem label="组织">{{ orgName || '—' }}</NDescriptionsItem>
+              <NDescriptionsItem label="部门">{{ departmentText || '—' }}</NDescriptionsItem>
+              <NDescriptionsItem label="角色">{{ roleText || '—' }}</NDescriptionsItem>
+              <NDescriptionsItem label="最近登录">{{ profileLastLoginAt }}</NDescriptionsItem>
+              <NDescriptionsItem label="创建时间">{{ profileCreatedAt }}</NDescriptionsItem>
+              <NDescriptionsItem label="更新时间">{{ profileUpdatedAt }}</NDescriptionsItem>
+            </NDescriptions>
+          </NCard>
+        </NTabPane>
 
-            <div v-if="group.items.length === 0" class="py-6">
-              <NEmpty description="暂无资源" />
-            </div>
-            <div v-else class="overflow-hidden rounded-lg border border-slate-200">
-              <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_160px_88px] gap-4 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-500">
-                <div>名称</div>
-                <div>基础信息</div>
-                <div>更新时间</div>
-                <div class="text-right">操作</div>
-              </div>
-              <div
-                v-for="item in group.items"
-                :key="item.id"
-                class="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_160px_88px] gap-4 border-t border-slate-200 px-4 py-3"
+        <NTabPane name="resources" tab="资源概览">
+          <NSpin :show="loading">
+            <div v-if="overview" class="space-y-4">
+              <NCard
+                v-for="group in overviewGroups"
+                :key="group.group_type"
+                size="small"
+                :title="group.label"
               >
-                <div class="min-w-0">
-                  <div class="truncate text-sm font-medium text-slate-900">{{ item.name }}</div>
-                  <div class="mt-1 text-xs text-slate-400">{{ resourceTypeLabel(item.resource_type) }}</div>
+                <template #header-extra>
+                  <NTag :bordered="false" type="info">{{ group.count }}</NTag>
+                </template>
+
+                <div v-if="group.items.length === 0" class="py-6">
+                  <NEmpty description="暂无资源" />
                 </div>
-                <div class="min-w-0">
-                  <div class="truncate text-sm text-slate-600">{{ item.subtitle || '—' }}</div>
-                  <div class="mt-1">
-                    <NTag
-                      v-if="item.status"
-                      size="small"
-                      :bordered="false"
-                      :type="statusTagType(item.status)"
+                <div v-else class="overflow-x-auto rounded-lg border border-slate-200">
+                  <div class="min-w-[720px]">
+                    <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_140px_88px] gap-4 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-500">
+                      <div>名称</div>
+                      <div>基础信息</div>
+                      <div>更新时间</div>
+                      <div class="text-right">操作</div>
+                    </div>
+                    <div
+                      v-for="item in group.items"
+                      :key="item.id"
+                      class="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_140px_88px] gap-4 border-t border-slate-200 px-4 py-3"
                     >
-                      {{ item.status }}
-                    </NTag>
+                      <div class="min-w-0">
+                        <div class="truncate text-sm font-medium text-slate-900">{{ item.name }}</div>
+                        <div class="mt-1 text-xs text-slate-400">{{ resourceTypeLabel(item.resource_type) }}</div>
+                      </div>
+                      <div class="min-w-0">
+                        <div class="truncate text-sm text-slate-600">{{ item.subtitle || '—' }}</div>
+                        <div class="mt-1">
+                          <NTag
+                            v-if="item.status"
+                            size="small"
+                            :bordered="false"
+                            :type="statusTagType(item.status)"
+                          >
+                            {{ item.status }}
+                          </NTag>
+                        </div>
+                      </div>
+                      <div class="text-sm text-slate-500">
+                        {{ formatDate(item.updated_at || item.created_at) }}
+                      </div>
+                      <div class="text-right">
+                        <NButton size="small" @click="openResourceDetail(item)">详情</NButton>
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div class="text-sm text-slate-500">
-                  {{ formatDate(item.updated_at || item.created_at) }}
-                </div>
-                <div class="text-right">
-                  <NButton size="small" @click="openResourceDetail(item)">详情</NButton>
-                </div>
-              </div>
+              </NCard>
             </div>
+          </NSpin>
+        </NTabPane>
+
+        <NTabPane name="quota" tab="Token 额度">
+          <div class="space-y-4">
+            <NAlert
+              v-if="quotaSummary && quotaSummary.warning_reached && !quotaSummary.hard_limit_reached"
+              type="warning"
+            >
+              当前用户已达到 Token 预算预警阈值。
+            </NAlert>
+            <NAlert
+              v-if="quotaSummary && quotaSummary.hard_limit_reached"
+              type="error"
+            >
+              当前用户 Token 配额已耗尽，新的 LLM 请求会被阻断。
+            </NAlert>
+
+            <NCard size="small" title="额度摘要">
+              <NDescriptions :column="2" label-placement="left" bordered>
+                <NDescriptionsItem label="预算">
+                  {{ quotaSummary?.is_unlimited ? '未设置 / 不限额' : formatToken(quotaSummary?.monthly_budget_tokens) }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="已用">{{ formatToken(quotaSummary?.used_tokens) }}</NDescriptionsItem>
+                <NDescriptionsItem label="预留中">{{ formatToken(quotaSummary?.reserved_tokens) }}</NDescriptionsItem>
+                <NDescriptionsItem label="剩余">
+                  {{ quotaSummary?.is_unlimited ? '—' : formatToken(quotaSummary?.remaining_tokens) }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="周期">
+                  {{ formatQuotaPeriod(quotaSummary?.period_start, quotaSummary?.period_end) }}
+                </NDescriptionsItem>
+                <NDescriptionsItem label="配置状态">
+                  {{ quotaSummary?.active ? '启用' : '未启用' }}
+                </NDescriptionsItem>
+              </NDescriptions>
+            </NCard>
+
+            <NCard size="small" title="额度配置">
+              <NForm label-placement="top">
+                <NFormItem label="月度预算 Tokens">
+                  <NInputNumber v-model:value="quotaForm.monthly_budget_tokens" :min="1" style="width: 100%" />
+                </NFormItem>
+                <NFormItem label="预警阈值">
+                  <NInputNumber v-model:value="quotaForm.warning_threshold_ratio" :min="0.1" :max="1" :step="0.05" style="width: 100%" />
+                </NFormItem>
+                <NFormItem label="Chat 预留 Tokens">
+                  <NInputNumber v-model:value="quotaForm.default_chat_reservation_tokens" :min="1" style="width: 100%" />
+                </NFormItem>
+                <NFormItem label="Playground 预留 Tokens">
+                  <NInputNumber v-model:value="quotaForm.default_playground_reservation_tokens" :min="1" style="width: 100%" />
+                </NFormItem>
+                <NFormItem label="启用硬限额">
+                  <NSwitch v-model:value="quotaForm.hard_limit_enabled" />
+                </NFormItem>
+                <NFormItem label="配置启用">
+                  <NSwitch v-model:value="quotaForm.active" />
+                </NFormItem>
+                <NFormItem label="备注">
+                  <NInput v-model:value="quotaForm.notes" type="textarea" placeholder="可选说明" />
+                </NFormItem>
+                <div class="flex items-center justify-between">
+                  <NButton type="error" ghost @click="emit('delete-quota')">删除配置</NButton>
+                  <NButton type="primary" :loading="quotaLoading" @click="emit('submit-quota')">保存</NButton>
+                </div>
+              </NForm>
+            </NCard>
+          </div>
+        </NTabPane>
+
+        <NTabPane name="edit" tab="编辑用户">
+          <NCard size="small">
+            <NForm label-placement="top">
+              <NFormItem label="显示名">
+                <NInput v-model:value="editForm.display_name" placeholder="显示名" />
+              </NFormItem>
+              <NFormItem v-if="isSuperadmin" label="所属组织">
+                <NSelect
+                  v-model:value="editForm.org_id"
+                  :options="orgOptions"
+                  placeholder="选择组织"
+                  clearable
+                />
+              </NFormItem>
+              <NFormItem v-if="editForm.org_id" label="部门">
+                <NSelect
+                  v-model:value="editForm.department_ids"
+                  :options="departmentOptions"
+                  placeholder="可多选"
+                  multiple
+                />
+              </NFormItem>
+              <NFormItem label="角色">
+                <NSelect
+                  v-model:value="editForm.role_ids"
+                  :options="roleOptions"
+                  placeholder="可多选"
+                  multiple
+                />
+              </NFormItem>
+              <NFormItem label="类型">
+                <NSelect
+                  v-model:value="editForm.type"
+                  :options="[
+                    { label: '普通用户', value: 'normal' },
+                    { label: '管理员', value: 'admin' },
+                    { label: '超级管理员', value: 'superadmin' },
+                  ]"
+                />
+              </NFormItem>
+              <NFormItem label="状态">
+                <NSelect
+                  v-model:value="editForm.status"
+                  :options="[
+                    { label: '正常', value: 'active' },
+                    { label: '禁用', value: 'disabled' },
+                  ]"
+                />
+              </NFormItem>
+              <NFormItem>
+                <NButton type="primary" :loading="editLoading" @click="emit('submit-edit')">保存</NButton>
+              </NFormItem>
+            </NForm>
           </NCard>
-        </div>
-      </NSpin>
+        </NTabPane>
+      </NTabs>
     </div>
   </NModal>
 

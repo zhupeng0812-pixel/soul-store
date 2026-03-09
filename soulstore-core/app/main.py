@@ -21,6 +21,7 @@ async def lifespan(app: FastAPI):
     from app.services.bridge_connection_pool import bridge_pool
     from app.services.bridge_event_handler import handle_bridge_frame
     from app.services.heartbeat_monitor import heartbeat_loop
+    from app.services.token_governance_service import token_reconciliation_loop
     from app.db.database import async_session
     from app.services import openclaw_image_service
 
@@ -32,10 +33,12 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger(__name__).warning("ensure builtin openclaw image failed", exc_info=True)
     heartbeat_task = asyncio.create_task(heartbeat_loop())
+    reconciliation_task = asyncio.create_task(token_reconciliation_loop())
 
     yield
 
     heartbeat_task.cancel()
+    reconciliation_task.cancel()
     await engine.dispose()
 
 

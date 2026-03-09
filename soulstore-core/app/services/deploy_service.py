@@ -446,6 +446,7 @@ def generate_openclaw_config(
     """
     gateway_token = decrypt_credential(instance.gateway_token or "")
     inst_short = _short_id(instance.id)
+    from app.config import settings
 
     config: dict = {
         "models": {"mode": "merge", "providers": {}},
@@ -489,6 +490,31 @@ def generate_openclaw_config(
         },
         "commands": {"native": "auto", "nativeSkills": "auto"},
     }
+
+    diagnostics_enabled = (
+        settings.openclaw_diagnostics_enabled
+        and bool(settings.openclaw_diagnostics_otlp_endpoint.strip())
+    )
+    if diagnostics_enabled:
+        plugins = config.setdefault("plugins", {})
+        allow = plugins.setdefault("allow", [])
+        if "diagnostics-otel" not in allow:
+            allow.append("diagnostics-otel")
+        entries = plugins.setdefault("entries", {})
+        entries["diagnostics-otel"] = {"enabled": True}
+        config["diagnostics"] = {
+            "enabled": True,
+            "otel": {
+                "enabled": True,
+                "endpoint": settings.openclaw_diagnostics_otlp_endpoint.strip(),
+                "protocol": settings.openclaw_diagnostics_otlp_protocol,
+                "serviceName": f"{settings.openclaw_diagnostics_service_name_prefix}:{instance.id}",
+                "traces": settings.openclaw_diagnostics_export_traces,
+                "metrics": settings.openclaw_diagnostics_export_metrics,
+                "logs": settings.openclaw_diagnostics_export_logs,
+                "sampleRate": settings.openclaw_diagnostics_sample_rate,
+            },
+        }
 
     if instance_models:
         # New multi-provider multi-model format

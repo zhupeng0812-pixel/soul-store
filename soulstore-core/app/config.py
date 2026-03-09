@@ -45,6 +45,28 @@ class Settings(BaseSettings):
     openclaw_image_storage_dir: str = str(_REPO_ROOT / "output" / "openclaw-images")
     openclaw_image_max_upload_bytes: int = 8 * 1024 * 1024 * 1024
 
+    # OpenClaw diagnostics / OTel 导出
+    openclaw_diagnostics_enabled: bool = False
+    openclaw_diagnostics_otlp_endpoint: str = ""
+    openclaw_diagnostics_otlp_protocol: str = "http/protobuf"
+    openclaw_diagnostics_service_name_prefix: str = "openclaw-gateway"
+    openclaw_diagnostics_export_traces: bool = True
+    openclaw_diagnostics_export_metrics: bool = True
+    openclaw_diagnostics_export_logs: bool = True
+    openclaw_diagnostics_sample_rate: float = 1.0
+
+    # Token governance / quota
+    token_governance_enabled: bool = True
+    token_governance_ingest_token: str = ""
+    token_governance_timezone: str = "Asia/Shanghai"
+    token_quota_warn_ratio: float = 0.8
+    token_quota_reservation_ttl_seconds: int = 1800
+    token_quota_default_chat_reservation_tokens: int = 4096
+    token_quota_default_playground_reservation_tokens: int = 4096
+    token_quota_default_openclaw_reservation_tokens: int = 4096
+    token_reconciliation_interval_seconds: int = 0
+    token_reconciliation_tolerance_tokens: int = 0
+
     # 钉钉 SSO 登录
     dingtalk_app_key: str = ""           # 钉钉应用 AppKey (client_id)
     dingtalk_app_secret: str = ""        # 钉钉应用 AppSecret (client_secret)

@@ -75,6 +75,27 @@ bash scripts/run-api-tests.sh
 
 ---
 
+## soulstore-core/scripts/token_governance_validate.py — Token 治理联调辅助脚本
+
+用于 `sec-008` 真实联调验证，支持：
+
+1. 从 OTel JSON 导出中抽取 usage
+2. 将 usage / session snapshot 批量写入 SoulStore ingest 接口
+3. 查询 reconciliation 结果
+
+**用法：**
+
+```bash
+cd soulstore-core
+uv run python scripts/token_governance_validate.py --help
+```
+
+联调步骤详见：
+
+`docs/tests/sec/sec-008-real-openclaw-validation-guide-20260309.md`
+
+---
+
 ## dev-start.sh — 一键启动开发服务
 
 在项目根目录执行，自动完成：

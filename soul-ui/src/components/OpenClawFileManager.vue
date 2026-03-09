@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, h, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import {
-  NButton, NInput, NTree, NSpin, NTag, NAlert, NSpace, NDescriptions, NDescriptionsItem, NEmpty,
+  NButton, NInput, NTree, NSpin, NTag, NAlert, NEmpty,
   NPopconfirm, NTooltip, NProgress,
   useMessage, type TreeOption,
 } from 'naive-ui'
@@ -111,10 +111,6 @@ function setCache(path: string, content: string) {
   previewCache.set(path, content)
 }
 
-function invalidateCache(path: string) {
-  previewCache.delete(path)
-}
-
 // ── JSON 格式化 Web Worker ─────────────────────────────────
 let jsonWorker: Worker | null = null
 const formattingJson = ref(false)
@@ -158,6 +154,18 @@ async function formatJson() {
     message.error(`JSON 格式不正确：${err.message ?? '解析失败'}`)
   } finally {
     formattingJson.value = false
+  }
+}
+
+async function copySelectedText() {
+  const text = fileContentTruncated.value
+    ? fileFullContent.value
+    : (cmEditorRef.value?.getContent() ?? fileContent.value)
+  try {
+    await window.navigator.clipboard.writeText(text)
+    message.success('已复制到剪贴板')
+  } catch {
+    message.error('复制失败')
   }
 }
 
@@ -963,10 +971,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                   <template #trigger>
                     <NButton
                       size="small"
-                      @click="() => {
-                        const text = fileContentTruncated ? fileFullContent : (cmEditorRef?.getContent() ?? fileContent)
-                        navigator.clipboard.writeText(text).then(() => message.success('已复制到剪贴板')).catch(() => message.error('复制失败'))
-                      }"
+                      @click="copySelectedText"
                     >⎘</NButton>
                   </template>
                   复制全部内容
