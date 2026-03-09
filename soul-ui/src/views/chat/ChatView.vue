@@ -91,7 +91,7 @@ const showFileManagerDrawer = ref(false)
 
 // 分栏布局
 const splitLayout = ref(false)
-type FileManagerRef = { agentOnline: boolean | null; loadingFiles: boolean; loadRoots: () => void; startCreateDir: () => void; triggerUpload: () => void }
+type FileManagerRef = { agentOnline: boolean | null; loadingFiles: boolean; loadRoots: () => void; refresh: () => void; startCreateDir: () => void; triggerUpload: () => void }
 const fileManagerRef = ref<FileManagerRef | null>(null)
 const inlineFileManagerRef = ref<FileManagerRef | null>(null)
 function toggleSplitLayout() {
@@ -985,7 +985,7 @@ watch(currentSessionKey, (key) => {
             </template>
             <NTooltip trigger="hover">
               <template #trigger>
-                <NButton size="small" :loading="inlineFileManagerRef?.loadingFiles" @click="inlineFileManagerRef?.loadRoots()">↺</NButton>
+                <NButton size="small" :loading="inlineFileManagerRef?.loadingFiles" @click="inlineFileManagerRef?.refresh()">↺</NButton>
               </template>
               刷新
             </NTooltip>
@@ -1099,7 +1099,7 @@ watch(currentSessionKey, (key) => {
             </template>
             <NTooltip trigger="hover">
               <template #trigger>
-                <NButton size="small" :loading="fileManagerRef?.loadingFiles" @click="fileManagerRef?.loadRoots()">↺</NButton>
+                <NButton size="small" :loading="fileManagerRef?.loadingFiles" @click="fileManagerRef?.refresh()">↺</NButton>
               </template>
               刷新
             </NTooltip>

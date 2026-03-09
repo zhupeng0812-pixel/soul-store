@@ -189,6 +189,7 @@ async function refreshDirectory(dirPath: string) {
   }
 }
 
+/** 加载根目录，并在首次加载时自动展开 workspace 第一层 */
 async function loadRoots() {
   if (!props.instanceId) return
   loadingFiles.value = true
@@ -203,6 +204,15 @@ async function loadRoots() {
     const entries = parseEntries(dirData, '')
     treeData.value = entriesToTreeNodes(entries, '')
     agentOnline.value = true
+    // 首次加载时自动展开 workspace 第一层
+    if (expandedKeys.value.length === 0) {
+      const wsNode = treeData.value.find((n) => n.label === 'workspace')
+      if (wsNode) {
+        const wsKey = String(wsNode.key)
+        expandedKeys.value = [wsKey]
+        await loadChildrenForNode(wsNode)
+      }
+    }
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } }; message?: string }
     const detail = err.response?.data?.detail ?? err.message ?? '连接失败'
@@ -227,6 +237,63 @@ async function loadRoots() {
     } catch {
       // keep agentError
     }
+  } finally {
+    loadingFiles.value = false
+  }
+}
+
+/**
+ * 增量刷新：重新拉取所有已展开目录的内容，保留展开状态和已打开文件。
+ * 用于刷新按钮，避免重置整个文件树导致打开的文件被关闭。
+ */
+async function refresh() {
+  if (!props.instanceId) return
+  loadingFiles.value = true
+  agentError.value = ''
+
+  // 记录当前状态
+  const prevExpandedKeys = [...expandedKeys.value]
+  const prevSelectedKey = selectedKeys.value[0] ?? null
+
+  // 清空已加载缓存，强制重新拉取
+  loadedKeys.value = new Set()
+
+  try {
+    const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
+    const entries = parseEntries(dirData, '')
+    treeData.value = entriesToTreeNodes(entries, '')
+    agentOnline.value = true
+
+    // 按顺序重新加载所有已展开的目录（浅层优先）
+    const sortedKeys = [...prevExpandedKeys].sort((a, b) => a.split('/').length - b.split('/').length)
+    for (const key of sortedKeys) {
+      const node = findNode(treeData.value, key)
+      if (node && node.isDir) {
+        await loadChildrenForNode(node)
+      }
+    }
+
+    // 恢复展开状态
+    expandedKeys.value = prevExpandedKeys.filter((k) => !!findNode(treeData.value, k))
+
+    // 恢复已选文件/目录
+    if (prevSelectedKey) {
+      const node = findNode(treeData.value, prevSelectedKey)
+      if (node) {
+        selectedKeys.value = [prevSelectedKey]
+        selectedNode.value = node
+        if (!node.isDir) {
+          await loadFileContent(node)
+        }
+      } else {
+        selectedKeys.value = []
+        selectedNode.value = null
+      }
+    }
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } }; message?: string }
+    agentError.value = err.response?.data?.detail ?? err.message ?? '刷新失败'
+    agentOnline.value = false
   } finally {
     loadingFiles.value = false
   }
@@ -506,7 +573,7 @@ function renderLabel({ option }: { option: TreeOption }) {
 onMounted(loadRoots)
 watch(() => props.instanceId, loadRoots)
 
-defineExpose({ agentOnline, loadingFiles, loadRoots, startCreateDir, triggerUpload })
+defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, triggerUpload })
 </script>
 
 <template>
