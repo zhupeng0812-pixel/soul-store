@@ -13,6 +13,7 @@ import {
   NDrawerContent,
   NDropdown,
   NPopconfirm,
+  NTooltip,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
@@ -87,6 +88,18 @@ const failedMessages = ref<Map<string, FailedMessage>>(new Map())
 // 响应式 Drawer 控制
 const showSessionDrawer = ref(false)
 const showFileManagerDrawer = ref(false)
+
+// 分栏布局
+const splitLayout = ref(false)
+type FileManagerRef = { agentOnline: boolean | null; loadingFiles: boolean; loadRoots: () => void; startCreateDir: () => void; triggerUpload: () => void }
+const fileManagerRef = ref<FileManagerRef | null>(null)
+const inlineFileManagerRef = ref<FileManagerRef | null>(null)
+function toggleSplitLayout() {
+  splitLayout.value = !splitLayout.value
+  if (splitLayout.value) {
+    showFileManagerDrawer.value = false
+  }
+}
 
 // C14: 会话标题编辑
 const editingSessionKey = ref<string | null>(null)
@@ -680,13 +693,13 @@ watch(currentSessionKey, (key) => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col space-y-3">
+  <div class="flex h-full flex-col space-y-2">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex flex-1 gap-4 overflow-hidden" style="min-height: 0">
-      <!-- Session sidebar - 桌面端显示 -->
-      <div v-if="showSidebar" class="flex w-56 shrink-0 flex-col rounded-lg border bg-white">
-        <div class="flex items-center justify-between border-b px-3 py-2">
+    <div class="flex flex-1 gap-3 overflow-hidden" style="min-height: 0">
+      <!-- Session sidebar - 桌面端显示，分栏模式下隐藏 -->
+      <div v-if="showSidebar && !splitLayout" class="flex w-48 shrink-0 flex-col rounded-lg border bg-white">
+        <div class="flex items-center justify-between border-b px-2.5 py-1.5">
           <span class="text-sm font-medium text-gray-600">会话</span>
           <NButton size="tiny" @click="handleNewSession">新建</NButton>
         </div>
@@ -694,7 +707,7 @@ watch(currentSessionKey, (key) => {
           <div
             v-for="s in sessions"
             :key="s.session_key"
-            class="group cursor-pointer border-b px-3 py-2 text-sm transition hover:bg-gray-50"
+            class="group cursor-pointer border-b px-2.5 py-1.5 text-sm transition hover:bg-gray-50"
             :class="{ 'bg-blue-50': s.session_key === currentSessionKey }"
             @click="selectSession(s.session_key)"
           >
@@ -724,7 +737,7 @@ watch(currentSessionKey, (key) => {
                     class="text-gray-400 hover:text-blue-500 text-xs px-1"
                     title="编辑标题"
                     @click.stop="startEditTitle(s)"
-                  >✏️</button>
+                  >✎</button>
                   <NPopconfirm
                     @positive-click="handleDeleteSession(s.session_key)"
                   >
@@ -739,13 +752,9 @@ watch(currentSessionKey, (key) => {
                   </NPopconfirm>
                 </div>
               </div>
-              <div class="mt-0.5 text-xs text-gray-400">
+              <div class="text-xs text-gray-400">
                 {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
-              </div>
-              <div v-if="s.total_tokens > 0" class="mt-0.5 text-xs text-gray-400">
-                <span title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">
-                  ~{{ fmtTokens(s.total_tokens) }} ctx
-                </span>
+                <span v-if="s.total_tokens > 0" class="ml-1" title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">~{{ fmtTokens(s.total_tokens) }} ctx</span>
               </div>
             </template>
           </div>
@@ -753,7 +762,7 @@ watch(currentSessionKey, (key) => {
             v-if="sessions.length === 0 && !loading"
             size="small"
             description="暂无会话"
-            class="mt-8"
+            class="mt-4"
           />
         </div>
       </div>
@@ -761,9 +770,9 @@ watch(currentSessionKey, (key) => {
       <!-- Chat panel -->
       <div class="flex flex-1 flex-col rounded-lg border bg-white">
         <!-- Header -->
-        <div class="flex items-center justify-between border-b px-4 py-2">
+        <div class="flex items-center justify-between border-b px-3 py-1.5">
           <NSpace align="center" :size="8">
-            <NButton v-if="!showSidebar" size="small" @click="showSessionDrawer = true">
+            <NButton v-if="!showSidebar || splitLayout" size="small" @click="showSessionDrawer = true">
               会话列表
             </NButton>
             <span class="font-medium">{{ instance?.name ?? '...' }}</span>
@@ -779,20 +788,26 @@ watch(currentSessionKey, (key) => {
             </NTag>
           </NSpace>
           <NSpace :size="8">
-            <NDropdown
-              v-if="messages.length > 0"
-              :options="exportOptions"
-              @select="handleExport"
-            >
-              <NButton size="small" text>导出</NButton>
-            </NDropdown>
-            <NButton
-              size="small"
-              text
-              @click="showFileManagerDrawer = true"
-            >
+            <NTooltip v-if="messages.length > 0" trigger="hover">
+              <template #trigger>
+                <NDropdown :options="exportOptions" @select="handleExport">
+                  <NButton size="small">⬇</NButton>
+                </NDropdown>
+              </template>
+              导出
+            </NTooltip>
+            <NTooltip v-if="!splitLayout" trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="showFileManagerDrawer = true">📂</NButton>
+              </template>
               文件管理
-            </NButton>
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="toggleSplitLayout">{{ splitLayout ? '⊡' : '⊞' }}</NButton>
+              </template>
+              {{ splitLayout ? '退出分栏' : '切换布局' }}
+            </NTooltip>
           </NSpace>
         </div>
 
@@ -809,7 +824,7 @@ watch(currentSessionKey, (key) => {
         </div>
 
         <!-- Messages -->
-        <NScrollbar ref="scrollbarRef" class="flex-1 px-4 py-3" style="min-height: 0" @scroll="handleScroll">
+        <NScrollbar ref="scrollbarRef" class="flex-1 px-3 py-2" style="min-height: 0" @scroll="handleScroll">
           <NSpin v-if="loading" class="flex h-full items-center justify-center" />
           <template v-else>
             <div v-if="loadingMore" class="mb-3 flex justify-center">
@@ -827,19 +842,19 @@ watch(currentSessionKey, (key) => {
             <NEmpty
               v-if="messages.length === 0 && !waitingReply"
               description="发送一条消息开始聊天"
-              class="mt-12"
+              class="mt-8"
             />
             <div
               v-for="msg in messages"
               :key="msg.id"
-              class="mb-4"
+              class="mb-2"
               :class="msg.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="max-w-[85%] rounded-lg px-3 py-2 text-sm sm:max-w-[75%]"
+                class="w-full rounded-lg px-2.5 py-1.5 text-sm"
                 :class="[
                   msg.role === 'user'
-                    ? failedMessages.has(msg.id) ? 'bg-red-100 text-red-800 border border-red-300' : 'bg-blue-500 text-white'
+                    ? failedMessages.has(msg.id) ? 'bg-red-100 text-red-800 border border-red-300' : 'bg-green-500 text-white'
                     : 'bg-gray-100 text-gray-800',
                 ]"
               >
@@ -871,15 +886,14 @@ watch(currentSessionKey, (key) => {
                 <div
                   v-else
                   class="mt-1 text-xs opacity-60"
-                  :class="msg.role === 'user' ? 'text-right' : ''"
                 >
                   {{ formatDate(msg.created_at) }}
                 </div>
               </div>
             </div>
             <!-- Streaming bubble / waiting indicator -->
-            <div v-if="streamingBubble || waitingReply" class="mb-4">
-              <div class="max-w-[85%] rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 sm:max-w-[75%]">
+            <div v-if="streamingBubble || waitingReply" class="mb-2">
+              <div class="w-full rounded-lg px-2.5 py-1.5 text-sm bg-gray-100 text-gray-800">
                 <span
                   v-if="streamingBubble"
                   class="prose prose-sm max-w-none"
@@ -899,7 +913,7 @@ watch(currentSessionKey, (key) => {
 
         <!-- Input -->
         <div
-          class="border-t px-4 py-3"
+          class="border-t px-3 py-2"
           @dragover="handleDragOver"
           @drop="handleDrop"
         >
@@ -953,6 +967,53 @@ watch(currentSessionKey, (key) => {
           </div>
         </div>
       </div>
+
+      <!-- 分栏布局：内联文件管理面板 -->
+      <Transition name="split-panel">
+      <div v-show="splitLayout" class="flex flex-1 min-w-0 flex-col rounded-lg border bg-white">
+        <div class="flex shrink-0 items-center justify-between border-b px-3 py-1.5">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-gray-700">文件管理</span>
+            <template v-if="inlineFileManagerRef?.agentOnline === null">
+              <NSpin size="small" />
+            </template>
+            <template v-else-if="inlineFileManagerRef?.agentOnline">
+              <NTag type="success" size="small"><span class="mr-1">●</span> 在线</NTag>
+            </template>
+            <template v-else-if="inlineFileManagerRef?.agentOnline === false">
+              <NTag type="error" size="small"><span class="mr-1">●</span> 离线</NTag>
+            </template>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :loading="inlineFileManagerRef?.loadingFiles" @click="inlineFileManagerRef?.loadRoots()">↺</NButton>
+              </template>
+              刷新
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :disabled="!inlineFileManagerRef?.agentOnline" @click="inlineFileManagerRef?.startCreateDir()">⊕</NButton>
+              </template>
+              新建目录
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :disabled="!inlineFileManagerRef?.agentOnline" @click="inlineFileManagerRef?.triggerUpload()">⬆</NButton>
+              </template>
+              上传文件
+            </NTooltip>
+          </div>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton text size="small" @click="toggleSplitLayout">×</NButton>
+            </template>
+            退出分栏
+          </NTooltip>
+        </div>
+        <div class="flex-1 overflow-hidden p-3" style="min-height: 0">
+          <OpenClawFileManager ref="inlineFileManagerRef" :instance-id="instanceId" :show-toolbar="false" />
+        </div>
+      </div>
+      </Transition>
     </div>
 
     <!-- 移动端会话列表面板 -->
@@ -980,7 +1041,7 @@ watch(currentSessionKey, (key) => {
                     class="text-gray-400 hover:text-blue-500 text-xs px-1"
                     title="编辑标题"
                     @click.stop="startEditTitle(s)"
-                  >✏️</button>
+                  >✎</button>
                   <NPopconfirm
                     @positive-click="handleDeleteSession(s.session_key)"
                   >
@@ -1022,9 +1083,46 @@ watch(currentSessionKey, (key) => {
       placement="right"
       display-directive="show"
     >
-      <NDrawerContent title="文件管理" closable>
-        <OpenClawFileManager :instance-id="instanceId" />
-      </NDrawerContent>
+      <div class="flex h-full w-full flex-col bg-white">
+        <!-- 自定义标题栏 -->
+        <div class="flex shrink-0 items-center justify-between border-b px-4 py-2">
+          <div class="flex items-center gap-2">
+            <span class="font-medium">文件管理</span>
+            <template v-if="fileManagerRef?.agentOnline === null">
+              <NSpin size="small" />
+            </template>
+            <template v-else-if="fileManagerRef?.agentOnline">
+              <NTag type="success" size="small"><span class="mr-1">●</span> 在线</NTag>
+            </template>
+            <template v-else-if="fileManagerRef?.agentOnline === false">
+              <NTag type="error" size="small"><span class="mr-1">●</span> 离线</NTag>
+            </template>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :loading="fileManagerRef?.loadingFiles" @click="fileManagerRef?.loadRoots()">↺</NButton>
+              </template>
+              刷新
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :disabled="!fileManagerRef?.agentOnline" @click="fileManagerRef?.startCreateDir()">⊕</NButton>
+              </template>
+              新建目录
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :disabled="!fileManagerRef?.agentOnline" @click="fileManagerRef?.triggerUpload()">⬆</NButton>
+              </template>
+              上传文件
+            </NTooltip>
+          </div>
+          <NButton text size="small" @click="showFileManagerDrawer = false">×</NButton>
+        </div>
+        <!-- 内容区 -->
+        <div class="flex-1 overflow-hidden p-3">
+          <OpenClawFileManager ref="fileManagerRef" :instance-id="instanceId" :show-toolbar="false" />
+        </div>
+      </div>
     </NDrawer>
   </div>
 </template>
@@ -1143,4 +1241,15 @@ watch(currentSessionKey, (key) => {
 .prose :deep(.hljs-selector-class) { color: #d7ba7d; }
 .prose :deep(.hljs-selector-id) { color: #d7ba7d; }
 .prose :deep(.hljs-name) { color: #569cd6; }
+
+/* 分栏面板滑入/滑出动画 */
+.split-panel-enter-active,
+.split-panel-leave-active {
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.split-panel-enter-from,
+.split-panel-leave-to {
+  opacity: 0;
+  transform: translateX(20px);
+}
 </style>

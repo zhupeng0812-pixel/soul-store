@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, h, onMounted, watch } from 'vue'
+import { ref, h, computed, onMounted, watch } from 'vue'
 import {
   NButton, NInput, NTree, NSpin, NTag, NAlert, NSpace, NDescriptions, NDescriptionsItem, NEmpty,
   NPopconfirm, NTooltip,
@@ -31,7 +31,8 @@ interface FileTreeOption extends TreeOption {
   children?: FileTreeOption[]
 }
 
-const props = defineProps<{ instanceId: string }>()
+const props = defineProps<{ instanceId: string; showToolbar?: boolean }>()
+const showToolbar = computed(() => props.showToolbar !== false)
 const message = useMessage()
 
 const agentOnline = ref<boolean | null>(null)
@@ -455,19 +456,26 @@ function renderLabel({ option }: { option: TreeOption }) {
       h(NButton, {
         size: 'tiny',
         onClick: (e: MouseEvent) => { e.stopPropagation(); renamingKey.value = null },
-      }, { default: () => '✕' }),
+      }, { default: () => '×' }),
     ])
   }
 
-  return h('div', { class: 'flex items-center justify-between w-full group' }, [
-    h('span', { class: 'truncate' }, String(node.label ?? '')),
-    h('span', { class: 'ml-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity' }, [
+  const label = String(node.label ?? '')
+  return h('div', { class: 'relative flex items-center w-full overflow-hidden group' }, [
+    h(NTooltip, { trigger: 'hover', delay: 600, placement: 'top-start' }, {
+      trigger: () => h('span', { class: 'truncate block w-full' }, label),
+      default: () => label,
+    }),
+    h('span', {
+      class: 'absolute right-0 inset-y-0 flex items-center gap-0.5 pl-4 opacity-0 group-hover:opacity-100 transition-opacity',
+      style: 'background: linear-gradient(to right, transparent, white 35%)',
+    }, [
       h(NTooltip, { trigger: 'hover' }, {
         trigger: () => h(NButton, {
           size: 'tiny',
           quaternary: true,
           onClick: (e: MouseEvent) => { e.stopPropagation(); startRename(node) },
-        }, { default: () => '✏' }),
+        }, { default: () => '✎' }),
         default: () => '重命名',
       }),
       !node.isDir
@@ -497,12 +505,14 @@ function renderLabel({ option }: { option: TreeOption }) {
 
 onMounted(loadRoots)
 watch(() => props.instanceId, loadRoots)
+
+defineExpose({ agentOnline, loadingFiles, loadRoots, startCreateDir, triggerUpload })
 </script>
 
 <template>
-  <div class="space-y-3">
+  <div class="flex flex-col h-full">
     <!-- Soul-agent status bar -->
-    <div class="flex items-center gap-3">
+    <div v-if="showToolbar" class="flex shrink-0 items-center gap-3 pb-3">
       <template v-if="agentOnline === null">
         <NSpin size="small" />
         <span class="text-sm text-gray-500">检测 soul-agent 状态...</span>
@@ -520,17 +530,17 @@ watch(() => props.instanceId, loadRoots)
       <NButton size="small" :loading="loadingFiles" @click="loadRoots">刷新</NButton>
       <NButton size="small" :disabled="!agentOnline" @click="startCreateDir">新建目录</NButton>
       <NButton size="small" :disabled="!agentOnline" @click="triggerUpload">上传文件</NButton>
-      <input
-        ref="uploadInputRef"
-        type="file"
-        multiple
-        class="hidden"
-        @change="handleUploadChange"
-      />
     </div>
+    <input
+      ref="uploadInputRef"
+      type="file"
+      multiple
+      class="hidden"
+      @change="handleUploadChange"
+    />
 
     <!-- Create dir inline input -->
-    <div v-if="creatingDirIn !== null" class="flex items-center gap-2">
+    <div v-if="creatingDirIn !== null" class="flex shrink-0 items-center gap-2 pb-3">
       <span class="text-sm text-gray-500">
         新目录路径：{{ creatingDirIn ? creatingDirIn + '/' : '根目录/' }}
       </span>
@@ -547,19 +557,19 @@ watch(() => props.instanceId, loadRoots)
       <NButton size="small" @click="creatingDirIn = null">取消</NButton>
     </div>
 
-    <NAlert v-if="agentOnline === false" type="warning" title="soul-agent 未运行">
+    <NAlert v-if="agentOnline === false" class="shrink-0" type="warning" title="soul-agent 未运行">
       soul-agent 未运行，请确保实例已部署并在线。
       <div v-if="agentError" class="mt-1 text-xs text-gray-500">{{ agentError }}</div>
     </NAlert>
 
-    <div v-if="agentOnline" class="flex gap-4" style="min-height: 420px">
+    <div v-if="agentOnline" class="flex flex-1 min-h-0 gap-2">
       <!-- Left: file tree -->
-      <div class="w-64 shrink-0 rounded-lg border border-gray-200 bg-white">
-        <div class="border-b border-gray-200 px-3 py-2 text-sm font-medium text-gray-600">
+      <div class="flex w-44 shrink-0 flex-col border-r border-gray-200">
+        <div class="shrink-0 border-b border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-500">
           文件树
         </div>
-        <NSpin :show="loadingFiles">
-          <div class="max-h-[400px] overflow-auto p-2">
+        <NSpin :show="loadingFiles" class="flex-1 min-h-0">
+          <div class="h-full overflow-auto p-1.5">
             <NTree
               v-if="treeData.length"
               :data="treeData"
@@ -567,6 +577,7 @@ watch(() => props.instanceId, loadRoots)
               :selected-keys="selectedKeys"
               block-line
               selectable
+              :indent="12"
               key-field="key"
               label-field="label"
               children-field="children"
@@ -581,67 +592,69 @@ watch(() => props.instanceId, loadRoots)
       </div>
 
       <!-- Right: detail / content -->
-      <div class="flex-1 rounded-lg border border-gray-200 bg-white flex flex-col min-h-0">
+      <div class="flex flex-1 flex-col min-h-0">
         <template v-if="!selectedNode">
-          <div class="flex flex-1 items-center justify-center text-sm text-gray-400 p-6">
+          <div class="flex flex-1 items-center justify-center text-sm text-gray-400">
             在左侧选中文件或文件夹查看详情
           </div>
         </template>
         <template v-else-if="selectedNode.isDir">
-          <div class="border-b border-gray-200 px-4 py-3">
-            <span class="text-sm font-medium text-gray-700">文件夹信息</span>
+          <div class="shrink-0 border-b border-gray-200 px-3 py-2">
+            <span class="text-sm font-medium text-gray-700 font-mono">{{ selectedNode.path || '/' }}</span>
+            <span class="ml-2 text-xs text-gray-400">文件夹</span>
           </div>
-          <div class="p-4 overflow-auto">
-            <NDescriptions :column="1" label-placement="left" class="detail-desc">
-              <NDescriptionsItem label="名称">
-                {{ selectedNode.label }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="路径">
-                <span class="font-mono text-sm">{{ selectedNode.path || '/' }}</span>
-              </NDescriptionsItem>
-              <NDescriptionsItem label="类型">
-                文件夹
-              </NDescriptionsItem>
-            </NDescriptions>
-            <p class="mt-3 text-xs text-gray-500">
-              展开左侧树节点可查看该目录下的子文件与子文件夹。
-            </p>
+          <div class="p-3 overflow-auto text-xs text-gray-500">
+            展开左侧树节点可查看该目录下的子文件与子文件夹。
           </div>
         </template>
         <template v-else>
           <!-- 文件内容 -->
-          <div class="border-b border-gray-200 px-4 py-2 flex items-center justify-between shrink-0">
-            <span class="text-sm font-medium text-gray-700 truncate" :title="selectedNode.path">
-              {{ selectedNode.label }}
+          <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex items-center justify-between">
+            <span class="text-sm font-mono text-gray-700 truncate" :title="selectedNode.path">
+              {{ selectedNode.path }}
+              <span v-if="selectedNode.size != null" class="ml-1 font-sans text-xs font-normal text-gray-400">
+                ({{ ((selectedNode.size ?? 0) / 1024).toFixed(1) }} KB)
+              </span>
             </span>
-            <NSpace size="small">
-              <NButton size="small" @click="downloadFile(selectedNode)">下载</NButton>
+            <div class="shrink-0 ml-2 flex items-center gap-1">
+              <NTooltip trigger="hover">
+                <template #trigger>
+                  <NButton size="small" @click="downloadFile(selectedNode)">⬇</NButton>
+                </template>
+                下载
+              </NTooltip>
               <template v-if="!editingContent">
-                <NButton size="small" @click="editingContent = true">编辑</NButton>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" @click="editingContent = true">✎</NButton>
+                  </template>
+                  编辑
+                </NTooltip>
               </template>
               <template v-else>
-                <NButton size="small" type="primary" :loading="saving" @click="saveFile">保存</NButton>
-                <NButton size="small" @click="cancelEdit">取消</NButton>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" type="primary" :loading="saving" @click="saveFile">✓</NButton>
+                  </template>
+                  保存
+                </NTooltip>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" @click="cancelEdit">✕</NButton>
+                  </template>
+                  取消
+                </NTooltip>
               </template>
-            </NSpace>
+            </div>
           </div>
-          <div class="p-3 flex-1 min-h-0 flex flex-col">
-            <NDescriptions v-if="selectedNode.size != null" :column="1" label-placement="left" class="mb-2">
-              <NDescriptionsItem label="路径">
-                <span class="font-mono text-xs text-gray-600">{{ selectedNode.path }}</span>
-              </NDescriptionsItem>
-              <NDescriptionsItem label="大小">
-                {{ ((selectedNode.size ?? 0) / 1024).toFixed(2) }} KB
-              </NDescriptionsItem>
-            </NDescriptions>
+          <div class="flex-1 min-h-0 flex flex-col file-content-area">
             <NSpin :show="loadingContent" class="flex-1 min-h-0">
               <NInput
                 v-model:value="fileContent"
                 type="textarea"
-                :autosize="{ minRows: 14 }"
                 :readonly="!editingContent"
-                class="font-mono text-sm flex-1 min-h-0"
-                :style="editingContent ? '' : 'background: #f9fafb'"
+                class="font-mono text-sm"
+                :style="editingContent ? 'height:100%' : 'height:100%; background:#f9fafb'"
               />
             </NSpin>
           </div>
@@ -655,5 +668,31 @@ watch(() => props.instanceId, loadRoots)
 .detail-desc :deep(.n-descriptions-item-label) {
   width: 5rem;
   color: #6b7280;
+}
+
+/* 文件内容区：让 NSpin → n-spin-content → NInput → textarea 逐级撑满高度 */
+.file-content-area :deep(.n-spin-container) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.file-content-area :deep(.n-spin-content) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.file-content-area :deep(.n-input) {
+  flex: 1;
+  min-height: 0;
+}
+.file-content-area :deep(.n-input-wrapper) {
+  flex: 1;
+  min-height: 0;
+}
+.file-content-area :deep(.n-input__textarea-el) {
+  height: 100% !important;
+  resize: none;
+  overflow-y: auto;
 }
 </style>
