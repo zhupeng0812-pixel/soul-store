@@ -70,7 +70,7 @@ output/deploy/
 1. `init.sh`：创建部署目录和 env 模板
 2. `build-release.sh`：构建 UI，组装 release
 3. `activate-release.sh`：切换当前 release
-4. `start.sh`：启动数据库、迁移、seed、拉起前后端
+4. `start.sh`：启动数据库、迁移、bootstrap superadmin、按需 seed、拉起前后端
 5. `stop.sh`：停止前后端，可选停止数据库
 6. `restart.sh`：重启前后端
 7. `status.sh`：查看当前版本和运行状态
@@ -105,6 +105,8 @@ output/deploy/
    - `auto`：端口空闲时托管启动；端口已被本机数据库占用时，自动视为外部 PostgreSQL
    - `1/true/yes`：强制托管启动 compose postgres
    - `0/false/no`：完全跳过 compose postgres
+5. `SOUL_DEPLOY_BOOTSTRAP_SUPERADMIN=1` 时，`start.sh` 会确保 superadmin 存在；默认不重置已有密码，除非显式设置 `SOUL_DEPLOY_RESET_SUPERADMIN_PASSWORD=1`
+6. `SOUL_DEPLOY_RUN_SEED=1` 只建议用于开发/演示环境；它会创建 Demo Soul、本地 ECS 和 OpenClaw 实例，正式环境应保持 `0`
 
 ## 5. 推荐发布流程
 

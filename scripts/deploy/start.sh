@@ -35,6 +35,8 @@ fi
 
 DB_PORT="${SOUL_DEPLOY_DB_PORT:-5432}"
 POSTGRES_MODE="${SOUL_DEPLOY_START_POSTGRES:-auto}"
+BOOTSTRAP_SUPERADMIN="${SOUL_DEPLOY_BOOTSTRAP_SUPERADMIN:-1}"
+RUN_SEED="${SOUL_DEPLOY_RUN_SEED:-0}"
 
 case "$POSTGRES_MODE" in
   auto)
@@ -73,7 +75,29 @@ log "准备 soulstore-core 运行环境"
   cd "$CORE_DIR"
   uv sync --frozen --no-dev
   uv run alembic upgrade head
-  PYTHONIOENCODING=utf-8 uv run python -m seeds.seed
+  case "$BOOTSTRAP_SUPERADMIN" in
+    1|true|yes)
+      PYTHONIOENCODING=utf-8 uv run python scripts/bootstrap_superadmin.py
+      ;;
+    0|false|no)
+      log "跳过 superadmin bootstrap"
+      ;;
+    *)
+      die "SOUL_DEPLOY_BOOTSTRAP_SUPERADMIN 取值非法: $BOOTSTRAP_SUPERADMIN"
+      ;;
+  esac
+
+  case "$RUN_SEED" in
+    1|true|yes)
+      PYTHONIOENCODING=utf-8 uv run python -m seeds.seed
+      ;;
+    0|false|no)
+      log "跳过 demo seed"
+      ;;
+    *)
+      die "SOUL_DEPLOY_RUN_SEED 取值非法: $RUN_SEED"
+      ;;
+  esac
 )
 
 CORE_HOST="${SOUL_DEPLOY_CORE_HOST:-0.0.0.0}"

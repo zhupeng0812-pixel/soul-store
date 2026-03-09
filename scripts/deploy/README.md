@@ -27,7 +27,9 @@
 - `scripts/deploy/start.sh`
   - 按 `SOUL_DEPLOY_START_POSTGRES` 决定是否托管 PostgreSQL
   - 对当前 release 执行 `uv sync --frozen --no-dev`
-  - 执行数据库迁移和 seed
+  - 执行数据库迁移
+  - 默认确保 superadmin 存在
+  - 按 `SOUL_DEPLOY_RUN_SEED` 决定是否执行 demo seed
   - 启动 `soulstore-core` 与 `soul-ui`
 - `scripts/deploy/stop.sh [--with-db]`
   - 停止前后端进程
@@ -68,4 +70,6 @@ bash scripts/deploy/logs.sh core
 2. `soul-ui` 的 `VITE_API_BASE_URL` 是构建时变量，修改 API 地址后需要重新执行 `build-release.sh`
 3. 如果 `soul-ui/package-lock.json` 与 `package.json` 暂时漂移，`build-release.sh` 会优先尝试 `npm ci`，失败后自动回退到 `npm install`
 4. `postgres.env` 里的 `SOUL_DEPLOY_START_POSTGRES=auto` 会在端口空闲时自动拉起 compose postgres；如果本机已经有数据库占用了同端口，则自动按外部 PostgreSQL 处理
-5. `soul-agent` sidecar、OpenClaw 实例和远程 worker 不在这套统一启动脚本里，它们仍属于下游运行时或远程实例部署问题
+5. `SOUL_DEPLOY_BOOTSTRAP_SUPERADMIN=1` 时，`start.sh` 会确保配置中的 superadmin 账号存在；已存在时默认不重置密码，除非显式设置 `SOUL_DEPLOY_RESET_SUPERADMIN_PASSWORD=1`
+6. `SOUL_DEPLOY_RUN_SEED=1` 会执行开发/演示 seed，创建 Demo Soul、本地 ECS 和 OpenClaw 实例；正式环境应保持 `0`
+7. `soul-agent` sidecar、OpenClaw 实例和远程 worker 不在这套统一启动脚本里，它们仍属于下游运行时或远程实例部署问题

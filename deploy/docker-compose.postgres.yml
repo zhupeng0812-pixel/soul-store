@@ -10,7 +10,7 @@ services:
     ports:
       - "${SOUL_DEPLOY_DB_PORT:-5432}:5432"
     volumes:
-      - ${SOUL_DEPLOY_DB_VOLUME:-soulstore_pgdata}:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${SOUL_DEPLOY_DB_USER:-soulstore} -d ${SOUL_DEPLOY_DB_NAME:-soulstore}"]
       interval: 5s
@@ -18,5 +18,5 @@ services:
       retries: 20
 
 volumes:
-  soulstore_pgdata:
+  pgdata:
     name: ${SOUL_DEPLOY_DB_VOLUME:-soulstore_pgdata}
