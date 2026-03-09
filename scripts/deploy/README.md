@@ -22,6 +22,7 @@
 - `scripts/deploy/build-release.sh [release-id]`
   - 构建 `soul-ui`
   - 组装可发布 release 目录
+  - 一并打包 `soul-agent/` 与 `soul-bridge-plugin/dist/`，供 OpenClaw 实例部署使用
 - `scripts/deploy/activate-release.sh [release-id]`
   - 切换 `current` 指向的 release
 - `scripts/deploy/start.sh`
@@ -72,4 +73,6 @@ bash scripts/deploy/logs.sh core
 4. `postgres.env` 里的 `SOUL_DEPLOY_START_POSTGRES=auto` 会在端口空闲时自动拉起 compose postgres；如果本机已经有数据库占用了同端口，则自动按外部 PostgreSQL 处理
 5. `SOUL_DEPLOY_BOOTSTRAP_SUPERADMIN=1` 时，`start.sh` 会确保配置中的 superadmin 账号存在；已存在时默认不重置密码，除非显式设置 `SOUL_DEPLOY_RESET_SUPERADMIN_PASSWORD=1`
 6. `SOUL_DEPLOY_RUN_SEED=1` 会执行开发/演示 seed，创建 Demo Soul、本地 ECS 和 OpenClaw 实例；正式环境应保持 `0`
-7. `soul-agent` sidecar、OpenClaw 实例和远程 worker 不在这套统一启动脚本里，它们仍属于下游运行时或远程实例部署问题
+7. OpenClaw 实例的运行时仍由实例部署逻辑负责，但 release 包必须包含 `soul-agent/` 与 `soul-bridge-plugin/dist/`，否则 Core 无法在 release 模式下自动构建 sidecar 镜像或挂载 bridge 插件
+8. 如需覆盖 release 自带路径，可在 `soulstore-core.env` 中显式设置 `SOULSTORE_PLUGIN_DIR` 和 `SOULSTORE_SOUL_AGENT_SOURCE_DIR`
+9. 首次在新服务器上部署带 sidecar 的 OpenClaw 实例时，`soul-agent` 可能需要先拉取基础镜像；可通过 `SOULSTORE_SOUL_AGENT_DOCKER_BUILD_TIMEOUT_SECONDS` 放宽 Core 的构建超时

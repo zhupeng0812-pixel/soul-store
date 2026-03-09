@@ -32,6 +32,16 @@ log "构建 soul-ui dist (VITE_API_BASE_URL=$UI_API_BASE_URL)"
   VITE_API_BASE_URL="$UI_API_BASE_URL" npm run build
 )
 
+log "构建 soul-bridge-plugin dist"
+(
+  cd "$REPO_ROOT/soul-bridge-plugin"
+  if ! npm ci; then
+    warn "soul-bridge-plugin npm ci 失败，回退到 npm install。"
+    npm install
+  fi
+  npm run build
+)
+
 log "组装 release 目录: $RELEASE_DIR"
 mkdir -p "$RELEASE_DIR"
 
@@ -41,6 +51,16 @@ rsync -a \
   --exclude '.pytest_cache/' \
   --exclude 'tests/' \
   "$REPO_ROOT/soulstore-core/" "$RELEASE_DIR/soulstore-core/"
+
+rsync -a \
+  --exclude '.venv/' \
+  --exclude '__pycache__/' \
+  --exclude '.pytest_cache/' \
+  --exclude 'tests/' \
+  "$REPO_ROOT/soul-agent/" "$RELEASE_DIR/soul-agent/"
+
+mkdir -p "$RELEASE_DIR/soul-bridge-plugin"
+rsync -a "$REPO_ROOT/soul-bridge-plugin/dist/" "$RELEASE_DIR/soul-bridge-plugin/dist/"
 
 mkdir -p "$RELEASE_DIR/soul-ui"
 rsync -a "$REPO_ROOT/soul-ui/dist/" "$RELEASE_DIR/soul-ui/dist/"

@@ -630,6 +630,7 @@ class TestGenerateCompose:
             soul_id = uuid.UUID("aaaabbbb-cccc-dddd-eeee-ffffaaaabbbb") if with_soul else None
             gateway_token = ""
             bridge_token = ""
+            image = None
             model_provider = None
             model_name = None
             api_key_encrypted = ""
@@ -730,6 +731,23 @@ class TestDeriveUrl:
         fn = self._get_fn()
         result = fn("ws://somehost:9999/deep/path")
         assert result == "http://somehost:9999"
+
+
+class TestBridgeUrlResolution:
+    def _get_fn(self):
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import _bridge_url_requires_external_access
+        return _bridge_url_requires_external_access
+
+    def test_localhost_requires_external_access(self):
+        fn = self._get_fn()
+        assert fn("ws://127.0.0.1:8000/api/v1/bridge/ws") is True
+        assert fn("ws://localhost:8000/api/v1/bridge/ws") is True
+
+    def test_host_docker_internal_does_not_require_rewrite(self):
+        fn = self._get_fn()
+        assert fn("ws://host.docker.internal:8000/api/v1/bridge/ws") is False
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

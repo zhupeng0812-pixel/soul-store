@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     # soul-agent 源码目录（含 Dockerfile），用于本地构建镜像后传输到 ECS
     # 留空时使用 monorepo 自动检测路径（{repo_root}/soul-agent）
     soul_agent_source_dir: str = str(_REPO_ROOT / "soul-agent")
+    soul_agent_docker_build_timeout_seconds: int = 1800
 
     # OpenClaw 镜像归档在 Core 上的受控存储目录
     openclaw_image_storage_dir: str = str(_REPO_ROOT / "output" / "openclaw-images")

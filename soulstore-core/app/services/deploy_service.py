@@ -14,6 +14,7 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import select
@@ -101,6 +102,14 @@ def _resolve_instance_image_ref(instance: OpenClawInstance) -> str:
     return instance.image.image_ref if instance.image and instance.image.image_ref else IMAGE
 
 
+def _bridge_url_requires_external_access(url: str) -> bool:
+    """Whether a bridge URL points at a host-local address unusable from Linux containers."""
+    try:
+        return (urlparse(url).hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
+    except Exception:
+        return False
+
+
 # ── soul-agent Image Build & Transfer ────────────────────────────
 
 
@@ -179,7 +188,9 @@ async def _build_soul_agent_image() -> None:
             "soul-agent source directory not found. "
             "Set SOULSTORE_SOUL_AGENT_SOURCE_DIR to the directory containing the Dockerfile."
         )
+    from app.config import settings as _cfg
     src_hash = _soul_agent_source_hash()
+    timeout_seconds = max(int(_cfg.soul_agent_docker_build_timeout_seconds or 300), 60)
     logger.info(f"[soul-agent] building image {SOUL_AGENT_IMAGE} from {src} (hash={src_hash}) …")
     proc = await asyncio.create_subprocess_exec(
         "docker", "build",
@@ -189,10 +200,10 @@ async def _build_soul_agent_image() -> None:
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
     except asyncio.TimeoutError:
         proc.kill()
-        raise RuntimeError("docker build timed out (5 min)")
+        raise RuntimeError(f"docker build timed out ({timeout_seconds}s)")
     if proc.returncode != 0:
         raise RuntimeError(f"docker build failed:\n{stderr.decode()[-600:]}")
     logger.info(f"[soul-agent] image {SOUL_AGENT_IMAGE} built successfully")
@@ -888,7 +899,9 @@ async def deploy_instance(
     plugin_dir = await _resolve_plugin_dir(db, instance.ecs_id, is_local)
 
     from app.config import settings as app_settings
-    if not is_local and app_settings.bridge_ws_url_public:
+    if app_settings.bridge_ws_url_public and (
+        not is_local or _bridge_url_requires_external_access(core_bridge_ws_url)
+    ):
         actual_bridge_url = app_settings.bridge_ws_url_public
     else:
         actual_bridge_url = core_bridge_ws_url
@@ -940,7 +953,9 @@ async def deploy_instance(
     # Determine Core HTTP URL for sidecar
     if app_settings.core_url_for_sidecar:
         core_url = app_settings.core_url_for_sidecar
-    elif not is_local and app_settings.bridge_ws_url_public:
+    elif app_settings.bridge_ws_url_public and (
+        not is_local or _bridge_url_requires_external_access(app_settings.bridge_ws_url)
+    ):
         core_url = _derive_core_url(app_settings.bridge_ws_url_public)
     else:
         core_url = _derive_core_url(app_settings.bridge_ws_url)
@@ -1017,9 +1032,11 @@ async def deploy_instance(
         try:
             await _ensure_soul_agent_image_on_ecs(db, instance.ecs_id, is_local)
         except Exception as e:
-            # Non-fatal: log the error and continue. docker compose up will
-            # fail with a clear "image not found" message if the image is missing.
-            logger.warning(f"[deploy] soul-agent image transfer failed: {e}")
+            logger.error(f"[deploy] soul-agent image prepare failed: {e}")
+            instance.health = {"error": f"Soul-agent image prepare failed: {str(e)[:500]}"}
+            await oc_svc.update_deploy_status(db, instance, "failed")
+            await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts + [f"=== soul-agent-image ===\n{e}"]))
+            return False
 
     # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
     services_to_start = [f"openclaw-{inst_short}"]
