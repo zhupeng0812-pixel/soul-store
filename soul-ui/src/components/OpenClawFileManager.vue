@@ -868,7 +868,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
       <div v-if="agentError" class="mt-1 text-xs text-gray-500">{{ agentError }}</div>
     </NAlert>
 
-    <div v-if="agentOnline" class="flex flex-1 min-h-0 gap-2">
+    <div v-if="agentOnline" class="flex flex-1 min-h-0 min-w-0 overflow-hidden gap-2">
       <!-- Left: file tree -->
       <div class="flex w-44 shrink-0 flex-col border-r border-gray-200">
         <div class="shrink-0 border-b border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-500">
@@ -898,7 +898,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
       </div>
 
       <!-- Right: detail / content -->
-      <div class="flex flex-1 flex-col min-h-0">
+      <div class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
         <template v-if="!selectedNode">
           <div class="flex flex-1 items-center justify-center text-sm text-gray-400">
             在左侧选中文件或文件夹查看详情
@@ -915,7 +915,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
         </template>
         <template v-else>
           <!-- 文件头部：路径 + 操作按钮 -->
-          <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex items-center justify-between gap-2">
+          <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex min-w-0 items-center justify-between gap-2">
             <span class="min-w-0 flex-1 text-sm font-mono text-gray-700 truncate" :title="selectedNode.path">
               {{ selectedNode.path }}
             </span>
@@ -1047,7 +1047,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
           </div>
 
           <!-- 内容区域：根据文件类型分支渲染 -->
-          <div class="flex-1 min-h-0 flex flex-col file-content-area">
+          <div class="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col file-content-area">
 
             <!-- ① PDF 预览 -->
             <template v-if="fileViewType === 'pdf'">
