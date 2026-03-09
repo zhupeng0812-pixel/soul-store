@@ -104,10 +104,11 @@ onMounted(async () => {
       ...langExt,
       // 基础样式修正：让编辑器充满容器
       EditorView.theme({
-        '&': { height: '100%', fontSize: '0.8125rem' },
+        // width: 100% 防止编辑器在 flex 容器中横向溢出
+        '&': { height: '100%', width: '100%', maxWidth: '100%', fontSize: '0.8125rem' },
         '.cm-scroller': {
           fontFamily: '"JetBrains Mono", "Fira Code", Consolas, "Courier New", monospace',
-          overflow: 'auto',
+          overflow: 'auto',   // 长行在此横向滚动，不向外溢出
         },
         '.cm-content': { minHeight: '100%' },
         '&.cm-focused': { outline: 'none' },
@@ -147,14 +148,19 @@ defineExpose({ getContent, setContent })
 </script>
 
 <template>
-  <div ref="containerRef" class="cm-host h-full overflow-hidden" />
+  <!-- min-w-0 是关键：flex 子元素默认 min-width: auto，会撑破父容器；
+       overflow-hidden 确保任何超出内容不外溢到页面 -->
+  <div ref="containerRef" class="cm-host h-full w-full min-w-0 overflow-hidden" />
 </template>
 
 <style scoped>
-/* CM6 在 shadow-DOM 外的必要覆盖：让编辑器充满父容器 */
+/* 编辑器充满容器，不允许横向撑大 */
 .cm-host :deep(.cm-editor) {
   height: 100%;
+  width: 100%;
+  max-width: 100%;
 }
+/* 长行横向滚动在 scroller 层消化，不外溢 */
 .cm-host :deep(.cm-scroller) {
   overflow: auto;
 }

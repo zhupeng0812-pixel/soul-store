@@ -1110,7 +1110,8 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
 
             <!-- ⑤ 文本内容：CodeMirror 6（虚拟滚动 + 语法高亮） -->
             <template v-else>
-              <NSpin :show="loadingContent || loadingFullContent" class="flex-1 min-h-0">
+              <!-- min-w-0 overflow-hidden：阻止 CM6 内容撑破外层 flex 容器 -->
+              <NSpin :show="loadingContent || loadingFullContent" class="flex-1 min-h-0 min-w-0 overflow-hidden">
                 <CodeMirrorEditor
                   v-if="fileContent || !loadingContent"
                   :key="String(selectedNode?.path) + '-' + contentLoadKey"
@@ -1119,7 +1120,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                   :filename="String(selectedNode?.label ?? '')"
                   :readonly="!editingContent"
                   :word-wrap="wordWrap"
-                  class="flex-1 min-h-0"
+                  class="flex-1 min-h-0 min-w-0"
                   style="height: 100%"
                 />
               </NSpin>
@@ -1138,15 +1139,19 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
   color: #6b7280;
 }
 
-/* 文件内容区：让 NSpin → n-spin-content 充满高度 */
+/* 文件内容区：让 NSpin → n-spin-content 充满高度，并约束宽度不溢出 */
 .file-content-area :deep(.n-spin-container) {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-width: 0;       /* 阻止 flex 子元素撑破父容器 */
+  overflow: hidden;
 }
 .file-content-area :deep(.n-spin-content) {
   flex: 1;
   min-height: 0;
+  min-width: 0;       /* 同上 */
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
