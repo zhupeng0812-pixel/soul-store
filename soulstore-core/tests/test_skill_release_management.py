@@ -1,4 +1,6 @@
 import time
+import io
+import zipfile
 
 from httpx import AsyncClient
 
@@ -20,6 +22,21 @@ metadata:
 # {slug}
 这是一个测试技能。
 """
+
+
+def _bundle_bytes(
+    slug: str,
+    version: str = "1.0.0",
+    *,
+    extra_files: dict[str, bytes] | None = None,
+) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("SKILL.md", _skill_content(slug, version))
+        zf.writestr("files/README.txt", b"hello from bundle")
+        for path, content in (extra_files or {}).items():
+            zf.writestr(path, content)
+    return buffer.getvalue()
 
 
 async def _create_skill(
@@ -63,6 +80,39 @@ async def _seed_instance_id(client_with_auth: AsyncClient) -> str:
 
 
 class TestSkillReleaseLifecycle:
+    async def test_upload_bundle_creates_skill_release_and_artifact(self, client_with_auth: AsyncClient):
+        slug = _suffix("skill-upload")
+        bundle = _bundle_bytes(
+            slug,
+            "1.0.0",
+            extra_files={"assets/logo.bin": b"\x00\x01\x02"},
+        )
+
+        resp = await client_with_auth.post(
+            "/api/v1/skills/upload-bundle",
+            data={
+                "display_name": f"上传技能 {slug}",
+                "category": "tool",
+                "visibility": "private",
+                "tags": '["upload","bundle"]',
+            },
+            files={"bundle": ("skill-bundle.zip", bundle, "application/zip")},
+        )
+        assert resp.status_code == 201, resp.text
+        skill = resp.json()
+        assert skill["latest_release"]["artifact_count"] == 1
+        assert skill["latest_release"]["source_ref_json"]["upload"]["filename"] == "skill-bundle.zip"
+        snapshot = skill["latest_release"]["extra_files_snapshot"]
+        assert snapshot["README.txt"]["kind"] == "binary" or snapshot["README.txt"]["kind"] == "text"
+        assert snapshot["assets/logo.bin"]["kind"] == "binary"
+
+        artifact_resp = await client_with_auth.get(skill["latest_release"]["artifacts"][0]["download_path"])
+        assert artifact_resp.status_code == 200, artifact_resp.text
+        with zipfile.ZipFile(io.BytesIO(artifact_resp.content), "r") as zf:
+            assert "SKILL.md" in zf.namelist()
+            assert "files/README.txt" in zf.namelist()
+            assert "files/assets/logo.bin" in zf.namelist()
+
     async def test_create_skill_creates_initial_release_and_artifact(self, client_with_auth: AsyncClient):
         slug = _suffix("skill-release")
         skill = await _create_skill(client_with_auth, slug)
@@ -80,7 +130,33 @@ class TestSkillReleaseLifecycle:
         releases = resp.json()
         assert len(releases) >= 1
         assert releases[0]["version"] == "1.0.0"
+        assert releases[0]["skill_content_snapshot"].startswith("---")
+        assert releases[0]["skill"]["id"] == skill["id"]
         assert releases[0]["artifacts"][0]["artifact_type"] == "main_bundle"
+
+    async def test_list_all_skill_releases_supports_review_queue(self, client_with_auth: AsyncClient):
+        slug = _suffix("skill-release-queue")
+        skill = await _create_skill(client_with_auth, slug)
+        release_resp = await client_with_auth.post(
+            f"/api/v1/skills/{skill['id']}/releases",
+            json={
+                "skill_content": _skill_content(slug, "1.2.0"),
+                "extra_files": {"notes.txt": "needs review"},
+            },
+        )
+        assert release_resp.status_code == 201, release_resp.text
+        release = release_resp.json()
+
+        submit_resp = await client_with_auth.post(f"/api/v1/skill-releases/{release['id']}/submit-review")
+        assert submit_resp.status_code == 200, submit_resp.text
+
+        queue_resp = await client_with_auth.get("/api/v1/skill-releases", params={"status": "pending_review"})
+        assert queue_resp.status_code == 200, queue_resp.text
+        queue = queue_resp.json()
+        item = next(row for row in queue if row["id"] == release["id"])
+        assert item["release_status"] == "pending_review"
+        assert item["skill"]["slug"] == slug
+        assert item["skill"]["latest_release_status"] == "pending_review"
 
     async def test_release_endpoints_can_promote_new_release(self, client_with_auth: AsyncClient):
         slug = _suffix("skill-release-review")
@@ -113,6 +189,27 @@ class TestSkillReleaseLifecycle:
         detail = detail_resp.json()
         assert detail["version"] == "1.1.0"
         assert detail["latest_approved_release_id"] == release["id"]
+
+    async def test_upload_bundle_can_create_new_release(self, client_with_auth: AsyncClient):
+        slug = _suffix("skill-upload-release")
+        skill = await _create_skill(client_with_auth, slug)
+        bundle = _bundle_bytes(
+            slug,
+            "1.3.0",
+            extra_files={"guides/notes.txt": b"release 1.3.0"},
+        )
+
+        resp = await client_with_auth.post(
+            f"/api/v1/skills/{skill['id']}/releases/upload-bundle",
+            data={"version": "1.3.0"},
+            files={"bundle": ("release-bundle.zip", bundle, "application/zip")},
+        )
+        assert resp.status_code == 201, resp.text
+        release = resp.json()
+        assert release["version"] == "1.3.0"
+        assert release["source_ref_json"]["upload"]["filename"] == "release-bundle.zip"
+        assert release["artifacts"][0]["artifact_type"] == "main_bundle"
+        assert release["extra_files_snapshot"]["guides/notes.txt"]["kind"] == "binary" or release["extra_files_snapshot"]["guides/notes.txt"]["kind"] == "text"
 
     async def test_instance_catalog_install_and_sync_report(self, client_with_auth: AsyncClient):
         slug = _suffix("skill-install-release")

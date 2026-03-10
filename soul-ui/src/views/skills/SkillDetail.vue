@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -15,15 +15,16 @@ import {
   useMessage,
   useDialog,
 } from 'naive-ui'
+import type { DataTableColumns } from 'naive-ui'
 import { Marked } from 'marked'
 import {
+  deprecateSkill,
+  deleteSkill,
   getSkill,
   listSkillReleases,
-  submitReview,
-  reviewSkill,
-  deprecateSkill,
   restoreSkill,
-  deleteSkill,
+  reviewSkillRelease,
+  submitSkillReleaseReview,
   type SkillReleaseResponse,
   type SkillResponse,
 } from '../../api/skills'
@@ -38,16 +39,11 @@ const marked = new Marked()
 const skillId = route.params.id as string
 const skill = ref<SkillResponse | null>(null)
 const releases = ref<SkillReleaseResponse[]>([])
+const selectedReleaseId = ref<string | null>(null)
 const loading = ref(true)
 const showReviewModal = ref(false)
 const reviewAction = ref<'approve' | 'reject'>('approve')
 const reviewNote = ref('')
-
-const breadcrumbItems = computed(() => [
-  { label: '总览', path: '/' },
-  { label: '技能库', path: '/skills' },
-  { label: skill.value?.display_name ?? '...' },
-])
 
 const statusColor: Record<string, 'success' | 'warning' | 'error' | 'default' | 'info'> = {
   approved: 'success',
@@ -57,14 +53,74 @@ const statusColor: Record<string, 'success' | 'warning' | 'error' | 'default' | 
   draft: 'info',
 }
 
+const breadcrumbItems = computed(() => [
+  { label: '总览', path: '/' },
+  { label: '技能库', path: '/skills' },
+  { label: skill.value?.display_name ?? '...' },
+])
+
+const selectedRelease = computed(() => {
+  if (!selectedReleaseId.value) return releases.value[0] ?? null
+  return releases.value.find(item => item.id === selectedReleaseId.value) ?? releases.value[0] ?? null
+})
+
+const canEditSelectedRelease = computed(() => {
+  if (!skill.value || !selectedRelease.value) return false
+  return (
+    selectedRelease.value.id === skill.value.latest_release_id &&
+    ['draft', 'rejected'].includes(selectedRelease.value.release_status)
+  )
+})
+
+const canSubmitSelectedRelease = computed(() => {
+  return ['draft', 'rejected'].includes(selectedRelease.value?.release_status ?? '')
+})
+
+const canReviewSelectedRelease = computed(() => {
+  return selectedRelease.value?.release_status === 'pending_review'
+})
+
 const renderedContent = computed(() => {
-  if (!skill.value?.skill_content) return ''
+  const content = selectedRelease.value?.skill_content_snapshot ?? skill.value?.skill_content ?? ''
+  if (!content) return ''
   try {
-    return marked.parse(skill.value.skill_content) as string
+    return marked.parse(content) as string
   } catch {
-    return skill.value.skill_content
+    return content
   }
 })
+
+const releaseColumns = computed<DataTableColumns<SkillReleaseResponse>>(() => [
+  {
+    title: 'Release',
+    key: 'version',
+    render: row => `v${row.version}`,
+  },
+  {
+    title: '状态',
+    key: 'release_status',
+    render: row => row.release_status,
+  },
+  {
+    title: '发布时间',
+    key: 'published_at',
+    render: row => (row.published_at ? new Date(row.published_at).toLocaleString('zh-CN') : '-'),
+  },
+  {
+    title: 'Artifact',
+    key: 'artifact_count',
+    render: row => `${row.artifact_count} 个`,
+  },
+])
+
+function syncSelectedRelease(nextId?: string | null) {
+  const fallback = skill.value?.latest_release_id ?? releases.value[0]?.id ?? null
+  selectedReleaseId.value = nextId ?? fallback
+  void router.replace({
+    path: route.path,
+    query: selectedReleaseId.value ? { ...route.query, release: selectedReleaseId.value } : { ...route.query },
+  })
+}
 
 async function load() {
   loading.value = true
@@ -75,6 +131,8 @@ async function load() {
     ])
     skill.value = skillDetail
     releases.value = releaseItems
+    const releaseFromQuery = typeof route.query.release === 'string' ? route.query.release : null
+    syncSelectedRelease(releaseFromQuery)
   } catch {
     message.error('加载技能详情失败')
   } finally {
@@ -82,34 +140,18 @@ async function load() {
   }
 }
 
-const releaseColumns = [
-  {
-    title: '版本',
-    key: 'version',
-    render: (row: SkillReleaseResponse) => `v${row.version}`,
-  },
-  {
-    title: '状态',
-    key: 'release_status',
-    render: (row: SkillReleaseResponse) => row.release_status,
-  },
-  {
-    title: '发布时间',
-    key: 'published_at',
-    render: (row: SkillReleaseResponse) => row.published_at ? new Date(row.published_at).toLocaleString('zh-CN') : '-',
-  },
-  {
-    title: '工件',
-    key: 'artifact_count',
-    render: (row: SkillReleaseResponse) => `${row.artifact_count} 个`,
-  },
-]
+function openReview(action: 'approve' | 'reject') {
+  reviewAction.value = action
+  reviewNote.value = ''
+  showReviewModal.value = true
+}
 
 async function handleSubmitReview() {
+  if (!selectedRelease.value) return
   try {
-    skill.value = await submitReview(skillId)
+    await submitSkillReleaseReview(selectedRelease.value.id)
+    message.success('已提交 Release 审核')
     await load()
-    message.success('已提交审核')
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '提交审核失败')
@@ -117,36 +159,39 @@ async function handleSubmitReview() {
 }
 
 async function handleReview() {
+  if (!selectedRelease.value) return false
   if (reviewAction.value === 'reject' && !reviewNote.value.trim()) {
     message.warning('拒绝时必须填写审核备注')
-    return
+    return false
   }
   try {
-    skill.value = await reviewSkill(skillId, {
+    await reviewSkillRelease(selectedRelease.value.id, {
       action: reviewAction.value,
       note: reviewNote.value || undefined,
     })
-    await load()
     message.success(reviewAction.value === 'approve' ? '已通过审核' : '已拒绝')
     showReviewModal.value = false
     reviewNote.value = ''
+    await load()
+    return true
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail ?? '审核操作失败')
+    return false
   }
 }
 
 async function handleDeprecate() {
   dialog.warning({
     title: '确认下架',
-    content: '下架后普通用户将无法看到此技能，确认继续？',
+    content: '下架后普通用户将无法在技能目录中看到该技能包及其已上架 Release。',
     positiveText: '下架',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
-        skill.value = await deprecateSkill(skillId)
-        await load()
+        await deprecateSkill(skillId)
         message.success('已下架')
+        await load()
       } catch {
         message.error('下架失败')
       }
@@ -156,9 +201,9 @@ async function handleDeprecate() {
 
 async function handleRestore() {
   try {
-    skill.value = await restoreSkill(skillId)
-    await load()
+    await restoreSkill(skillId)
     message.success('已恢复上架')
+    await load()
   } catch {
     message.error('恢复失败')
   }
@@ -167,14 +212,14 @@ async function handleRestore() {
 async function handleDelete() {
   dialog.error({
     title: '确认删除',
-    content: `确定要删除技能「${skill.value?.display_name}」吗？此操作不可撤销。`,
+    content: `确定删除技能包「${skill.value?.display_name}」吗？此操作不可撤销。`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
         await deleteSkill(skillId)
         message.success('已删除')
-        router.push('/skills')
+        await router.push('/skills')
       } catch {
         message.error('删除失败')
       }
@@ -182,7 +227,16 @@ async function handleDelete() {
   })
 }
 
-onMounted(load)
+function releaseRowProps(row: SkillReleaseResponse) {
+  return {
+    style: row.id === selectedRelease.value?.id ? 'background: #f8fafc;' : '',
+    onClick: () => syncSelectedRelease(row.id),
+  }
+}
+
+onMounted(() => {
+  void load()
+})
 </script>
 
 <template>
@@ -190,106 +244,103 @@ onMounted(load)
     <BreadcrumbNav :items="breadcrumbItems" />
 
     <NSpin :show="loading">
-      <div v-if="skill" class="grid gap-4 lg:grid-cols-[1fr_280px]">
-        <!-- 左侧：SKILL.md 内容 -->
+      <div v-if="skill" class="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div class="flex flex-col gap-4">
-          <NCard title="技能内容" size="small">
+          <NCard size="small" title="当前 Release 内容">
             <template #header-extra>
               <NSpace :size="8">
                 <NTag :type="statusColor[skill.status] ?? 'default'" size="small">
-                  {{ skill.status }}
+                  包 {{ skill.status }}
                 </NTag>
-                <NTag v-if="skill.is_builtin" type="info" size="small">内置</NTag>
+                <NTag v-if="selectedRelease" :type="statusColor[selectedRelease.release_status] ?? 'default'" size="small">
+                  Release {{ selectedRelease.release_status }}
+                </NTag>
+                <NTag v-if="selectedRelease" size="small" :bordered="false">
+                  v{{ selectedRelease.version }}
+                </NTag>
               </NSpace>
             </template>
             <div class="prose prose-sm max-w-none" v-html="renderedContent" />
           </NCard>
 
-          <NCard title="Release 历史" size="small">
+          <NCard size="small" title="Release 历史">
             <NDataTable
               :columns="releaseColumns"
               :data="releases"
               :pagination="false"
               :bordered="false"
               size="small"
+              :row-props="releaseRowProps"
             />
           </NCard>
         </div>
 
-        <!-- 右侧信息栏 -->
         <div class="flex flex-col gap-3">
-          <NCard size="small" title="基本信息">
+          <NCard size="small" title="技能包">
             <NDescriptions :column="1" size="small" label-placement="left">
               <NDescriptionsItem label="Slug">{{ skill.slug }}</NDescriptionsItem>
-              <NDescriptionsItem label="版本">v{{ skill.version }}</NDescriptionsItem>
               <NDescriptionsItem label="分类">{{ skill.category }}</NDescriptionsItem>
+              <NDescriptionsItem label="可见性">{{ skill.visibility }}</NDescriptionsItem>
+              <NDescriptionsItem label="来源">{{ skill.source_type }}</NDescriptionsItem>
               <NDescriptionsItem label="安装数">{{ skill.install_count }} 次</NDescriptionsItem>
-              <NDescriptionsItem v-if="skill.requires_bins.length > 0" label="需要命令">
-                {{ skill.requires_bins.join(', ') }}
+              <NDescriptionsItem v-if="skill.latest_approved_release" label="当前上架">
+                v{{ skill.latest_approved_release.version }}
               </NDescriptionsItem>
-              <NDescriptionsItem v-if="skill.requires_env.length > 0" label="环境变量">
-                {{ skill.requires_env.join(', ') }}
-              </NDescriptionsItem>
-              <NDescriptionsItem v-if="skill.requires_os.length > 0" label="系统要求">
-                {{ skill.requires_os.join(', ') }}
-              </NDescriptionsItem>
-              <NDescriptionsItem v-if="skill.reviewed_at" label="审核时间">
-                {{ new Date(skill.reviewed_at).toLocaleString('zh-CN') }}
-              </NDescriptionsItem>
-              <NDescriptionsItem v-if="skill.review_note" label="审核备注">
+              <NDescriptionsItem v-if="skill.review_note" label="包审核备注">
                 {{ skill.review_note }}
               </NDescriptionsItem>
             </NDescriptions>
           </NCard>
 
-          <!-- 操作区 -->
+          <NCard v-if="selectedRelease" size="small" title="选中 Release">
+            <NDescriptions :column="1" size="small" label-placement="left">
+              <NDescriptionsItem label="版本">v{{ selectedRelease.version }}</NDescriptionsItem>
+              <NDescriptionsItem label="状态">{{ selectedRelease.release_status }}</NDescriptionsItem>
+              <NDescriptionsItem label="Artifact">{{ selectedRelease.artifact_count }}</NDescriptionsItem>
+              <NDescriptionsItem v-if="selectedRelease.published_at" label="发布时间">
+                {{ new Date(selectedRelease.published_at).toLocaleString('zh-CN') }}
+              </NDescriptionsItem>
+              <NDescriptionsItem v-if="selectedRelease.review_note" label="审核备注">
+                {{ selectedRelease.review_note }}
+              </NDescriptionsItem>
+            </NDescriptions>
+          </NCard>
+
           <NCard size="small" title="操作">
             <NSpace vertical :size="8">
-              <!-- 编辑（draft/rejected 状态） -->
-              <NButton
-                v-if="skill.status === 'draft' || skill.status === 'rejected'"
-                block
-                @click="router.push(`/skills/${skillId}/edit`)"
-              >
-                编辑
+              <NButton v-if="canEditSelectedRelease" block @click="router.push(`/skills/${skillId}/edit?release=${selectedRelease?.id}`)">
+                编辑当前 Draft Release
               </NButton>
 
-              <!-- 提交审核 -->
+              <NButton v-else block @click="router.push(`/skills/${skillId}/edit`)">
+                新建 Release
+              </NButton>
+
               <NButton
-                v-if="skill.status === 'draft' || skill.status === 'rejected'"
+                v-if="canSubmitSelectedRelease"
                 type="primary"
                 block
                 @click="handleSubmitReview"
               >
-                提交审核
+                提交选中 Release 审核
               </NButton>
 
-              <!-- 审核通过/拒绝（admin） -->
-              <template v-if="skill.status === 'pending_review'">
-                <NButton
-                  type="success"
-                  block
-                  @click="() => { reviewAction = 'approve'; reviewNote = ''; showReviewModal = true }"
-                >
-                  通过审核
+              <template v-if="canReviewSelectedRelease">
+                <NButton type="success" block @click="openReview('approve')">
+                  通过选中 Release
                 </NButton>
-                <NButton
-                  type="error"
-                  block
-                  @click="() => { reviewAction = 'reject'; reviewNote = ''; showReviewModal = true }"
-                >
-                  拒绝
+                <NButton type="error" block @click="openReview('reject')">
+                  拒绝选中 Release
                 </NButton>
               </template>
 
-              <!-- 下架/恢复 -->
               <NButton
                 v-if="skill.status === 'approved'"
                 type="warning"
                 block
                 @click="handleDeprecate"
               >
-                下架
+                下架技能包
               </NButton>
               <NButton
                 v-if="skill.status === 'deprecated'"
@@ -297,10 +348,8 @@ onMounted(load)
                 block
                 @click="handleRestore"
               >
-                重新上架
+                恢复技能包
               </NButton>
-
-              <!-- 删除（仅 draft） -->
               <NButton
                 v-if="skill.status === 'draft' && !skill.is_builtin"
                 type="error"
@@ -308,7 +357,7 @@ onMounted(load)
                 ghost
                 @click="handleDelete"
               >
-                删除
+                删除技能包
               </NButton>
             </NSpace>
           </NCard>
@@ -316,11 +365,12 @@ onMounted(load)
       </div>
     </NSpin>
 
-    <!-- 审核弹窗 -->
-    <NModal v-model:show="showReviewModal" preset="dialog"
-      :title="reviewAction === 'approve' ? '通过审核' : '拒绝审核'"
+    <NModal
+      v-model:show="showReviewModal"
+      preset="dialog"
+      :title="reviewAction === 'approve' ? '通过 Release 审核' : '拒绝 Release 审核'"
       :positive-text="reviewAction === 'approve' ? '通过' : '拒绝'"
-      :negative-text="'取消'"
+      negative-text="取消"
       @positive-click="handleReview"
     >
       <div class="py-2">

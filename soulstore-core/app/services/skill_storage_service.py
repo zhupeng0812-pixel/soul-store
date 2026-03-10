@@ -2,6 +2,7 @@ import hashlib
 import os
 import tempfile
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -157,7 +158,7 @@ def generate_download_url(artifact) -> str | None:
     request = oss.GetObjectRequest(bucket=artifact.oss_bucket, key=artifact.oss_key)
     result = client.presign(
         request,
-        expires=settings.skill_download_presign_ttl_seconds,
+        expires=timedelta(seconds=settings.skill_download_presign_ttl_seconds),
         method="GET",
     )
     return result.url

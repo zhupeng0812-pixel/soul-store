@@ -22,6 +22,7 @@
 - 服务端统一部署指南：`docs/helps/server-deployment-guide.md`
 - ECS 基础服务器初始化指南：`docs/helps/ecs-base-server-initialization-guide.md`
 - OpenClaw 插件交付策略：`docs/helps/openclaw-plugin-delivery-strategy.md`
+- Skills 审核规则当前基线：`docs/helps/skills-review-rules-current-baseline.md`
 - 大规模后端架构升级方案：`docs/plans/ops/ops-001-large-scale-backend-architecture-upgrade-plan-v1.md`
 - sec-008 Token 治理技术说明：`docs/plans/sec/sec-008-token-governance-technical-note.md`
 - `soulstore-core` 100 并发性能评估：`docs/issues/iss-002-soulstore-core-100-concurrency-performance-assessment-20260309.md`

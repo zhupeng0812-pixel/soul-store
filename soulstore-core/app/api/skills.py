@@ -1,14 +1,17 @@
 """Skills API - package/release/artifact/install lifecycle."""
+import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel as _BaseModel
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm.attributes import NO_VALUE
 
 from app.auth.deps import get_current_user
 from app.db.database import get_db
@@ -35,7 +38,14 @@ from app.schemas.skill import (
 )
 from app.services import openclaw_service as oc_svc
 from app.services.bridge_connection_pool import bridge_pool
-from app.services.skill_bundle_service import build_bundle_archive, validate_bundle_inputs
+from app.services.skill_bundle_service import (
+    BundleValidationResult,
+    ParsedBundleArchive,
+    build_bundle_archive,
+    parse_bundle_archive,
+    validate_bundle_archive,
+    validate_bundle_inputs,
+)
 from app.services.skill_storage_service import (
     build_artifact_manifest,
     generate_download_url,
@@ -44,6 +54,8 @@ from app.services.skill_storage_service import (
 )
 
 router = APIRouter(tags=["skills"])
+_VALID_SKILL_CATEGORIES = {"tool", "strategy", "integration", "workflow"}
+_VALID_SKILL_VISIBILITIES = {"private", "org", "public"}
 
 
 def _now() -> datetime:
@@ -78,6 +90,159 @@ def _check_delete_allowed(skill: Skill) -> None:
             status_code=status.HTTP_409_CONFLICT,
             detail="Only 'draft' skills can be deleted",
         )
+
+
+def _parse_json_string_list(raw_value: str | None, field_name: str) -> list[str] | None:
+    if raw_value is None or raw_value == "":
+        return None
+    try:
+        parsed = json.loads(raw_value)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{field_name} must be a JSON array",
+        ) from exc
+    if not isinstance(parsed, list) or any(not isinstance(item, str) for item in parsed):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{field_name} must be a JSON array of strings",
+        )
+    return [item.strip() for item in parsed if item and item.strip()]
+
+
+def _parse_json_object(raw_value: str | None, field_name: str) -> dict | None:
+    if raw_value is None or raw_value == "":
+        return None
+    try:
+        parsed = json.loads(raw_value)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{field_name} must be a JSON object",
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{field_name} must be a JSON object",
+        )
+    return parsed
+
+
+def _title_from_slug(slug: str) -> str:
+    normalized = slug.replace("_", " ").replace("-", " ").strip()
+    return normalized or slug
+
+
+def _validate_skill_category(category: str) -> str:
+    if category not in _VALID_SKILL_CATEGORIES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"category must be one of {sorted(_VALID_SKILL_CATEGORIES)}",
+        )
+    return category
+
+
+def _validate_skill_visibility(visibility: str) -> str:
+    if visibility not in _VALID_SKILL_VISIBILITIES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"visibility must be one of {sorted(_VALID_SKILL_VISIBILITIES)}",
+        )
+    return visibility
+
+
+def _bundle_manifest_requires(parsed_bundle: ParsedBundleArchive) -> tuple[list[str], list[str], list[str]]:
+    requires = (parsed_bundle.uploaded_manifest.get("requires") or {})
+    return (
+        [str(item) for item in requires.get("env") or []],
+        [str(item) for item in requires.get("bins") or []],
+        [str(item) for item in requires.get("os") or []],
+    )
+
+
+def _resolve_uploaded_slug(parsed_bundle: ParsedBundleArchive, override: str | None) -> str:
+    manifest_slug = str(parsed_bundle.uploaded_manifest.get("slug") or "").strip()
+    skill_md_slug = str(parsed_bundle.parsed_skill_md.get("slug") or "").strip()
+    if manifest_slug and skill_md_slug and manifest_slug != skill_md_slug:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="bundle slug mismatch between SKILL.md and soulstore-manifest.json",
+        )
+    slug = (override or manifest_slug or skill_md_slug).strip()
+    if not slug:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="slug is required (either in SKILL.md frontmatter, soulstore-manifest.json, or form field)",
+        )
+    return slug
+
+
+def _resolve_uploaded_version(parsed_bundle: ParsedBundleArchive, override: str | None) -> str:
+    manifest_version = str(parsed_bundle.uploaded_manifest.get("version") or "").strip()
+    skill_md_version = str(parsed_bundle.parsed_skill_md.get("version") or "").strip()
+    if manifest_version and skill_md_version and manifest_version != skill_md_version:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="bundle version mismatch between SKILL.md and soulstore-manifest.json",
+        )
+    version = (override or manifest_version or skill_md_version).strip()
+    if not version:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="version is required",
+        )
+    return version
+
+
+def _resolve_uploaded_requires(
+    parsed_bundle: ParsedBundleArchive,
+    *,
+    requires_env: list[str] | None,
+    requires_bins: list[str] | None,
+    requires_os: list[str] | None,
+) -> tuple[list[str], list[str], list[str]]:
+    manifest_env, manifest_bins, manifest_os = _bundle_manifest_requires(parsed_bundle)
+    parsed_meta = parsed_bundle.parsed_skill_md
+    resolved_env = requires_env if requires_env is not None else (manifest_env or parsed_meta.get("requires_env", []))
+    resolved_bins = requires_bins if requires_bins is not None else (manifest_bins or parsed_meta.get("requires_bins", []))
+    resolved_os = requires_os if requires_os is not None else (manifest_os or parsed_meta.get("requires_os", []))
+    return list(resolved_env or []), list(resolved_bins or []), list(resolved_os or [])
+
+
+def _assert_uploaded_bundle_matches_skill(skill: Skill, parsed_bundle: ParsedBundleArchive) -> None:
+    bundle_slug = _resolve_uploaded_slug(parsed_bundle, None)
+    if bundle_slug != skill.slug:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"bundle slug '{bundle_slug}' does not match skill slug '{skill.slug}'",
+        )
+
+
+async def _read_uploaded_bundle(bundle: UploadFile) -> ParsedBundleArchive:
+    body = await bundle.read()
+    filename = bundle.filename or "skill-bundle.zip"
+    try:
+        return parse_bundle_archive(filename=filename, body=body)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+def _build_upload_source_ref(
+    *,
+    bundle: UploadFile,
+    parsed_bundle: ParsedBundleArchive,
+    extra_source_ref: dict | None = None,
+) -> dict:
+    source_ref = dict(extra_source_ref or {})
+    source_ref["upload"] = {
+        "filename": parsed_bundle.upload_filename,
+        "content_type": bundle.content_type,
+        "archive_sha256": parsed_bundle.upload_sha256,
+        "archive_size": parsed_bundle.upload_size,
+    }
+    if parsed_bundle.uploaded_manifest:
+        source_ref["uploaded_manifest"] = parsed_bundle.uploaded_manifest
+    return source_ref
 
 
 def _compatibility_from_skill(skill: Skill, instance) -> dict:
@@ -115,8 +280,10 @@ async def _get_skill_or_404(
     query = query.execution_options(populate_existing=True)
     if with_releases:
         query = query.options(
-            selectinload(Skill.latest_release).selectinload(SkillRelease.artifacts),
-            selectinload(Skill.latest_approved_release).selectinload(SkillRelease.artifacts),
+            joinedload(Skill.latest_release).selectinload(SkillRelease.artifacts),
+            joinedload(Skill.latest_release).joinedload(SkillRelease.skill),
+            joinedload(Skill.latest_approved_release).selectinload(SkillRelease.artifacts),
+            joinedload(Skill.latest_approved_release).joinedload(SkillRelease.skill),
         )
     result = await db.execute(query)
     skill = result.scalar_one_or_none()
@@ -133,7 +300,8 @@ async def _get_release_or_404(
     if with_artifacts:
         query = query.options(
             selectinload(SkillRelease.artifacts),
-            selectinload(SkillRelease.skill),
+            joinedload(SkillRelease.skill).joinedload(Skill.latest_release),
+            joinedload(SkillRelease.skill).joinedload(Skill.latest_approved_release),
         )
     result = await db.execute(query)
     release = result.scalar_one_or_none()
@@ -177,14 +345,48 @@ def _artifact_to_response(artifact: SkillArtifact) -> SkillArtifactResponse:
     )
 
 
+def _loaded_relationship(obj, attr: str):
+    value = sa_inspect(obj).attrs[attr].loaded_value
+    return None if value is NO_VALUE else value
+
+
+def _skill_to_list_item(skill: Skill) -> SkillListItem:
+    latest_release = _loaded_relationship(skill, "latest_release")
+    latest_approved_release = _loaded_relationship(skill, "latest_approved_release")
+    return SkillListItem(
+        id=skill.id,
+        slug=skill.slug,
+        display_name=skill.display_name,
+        description=skill.description,
+        version=skill.version,
+        category=skill.category,
+        tags=list(skill.tags or []),
+        status=skill.status,
+        is_builtin=skill.is_builtin,
+        install_count=skill.install_count,
+        created_at=skill.created_at,
+        requires_bins=list(skill.requires_bins or []),
+        requires_env=list(skill.requires_env or []),
+        source_type=skill.source_type,
+        visibility=skill.visibility,
+        latest_release_id=skill.latest_release_id,
+        latest_approved_release_id=skill.latest_approved_release_id,
+        latest_release_status=latest_release.release_status if latest_release else None,
+        latest_approved_version=latest_approved_release.version if latest_approved_release else None,
+    )
+
+
 def _release_to_response(release: SkillRelease) -> SkillReleaseResponse:
-    artifacts = [_artifact_to_response(a) for a in (release.artifacts or [])]
+    artifacts = [_artifact_to_response(a) for a in (_loaded_relationship(release, "artifacts") or [])]
+    release_skill = _loaded_relationship(release, "skill")
     return SkillReleaseResponse(
         id=release.id,
         skill_id=release.skill_id,
         version=release.version,
         release_status=release.release_status,
         manifest_json=release.manifest_json or {},
+        skill_content_snapshot=release.skill_content_snapshot,
+        extra_files_snapshot=release.extra_files_snapshot or {},
         source_ref_json=release.source_ref_json or {},
         validation_summary=release.validation_summary or {},
         review_note=release.review_note,
@@ -197,14 +399,17 @@ def _release_to_response(release: SkillRelease) -> SkillReleaseResponse:
         created_at=release.created_at,
         updated_at=release.updated_at,
         artifacts=artifacts,
+        skill=_skill_to_list_item(release_skill) if release_skill else None,
     )
 
 
 def _skill_to_response(skill: Skill) -> SkillResponse:
-    latest_release = _release_to_response(skill.latest_release) if skill.latest_release else None
+    latest_release_obj = _loaded_relationship(skill, "latest_release")
+    latest_approved_release_obj = _loaded_relationship(skill, "latest_approved_release")
+    latest_release = _release_to_response(latest_release_obj) if latest_release_obj else None
     latest_approved_release = (
-        _release_to_response(skill.latest_approved_release)
-        if skill.latest_approved_release
+        _release_to_response(latest_approved_release_obj)
+        if latest_approved_release_obj
         else None
     )
     return SkillResponse(
@@ -273,7 +478,7 @@ async def _create_release_artifact(
     skill: Skill,
     version: str,
     skill_content: str,
-    extra_files: dict[str, str],
+    extra_files: dict | None,
     requires_env: list[str],
     requires_bins: list[str],
     requires_os: list[str],
@@ -284,21 +489,27 @@ async def _create_release_artifact(
     reviewed_at: datetime | None = None,
     review_note: str | None = None,
     published_at: datetime | None = None,
+    prepared_validation: BundleValidationResult | None = None,
+    prepared_bundle_bytes: bytes | None = None,
 ) -> SkillRelease:
-    validation = validate_bundle_inputs(
-        slug=skill.slug,
-        version=version,
-        skill_content=skill_content,
-        extra_files=extra_files,
-        requires_env=requires_env,
-        requires_bins=requires_bins,
-        requires_os=requires_os,
-        source_type=skill.source_type,
-    )
-    bundle_bytes, validation = build_bundle_archive(
-        skill_content=skill_content,
-        validation=validation,
-    )
+    validation = prepared_validation
+    bundle_bytes = prepared_bundle_bytes
+    if validation is None:
+        validation = validate_bundle_inputs(
+            slug=skill.slug,
+            version=version,
+            skill_content=skill_content,
+            extra_files=extra_files,
+            requires_env=requires_env,
+            requires_bins=requires_bins,
+            requires_os=requires_os,
+            source_type=skill.source_type,
+        )
+    if bundle_bytes is None:
+        bundle_bytes, validation = build_bundle_archive(
+            skill_content=skill_content,
+            validation=validation,
+        )
     object_key, stored = store_skill_bundle(
         slug=skill.slug,
         version=version,
@@ -352,26 +563,32 @@ async def _refresh_release_bundle(
     release: SkillRelease,
     skill: Skill,
     skill_content: str,
-    extra_files: dict[str, str],
+    extra_files: dict | None,
     requires_env: list[str],
     requires_bins: list[str],
     requires_os: list[str],
     source_ref_json: dict | None = None,
+    prepared_validation: BundleValidationResult | None = None,
+    prepared_bundle_bytes: bytes | None = None,
 ) -> SkillRelease:
-    validation = validate_bundle_inputs(
-        slug=skill.slug,
-        version=release.version,
-        skill_content=skill_content,
-        extra_files=extra_files,
-        requires_env=requires_env,
-        requires_bins=requires_bins,
-        requires_os=requires_os,
-        source_type=skill.source_type,
-    )
-    bundle_bytes, validation = build_bundle_archive(
-        skill_content=skill_content,
-        validation=validation,
-    )
+    validation = prepared_validation
+    bundle_bytes = prepared_bundle_bytes
+    if validation is None:
+        validation = validate_bundle_inputs(
+            slug=skill.slug,
+            version=release.version,
+            skill_content=skill_content,
+            extra_files=extra_files,
+            requires_env=requires_env,
+            requires_bins=requires_bins,
+            requires_os=requires_os,
+            source_type=skill.source_type,
+        )
+    if bundle_bytes is None:
+        bundle_bytes, validation = build_bundle_archive(
+            skill_content=skill_content,
+            validation=validation,
+        )
     object_key, stored = store_skill_bundle(
         slug=skill.slug,
         version=release.version,
@@ -497,7 +714,7 @@ def _sync_skill_after_release_transition(skill: Skill, release: SkillRelease) ->
 
 def _instance_skill_to_response(inst_skill: InstanceSkill) -> InstanceSkillResponse:
     release = _release_to_response(inst_skill.release) if inst_skill.release else None
-    skill = SkillListItem.model_validate(inst_skill.skill) if inst_skill.skill else None
+    skill = _skill_to_list_item(inst_skill.skill) if inst_skill.skill else None
     return InstanceSkillResponse(
         id=inst_skill.id,
         instance_id=inst_skill.instance_id,
@@ -520,6 +737,21 @@ def _instance_payload_for_bridge(inst_skill: InstanceSkill) -> dict:
     release = inst_skill.release
     if not release:
         raise HTTPException(status_code=500, detail="Installed skill release is missing")
+    artifacts = []
+    for artifact in release.artifacts or []:
+        download_url = generate_download_url(artifact)
+        artifacts.append(
+            {
+                "id": str(artifact.id),
+                "artifact_type": artifact.artifact_type,
+                "sha256": artifact.sha256,
+                "size": artifact.size,
+                "compressed_size": artifact.compressed_size,
+                "storage_backend": artifact.storage_backend,
+                "download_url": download_url,
+                "download_path": None if download_url else f"/api/v1/skill-artifacts/{artifact.id}/download",
+            }
+        )
     return {
         "type": "event",
         "event": "skill.install",
@@ -528,6 +760,7 @@ def _instance_payload_for_bridge(inst_skill: InstanceSkill) -> dict:
         "version": release.version,
         "skill_content": release.skill_content_snapshot,
         "extra_files": release.extra_files_snapshot or {},
+        "artifacts": artifacts,
         "config": inst_skill.config or {},
     }
 
@@ -542,7 +775,10 @@ async def list_skills(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    query = select(Skill)
+    query = select(Skill).options(
+        joinedload(Skill.latest_release),
+        joinedload(Skill.latest_approved_release),
+    )
     if not _is_admin(current_user):
         query = query.where(Skill.status == "approved")
     elif status_filter:
@@ -560,7 +796,163 @@ async def list_skills(
     query = query.order_by(Skill.is_builtin.desc(), Skill.install_count.desc(), Skill.created_at.desc())
     query = query.limit(limit).offset(offset)
     result = await db.execute(query)
-    return [SkillListItem.model_validate(skill) for skill in result.scalars().all()]
+    return [_skill_to_list_item(skill) for skill in result.scalars().all()]
+
+
+@router.get("/skill-releases", response_model=list[SkillReleaseResponse])
+async def list_all_skill_releases(
+    status_filter: str | None = Query(None, alias="status"),
+    skill_id: uuid.UUID | None = Query(None),
+    q: str | None = Query(None),
+    limit: int = Query(50, le=200),
+    offset: int = Query(0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = (
+        select(SkillRelease)
+        .join(Skill, Skill.id == SkillRelease.skill_id)
+        .options(
+            selectinload(SkillRelease.artifacts),
+            joinedload(SkillRelease.skill).joinedload(Skill.latest_release),
+            joinedload(SkillRelease.skill).joinedload(Skill.latest_approved_release),
+        )
+    )
+    if not _is_admin(current_user):
+        query = query.where(
+            Skill.status == "approved",
+            SkillRelease.release_status == "approved",
+        )
+    elif status_filter:
+        query = query.where(SkillRelease.release_status == status_filter)
+    if skill_id:
+        query = query.where(SkillRelease.skill_id == skill_id)
+    if q:
+        query = query.where(
+            or_(
+                Skill.display_name.ilike(f"%{q}%"),
+                Skill.description.ilike(f"%{q}%"),
+                Skill.slug.ilike(f"%{q}%"),
+                SkillRelease.version.ilike(f"%{q}%"),
+            )
+        )
+    query = query.order_by(SkillRelease.created_at.desc()).limit(limit).offset(offset)
+    result = await db.execute(query)
+    return [_release_to_response(release) for release in result.scalars().all()]
+
+
+@router.post("/skills/upload-bundle", response_model=SkillResponse, status_code=status.HTTP_201_CREATED)
+async def upload_skill_bundle(
+    bundle: UploadFile = File(...),
+    display_name: str | None = Form(None),
+    category: str = Form("tool"),
+    tags: str | None = Form(None),
+    slug: str | None = Form(None),
+    description: str | None = Form(None),
+    visibility: str = Form("private"),
+    source_type: str = Form("upload_bundle"),
+    requires_env: str | None = Form(None),
+    requires_bins: str | None = Form(None),
+    requires_os: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _validate_skill_category(category)
+    _validate_skill_visibility(visibility)
+
+    parsed_bundle = await _read_uploaded_bundle(bundle)
+    resolved_slug = _resolve_uploaded_slug(parsed_bundle, slug)
+    existing = await db.execute(select(Skill).where(Skill.slug == resolved_slug))
+    if existing.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Skill with slug '{resolved_slug}' already exists",
+        )
+
+    resolved_version = _resolve_uploaded_version(parsed_bundle, None)
+    parsed_tags = _parse_json_string_list(tags, "tags") or []
+    parsed_requires_env = _parse_json_string_list(requires_env, "requires_env")
+    parsed_requires_bins = _parse_json_string_list(requires_bins, "requires_bins")
+    parsed_requires_os = _parse_json_string_list(requires_os, "requires_os")
+    resolved_requires_env, resolved_requires_bins, resolved_requires_os = _resolve_uploaded_requires(
+        parsed_bundle,
+        requires_env=parsed_requires_env,
+        requires_bins=parsed_requires_bins,
+        requires_os=parsed_requires_os,
+    )
+    validation = validate_bundle_archive(
+        parsed_bundle=parsed_bundle,
+        slug=resolved_slug,
+        version=resolved_version,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        source_type=source_type,
+    )
+    bundle_bytes, validation = build_bundle_archive(
+        skill_content=parsed_bundle.skill_content,
+        validation=validation,
+    )
+    resolved_display_name = (
+        (display_name or "").strip()
+        or str(parsed_bundle.uploaded_manifest.get("display_name") or "").strip()
+        or _title_from_slug(resolved_slug)
+    )
+    resolved_description = (
+        description
+        if description is not None
+        else parsed_bundle.parsed_skill_md.get("description") or None
+    )
+
+    skill = Skill(
+        slug=resolved_slug,
+        display_name=resolved_display_name,
+        description=resolved_description,
+        version=resolved_version,
+        author_id=current_user.id,
+        category=category,
+        tags=parsed_tags,
+        status="draft",
+        source_type=source_type,
+        visibility=visibility,
+        skill_content=parsed_bundle.skill_content,
+        extra_files=validation.normalized_extra_files,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        is_builtin=False,
+    )
+    db.add(skill)
+    await db.flush()
+
+    release = await _create_release_artifact(
+        db=db,
+        skill=skill,
+        version=resolved_version,
+        skill_content=parsed_bundle.skill_content,
+        extra_files=validation.normalized_extra_files,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        created_by=current_user.id,
+        release_status="draft",
+        source_ref_json=_build_upload_source_ref(bundle=bundle, parsed_bundle=parsed_bundle),
+        prepared_validation=validation,
+        prepared_bundle_bytes=bundle_bytes,
+    )
+    skill.latest_release_id = release.id
+    db.add(
+        _create_review_event(
+            release_id=release.id,
+            action="created",
+            actor_id=current_user.id,
+            note="Created from uploaded skill bundle",
+            validation_summary=release.validation_summary,
+        )
+    )
+    await db.flush()
+    skill = await _get_skill_or_404(db, skill.id, with_releases=True)
+    return _skill_to_response(skill)
 
 
 @router.post("/skills", response_model=SkillResponse, status_code=status.HTTP_201_CREATED)
@@ -659,6 +1051,116 @@ async def get_skill(
     return _skill_to_response(skill)
 
 
+@router.put("/skills/{skill_id}/upload-bundle", response_model=SkillResponse)
+async def upload_skill_bundle_to_draft(
+    skill_id: uuid.UUID,
+    bundle: UploadFile = File(...),
+    display_name: str | None = Form(None),
+    category: str | None = Form(None),
+    tags: str | None = Form(None),
+    description: str | None = Form(None),
+    visibility: str | None = Form(None),
+    version: str | None = Form(None),
+    requires_env: str | None = Form(None),
+    requires_bins: str | None = Form(None),
+    requires_os: str | None = Form(None),
+    source_ref: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    skill = await _get_skill_or_404(db, skill_id, with_releases=True)
+    await _ensure_release_backfill(db, skill)
+    _check_edit_allowed(skill)
+
+    release = _target_release_for_legacy_review(skill)
+    if not release or release.release_status not in {"draft", "rejected"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Editable draft release not found")
+
+    parsed_bundle = await _read_uploaded_bundle(bundle)
+    _assert_uploaded_bundle_matches_skill(skill, parsed_bundle)
+    resolved_version = _resolve_uploaded_version(parsed_bundle, version)
+    if resolved_version != release.version:
+        conflict = await db.execute(
+            select(SkillRelease).where(
+                SkillRelease.skill_id == skill.id,
+                SkillRelease.version == resolved_version,
+                SkillRelease.id != release.id,
+            )
+        )
+        if conflict.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Release version '{resolved_version}' already exists",
+            )
+        release.version = resolved_version
+
+    parsed_requires_env = _parse_json_string_list(requires_env, "requires_env")
+    parsed_requires_bins = _parse_json_string_list(requires_bins, "requires_bins")
+    parsed_requires_os = _parse_json_string_list(requires_os, "requires_os")
+    resolved_requires_env, resolved_requires_bins, resolved_requires_os = _resolve_uploaded_requires(
+        parsed_bundle,
+        requires_env=parsed_requires_env,
+        requires_bins=parsed_requires_bins,
+        requires_os=parsed_requires_os,
+    )
+    validation = validate_bundle_archive(
+        parsed_bundle=parsed_bundle,
+        slug=skill.slug,
+        version=release.version,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        source_type=skill.source_type,
+    )
+    bundle_bytes, validation = build_bundle_archive(
+        skill_content=parsed_bundle.skill_content,
+        validation=validation,
+    )
+
+    if category is not None:
+        skill.category = _validate_skill_category(category)
+    if visibility is not None:
+        skill.visibility = _validate_skill_visibility(visibility)
+    if display_name is not None:
+        skill.display_name = display_name.strip() or skill.display_name
+    parsed_tags = _parse_json_string_list(tags, "tags")
+    if parsed_tags is not None:
+        skill.tags = parsed_tags
+
+    skill.description = (
+        description
+        if description is not None
+        else parsed_bundle.parsed_skill_md.get("description") or skill.description
+    )
+    skill.skill_content = parsed_bundle.skill_content
+    skill.extra_files = validation.normalized_extra_files
+    skill.requires_env = resolved_requires_env
+    skill.requires_bins = resolved_requires_bins
+    skill.requires_os = resolved_requires_os
+    skill.version = release.version
+    skill.updated_at = _now()
+
+    await _refresh_release_bundle(
+        release=release,
+        skill=skill,
+        skill_content=parsed_bundle.skill_content,
+        extra_files=validation.normalized_extra_files,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        source_ref_json=_build_upload_source_ref(
+            bundle=bundle,
+            parsed_bundle=parsed_bundle,
+            extra_source_ref=_parse_json_object(source_ref, "source_ref"),
+        ),
+        prepared_validation=validation,
+        prepared_bundle_bytes=bundle_bytes,
+    )
+    await db.flush()
+    skill = await _get_skill_or_404(db, skill_id, with_releases=True)
+    return _skill_to_response(skill)
+
+
 @router.put("/skills/{skill_id}", response_model=SkillResponse)
 async def update_skill(
     skill_id: uuid.UUID,
@@ -685,6 +1187,24 @@ async def update_skill(
         skill.tags = update_data["tags"]
     if "visibility" in update_data:
         skill.visibility = update_data["visibility"]
+
+    bundle_fields = {"skill_content", "extra_files", "requires_env", "requires_bins", "requires_os", "version"}
+    bundle_changed = any(field in update_data for field in bundle_fields)
+    if "description" in update_data and not bundle_changed:
+        skill.description = update_data["description"]
+    if not bundle_changed:
+        skill.updated_at = _now()
+        await db.flush()
+        skill = await _get_skill_or_404(db, skill_id, with_releases=True)
+        return _skill_to_response(skill)
+
+    if "extra_files" not in update_data and any(
+        isinstance(value, dict) for value in (release.extra_files_snapshot or {}).values()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This draft contains uploaded bundle files. Re-upload the bundle to modify release contents.",
+        )
 
     skill_content = update_data.get("skill_content", release.skill_content_snapshot)
     extra_files = update_data.get("extra_files", release.extra_files_snapshot or {})
@@ -768,12 +1288,114 @@ async def list_skill_releases(
     await _ensure_release_backfill(db, skill)
     result = await db.execute(
         select(SkillRelease)
-        .options(selectinload(SkillRelease.artifacts))
+        .options(
+            selectinload(SkillRelease.artifacts),
+            joinedload(SkillRelease.skill).joinedload(Skill.latest_release),
+            joinedload(SkillRelease.skill).joinedload(Skill.latest_approved_release),
+        )
         .where(SkillRelease.skill_id == skill_id)
         .order_by(SkillRelease.created_at.desc())
     )
     releases = result.scalars().all()
     return [_release_to_response(release) for release in releases]
+
+
+@router.post(
+    "/skills/{skill_id}/releases/upload-bundle",
+    response_model=SkillReleaseResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_skill_release_bundle(
+    skill_id: uuid.UUID,
+    bundle: UploadFile = File(...),
+    version: str | None = Form(None),
+    description: str | None = Form(None),
+    requires_env: str | None = Form(None),
+    requires_bins: str | None = Form(None),
+    requires_os: str | None = Form(None),
+    source_ref: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    skill = await _get_skill_or_404(db, skill_id, with_releases=True)
+    await _ensure_release_backfill(db, skill)
+
+    parsed_bundle = await _read_uploaded_bundle(bundle)
+    _assert_uploaded_bundle_matches_skill(skill, parsed_bundle)
+    resolved_version = _resolve_uploaded_version(parsed_bundle, version)
+    existing = await db.execute(
+        select(SkillRelease).where(SkillRelease.skill_id == skill.id, SkillRelease.version == resolved_version)
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Release version '{resolved_version}' already exists",
+        )
+
+    parsed_requires_env = _parse_json_string_list(requires_env, "requires_env")
+    parsed_requires_bins = _parse_json_string_list(requires_bins, "requires_bins")
+    parsed_requires_os = _parse_json_string_list(requires_os, "requires_os")
+    resolved_requires_env, resolved_requires_bins, resolved_requires_os = _resolve_uploaded_requires(
+        parsed_bundle,
+        requires_env=parsed_requires_env,
+        requires_bins=parsed_requires_bins,
+        requires_os=parsed_requires_os,
+    )
+    validation = validate_bundle_archive(
+        parsed_bundle=parsed_bundle,
+        slug=skill.slug,
+        version=resolved_version,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        source_type=skill.source_type,
+    )
+    bundle_bytes, validation = build_bundle_archive(
+        skill_content=parsed_bundle.skill_content,
+        validation=validation,
+    )
+    resolved_description = (
+        description
+        if description is not None
+        else parsed_bundle.parsed_skill_md.get("description") or skill.description
+    )
+
+    release = await _create_release_artifact(
+        db=db,
+        skill=skill,
+        version=resolved_version,
+        skill_content=parsed_bundle.skill_content,
+        extra_files=validation.normalized_extra_files,
+        requires_env=resolved_requires_env,
+        requires_bins=resolved_requires_bins,
+        requires_os=resolved_requires_os,
+        created_by=current_user.id,
+        release_status="draft",
+        source_ref_json=_build_upload_source_ref(
+            bundle=bundle,
+            parsed_bundle=parsed_bundle,
+            extra_source_ref=_parse_json_object(source_ref, "source_ref"),
+        ),
+        prepared_validation=validation,
+        prepared_bundle_bytes=bundle_bytes,
+    )
+    skill.latest_release_id = release.id
+    if not skill.latest_approved_release_id:
+        skill.description = resolved_description
+        skill.status = "draft"
+        _apply_skill_snapshot(skill, release)
+    db.add(
+        _create_review_event(
+            release_id=release.id,
+            action="created",
+            actor_id=current_user.id,
+            note="Created from uploaded skill bundle",
+            validation_summary=release.validation_summary,
+        )
+    )
+    await db.flush()
+    release = await _get_release_or_404(db, release.id)
+    return _release_to_response(release)
 
 
 @router.post("/skills/{skill_id}/releases", response_model=SkillReleaseResponse, status_code=status.HTTP_201_CREATED)
@@ -1113,7 +1735,8 @@ async def list_instance_skills(
     result = await db.execute(
         select(InstanceSkill)
         .options(
-            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
             selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
         )
         .where(InstanceSkill.instance_id == instance_id)
@@ -1135,7 +1758,10 @@ async def list_instance_skill_catalog(
 
     result = await db.execute(
         select(Skill)
-        .options(selectinload(Skill.latest_approved_release).selectinload(SkillRelease.artifacts))
+        .options(
+            joinedload(Skill.latest_release),
+            joinedload(Skill.latest_approved_release).selectinload(SkillRelease.artifacts),
+        )
         .where(Skill.status == "approved")
         .order_by(Skill.install_count.desc(), Skill.created_at.desc())
     )
@@ -1147,7 +1773,7 @@ async def list_instance_skill_catalog(
         compatibility = _compatibility_from_skill(skill, instance)
         items.append(
             InstanceSkillCatalogItem(
-                skill=SkillListItem.model_validate(skill),
+                skill=_skill_to_list_item(skill),
                 latest_approved_release=(
                     _release_to_response(skill.latest_approved_release)
                     if skill.latest_approved_release
@@ -1190,7 +1816,8 @@ async def install_skill(
     existing = await db.execute(
         select(InstanceSkill)
         .options(
-            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
             selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
         )
         .where(
@@ -1217,7 +1844,8 @@ async def install_skill(
             await db.execute(
                 select(InstanceSkill)
                 .options(
-                    selectinload(InstanceSkill.skill),
+                    selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+                    selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
                     selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
                 )
                 .where(InstanceSkill.id == inst_skill.id)
@@ -1244,8 +1872,9 @@ async def install_skill(
             await db.execute(
                 select(InstanceSkill)
                 .options(
-                    selectinload(InstanceSkill.skill),
-                    selectinload(InstanceSkill.release),
+                    selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+                    selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
+                    selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
                 )
                 .where(InstanceSkill.id == inst_skill.id)
             )
@@ -1256,7 +1885,8 @@ async def install_skill(
         await db.execute(
             select(InstanceSkill)
             .options(
-                selectinload(InstanceSkill.skill),
+                selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+                selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
                 selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
             )
             .where(InstanceSkill.id == inst_skill.id)
@@ -1279,7 +1909,10 @@ async def uninstall_skill(
 
     result = await db.execute(
         select(InstanceSkill)
-        .options(selectinload(InstanceSkill.skill))
+        .options(
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
+        )
         .where(
             InstanceSkill.instance_id == instance_id,
             InstanceSkill.skill_id == skill_id,
@@ -1325,7 +1958,8 @@ async def update_instance_skill(
     result = await db.execute(
         select(InstanceSkill)
         .options(
-            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
             selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
         )
         .where(
@@ -1386,7 +2020,8 @@ async def report_instance_skill_sync(
     query = (
         select(InstanceSkill)
         .options(
-            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+            selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
             selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
         )
         .where(InstanceSkill.instance_id == instance_id)

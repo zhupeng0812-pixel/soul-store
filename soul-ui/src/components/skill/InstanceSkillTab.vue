@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import {
   NButton,
   NTag,
@@ -23,9 +23,10 @@ import SkillInstallDialog from './SkillInstallDialog.vue'
 interface Props {
   instanceId: string
 }
-const props = defineProps<Props>()
 
+const props = defineProps<Props>()
 const message = useMessage()
+
 const instanceSkills = ref<InstanceSkillResponse[]>([])
 const loading = ref(true)
 const showInstallDialog = ref(false)
@@ -33,12 +34,19 @@ const showConfigModal = ref(false)
 const editingSkill = ref<InstanceSkillResponse | null>(null)
 const editingConfig = ref('')
 
+const runtimeTagType: Record<string, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
+  pending: 'info',
+  synced: 'success',
+  failed: 'error',
+  disabled: 'default',
+}
+
 async function load() {
   loading.value = true
   try {
     instanceSkills.value = await listInstanceSkills(props.instanceId)
   } catch {
-    message.error('加载技能列表失败')
+    message.error('加载实例技能失败')
   } finally {
     loading.value = false
   }
@@ -49,8 +57,8 @@ async function handleToggleEnabled(instSkill: InstanceSkillResponse) {
     const updated = await updateInstanceSkill(props.instanceId, instSkill.skill_id, {
       enabled: !instSkill.enabled,
     })
-    const idx = instanceSkills.value.findIndex(s => s.id === instSkill.id)
-    if (idx !== -1) instanceSkills.value[idx] = updated
+    const index = instanceSkills.value.findIndex(item => item.id === instSkill.id)
+    if (index !== -1) instanceSkills.value[index] = updated
   } catch {
     message.error('切换状态失败')
   }
@@ -59,7 +67,7 @@ async function handleToggleEnabled(instSkill: InstanceSkillResponse) {
 async function handleUninstall(instSkill: InstanceSkillResponse) {
   try {
     await uninstallSkill(props.instanceId, instSkill.skill_id)
-    instanceSkills.value = instanceSkills.value.filter(s => s.id !== instSkill.id)
+    instanceSkills.value = instanceSkills.value.filter(item => item.id !== instSkill.id)
     message.success('已卸载')
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
@@ -78,20 +86,22 @@ async function saveConfig() {
   try {
     const config = JSON.parse(editingConfig.value)
     const updated = await updateInstanceSkill(props.instanceId, editingSkill.value.skill_id, { config })
-    const idx = instanceSkills.value.findIndex(s => s.id === editingSkill.value!.id)
-    if (idx !== -1) instanceSkills.value[idx] = updated
+    const index = instanceSkills.value.findIndex(item => item.id === editingSkill.value?.id)
+    if (index !== -1) instanceSkills.value[index] = updated
     message.success('配置已保存')
     showConfigModal.value = false
-  } catch (e) {
-    if (e instanceof SyntaxError) {
+  } catch (error) {
+    if (error instanceof SyntaxError) {
       message.error('JSON 格式错误，请检查')
-    } else {
-      message.error('保存配置失败')
+      return
     }
+    message.error('保存配置失败')
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+})
 </script>
 
 <template>
@@ -99,63 +109,83 @@ onMounted(load)
     <div class="mb-3 flex items-center justify-between">
       <span class="text-sm font-medium text-gray-600">已安装 {{ instanceSkills.length }} 个技能</span>
       <NButton type="primary" size="small" @click="showInstallDialog = true">
-        安装技能
+        安装 / 升级技能
       </NButton>
     </div>
 
     <NSpin :show="loading">
       <NEmpty v-if="!loading && instanceSkills.length === 0" description="暂未安装任何技能" />
-      <div v-else class="flex flex-col gap-2">
+      <div v-else class="flex flex-col gap-3">
         <div
-          v-for="is in instanceSkills"
-          :key="is.id"
-          class="flex items-center justify-between rounded-lg border bg-white px-4 py-3"
+          v-for="item in instanceSkills"
+          :key="item.id"
+          class="rounded-lg border bg-white px-4 py-3"
         >
-          <div class="flex-1 min-w-0">
-            <div class="flex items-center gap-2">
-              <span class="font-medium text-gray-800">{{ is.skill?.display_name ?? is.skill_id }}</span>
-              <span class="text-sm text-gray-400" v-if="is.skill">v{{ is.skill.version }}</span>
-              <NTag v-if="is.skill?.is_builtin" type="info" size="tiny">内置</NTag>
-              <NTag :type="is.enabled ? 'success' : 'default'" size="tiny">
-                {{ is.enabled ? '启用' : '禁用' }}
-              </NTag>
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-medium text-gray-800">
+                  {{ item.skill?.display_name ?? item.skill_id }}
+                </span>
+                <NTag size="tiny" :bordered="false">
+                  Release v{{ item.release?.version ?? item.skill?.version ?? '-' }}
+                </NTag>
+                <NTag size="tiny" :type="item.enabled ? 'success' : 'default'">
+                  {{ item.enabled ? '启用' : '禁用' }}
+                </NTag>
+                <NTag size="tiny">{{ item.install_state }}</NTag>
+                <NTag
+                  v-if="item.runtime_status"
+                  size="tiny"
+                  :type="runtimeTagType[item.runtime_status] ?? 'default'"
+                >
+                  运行态 {{ item.runtime_status }}
+                </NTag>
+              </div>
+              <div class="mt-1 text-xs text-gray-500">
+                {{ item.skill?.description ?? '暂无描述' }}
+              </div>
+              <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400">
+                <span v-if="item.last_synced_at">最近同步: {{ new Date(item.last_synced_at).toLocaleString('zh-CN') }}</span>
+                <span>安装时间: {{ new Date(item.installed_at).toLocaleString('zh-CN') }}</span>
+                <span v-if="item.release_id">release_id: {{ item.release_id }}</span>
+              </div>
+              <div v-if="item.last_error" class="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-600">
+                {{ item.last_error }}
+              </div>
             </div>
-            <div class="mt-0.5 text-xs text-gray-400">
-              {{ is.skill?.description ?? '' }}
-            </div>
-          </div>
 
-          <NSpace :size="8" align="center">
-            <NSwitch
-              :value="is.enabled"
-              size="small"
-              @update:value="handleToggleEnabled(is)"
-            />
-            <NButton size="tiny" @click="openConfigModal(is)">配置</NButton>
-            <NPopconfirm
-              v-if="!is.skill?.is_builtin"
-              @positive-click="handleUninstall(is)"
-            >
-              <template #trigger>
-                <NButton size="tiny" type="error" ghost>卸载</NButton>
-              </template>
-              确认卸载「{{ is.skill?.display_name }}」？
-            </NPopconfirm>
-          </NSpace>
+            <NSpace :size="8" align="center">
+              <NSwitch
+                :value="item.enabled"
+                size="small"
+                @update:value="handleToggleEnabled(item)"
+              />
+              <NButton size="tiny" @click="openConfigModal(item)">配置</NButton>
+              <NPopconfirm v-if="!item.skill?.is_builtin" @positive-click="handleUninstall(item)">
+                <template #trigger>
+                  <NButton size="tiny" type="error" ghost>卸载</NButton>
+                </template>
+                确认卸载「{{ item.skill?.display_name }}」？
+              </NPopconfirm>
+            </NSpace>
+          </div>
         </div>
       </div>
     </NSpin>
 
-    <!-- 安装弹窗 -->
     <SkillInstallDialog
       v-model:show="showInstallDialog"
       :instance-id="instanceId"
       @installed="load"
     />
 
-    <!-- 配置弹窗 -->
-    <NModal v-model:show="showConfigModal" preset="dialog" title="技能配置（JSON）"
-      positive-text="保存" negative-text="取消"
+    <NModal
+      v-model:show="showConfigModal"
+      preset="dialog"
+      title="技能配置（JSON）"
+      positive-text="保存"
+      negative-text="取消"
       @positive-click="saveConfig"
     >
       <NInput

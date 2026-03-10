@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 def parse_skill_md(content: str) -> dict:
     """Parse SKILL.md frontmatter and extract normalized metadata."""
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", content, re.DOTALL)
+    normalized = (content or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    normalized = re.sub(r"^(?:[ \t]*\n)+", "", normalized)
+    match = re.match(r"^[ \t]*---\s*\n(.*?)\n[ \t]*---(?:\s*\n|$)", normalized, re.DOTALL)
     if not match:
         raise ValueError("Invalid SKILL.md: missing YAML frontmatter (expected --- block)")
 
@@ -139,29 +141,7 @@ class SkillArtifactResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class SkillReleaseResponse(BaseModel):
-    id: uuid.UUID
-    skill_id: uuid.UUID
-    version: str
-    release_status: str
-    manifest_json: dict[str, Any]
-    source_ref_json: dict[str, Any]
-    validation_summary: dict[str, Any]
-    review_note: str | None
-    reviewed_by: uuid.UUID | None
-    reviewed_at: datetime | None
-    created_by: uuid.UUID | None
-    artifact_digest: str | None
-    artifact_count: int
-    published_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
-    artifacts: list[SkillArtifactResponse] = Field(default_factory=list)
-
-    model_config = {"from_attributes": True}
-
-
-class SkillListItem(BaseModel):
+class SkillPackageRef(BaseModel):
     id: uuid.UUID
     slug: str
     display_name: str
@@ -175,10 +155,43 @@ class SkillListItem(BaseModel):
     created_at: datetime
     requires_bins: list[str]
     requires_env: list[str]
+    source_type: str
+    visibility: str
     latest_release_id: uuid.UUID | None = None
     latest_approved_release_id: uuid.UUID | None = None
+    latest_release_status: str | None = None
+    latest_approved_version: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class SkillReleaseResponse(BaseModel):
+    id: uuid.UUID
+    skill_id: uuid.UUID
+    version: str
+    release_status: str
+    manifest_json: dict[str, Any]
+    skill_content_snapshot: str
+    extra_files_snapshot: dict[str, Any]
+    source_ref_json: dict[str, Any]
+    validation_summary: dict[str, Any]
+    review_note: str | None
+    reviewed_by: uuid.UUID | None
+    reviewed_at: datetime | None
+    created_by: uuid.UUID | None
+    artifact_digest: str | None
+    artifact_count: int
+    published_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    artifacts: list[SkillArtifactResponse] = Field(default_factory=list)
+    skill: SkillPackageRef | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class SkillListItem(SkillPackageRef):
+    pass
 
 
 class SkillResponse(BaseModel):

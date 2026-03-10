@@ -529,6 +529,30 @@ metadata:
         result = parse_skill_md(content)
         assert result["version"] == "0.1.0"
 
+    def test_parse_frontmatter_with_crlf_and_bom(self):
+        """测试兼容 BOM 和 Windows 换行"""
+        from app.schemas.skill import parse_skill_md
+        content = (
+            "\ufeff---\r\n"
+            "name: windows-skill\r\n"
+            "version: 1.1.0\r\n"
+            "description: CRLF skill\r\n"
+            "---\r\n"
+            "body\r\n"
+        )
+        result = parse_skill_md(content)
+        assert result["slug"] == "windows-skill"
+        assert result["version"] == "1.1.0"
+        assert result["description"] == "CRLF skill"
+
+    def test_parse_frontmatter_with_leading_blank_lines(self):
+        """测试兼容 frontmatter 前置空行"""
+        from app.schemas.skill import parse_skill_md
+        content = "\n\n---\nname: blank-prefix\nversion: 0.9.0\n---\n内容"
+        result = parse_skill_md(content)
+        assert result["slug"] == "blank-prefix"
+        assert result["version"] == "0.9.0"
+
 
 class TestSkillStateMachine:
     """状态机流转测试"""
