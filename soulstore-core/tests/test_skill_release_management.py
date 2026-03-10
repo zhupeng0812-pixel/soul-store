@@ -1,8 +1,12 @@
+import asyncio
 import time
 import io
 import zipfile
 
 from httpx import AsyncClient
+
+from app.db.database import async_session
+from app.models.skill import Skill
 
 
 def _suffix(prefix: str) -> str:
@@ -267,3 +271,30 @@ class TestSkillReleaseLifecycle:
         assert resp.status_code == 200, resp.text
         assert resp.headers["content-type"].startswith("application/")
         assert len(resp.content) > 0
+
+    async def test_detail_and_release_requests_reuse_existing_release_backfill(
+        self, client_with_auth: AsyncClient
+    ):
+        slug = _suffix("skill-legacy-backfill")
+        skill = await _create_skill(client_with_auth, slug)
+
+        async with async_session() as db:
+            stored_skill = await db.get(Skill, skill["id"])
+            assert stored_skill is not None
+            stored_skill.latest_release_id = None
+            stored_skill.latest_approved_release_id = None
+            await db.commit()
+
+        detail_resp, releases_resp = await asyncio.gather(
+            client_with_auth.get(f"/api/v1/skills/{skill['id']}"),
+            client_with_auth.get(f"/api/v1/skills/{skill['id']}/releases"),
+        )
+        assert detail_resp.status_code == 200, detail_resp.text
+        assert releases_resp.status_code == 200, releases_resp.text
+        assert detail_resp.json()["latest_release"]["version"] == "1.0.0"
+        assert len(releases_resp.json()) == 1
+
+        async with async_session() as db:
+            stored_skill = await db.get(Skill, skill["id"])
+            assert stored_skill is not None
+            assert stored_skill.latest_release_id is not None

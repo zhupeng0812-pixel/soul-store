@@ -645,40 +645,77 @@ async def _refresh_release_bundle(
 
 
 async def _ensure_release_backfill(db: AsyncSession, skill: Skill) -> Skill:
-    if skill.latest_release_id:
-        return skill
+    locked_query = (
+        select(Skill)
+        .where(Skill.id == skill.id)
+        .execution_options(populate_existing=True)
+        .with_for_update()
+    )
+    locked_result = await db.execute(locked_query)
+    locked_skill = locked_result.scalar_one_or_none()
+    if not locked_skill:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Skill not found")
 
-    release_status = skill.status or "draft"
+    if locked_skill.latest_release_id:
+        return await _get_skill_or_404(db, locked_skill.id, with_releases=True)
+
+    existing_result = await db.execute(
+        select(SkillRelease)
+        .where(SkillRelease.skill_id == locked_skill.id)
+        .order_by(SkillRelease.created_at.desc(), SkillRelease.updated_at.desc())
+    )
+    existing_releases = existing_result.scalars().all()
+    if existing_releases:
+        latest_release = next(
+            (release for release in existing_releases if release.version == locked_skill.version),
+            existing_releases[0],
+        )
+        latest_approved_release = next(
+            (
+                release
+                for release in existing_releases
+                if release.release_status in {"approved", "deprecated"}
+            ),
+            None,
+        )
+        locked_skill.latest_release_id = latest_release.id
+        locked_skill.latest_approved_release_id = (
+            latest_approved_release.id if latest_approved_release else None
+        )
+        await db.flush()
+        return await _get_skill_or_404(db, locked_skill.id, with_releases=True)
+
+    release_status = locked_skill.status or "draft"
     release = await _create_release_artifact(
         db=db,
-        skill=skill,
-        version=skill.version,
-        skill_content=skill.skill_content,
-        extra_files=skill.extra_files or {},
-        requires_env=list(skill.requires_env or []),
-        requires_bins=list(skill.requires_bins or []),
-        requires_os=list(skill.requires_os or []),
-        created_by=skill.author_id,
+        skill=locked_skill,
+        version=locked_skill.version,
+        skill_content=locked_skill.skill_content,
+        extra_files=locked_skill.extra_files or {},
+        requires_env=list(locked_skill.requires_env or []),
+        requires_bins=list(locked_skill.requires_bins or []),
+        requires_os=list(locked_skill.requires_os or []),
+        created_by=locked_skill.author_id,
         release_status=release_status,
-        reviewed_by=skill.reviewed_by,
-        reviewed_at=skill.reviewed_at,
-        review_note=skill.review_note,
-        published_at=skill.reviewed_at if release_status in ("approved", "deprecated") else None,
+        reviewed_by=locked_skill.reviewed_by,
+        reviewed_at=locked_skill.reviewed_at,
+        review_note=locked_skill.review_note,
+        published_at=locked_skill.reviewed_at if release_status in ("approved", "deprecated") else None,
     )
-    skill.latest_release_id = release.id
+    locked_skill.latest_release_id = release.id
     if release_status in ("approved", "deprecated"):
-        skill.latest_approved_release_id = release.id
+        locked_skill.latest_approved_release_id = release.id
     db.add(
         _create_review_event(
             release_id=release.id,
             action="backfill",
-            actor_id=skill.author_id,
+            actor_id=locked_skill.author_id,
             note="Backfilled from legacy skill row",
             validation_summary=release.validation_summary,
         )
     )
     await db.flush()
-    return await _get_skill_or_404(db, skill.id, with_releases=True)
+    return await _get_skill_or_404(db, locked_skill.id, with_releases=True)
 
 
 def _target_release_for_legacy_review(skill: Skill) -> SkillRelease | None:
@@ -1069,7 +1106,7 @@ async def upload_skill_bundle_to_draft(
     current_user: User = Depends(get_current_user),
 ):
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     _check_edit_allowed(skill)
 
     release = _target_release_for_legacy_review(skill)
@@ -1171,7 +1208,7 @@ async def update_skill(
     from app.schemas.skill import parse_skill_md
 
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     _check_edit_allowed(skill)
 
     release = _target_release_for_legacy_review(skill)
@@ -1285,7 +1322,7 @@ async def list_skill_releases(
     skill = await _get_skill_or_404(db, skill_id)
     if not _is_admin(current_user) and skill.status != "approved":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Skill not found")
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     result = await db.execute(
         select(SkillRelease)
         .options(
@@ -1318,7 +1355,7 @@ async def upload_skill_release_bundle(
     current_user: User = Depends(get_current_user),
 ):
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
 
     parsed_bundle = await _read_uploaded_bundle(bundle)
     _assert_uploaded_bundle_matches_skill(skill, parsed_bundle)
@@ -1408,7 +1445,7 @@ async def create_skill_release(
     from app.schemas.skill import parse_skill_md
 
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
 
     try:
         parsed = parse_skill_md(body.skill_content)
@@ -1470,7 +1507,7 @@ async def submit_review(
     current_user: User = Depends(get_current_user),
 ):
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     release = _target_release_for_legacy_review(skill)
     if not release:
         raise HTTPException(status_code=409, detail="Skill release not found")
@@ -1573,7 +1610,7 @@ async def review_skill(
     current_user: User = Depends(get_current_user),
 ):
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     release = _target_release_for_legacy_review(skill)
     if not release:
         raise HTTPException(status_code=409, detail="Skill release not found")
@@ -1603,7 +1640,7 @@ async def deprecate_skill(
 ):
     _require_admin(current_user)
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     release = skill.latest_approved_release
     if not release:
         raise HTTPException(status_code=409, detail="Approved release not found")
@@ -1639,7 +1676,7 @@ async def restore_skill(
 ):
     _require_admin(current_user)
     skill = await _get_skill_or_404(db, skill_id, with_releases=True)
-    await _ensure_release_backfill(db, skill)
+    skill = await _ensure_release_backfill(db, skill)
     release = skill.latest_approved_release
     if not release:
         raise HTTPException(status_code=409, detail="Approved release not found")
@@ -1768,8 +1805,7 @@ async def list_instance_skill_catalog(
     items: list[InstanceSkillCatalogItem] = []
     for skill in result.scalars().all():
         if not skill.latest_approved_release_id:
-            await _ensure_release_backfill(db, skill)
-            skill = await _get_skill_or_404(db, skill.id, with_releases=True)
+            skill = await _ensure_release_backfill(db, skill)
         compatibility = _compatibility_from_skill(skill, instance)
         items.append(
             InstanceSkillCatalogItem(
@@ -1806,7 +1842,7 @@ async def install_skill(
             raise HTTPException(status_code=409, detail="Only approved releases can be installed")
     else:
         skill = await _get_skill_or_404(db, body.skill_id)
-        await _ensure_release_backfill(db, skill)
+        skill = await _ensure_release_backfill(db, skill)
         release = skill.latest_approved_release or skill.latest_release
         if not release or release.release_status != "approved":
             raise HTTPException(status_code=409, detail="Only approved skills can be installed")
