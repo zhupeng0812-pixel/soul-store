@@ -156,6 +156,10 @@ export const desktopApi = {
       requireCloudMethod('deleteRemoteInstanceRequest')(requestId),
     listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
     openRemoteWorkspace: (instanceId: string) => bridge().cloud.openRemoteWorkspace(instanceId),
+    updateRemoteWorkspace: (
+      instanceId: string,
+      payload: { soulId?: string | null; modelIds: string[]; defaultModelId?: string | null },
+    ) => requireCloudMethod('updateRemoteWorkspace')(instanceId, toPlainJson(payload)),
     restartRemoteWorkspace: (instanceId: string) =>
       requireCloudMethod('restartRemoteWorkspace')(instanceId),
     deleteRemoteWorkspace: (instanceId: string) =>

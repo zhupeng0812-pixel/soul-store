@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld('desktop', {
     deleteRemoteInstanceRequest: (requestId) => ipcRenderer.invoke('desktop:cloud:delete-instance-request', requestId),
     listRemoteWorkspaces: () => ipcRenderer.invoke('desktop:cloud:list-workspaces'),
     openRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:open-workspace', instanceId),
+    updateRemoteWorkspace: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-workspace', instanceId, payload),
     restartRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:restart-workspace', instanceId),
     deleteRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:delete-workspace', instanceId),
     getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),

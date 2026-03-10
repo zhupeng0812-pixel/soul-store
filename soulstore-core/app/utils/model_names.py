@@ -32,7 +32,12 @@ class OpenClawModelRef:
     full_name: str
 
 
-def derive_openclaw_model_ref(provider_name: str | None, model_id: str | None) -> OpenClawModelRef:
+def derive_openclaw_model_ref(
+    provider_name: str | None,
+    model_id: str | None,
+    *,
+    provider_is_builtin: bool | None = None,
+) -> OpenClawModelRef:
     raw_provider = (provider_name or "").strip()
     raw_model = (model_id or "").strip()
 
@@ -45,8 +50,8 @@ def derive_openclaw_model_ref(provider_name: str | None, model_id: str | None) -
         elif raw_model == raw_provider and "/" in raw_model:
             inferred_provider, inferred_model = raw_model.split("/", 1)
             if inferred_provider and inferred_model:
-                provider_key = _sanitize_provider_key(inferred_provider)
                 config_model_id = inferred_model
+                provider_key = _sanitize_provider_key(inferred_provider)
 
     return OpenClawModelRef(
         provider_key=provider_key,

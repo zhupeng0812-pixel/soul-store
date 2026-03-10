@@ -9,6 +9,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open', workspace: DesktopWorkspace): void
+  (e: 'primary', workspace: DesktopWorkspace): void
   (e: 'favorite', workspace: DesktopWorkspace): void
   (e: 'delete', workspace: DesktopWorkspace): void
 }>()
@@ -71,6 +72,7 @@ function formatDate(dateStr: string) {
               {{ workspace.name }}
             </h3>
             <NTag size="small" :type="typeVariant" :bordered="false">{{ typeLabel }}</NTag>
+            <NTag v-if="workspace.primary" size="small" type="primary" :bordered="false">主工作区</NTag>
             <NTag v-if="workspace.favorite" size="small" :bordered="false">固定</NTag>
           </div>
           <div class="mt-1.5 min-w-0 break-all text-[12px] leading-5 text-[var(--desktop-muted)]">
@@ -93,6 +95,13 @@ function formatDate(dateStr: string) {
       >
         打开
       </NButton>
+      <button
+        type="button"
+        class="desktop-chip flex h-8 items-center rounded-full px-3 text-[11px]"
+        @click="emit('primary', workspace)"
+      >
+        {{ workspace.primary ? '取消主工作区' : '设为主工作区' }}
+      </button>
       <button
         type="button"
         class="desktop-chip flex h-8 items-center rounded-full px-3 text-[11px]"

@@ -35,6 +35,32 @@ from app.utils.model_names import build_model_full_name
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
+def _raise_for_bridge_response(
+    response_frame: dict | None,
+    *,
+    timeout_detail: str,
+    rejected_detail: str,
+) -> None:
+    if not response_frame:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=timeout_detail,
+        )
+
+    if response_frame.get("ok", False):
+        return
+
+    error = response_frame.get("error") or {}
+    error_message = error.get("message") or rejected_detail
+    error_code = str(error.get("code") or "").upper()
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST
+        if error_code == "INVALID_REQUEST"
+        else status.HTTP_502_BAD_GATEWAY,
+        detail=error_message,
+    )
+
+
 @router.post("/send", response_model=ChatSendResponse)
 async def send_message(
     body: ChatSendRequest,
@@ -116,6 +142,28 @@ async def send_message(
                 attachment_notes.append(f"[文件: {att.name} 已上传到 {att.path}，大小: {att.size} 字节]")
         ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
 
+    if body.model:
+        patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
+        patch_frame = {
+            "type": "req",
+            "id": patch_request_id,
+            "method": "sessions.patch",
+            "params": {
+                "key": session_key,
+                "model": body.model,
+            },
+        }
+        patch_response = await bridge_pool.send_and_wait(
+            instance_id_str,
+            patch_frame,
+            timeout=8.0,
+        )
+        _raise_for_bridge_response(
+            patch_response,
+            timeout_detail="Failed to switch model on instance",
+            rejected_detail="Instance rejected model switch request",
+        )
+
     # Build OpenClaw req frame and send via bridge
     request_id = f"chat-{uuid.uuid4().hex[:8]}"
     params = {
@@ -124,8 +172,6 @@ async def send_message(
         "idempotencyKey": request_id,
         "attachments": attachments_data,
     }
-    if body.model:
-        params["model"] = body.model
 
     req_frame = {
         "type": "req",
@@ -134,12 +180,12 @@ async def send_message(
         "params": params,
     }
 
-    sent = await bridge_pool.send_to_instance(instance_id_str, req_frame)
-    if not sent:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to send message to instance",
-        )
+    response_frame = await bridge_pool.send_and_wait(instance_id_str, req_frame, timeout=8.0)
+    _raise_for_bridge_response(
+        response_frame,
+        timeout_detail="Failed to send message to instance",
+        rejected_detail="Instance rejected chat request",
+    )
 
     return ChatSendResponse(message_id=user_msg.id, session_key=session_key)
 

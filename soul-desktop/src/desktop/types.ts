@@ -70,6 +70,7 @@ export interface DesktopWorkspace {
   materialRoot: string
   outputRoot: string
   favorite: boolean
+  primary: boolean
   lastOpenedAt: string
   createdAt: string
   updatedAt: string
@@ -274,6 +275,7 @@ export interface DesktopRemoteWorkspaceSummary {
   bridgeConnected: boolean
   deployStatus: string
   modelName: string | null
+  soulId: string | null
   ownerId: string | null
   orgId: string | null
   updatedAt: string
@@ -518,6 +520,14 @@ export interface DesktopBridge {
     deleteRemoteInstanceRequest(requestId: string): Promise<{ ok: true }>
     listRemoteWorkspaces(): Promise<DesktopRemoteWorkspaceSummary[]>
     openRemoteWorkspace(instanceId: string): Promise<DesktopWorkspace>
+    updateRemoteWorkspace(
+      instanceId: string,
+      payload: {
+        soulId?: string | null
+        modelIds: string[]
+        defaultModelId?: string | null
+      },
+    ): Promise<DesktopRemoteWorkspaceSummary>
     restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>

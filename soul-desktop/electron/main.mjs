@@ -71,6 +71,7 @@ import {
   mkdirRemoteFile,
   openRemoteWorkspace,
   readRemoteFile,
+  updateRemoteWorkspace,
   restartRemoteWorkspace,
   renameRemoteChatSession,
   renameRemoteFile,
@@ -237,6 +238,7 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:delete-instance-request', (_event, requestId) => deleteRemoteInstanceRequest(requestId))
   ipcMain.handle('desktop:cloud:list-workspaces', () => listRemoteWorkspaces())
   ipcMain.handle('desktop:cloud:open-workspace', (_event, instanceId) => openRemoteWorkspace(instanceId))
+  ipcMain.handle('desktop:cloud:update-workspace', (_event, instanceId, payload) => updateRemoteWorkspace(instanceId, payload))
   ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))

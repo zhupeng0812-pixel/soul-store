@@ -483,6 +483,7 @@ async function mapRemoteWorkspaceSummary(item, auth = null) {
     bridgeConnected: Boolean(item.bridge_connected),
     deployStatus: item.deploy_status || '',
     modelName: item.model_name || null,
+    soulId: item.soul_id || null,
     ownerId: item.owner_id || null,
     orgId: item.org_id || null,
     updatedAt: item.updated_at || item.created_at,
@@ -603,6 +604,49 @@ export async function openRemoteWorkspace(instanceId) {
   )
   if (!summary) throw new Error('远程实例不存在或不可见')
   return summary.workspace
+}
+
+export async function updateRemoteWorkspace(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const modelIds = Array.isArray(payload.modelIds)
+    ? payload.modelIds.map((item) => String(item || '').trim()).filter(Boolean)
+    : []
+  const defaultModelId = String(payload.defaultModelId || '').trim()
+
+  if (!modelIds.length) {
+    throw new Error('请至少选择一个模型')
+  }
+  if (!defaultModelId || !modelIds.includes(defaultModelId)) {
+    throw new Error('请为远程实例选择一个默认模型')
+  }
+
+  await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      soul_id: payload.soulId ?? null,
+    }),
+  })
+
+  await fetchJson(`/api/v1/models/instances/${normalizedInstanceId}/models`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      models: modelIds.map((modelId) => ({
+        model_id: modelId,
+        is_default: modelId === defaultModelId,
+      })),
+    }),
+  })
+
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/deploy`, {
+    method: 'POST',
+  })
+  return mapRemoteWorkspaceSummary(data)
 }
 
 export async function restartRemoteWorkspace(instanceId) {

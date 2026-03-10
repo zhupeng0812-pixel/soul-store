@@ -31,6 +31,7 @@ from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
 from app.utils.crypto import decrypt_credential, encrypt_credential
+from app.utils.model_names import derive_openclaw_model_ref
 
 MAX_LOG_SIZE = 65536  # 64KB
 
@@ -67,6 +68,12 @@ PROVIDER_BASE_URLS: dict[str, str] = {
 
 # OpenClaw 内置识别的 provider，不需要显式指定 api 类型
 BUILTIN_PROVIDERS = {"google", "anthropic", "openai", "deepseek"}
+BUILTIN_PROVIDER_ENV_VARS = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+    "google": "GEMINI_API_KEY",
+}
 
 # 自定义 provider 默认使用 OpenAI Chat Completions 协议
 # 合法值: openai-completions, openai-responses, anthropic-messages,
@@ -108,6 +115,108 @@ def _bridge_url_requires_external_access(url: str) -> bool:
         return (urlparse(url).hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
     except Exception:
         return False
+
+
+def _provider_api_override(provider, provider_key: str) -> str | None:
+    raw_name = (provider.name or "").strip().lower()
+    if getattr(provider, "is_builtin", False) and raw_name == provider_key and provider_key in BUILTIN_PROVIDERS:
+        return None
+    return provider.api_type or DEFAULT_CUSTOM_API
+
+
+def _builtin_provider_env_var(provider_name: str | None) -> str | None:
+    return BUILTIN_PROVIDER_ENV_VARS.get((provider_name or "").strip().lower())
+
+
+def _collect_openclaw_builtin_env(
+    instance: OpenClawInstance,
+    instance_models: list | None = None,
+) -> dict[str, str]:
+    env_map: dict[str, str] = {}
+
+    legacy_env_var = _builtin_provider_env_var(instance.model_provider)
+    legacy_api_key = decrypt_credential(instance.api_key_encrypted or "")
+    if legacy_env_var and legacy_api_key:
+        env_map[legacy_env_var] = legacy_api_key
+
+    for instance_model in instance_models or []:
+        model = getattr(instance_model, "model", None)
+        provider = getattr(model, "provider", None)
+        if not model or not provider:
+            continue
+
+        model_ref = derive_openclaw_model_ref(
+            getattr(provider, "name", None),
+            getattr(model, "model_id", None),
+            provider_is_builtin=getattr(provider, "is_builtin", None),
+        )
+        env_var = _builtin_provider_env_var(model_ref.provider_key)
+        if not env_var or env_var in env_map:
+            continue
+
+        api_key = ""
+        if getattr(instance_model, "api_key_encrypted", None):
+            api_key = decrypt_credential(instance_model.api_key_encrypted)
+        elif getattr(provider, "api_key_encrypted", None):
+            api_key = decrypt_credential(provider.api_key_encrypted)
+
+        if api_key:
+            env_map[env_var] = api_key
+
+    return env_map
+
+
+def _build_soul_agent_sidecar_block(
+    inst: OpenClawInstance,
+    *,
+    base_dir: str,
+    core_url_for_sidecar: str,
+    plain_token: str = "",
+) -> str:
+    """Build a soul-agent sidecar block.
+
+    All remote instances get a file sidecar so Remote Files can work.
+    Sync mode is enabled only when a soul_id and API token are both available.
+    """
+    container_inst_short = _inst_short_id(inst.id)
+    host_port = _sidecar_host_port(inst.id)
+    sync_enabled = bool(inst.soul_id and plain_token and core_url_for_sidecar)
+    env_lines = [f"      SOUL_AGENT_INSTANCE_ID: {inst.id}"]
+    if core_url_for_sidecar:
+        env_lines.insert(0, f"      SOULSTORE_SERVER_URL: {core_url_for_sidecar}")
+    if sync_enabled:
+        env_lines.extend(
+            [
+                f"      SOUL_AGENT_APIKEY: {plain_token}",
+                f"      SOUL_AGENT_SOUL_ID: {inst.soul_id}",
+                '      SOUL_AGENT_SYNC_INTERVAL: "30"',
+            ]
+        )
+
+    command = ["serve", "--path", "/workspace", "--adapter", "openclaw"]
+    if sync_enabled:
+        command.extend(["--soul-id", str(inst.soul_id)])
+
+    return f"""\
+  soul-agent-{container_inst_short}:
+    image: {SOUL_AGENT_IMAGE}
+    pull_policy: never
+    container_name: soul-agent-{container_inst_short}
+    restart: unless-stopped
+    environment:
+{chr(10).join(env_lines)}
+    volumes:
+      - {base_dir}/{inst.id}/workspace:/workspace
+    ports:
+      - "127.0.0.1:{host_port}:8081"
+    command: {json.dumps(command)}
+    networks:
+      - soulstore-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M"""
 
 
 # ── soul-agent Image Build & Transfer ────────────────────────────
@@ -360,7 +469,7 @@ def generate_compose(
     """为一台 ECS 生成包含所有实例的 docker-compose.yml。
 
     When soul_agent_tokens is provided (instance_id → plain token), a
-    soul-agent sidecar service is added for every instance that has a soul_id.
+    soul-agent sidecar service is added for every instance.
     """
     ecs_short = _short_id(ecs_id)
     services: list[str] = []
@@ -378,6 +487,10 @@ def generate_compose(
         if api_key and inst.model_provider:
             key_name = f"{inst.model_provider.upper()}_API_KEY"
             env_lines.append(f"      {key_name}: {api_key}")
+        config_env = getattr(inst, "openclaw_config", None) or {}
+        for env_name, env_value in (config_env.get("env") or {}).items():
+            if env_name and env_value:
+                env_lines.append(f"      {env_name}: {env_value}")
 
         svc_block = f"""\
   openclaw-{inst_short}:
@@ -391,6 +504,8 @@ def generate_compose(
       - {base_dir}/{inst.id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - {base_dir}/{inst.id}/workspace:/home/node/.openclaw/workspace
       - {plugin_dir}:/app/plugins/soul-bridge:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
     networks:
       - soulstore-net
@@ -408,36 +523,16 @@ def generate_compose(
 
         services.append(svc_block)
 
-        # Add soul-agent sidecar if this instance has a soul attached
-        if inst.soul_id and soul_agent_tokens is not None:
+        if soul_agent_tokens is not None:
             plain_token = soul_agent_tokens.get(inst.id, "")
-            container_inst_short = _inst_short_id(inst.id)
-            host_port = _sidecar_host_port(inst.id)
-            sidecar_block = f"""\
-  soul-agent-{container_inst_short}:
-    image: {SOUL_AGENT_IMAGE}
-    pull_policy: never
-    container_name: soul-agent-{container_inst_short}
-    restart: unless-stopped
-    environment:
-      SOULSTORE_SERVER_URL: {core_url_for_sidecar}
-      SOUL_AGENT_APIKEY: {plain_token}
-      SOUL_AGENT_SOUL_ID: {inst.soul_id}
-      SOUL_AGENT_INSTANCE_ID: {inst.id}
-      SOUL_AGENT_SYNC_INTERVAL: "30"
-    volumes:
-      - {base_dir}/{inst.id}/workspace:/workspace
-    ports:
-      - "127.0.0.1:{host_port}:8081"
-    command: ["serve", "--path", "/workspace", "--soul-id", "{inst.soul_id}", "--adapter", "openclaw"]
-    networks:
-      - soulstore-net
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M"""
-            services.append(sidecar_block)
+            services.append(
+                _build_soul_agent_sidecar_block(
+                    inst,
+                    base_dir=base_dir,
+                    core_url_for_sidecar=core_url_for_sidecar,
+                    plain_token=plain_token,
+                )
+            )
 
     compose = f"name: soulstore-openclaw-{ecs_short}\n\nservices:\n" + "\n\n".join(services)
     compose += "\n\nnetworks:\n  soulstore-net:\n    driver: bridge\n"
@@ -458,6 +553,7 @@ def generate_openclaw_config(
     gateway_token = decrypt_credential(instance.gateway_token or "")
     inst_short = _short_id(instance.id)
     from app.config import settings
+    builtin_env = _collect_openclaw_builtin_env(instance, instance_models)
 
     config: dict = {
         "models": {"mode": "merge", "providers": {}},
@@ -501,6 +597,8 @@ def generate_openclaw_config(
         },
         "commands": {"native": "auto", "nativeSkills": "auto"},
     }
+    if builtin_env:
+        config["env"] = builtin_env
 
     diagnostics_enabled = (
         settings.openclaw_diagnostics_enabled
@@ -530,6 +628,7 @@ def generate_openclaw_config(
     if instance_models:
         # New multi-provider multi-model format
         providers_map: dict[str, dict] = {}
+        provider_keys: dict[uuid.UUID, str] = {}
         default_full_name: str | None = None
 
         for im in instance_models:
@@ -537,6 +636,7 @@ def generate_openclaw_config(
             if not model or not model.provider:
                 continue
             provider = model.provider
+            provider_id = provider.id
 
             # API Key priority: instance_level > provider_level
             if im.api_key_encrypted:
@@ -546,19 +646,33 @@ def generate_openclaw_config(
             else:
                 api_key = ""
 
-            provider_name = provider.name.lower()
+            model_ref = derive_openclaw_model_ref(
+                provider.name,
+                model.model_id,
+                provider_is_builtin=getattr(provider, "is_builtin", None),
+            )
+            provider_name = provider_keys.get(provider_id, "")
+            if not provider_name:
+                preferred_provider_name = model_ref.provider_key
+                provider_name = preferred_provider_name
+                suffix = 2
+                while provider_name in providers_map:
+                    provider_name = f"{preferred_provider_name}-{suffix}"
+                    suffix += 1
+                provider_keys[provider_id] = provider_name
             if provider_name not in providers_map:
                 p_cfg: dict = {}
                 if api_key:
                     p_cfg["apiKey"] = api_key
                 if provider.base_url:
                     p_cfg["baseUrl"] = provider.base_url
-                if provider_name not in BUILTIN_PROVIDERS:
-                    p_cfg["api"] = provider.api_type or DEFAULT_CUSTOM_API
+                provider_api = _provider_api_override(provider, provider_name)
+                if provider_api:
+                    p_cfg["api"] = provider_api
                 p_cfg["models"] = []
                 providers_map[provider_name] = p_cfg
 
-            model_entry: dict = {"id": model.model_id}
+            model_entry: dict = {"id": model_ref.model_id}
             if model.display_name:
                 model_entry["name"] = model.display_name
             if model.reasoning:
@@ -583,7 +697,7 @@ def generate_openclaw_config(
             providers_map[provider_name]["models"].append(model_entry)
 
             if im.is_default:
-                default_full_name = f"{provider_name}/{model.model_id}"
+                default_full_name = f"{provider_name}/{model_ref.model_id}"
 
         config["models"]["providers"] = providers_map
         if default_full_name:
@@ -1043,7 +1157,7 @@ async def deploy_instance(
     if instance.soul_id:
         services_to_start.append(f"soul-agent-{_inst_short_id(instance.id)}")
     start_cmd = (
-        f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --remove-orphans "
+        f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --force-recreate --remove-orphans "
         + " ".join(services_to_start)
     )
 

@@ -6,6 +6,7 @@ import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstanceRequestModal.vue'
 import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue'
+import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
 import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
 import DesktopWorkspaceCreateModal from '../components/DesktopWorkspaceCreateModal.vue'
@@ -37,6 +38,7 @@ const createModalType = ref<DesktopWorkspaceType>('local_temp')
 const deletingWorkspace = ref<DesktopWorkspace | null>(null)
 const deletingRemoteRequest = ref<DesktopRemoteInstanceRequest | null>(null)
 const deletingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
+const editingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
 const retryingRemoteRequestId = ref<string | null>(null)
 const deletingRemoteRequestId = ref<string | null>(null)
 const restartingRemoteWorkspaceId = ref<string | null>(null)
@@ -203,9 +205,25 @@ async function toggleFavorite(workspace: DesktopWorkspace) {
   await load()
 }
 
+async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
+  await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
+  await load()
+}
+
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const workspace = await desktopApi.cloud.openRemoteWorkspace(summary.workspace.remoteInstanceId || '')
   router.push(`/desktop/workspaces/${workspace.workspaceId}`)
+}
+
+async function handleRemoteWorkspaceUpdated(summary: DesktopRemoteWorkspaceSummary) {
+  const normalizedInstanceId = normalizeRemoteInstanceId(summary.workspace.remoteInstanceId)
+  remoteWorkspaces.value = remoteWorkspaces.value.map((item) =>
+    normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId
+      ? summary
+      : item,
+  )
+  editingRemoteWorkspace.value = null
+  await refreshRemoteSection()
 }
 
 async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
@@ -347,6 +365,7 @@ onBeforeUnmount(() => {
               :key="workspace.workspaceId"
               :workspace="workspace"
               @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
+              @primary="togglePrimaryWorkspace"
               @favorite="toggleFavorite"
               @delete="deletingWorkspace = workspace"
             />
@@ -371,6 +390,7 @@ onBeforeUnmount(() => {
               :key="workspace.workspaceId"
               :workspace="workspace"
               @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
+              @primary="togglePrimaryWorkspace"
               @favorite="toggleFavorite"
               @delete="deletingWorkspace = workspace"
             />
@@ -446,6 +466,8 @@ onBeforeUnmount(() => {
                   :restarting="restartingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
                   :deleting="deletingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
                   @open="openRemoteWorkspace"
+                  @primary="togglePrimaryWorkspace"
+                  @edit="editingRemoteWorkspace = $event"
                   @restart="restartRemoteWorkspace"
                   @delete="deletingRemoteWorkspace = $event"
                 />
@@ -465,6 +487,12 @@ onBeforeUnmount(() => {
     <DesktopRemoteInstanceRequestModal
       v-model:show="requestModalVisible"
       @created="handleRemoteInstanceRequestCreated"
+    />
+    <DesktopRemoteWorkspaceEditModal
+      :show="!!editingRemoteWorkspace"
+      :summary="editingRemoteWorkspace"
+      @update:show="(value) => { if (!value) editingRemoteWorkspace = null }"
+      @updated="handleRemoteWorkspaceUpdated"
     />
     <DesktopConfirmModal
       :show="!!deletingWorkspace"

@@ -11,6 +11,7 @@ import type { DesktopLaunchState, DesktopWorkspace, DesktopWorkspaceType } from 
 const router = useRouter()
 const message = useMessage()
 const loading = ref(true)
+const allWorkspaces = ref<DesktopWorkspace[]>([])
 const recentWorkspaces = ref<DesktopWorkspace[]>([])
 const onboardingCompleted = ref(false)
 const createModalVisible = ref(false)
@@ -18,10 +19,14 @@ const createModalType = ref<DesktopWorkspaceType>('local_temp')
 const deletingWorkspace = ref<DesktopWorkspace | null>(null)
 const launchState = ref<DesktopLaunchState | null>(null)
 
+const primaryWorkspace = computed(
+  () => allWorkspaces.value.find((item) => item.primary) || null,
+)
+
 const canResumeLastWorkspace = computed(
   () =>
     !!launchState.value?.lastOpenedWorkspaceId &&
-    recentWorkspaces.value.some(
+    allWorkspaces.value.some(
       (item) => item.workspaceId === launchState.value?.lastOpenedWorkspaceId,
     ),
 )
@@ -29,14 +34,29 @@ const canResumeLastWorkspace = computed(
 async function load() {
   loading.value = true
   try {
-    const [recent, settings, nextLaunchState] = await Promise.all([
-      desktopApi.workspaces.listRecent(6),
+    const [all, settings, nextLaunchState] = await Promise.all([
+      desktopApi.workspaces.list(),
       desktopApi.settings.get(),
       desktopApi.app.getLaunchState(),
     ])
-    recentWorkspaces.value = recent.filter((item) => item.workspaceType !== 'remote_shell')
+    allWorkspaces.value = all
+    recentWorkspaces.value = all
+      .filter((item) => item.workspaceType !== 'remote_shell')
+      .slice(0, 6)
     onboardingCompleted.value = settings.onboardingCompleted
     launchState.value = nextLaunchState
+    const nextPrimaryWorkspace = all.find((item) => item.primary) || null
+    const canResume = Boolean(
+      nextLaunchState.lastOpenedWorkspaceId &&
+      all.some((item) => item.workspaceId === nextLaunchState.lastOpenedWorkspaceId),
+    )
+    if (
+      nextPrimaryWorkspace &&
+      router.currentRoute.value.name === 'DesktopHome' &&
+      (nextLaunchState.previousExitWasClean || !canResume)
+    ) {
+      router.replace(`/desktop/workspaces/${nextPrimaryWorkspace.workspaceId}`)
+    }
   } finally {
     loading.value = false
   }
@@ -64,6 +84,11 @@ async function toggleFavorite(workspace: DesktopWorkspace) {
   await load()
 }
 
+async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
+  await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
+  await load()
+}
+
 async function removeWorkspace() {
   if (!deletingWorkspace.value) return
   await desktopApi.workspaces.delete(deletingWorkspace.value.workspaceId)
@@ -74,6 +99,11 @@ async function removeWorkspace() {
 function resumeLastWorkspace() {
   if (!launchState.value?.lastOpenedWorkspaceId) return
   router.push(`/desktop/workspaces/${launchState.value.lastOpenedWorkspaceId}`)
+}
+
+function openPrimaryWorkspace() {
+  if (!primaryWorkspace.value) return
+  router.push(`/desktop/workspaces/${primaryWorkspace.value.workspaceId}`)
 }
 
 onMounted(() => {
@@ -142,6 +172,14 @@ onMounted(() => {
             </NButton>
             <NButton size="small" secondary @click="router.push('/desktop/workspaces')">
               查看全部工作区
+            </NButton>
+            <NButton
+              v-if="primaryWorkspace"
+              size="small"
+              secondary
+              @click="openPrimaryWorkspace"
+            >
+              进入主工作区
             </NButton>
             <NButton
               v-if="canResumeLastWorkspace"
@@ -218,6 +256,7 @@ onMounted(() => {
             :key="workspace.workspaceId"
             :workspace="workspace"
             @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
+            @primary="togglePrimaryWorkspace"
             @favorite="toggleFavorite"
             @delete="deletingWorkspace = workspace"
           />

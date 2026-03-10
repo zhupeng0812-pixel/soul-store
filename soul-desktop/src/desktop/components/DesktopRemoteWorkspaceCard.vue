@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NButton, NTag } from 'naive-ui'
-import type { DesktopRemoteWorkspaceSummary } from '../types'
+import type { DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
 
 const props = defineProps<{
   summary: DesktopRemoteWorkspaceSummary
@@ -11,6 +11,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open', summary: DesktopRemoteWorkspaceSummary): void
+  (e: 'primary', workspace: DesktopWorkspace): void
+  (e: 'edit', summary: DesktopRemoteWorkspaceSummary): void
   (e: 'restart', summary: DesktopRemoteWorkspaceSummary): void
   (e: 'delete', summary: DesktopRemoteWorkspaceSummary): void
 }>()
@@ -36,6 +38,9 @@ const updatedAtLabel = computed(() =>
               {{ summary.workspace.name }}
             </h3>
             <NTag size="small" type="info" :bordered="false">远程工作区</NTag>
+            <NTag v-if="summary.workspace.primary" size="small" type="primary" :bordered="false">
+              主工作区
+            </NTag>
             <NTag size="small" :type="statusType" :bordered="false">{{ statusLabel }}</NTag>
           </div>
       </div>
@@ -62,6 +67,12 @@ const updatedAtLabel = computed(() =>
     <div class="mt-4 flex flex-wrap gap-2">
       <NButton type="primary" strong class="desktop-elevated-button" @click="emit('open', summary)">
         打开
+      </NButton>
+      <NButton tertiary @click="emit('primary', summary.workspace)">
+        {{ summary.workspace.primary ? '取消主工作区' : '设为主工作区' }}
+      </NButton>
+      <NButton tertiary @click="emit('edit', summary)">
+        修改
       </NButton>
       <NButton tertiary :loading="restarting" @click="emit('restart', summary)">
         重启
