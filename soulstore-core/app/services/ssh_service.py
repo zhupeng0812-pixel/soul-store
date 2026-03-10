@@ -253,7 +253,9 @@ async def proxy_file_request(
     try:
         reader, writer = await ssh_conn.open_connection(container_name, container_port)
     except Exception as e:
-        ssh_pool.invalidate(ecs_key)
+        # direct-tcpip 到容器端口失败通常只是目标服务未就绪，
+        # 不代表底层 SSH 连接不可用。这里不能失效整个连接池条目，
+        # 否则会连带中断同一 SSH 连接上正在执行的部署命令。
         logger.warning(f"[ssh_proxy] direct-tcpip to {container_name}:{container_port} failed: {e}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

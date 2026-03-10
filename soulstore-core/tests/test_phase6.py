@@ -185,6 +185,15 @@ class TestSSHConnectionPool:
         proxy_body = content[proxy_idx:]
         assert "ssh_pool.get_connection" in proxy_body
 
+    def test_proxy_channel_failure_does_not_invalidate_pool(self):
+        """容器端口未就绪时不应关闭整条 SSH 连接。"""
+        content = self._read_ssh()
+        proxy_idx = content.find("async def proxy_file_request")
+        assert proxy_idx >= 0, "proxy_file_request 函数应存在"
+        proxy_body = content[proxy_idx:]
+        assert "direct-tcpip 到容器端口失败通常只是目标服务未就绪" in proxy_body
+        assert "ssh_pool.invalidate(ecs_key)" not in proxy_body
+
     def test_pool_ttl_check(self):
         """连接池应检查 TTL 并关闭过期连接。"""
         content = self._read_ssh()
