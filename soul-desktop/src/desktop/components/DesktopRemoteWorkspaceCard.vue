@@ -11,7 +11,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open', summary: DesktopRemoteWorkspaceSummary): void
-  (e: 'favorite', summary: DesktopRemoteWorkspaceSummary): void
   (e: 'restart', summary: DesktopRemoteWorkspaceSummary): void
   (e: 'delete', summary: DesktopRemoteWorkspaceSummary): void
 }>()
@@ -29,7 +28,7 @@ const updatedAtLabel = computed(() =>
 
 <template>
   <div class="desktop-panel-muted h-full w-full rounded-[24px] px-4 py-4">
-    <div class="flex items-start justify-between gap-3">
+    <div class="flex items-start gap-3">
       <div class="min-w-0">
           <div class="desktop-kicker">Remote Workspace</div>
           <div class="mt-1 flex flex-wrap items-center gap-2">
@@ -40,13 +39,6 @@ const updatedAtLabel = computed(() =>
             <NTag size="small" :type="statusType" :bordered="false">{{ statusLabel }}</NTag>
           </div>
       </div>
-      <button
-        type="button"
-        class="desktop-chip rounded-full px-3 py-1 text-xs"
-        @click="emit('favorite', summary)"
-      >
-        {{ summary.workspace.favorite ? '已固定' : '固定' }}
-      </button>
     </div>
 
     <div class="mt-4 grid gap-y-2 text-[13px] leading-6 text-[var(--desktop-muted)]">

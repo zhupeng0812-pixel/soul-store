@@ -58,12 +58,15 @@ import {
   getRemoteLogSummary,
   installRemoteSkill,
   deleteRemoteWorkspace,
+  listRemoteInstanceModels,
   listRemoteChatMessages,
   listRemoteChatSessions,
   listRemoteFiles,
   listRemoteInstanceRequests,
   listRemoteInstanceSkills,
+  listRemoteModels,
   listRemoteSkills,
+  listRemoteSouls,
   listRemoteWorkspaces,
   mkdirRemoteFile,
   openRemoteWorkspace,
@@ -112,7 +115,7 @@ function createMainWindow() {
     },
   })
 
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim()
   if (isDev && devServerUrl) {
     mainWindow.loadURL(`${devServerUrl}/#${initialDesktopHash}`)
     mainWindow.webContents.openDevTools({ mode: 'detach' })
@@ -226,6 +229,8 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:logout', () => cloudLogout())
   ipcMain.handle('desktop:cloud:get-session', () => getCloudSession())
   ipcMain.handle('desktop:cloud:request-instance', (_event, payload) => requestRemoteInstance(payload))
+  ipcMain.handle('desktop:cloud:list-models', () => listRemoteModels())
+  ipcMain.handle('desktop:cloud:list-souls', (_event, limit) => listRemoteSouls(limit))
   ipcMain.handle('desktop:cloud:list-instance-requests', (_event, limit) => listRemoteInstanceRequests(limit))
   ipcMain.handle('desktop:cloud:get-instance-request', (_event, requestId) => getRemoteInstanceRequest(requestId))
   ipcMain.handle('desktop:cloud:retry-instance-request', (_event, requestId) => retryRemoteInstanceRequest(requestId))
@@ -243,6 +248,7 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:upload-files', (_event, instanceId, localPaths, targetDir) => uploadRemoteFiles(instanceId, localPaths, targetDir))
   ipcMain.handle('desktop:cloud:download-file', (_event, instanceId, relativePath, targetDir) => downloadRemoteFile(instanceId, relativePath, targetDir))
+  ipcMain.handle('desktop:cloud:list-instance-models', (_event, instanceId) => listRemoteInstanceModels(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-sessions', (_event, instanceId) => listRemoteChatSessions(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-messages', (_event, instanceId, sessionKey) => listRemoteChatMessages(instanceId, sessionKey))
   ipcMain.handle('desktop:cloud:send-chat-message', (_event, payload) => sendRemoteChatMessage(payload))

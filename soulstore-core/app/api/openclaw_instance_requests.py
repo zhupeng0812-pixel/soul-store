@@ -13,11 +13,14 @@ from app.schemas.openclaw_instance_request import (
     OpenClawInstanceRequestCreate,
     OpenClawInstanceRequestResponse,
 )
+from app.schemas.model import InstanceModelItem
 from app.schemas.shell import OpenClawInstanceCreate
 from app.services import deploy_service
 from app.services import openclaw_instance_request_service as req_svc
+from app.services import model_service as model_svc
 from app.services import openclaw_service as oc_svc
 from app.services import shell_service as shell_svc
+from app.utils.model_names import build_model_full_name
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/openclaw-instance-requests", tags=["openclaw-instance-requests"])
@@ -38,12 +41,58 @@ async def _validate_request_dependencies(
     db: AsyncSession,
     current_user: User,
     body: OpenClawInstanceRequestCreate,
-) -> uuid.UUID | None:
+) -> tuple[
+    uuid.UUID | None,
+    list[InstanceModelItem],
+    str,
+    str,
+]:
     from app.api.shells import _validate_shell_dependencies as _validate_dependencies
 
     if body.soul_id is not None:
         await _validate_dependencies(db, current_user, soul_id=body.soul_id)
-    return await _resolve_openclaw_image_id(db, current_user, body.image_id)
+    image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
+
+    if not body.models:
+        return (
+            image_id,
+            [],
+            body.model_provider,
+            body.model_name,
+        )
+
+    resolved_models = []
+    for item in body.models:
+        model = await model_svc.get_model(
+            db,
+            item.model_id,
+            org_id=org_scope(current_user),
+            enabled_only=True,
+        )
+        if not model or not model.provider:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected model not found",
+            )
+        resolved_models.append(model)
+
+    default_model_id = body.default_model_id or body.models[0].model_id
+    default_model = next((model for model in resolved_models if model.id == default_model_id), None)
+    if not default_model or not default_model.provider:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Default model must be one of the selected models",
+        )
+
+    return (
+        image_id,
+        [
+            InstanceModelItem(model_id=model.id, is_default=model.id == default_model_id)
+            for model in resolved_models
+        ],
+        default_model.provider.name,
+        build_model_full_name(default_model.provider.name, default_model.model_id),
+    )
 
 
 def _track_background_task(task: asyncio.Task) -> None:
@@ -122,7 +171,14 @@ async def _create_and_start_request(
     await req_svc.mark_approved(db, request, reviewed_by=current_user.id)
 
     try:
-        image_id = await _validate_request_dependencies(db, current_user, body)
+        image_id, requested_models, resolved_provider, resolved_model_name = await _validate_request_dependencies(
+            db,
+            current_user,
+            body,
+        )
+        request.model_provider = resolved_provider
+        request.model_name = resolved_model_name
+        await db.flush()
         target_ecs = await req_svc.select_auto_target_ecs(db, current_user)
         if not target_ecs:
             await req_svc.mark_failed(db, request, "No ECS available for auto allocation")
@@ -139,13 +195,15 @@ async def _create_and_start_request(
                 soul_id=body.soul_id,
                 org_id=org_id,
                 image_id=image_id,
-                model_provider=body.model_provider,
-                model_name=body.model_name,
+                model_provider=resolved_provider,
+                model_name=resolved_model_name,
                 model_base_url=body.model_base_url,
             ),
             org_id=org_id,
             owner_id=current_user.id,
         )
+        if requested_models:
+            await model_svc.set_instance_models(db, instance.id, requested_models)
         instance_id = instance.id
         request.instance_id = instance_id
         await db.flush()
@@ -237,7 +295,7 @@ async def retry_openclaw_instance_request(
             detail="Only failed, rejected, or cancelled requests can be retried",
         )
 
-    retry_payload = req_svc.clone_request_payload(request)
+    retry_payload = await req_svc.clone_request_payload(db, request)
     await _cleanup_request_instance(db, request, current_user)
     await db.commit()
     return await _create_and_start_request(retry_payload, db, current_user)

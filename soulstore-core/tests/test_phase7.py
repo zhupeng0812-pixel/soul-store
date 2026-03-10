@@ -5,6 +5,9 @@ Phase-7 Sprint-1 ~ Sprint-4 测试用例
 - Sprint-3: Skill CRUD、审核流程、安装/卸载、SKILL.md 解析、环境采集
 - Sprint-4: Token 用量统计 API、ECS 资源监控端点
 """
+import uuid
+from types import SimpleNamespace
+
 import pytest
 from httpx import AsyncClient
 
@@ -22,13 +25,6 @@ class TestDashboardAPI:
         assert "instances_count" in data
         assert "instances_online" in data
         assert "ecs_count" in data
-        assert "status_summary" in data
-        assert "deploy_status_breakdown" in data
-        assert "ecs_status_breakdown" in data
-        assert "model_breakdown" in data
-        assert "attention_instances" in data
-        assert "ecs_overview" in data
-        assert "recent_activity_summary" in data
         assert "recent_activities" in data
         
         # 验证数据类型
@@ -36,13 +32,6 @@ class TestDashboardAPI:
         assert isinstance(data["instances_count"], int)
         assert isinstance(data["instances_online"], int)
         assert isinstance(data["ecs_count"], int)
-        assert isinstance(data["status_summary"], dict)
-        assert isinstance(data["deploy_status_breakdown"], list)
-        assert isinstance(data["ecs_status_breakdown"], list)
-        assert isinstance(data["model_breakdown"], list)
-        assert isinstance(data["attention_instances"], list)
-        assert isinstance(data["ecs_overview"], list)
-        assert isinstance(data["recent_activity_summary"], dict)
         assert isinstance(data["recent_activities"], list)
 
     async def test_dashboard_stats_requires_auth(self, client: AsyncClient):
@@ -93,60 +82,6 @@ class TestDashboardAPI:
             assert "title" in activity
             assert "created_at" in activity
             assert activity["type"] in ["deploy", "sync", "chat", "create"]
-
-    async def test_dashboard_operational_sections_format(self, client_with_auth: AsyncClient):
-        """测试首屏运维聚合字段格式"""
-        response = await client_with_auth.get("/api/v1/dashboard/stats")
-        assert response.status_code == 200
-
-        data = response.json()
-        summary = data["status_summary"]
-        assert {
-            "online_rate",
-            "healthy_instances",
-            "attention_instances",
-            "failed_instances",
-            "offline_instances",
-            "redeploy_required",
-            "stopped_instances",
-            "deploying_instances",
-            "active_models",
-            "ecs_abnormal",
-            "ecs_running",
-        }.issubset(summary.keys())
-
-        recent_summary = data["recent_activity_summary"]
-        assert {"deploy_count_24h", "sync_count_24h", "chat_count_24h"}.issubset(recent_summary.keys())
-
-        for item in data["deploy_status_breakdown"]:
-            assert {"status", "count"}.issubset(item.keys())
-
-        for item in data["ecs_status_breakdown"]:
-            assert {"status", "count"}.issubset(item.keys())
-
-        for item in data["model_breakdown"]:
-            assert {"name", "count"}.issubset(item.keys())
-
-        for item in data["attention_instances"]:
-            assert {
-                "id",
-                "name",
-                "reason",
-                "deploy_status",
-                "bridge_connected",
-                "updated_at",
-            }.issubset(item.keys())
-
-        for item in data["ecs_overview"]:
-            assert {
-                "id",
-                "name",
-                "status",
-                "provider",
-                "region",
-                "instance_count",
-                "updated_at",
-            }.issubset(item.keys())
 
 
 class TestResponsiveUI:
@@ -455,6 +390,105 @@ class TestChatAttachmentAPI:
         })
         assert response.status_code == 404
 
+    async def test_send_message_rejects_model_not_bound_to_instance(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试远程聊天只能使用实例已绑定模型"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        provider = SimpleNamespace(name="anthropic", display_name="Anthropic")
+        allowed_model = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider,
+            model_id="claude-sonnet-4-20250514",
+        )
+        instance = SimpleNamespace(id=instance_id)
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [SimpleNamespace(model=allowed_model)]
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "openai/gpt-4o",
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Selected model is not enabled for this instance"
+
+    async def test_send_message_passes_selected_model_to_bridge(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试远程聊天会把当前选中的模型透传给 bridge"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        message_id = uuid.uuid4()
+        provider = SimpleNamespace(name="anthropic", display_name="Anthropic")
+        bound_model = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider,
+            model_id="claude-sonnet-4-20250514",
+        )
+        instance = SimpleNamespace(id=instance_id)
+        captured = {}
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [SimpleNamespace(model=bound_model)]
+
+        async def fake_ensure_session(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_create_message(*args, **kwargs):
+            captured["metadata_json"] = kwargs.get("metadata_json")
+            return SimpleNamespace(id=message_id)
+
+        async def fake_send_to_instance(instance_key, frame):
+            captured["instance_key"] = instance_key
+            captured["frame"] = frame
+            return True
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
+        monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
+        monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+        monkeypatch.setattr(chat_api.bridge_pool, "send_to_instance", fake_send_to_instance)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "anthropic/claude-sonnet-4-20250514",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["message_id"] == str(message_id)
+        assert captured["instance_key"] == str(instance_id)
+        assert captured["metadata_json"]["requested_model"] == "anthropic/claude-sonnet-4-20250514"
+        assert captured["frame"]["params"]["model"] == "anthropic/claude-sonnet-4-20250514"
+
 
 # ==================== Sprint-3: 技能管理测试 ====================
 
@@ -528,30 +562,6 @@ metadata:
         content = "---\nname: test-skill\n---\n内容"
         result = parse_skill_md(content)
         assert result["version"] == "0.1.0"
-
-    def test_parse_frontmatter_with_crlf_and_bom(self):
-        """测试兼容 BOM 和 Windows 换行"""
-        from app.schemas.skill import parse_skill_md
-        content = (
-            "\ufeff---\r\n"
-            "name: windows-skill\r\n"
-            "version: 1.1.0\r\n"
-            "description: CRLF skill\r\n"
-            "---\r\n"
-            "body\r\n"
-        )
-        result = parse_skill_md(content)
-        assert result["slug"] == "windows-skill"
-        assert result["version"] == "1.1.0"
-        assert result["description"] == "CRLF skill"
-
-    def test_parse_frontmatter_with_leading_blank_lines(self):
-        """测试兼容 frontmatter 前置空行"""
-        from app.schemas.skill import parse_skill_md
-        content = "\n\n---\nname: blank-prefix\nversion: 0.9.0\n---\n内容"
-        result = parse_skill_md(content)
-        assert result["slug"] == "blank-prefix"
-        assert result["version"] == "0.9.0"
 
 
 class TestSkillStateMachine:

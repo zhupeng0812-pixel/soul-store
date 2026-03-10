@@ -8,13 +8,14 @@ import type { DesktopCloudSession } from '../types'
 const router = useRouter()
 const route = useRoute()
 const message = useMessage()
+const defaultServerUrl = (import.meta.env.VITE_DESKTOP_DEFAULT_SERVER_URL as string | undefined)?.trim() || ''
 
 const loading = ref(true)
 const submitting = ref(false)
 const loggingOut = ref(false)
 const cloudSession = ref<DesktopCloudSession | null>(null)
 const form = reactive({
-  serverUrl: '',
+  serverUrl: defaultServerUrl,
   username: '',
   password: '',
 })
@@ -55,7 +56,7 @@ async function load() {
       desktopApi.settings.get(),
     ])
     cloudSession.value = session
-    form.serverUrl = session.serverUrl || settings.account?.serverUrl || form.serverUrl
+    form.serverUrl = session.serverUrl || settings.account?.serverUrl || defaultServerUrl || form.serverUrl
     form.username = session.user?.username || form.username
   } catch (error) {
     message.error(error instanceof Error ? error.message : '加载云端登录状态失败')

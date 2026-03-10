@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, h } from 'vue'
+import { ref, onMounted, onUnmounted, computed, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { NDataTable, NButton, NSpace, NInput, NTag, NSpin, useMessage, useDialog } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { listEcs, deleteEcs } from '../../api/ecs'
+import { getEcsStats } from '../../api/monitoring'
 import type { EcsListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import { getEcsStatusTagType, inferEcsStatusFromStats } from './ecsStatus'
 
 const router = useRouter()
 const message = useMessage()
@@ -14,6 +16,10 @@ const dialog = useDialog()
 const list = ref<EcsListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
+const syncingStatuses = ref(false)
+let pollTimer: number | null = null
+
+const ECS_LIST_POLL_INTERVAL_MS = 60_000
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: 'ECS 资源池' }]
 
@@ -54,7 +60,7 @@ const columns: DataTableColumns<EcsListResponse> = [
     key: 'status',
     width: 90,
     render: (r) => {
-      const type = r.status === 'running' ? 'success' : r.status === 'stopped' ? 'error' : 'default'
+      const type = getEcsStatusTagType(r.status)
       return h(NTag, { type, size: 'small' }, () => r.status)
     },
   },
@@ -123,15 +129,85 @@ function handleDelete(id: string, name: string) {
   })
 }
 
-onMounted(async () => {
-  loading.value = true
+async function loadList(showLoading = false) {
+  if (showLoading) loading.value = true
   try {
-    list.value = await listEcs()
+    const nextList = await listEcs()
+    const previousById = new Map(list.value.map((item) => [item.id, item]))
+    list.value = nextList.map((item) => ({
+      ...item,
+      status: previousById.get(item.id)?.status ?? item.status,
+    }))
   } catch {
-    message.error('加载 ECS 列表失败')
+    if (showLoading) {
+      message.error('加载 ECS 列表失败')
+    }
   } finally {
-    loading.value = false
+    if (showLoading) loading.value = false
   }
+}
+
+async function syncLiveStatuses(forceRefresh = false) {
+  if (syncingStatuses.value || list.value.length === 0) return
+  syncingStatuses.value = true
+  try {
+    const snapshot = list.value.map((item) => ({ id: item.id }))
+    const results = await Promise.allSettled(
+      snapshot.map((item) => getEcsStats(item.id, forceRefresh)),
+    )
+    const nextStatusById = new Map<string, string>()
+    results.forEach((result, index) => {
+      if (result.status !== 'fulfilled') return
+      nextStatusById.set(
+        snapshot[index]!.id,
+        inferEcsStatusFromStats(result.value),
+      )
+    })
+    if (!nextStatusById.size) return
+    list.value = list.value.map((item) => {
+      const nextStatus = nextStatusById.get(item.id)
+      return nextStatus ? { ...item, status: nextStatus } : item
+    })
+  } finally {
+    syncingStatuses.value = false
+  }
+}
+
+async function refreshListAndStatuses(showLoading = false, forceStatusRefresh = false) {
+  await loadList(showLoading)
+  await syncLiveStatuses(forceStatusRefresh)
+}
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    refreshListAndStatuses(false, true).catch(() => {})
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  pollTimer = window.setInterval(() => {
+    if (document.visibilityState !== 'visible') return
+    refreshListAndStatuses(false, true).catch(() => {})
+  }, ECS_LIST_POLL_INTERVAL_MS)
+}
+
+onMounted(async () => {
+  await refreshListAndStatuses(true, true)
+  startPolling()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onUnmounted(() => {
+  stopPolling()
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

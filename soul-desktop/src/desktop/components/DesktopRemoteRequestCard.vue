@@ -68,6 +68,8 @@ const canDelete = computed(() =>
       <span>审批：{{ request.approvalMode }}</span>
       <span v-if="request.instanceId">实例：{{ request.instanceId }}</span>
       <span v-if="request.modelName">模型：{{ request.modelName }}</span>
+      <span v-if="request.requestedModelIds.length > 1">已选 {{ request.requestedModelIds.length }} 个模型</span>
+      <span v-if="request.soulId">已绑定灵魂</span>
     </div>
 
     <div v-if="request.failureReason" class="mt-2 text-xs leading-6 text-rose-600">

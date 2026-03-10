@@ -9,6 +9,10 @@ import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
 import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
 import DesktopWorkspaceCreateModal from '../components/DesktopWorkspaceCreateModal.vue'
+import {
+  normalizeRemoteInstanceId,
+  shouldDisplayRemoteRequest,
+} from '../utils/remote-workspace.mjs'
 import type {
   DesktopCloudSession,
   DesktopRemoteInstanceRequest,
@@ -63,23 +67,9 @@ function toTimestamp(value: string | null | undefined) {
   return Number.isNaN(next) ? 0 : next
 }
 
-const remoteWorkspaceInstanceIds = computed(
-  () =>
-    new Set(
-      remoteWorkspaces.value
-        .map((item) => item.workspace.remoteInstanceId)
-        .filter((item): item is string => Boolean(item)),
-    ),
-)
-
 const remoteEntries = computed<DesktopRemoteListEntry[]>(() => {
   const requestEntries: DesktopRemoteListEntry[] = remoteRequests.value
-    .filter(
-      (item) =>
-        item.status !== 'fulfilled' ||
-        !item.instanceId ||
-        !remoteWorkspaceInstanceIds.value.has(item.instanceId),
-    )
+    .filter((item) => shouldDisplayRemoteRequest(item.status))
     .map((request) => ({
       kind: 'request',
       key: `request-${request.id}`,
@@ -213,13 +203,6 @@ async function toggleFavorite(workspace: DesktopWorkspace) {
   await load()
 }
 
-async function toggleRemoteFavorite(summary: DesktopRemoteWorkspaceSummary) {
-  await desktopApi.workspaces.update(summary.workspace.workspaceId, {
-    favorite: !summary.workspace.favorite,
-  })
-  await refreshRemoteSection()
-}
-
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const workspace = await desktopApi.cloud.openRemoteWorkspace(summary.workspace.remoteInstanceId || '')
   router.push(`/desktop/workspaces/${workspace.workspaceId}`)
@@ -227,11 +210,14 @@ async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
 
 async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const instanceId = summary.workspace.remoteInstanceId || ''
+  const normalizedInstanceId = normalizeRemoteInstanceId(instanceId)
   restartingRemoteWorkspaceId.value = instanceId
   try {
     const nextSummary = await desktopApi.cloud.restartRemoteWorkspace(instanceId)
     remoteWorkspaces.value = remoteWorkspaces.value.map((item) =>
-      item.workspace.remoteInstanceId === instanceId ? nextSummary : item,
+      normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId
+        ? nextSummary
+        : item,
     )
     message.success('远程实例已提交重启')
     await refreshRemoteSection()
@@ -245,11 +231,12 @@ async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
 async function removeRemoteWorkspace() {
   if (!deletingRemoteWorkspace.value?.workspace.remoteInstanceId) return
   const instanceId = deletingRemoteWorkspace.value.workspace.remoteInstanceId
+  const normalizedInstanceId = normalizeRemoteInstanceId(instanceId)
   deletingRemoteWorkspaceId.value = instanceId
   try {
     await desktopApi.cloud.deleteRemoteWorkspace(instanceId)
     remoteWorkspaces.value = remoteWorkspaces.value.filter(
-      (item) => item.workspace.remoteInstanceId !== instanceId,
+      (item) => normalizeRemoteInstanceId(item.workspace.remoteInstanceId) !== normalizedInstanceId,
     )
     message.success('远程实例已删除')
     deletingRemoteWorkspace.value = null
@@ -293,8 +280,9 @@ async function removeRemoteRequest() {
     await desktopApi.cloud.deleteRemoteInstanceRequest(deletingRemoteRequest.value.id)
     remoteRequests.value = remoteRequests.value.filter((item) => item.id !== deletingRemoteRequest.value?.id)
     if (deletingRemoteRequest.value.instanceId) {
+      const normalizedInstanceId = normalizeRemoteInstanceId(deletingRemoteRequest.value.instanceId)
       remoteWorkspaces.value = remoteWorkspaces.value.filter(
-        (item) => item.workspace.remoteInstanceId !== deletingRemoteRequest.value?.instanceId,
+        (item) => normalizeRemoteInstanceId(item.workspace.remoteInstanceId) !== normalizedInstanceId,
       )
     }
     message.success('已删除远程实例申请')
@@ -458,7 +446,6 @@ onBeforeUnmount(() => {
                   :restarting="restartingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
                   :deleting="deletingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
                   @open="openRemoteWorkspace"
-                  @favorite="toggleRemoteFavorite"
                   @restart="restartRemoteWorkspace"
                   @delete="deletingRemoteWorkspace = $event"
                 />

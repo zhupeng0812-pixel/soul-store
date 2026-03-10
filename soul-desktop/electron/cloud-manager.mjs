@@ -85,11 +85,15 @@ function requireInstanceId(instanceId) {
 }
 
 function mapHttpError(status, detail) {
+  const formattedDetail = formatErrorDetail(detail)
   if (status === 401) return '登录已过期，请重新登录'
   if (status === 403) return '你没有权限访问该远程资源'
   if (status === 404) return '远程资源不存在或当前账号不可见'
+  if (status === 503 && /soul-agent/i.test(formattedDetail)) {
+    return '远程文件服务未就绪，请刷新远程或重新部署实例'
+  }
   if (status === 503) return '远程实例离线或桥接未连接'
-  return formatErrorDetail(detail) || `请求失败: HTTP ${status}`
+  return formattedDetail || `请求失败: HTTP ${status}`
 }
 
 function formatErrorDetail(detail) {
@@ -401,6 +405,10 @@ function mapRemoteInstanceRequest(item) {
     instanceId: item.instance_id || null,
     targetEcsId: item.target_ecs_id || null,
     imageId: item.image_id || null,
+    requestedModelIds: Array.isArray(item.requested_model_ids)
+      ? item.requested_model_ids.map((value) => String(value))
+      : [],
+    defaultModelId: item.default_model_id || null,
     soulId: item.soul_id || null,
     name: item.name,
     reason: item.reason || null,
@@ -415,6 +423,45 @@ function mapRemoteInstanceRequest(item) {
     fulfilledAt: item.fulfilled_at || null,
     createdAt: item.created_at,
     updatedAt: item.updated_at,
+  }
+}
+
+function mapRemoteCatalogModel(item) {
+  return {
+    id: item.id,
+    providerId: item.provider_id,
+    providerName: item.provider?.name || null,
+    providerDisplayName: item.provider?.display_name || null,
+    modelId: item.model_id,
+    displayName: item.display_name || item.model_id,
+    description: item.description || null,
+    fullName: item.full_name || item.model_id,
+    enabled: Boolean(item.enabled),
+  }
+}
+
+function mapRemoteSoulSummary(item) {
+  return {
+    id: item.id,
+    name: item.name,
+    version: Number(item.version || 1),
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
+  }
+}
+
+function mapRemoteInstanceModelBinding(item) {
+  return {
+    id: item.id,
+    modelId: item.model?.id || '',
+    providerId: item.model?.provider_id || null,
+    providerName: item.model?.provider?.name || null,
+    providerDisplayName: item.model?.provider?.display_name || null,
+    modelName: item.model?.model_id || '',
+    displayName: item.model?.display_name || item.model?.model_id || 'Unknown model',
+    fullName: item.model?.full_name || item.model?.model_id || '',
+    isDefault: Boolean(item.is_default),
+    sortOrder: Number(item.sort_order || 0),
   }
 }
 
@@ -442,6 +489,31 @@ async function mapRemoteWorkspaceSummary(item, auth = null) {
   }
 }
 
+async function pruneMissingRemoteWorkspaces(summaries, auth) {
+  const normalizedServerUrl = normalizeServerUrl(auth?.serverUrl || '')
+  if (!normalizedServerUrl) return
+
+  const keepIds = new Set(
+    summaries
+      .map((item) => normalizeInstanceId(item.workspace.remoteInstanceId))
+      .filter(Boolean),
+  )
+  const state = await readState()
+  const staleWorkspaceIds = state.workspaces
+    .filter(
+      (item) =>
+        item.workspaceType === 'remote_shell' &&
+        normalizeServerUrl(item.serverOrigin || '') === normalizedServerUrl &&
+        (!auth?.user?.id || !item.accountId || item.accountId === auth.user.id) &&
+        !keepIds.has(normalizeInstanceId(item.remoteInstanceId)),
+    )
+    .map((item) => item.workspaceId)
+
+  for (const workspaceId of staleWorkspaceIds) {
+    await deleteWorkspace(workspaceId)
+  }
+}
+
 export async function requestRemoteInstance(payload) {
   const data = await fetchJson('/api/v1/openclaw-instance-requests', {
     method: 'POST',
@@ -451,9 +523,27 @@ export async function requestRemoteInstance(payload) {
     body: JSON.stringify({
       name: String(payload.name || '').trim(),
       reason: payload.reason ? String(payload.reason).trim() : undefined,
+      soul_id: payload.soulId || undefined,
+      models: Array.isArray(payload.models)
+        ? payload.models
+            .map((modelId) => String(modelId || '').trim())
+            .filter(Boolean)
+            .map((modelId) => ({ model_id: modelId }))
+        : undefined,
+      default_model_id: payload.defaultModelId || undefined,
     }),
   })
   return mapRemoteInstanceRequest(data)
+}
+
+export async function listRemoteModels() {
+  const data = await fetchJson('/api/v1/models?enabled=true')
+  return Array.isArray(data) ? data.map((item) => mapRemoteCatalogModel(item)) : []
+}
+
+export async function listRemoteSouls(limit = 200) {
+  const data = await fetchJson(`/api/v1/souls?limit=${encodeURIComponent(String(limit || 200))}`)
+  return Array.isArray(data) ? data.map((item) => mapRemoteSoulSummary(item)) : []
 }
 
 export async function listRemoteInstanceRequests(limit = 10) {
@@ -501,7 +591,9 @@ export async function listRemoteWorkspaces() {
   const auth = await getCloudAuthContext()
   if (!auth.serverUrl) return []
   const items = await fetchJson('/api/v1/shells/openclaw/list')
-  return Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, auth)))
+  const summaries = await Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, auth)))
+  await pruneMissingRemoteWorkspaces(summaries, auth)
+  return summaries
 }
 
 export async function openRemoteWorkspace(instanceId) {
@@ -731,6 +823,16 @@ export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
   }
 }
 
+export async function listRemoteInstanceModels(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(
+    `/api/v1/models/instances/${encodeURIComponent(normalizedInstanceId)}/models`,
+  )
+  return Array.isArray(data)
+    ? data.map((item) => mapRemoteInstanceModelBinding(item))
+    : []
+}
+
 export async function listRemoteChatSessions(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const workspace = await ensureWorkspaceForInstance(normalizedInstanceId)
@@ -810,6 +912,7 @@ export async function sendRemoteChatMessage(payload) {
       instance_id: normalizedInstanceId,
       session_key: payload.sessionKey,
       message: payload.message,
+      model: payload.model || undefined,
       attachments: payload.attachments?.map((item) => ({
         type: item.type,
         path: item.path,

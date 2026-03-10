@@ -13,6 +13,7 @@ from app.schemas.openclaw_instance_request import (
     validate_request_transition,
 )
 from app.services import ecs_service as ecs_svc
+from app.services import model_service as model_svc
 
 AUTO_APPROVAL_NOTE = "Auto-approved by soul-core default policy"
 RETRYABLE_REQUEST_STATUSES = {"failed", "rejected", "cancelled"}
@@ -31,7 +32,9 @@ async def create_request(
         name=data.name,
         reason=data.reason,
         image_id=data.image_id,
+        default_model_id=data.default_model_id,
         soul_id=data.soul_id,
+        requested_model_ids=[str(item.model_id) for item in data.models],
         model_provider=data.model_provider,
         model_name=data.model_name,
         model_base_url=data.model_base_url,
@@ -156,12 +159,35 @@ def can_delete_request(request: OpenClawInstanceRequest) -> bool:
     return request.status in DELETABLE_REQUEST_STATUSES
 
 
-def clone_request_payload(request: OpenClawInstanceRequest) -> OpenClawInstanceRequestCreate:
+async def clone_request_payload(
+    db: AsyncSession,
+    request: OpenClawInstanceRequest,
+) -> OpenClawInstanceRequestCreate:
+    requested_model_ids = [
+        uuid.UUID(model_id)
+        for model_id in (request.requested_model_ids or [])
+        if model_id
+    ]
+    default_model_id = request.default_model_id
+
+    if not requested_model_ids and request.instance_id:
+        records = await model_svc.get_instance_models(db, request.instance_id)
+        requested_model_ids = [record.model_id for record in records]
+        default_model_id = next(
+            (record.model_id for record in records if record.is_default),
+            default_model_id,
+        )
+
     return OpenClawInstanceRequestCreate(
         name=request.name,
         reason=request.reason,
         image_id=request.image_id,
         soul_id=request.soul_id,
+        models=[
+            OpenClawInstanceRequestCreate.RequestedModelItem(model_id=model_id)
+            for model_id in requested_model_ids
+        ],
+        default_model_id=default_model_id,
         model_provider=request.model_provider or "anthropic",
         model_name=request.model_name or "anthropic/claude-sonnet-4-20250514",
         model_base_url=request.model_base_url,

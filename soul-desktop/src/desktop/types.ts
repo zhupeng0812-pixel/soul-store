@@ -287,6 +287,8 @@ export interface DesktopRemoteInstanceRequest {
   instanceId: string | null
   targetEcsId: string | null
   imageId: string | null
+  requestedModelIds: string[]
+  defaultModelId: string | null
   soulId: string | null
   name: string
   reason: string | null
@@ -301,6 +303,39 @@ export interface DesktopRemoteInstanceRequest {
   fulfilledAt: string | null
   createdAt: string
   updatedAt: string
+}
+
+export interface DesktopRemoteCatalogModel {
+  id: string
+  providerId: string
+  providerName: string | null
+  providerDisplayName: string | null
+  modelId: string
+  displayName: string
+  description: string | null
+  fullName: string
+  enabled: boolean
+}
+
+export interface DesktopRemoteSoulSummary {
+  id: string
+  name: string
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopRemoteInstanceModelBinding {
+  id: string
+  modelId: string
+  providerId: string | null
+  providerName: string | null
+  providerDisplayName: string | null
+  modelName: string
+  displayName: string
+  fullName: string
+  isDefault: boolean
+  sortOrder: number
 }
 
 export interface DesktopRemoteLogSummary {
@@ -471,7 +506,12 @@ export interface DesktopBridge {
     requestRemoteInstance(payload: {
       name: string
       reason?: string | null
+      soulId?: string | null
+      models?: string[]
+      defaultModelId?: string | null
     }): Promise<DesktopRemoteInstanceRequest>
+    listRemoteModels(): Promise<DesktopRemoteCatalogModel[]>
+    listRemoteSouls(limit?: number): Promise<DesktopRemoteSoulSummary[]>
     listRemoteInstanceRequests(limit?: number): Promise<DesktopRemoteInstanceRequest[]>
     getRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
     retryRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
@@ -489,6 +529,7 @@ export interface DesktopBridge {
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
     uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
     downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
+    listRemoteInstanceModels(instanceId: string): Promise<DesktopRemoteInstanceModelBinding[]>
     listChatSessions(instanceId: string): Promise<Array<{
       sessionKey: string
       title: string | null
@@ -501,6 +542,7 @@ export interface DesktopBridge {
       instanceId: string
       sessionKey?: string
       message: string
+      model?: string | null
       attachments?: Array<{ path: string; name: string; size: number; type: 'image' | 'file'; mimeType?: string | null }>
     }): Promise<{ sessionKey: string; messageId: string }>
     renameChatSession(instanceId: string, sessionKey: string, title: string): Promise<{ ok: true }>

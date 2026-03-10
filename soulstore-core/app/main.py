@@ -1,4 +1,5 @@
 import logging
+from contextlib import suppress
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -39,6 +40,11 @@ async def lifespan(app: FastAPI):
 
     heartbeat_task.cancel()
     reconciliation_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await heartbeat_task
+    with suppress(asyncio.CancelledError):
+        await reconciliation_task
+    await bridge_pool.close_all("core shutdown")
     await engine.dispose()
 
 

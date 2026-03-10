@@ -65,6 +65,27 @@ async def _create_ecs(client: AsyncClient, auth_headers: dict, suffix: str) -> d
     return response.json()
 
 
+async def _create_soul(client: AsyncClient, auth_headers: dict, suffix: str) -> dict:
+    response = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Request Soul {suffix}",
+            "soul": "# Soul\n\nRemote request test soul.",
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _list_model_ids(client: AsyncClient, auth_headers: dict, limit: int = 2) -> list[str]:
+    response = await client.get(f"{BASE}/models", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    models = response.json()
+    assert len(models) >= limit
+    return [item["id"] for item in models[:limit]]
+
+
 async def _poll_request(
     client: AsyncClient,
     headers: dict[str, str],
@@ -96,6 +117,8 @@ async def test_openclaw_instance_request_auto_provisions_instance(
     _, user = await _create_org_and_user(client, auth_headers, suffix)
     user_headers = await _login_headers(client, user["username"], "request-pass-123")
     await _create_ecs(client, auth_headers, suffix)
+    model_ids = await _list_model_ids(client, user_headers, limit=2)
+    soul = await _create_soul(client, user_headers, suffix)
 
     async def fake_deploy_instance(db, instance, core_ws_url):
         instance.deploy_status = "deployed"
@@ -111,6 +134,12 @@ async def test_openclaw_instance_request_auto_provisions_instance(
         json={
             "name": f"Remote Claw {suffix}",
             "reason": "Need a remote coding workspace for Electron phase 1",
+            "soul_id": soul["id"],
+            "models": [
+                {"model_id": model_ids[0]},
+                {"model_id": model_ids[1]},
+            ],
+            "default_model_id": model_ids[1],
         },
     )
     assert create_response.status_code == 201, create_response.text
@@ -139,6 +168,25 @@ async def test_openclaw_instance_request_auto_provisions_instance(
     assert workspaces_response.status_code == 200, workspaces_response.text
     instance_ids = {item["id"] for item in workspaces_response.json()}
     assert created["instance_id"] in instance_ids
+
+    instance_models_response = await client.get(
+        f"{BASE}/models/instances/{created['instance_id']}/models",
+        headers=user_headers,
+    )
+    assert instance_models_response.status_code == 200, instance_models_response.text
+    instance_models = instance_models_response.json()
+    assert len(instance_models) == 2
+    assert {item["model"]["id"] for item in instance_models} == set(model_ids)
+    default_models = [item for item in instance_models if item["is_default"]]
+    assert len(default_models) == 1
+    assert default_models[0]["model"]["id"] == model_ids[1]
+
+    instance_detail_response = await client.get(
+        f"{BASE}/shells/openclaw/{created['instance_id']}",
+        headers=user_headers,
+    )
+    assert instance_detail_response.status_code == 200, instance_detail_response.text
+    assert instance_detail_response.json()["soul_id"] == soul["id"]
 
 
 @pytest.mark.asyncio
@@ -206,6 +254,7 @@ async def test_retry_failed_openclaw_instance_request_creates_new_attempt(
     _, user = await _create_org_and_user(client, auth_headers, suffix)
     user_headers = await _login_headers(client, user["username"], "request-pass-123")
     await _create_ecs(client, auth_headers, suffix)
+    model_ids = await _list_model_ids(client, user_headers, limit=2)
 
     attempts: list[str] = []
 
@@ -229,7 +278,15 @@ async def test_retry_failed_openclaw_instance_request_creates_new_attempt(
     create_response = await client.post(
         f"{BASE}/openclaw-instance-requests",
         headers=user_headers,
-        json={"name": f"Retry Request {suffix}", "reason": "first try"},
+        json={
+            "name": f"Retry Request {suffix}",
+            "reason": "first try",
+            "models": [
+                {"model_id": model_ids[0]},
+                {"model_id": model_ids[1]},
+            ],
+            "default_model_id": model_ids[0],
+        },
     )
     assert create_response.status_code == 201, create_response.text
     created = create_response.json()
@@ -251,6 +308,15 @@ async def test_retry_failed_openclaw_instance_request_creates_new_attempt(
     final_request = await _poll_request(client, user_headers, retried["id"])
     assert final_request["status"] == "fulfilled"
     assert final_request["instance_id"] is not None
+
+    instance_models_response = await client.get(
+        f"{BASE}/models/instances/{final_request['instance_id']}/models",
+        headers=user_headers,
+    )
+    assert instance_models_response.status_code == 200, instance_models_response.text
+    instance_models = instance_models_response.json()
+    assert {item["model"]["id"] for item in instance_models} == set(model_ids)
+    assert next(item for item in instance_models if item["is_default"])["model"]["id"] == model_ids[0]
 
 
 @pytest.mark.asyncio

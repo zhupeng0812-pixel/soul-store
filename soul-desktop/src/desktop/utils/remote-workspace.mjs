@@ -8,6 +8,24 @@ export function deriveRemoteUploadDir(entry, fallbackRoot = '') {
   return parts.join('/')
 }
 
+export function normalizeRemoteInstanceId(instanceId) {
+  return String(instanceId || '')
+    .trim()
+    .replace(/^urn:uuid:/i, '')
+    .replace(/^\$+/, '')
+}
+
+export function shouldDisplayRemoteRequest(status) {
+  return (
+    status === 'pending_review' ||
+    status === 'approved' ||
+    status === 'provisioning' ||
+    status === 'failed' ||
+    status === 'rejected' ||
+    status === 'cancelled'
+  )
+}
+
 export function resolveRemoteSessionKey(initialSessionId, sessions = []) {
   if (!initialSessionId) return ''
   const matched = sessions.find((item) => item.sessionId === initialSessionId)

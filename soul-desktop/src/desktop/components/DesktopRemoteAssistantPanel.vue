@@ -8,6 +8,8 @@ import {
   NInput,
   NModal,
   NScrollbar,
+  NSelect,
+  NSpin,
   NTag,
   useMessage,
 } from 'naive-ui'
@@ -15,6 +17,7 @@ import { Marked } from 'marked'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
+  DesktopRemoteInstanceModelBinding,
   DesktopMessage,
   DesktopSession,
   DesktopWorkspace,
@@ -48,12 +51,15 @@ const remoteSessions = ref<Array<{
   lastMessageAt: string | null
   firstMessage: string | null
 }>>([])
+const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
+const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
 const logSummary = ref('')
 const liveRemoteReply = ref('')
 const loading = ref(false)
+const loadingModels = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
 const streamStatus = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
@@ -65,6 +71,7 @@ const deletingSession = ref(false)
 const renameSessionTitle = ref('')
 const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
+const remoteModelError = ref('')
 const pendingAttachments = ref<
   Array<{
     type: 'image' | 'file'
@@ -86,6 +93,31 @@ const currentLocalSession = computed(
 const currentRemoteSession = computed(
   () => remoteSessions.value.find((item) => item.sessionKey === currentSessionKey.value) || null,
 )
+
+const modelOptions = computed(() =>
+  remoteInstanceModels.value.map((item) => ({
+    label: item.providerDisplayName
+      ? `${item.displayName} · ${item.providerDisplayName}`
+      : item.displayName,
+    value: item.fullName,
+  })),
+)
+
+const currentModelBinding = computed(
+  () =>
+    remoteInstanceModels.value.find((item) => item.fullName === currentModelFullName.value) || null,
+)
+
+const composerStatusText = computed(() => {
+  const parts = []
+  if (currentModelBinding.value) {
+    parts.push(`当前聊天模型：${currentModelBinding.value.displayName}`)
+  }
+  if (props.currentEntry && !props.currentEntry.isDir) {
+    parts.push(`当前远程文件：${props.currentEntry.relativePath}`)
+  }
+  return parts.join(' · ') || '未附加当前文件'
+})
 
 function syncSelectedSession() {
   emit('session-changed', resolveRemoteSessionId(currentSessionKey.value, localSessions.value))
@@ -131,6 +163,40 @@ async function loadRemoteSessions() {
   syncSelectedSession()
 }
 
+async function loadRemoteInstanceModels() {
+  if (!props.workspace.remoteInstanceId) {
+    remoteInstanceModels.value = []
+    currentModelFullName.value = null
+    remoteModelError.value = ''
+    return
+  }
+  loadingModels.value = true
+  remoteModelError.value = ''
+  try {
+    const bindings = await desktopApi.cloud.listRemoteInstanceModels(
+      props.workspace.remoteInstanceId,
+    )
+    remoteInstanceModels.value = bindings.filter((item) => item.fullName)
+    const fallbackModel =
+      remoteInstanceModels.value.find((item) => item.isDefault)?.fullName ||
+      remoteInstanceModels.value[0]?.fullName ||
+      null
+    if (
+      !currentModelFullName.value ||
+      !remoteInstanceModels.value.some((item) => item.fullName === currentModelFullName.value)
+    ) {
+      currentModelFullName.value = fallbackModel
+    }
+  } catch (error) {
+    remoteInstanceModels.value = []
+    currentModelFullName.value = null
+    remoteModelError.value =
+      error instanceof Error ? error.message : '加载远程实例模型失败'
+  } finally {
+    loadingModels.value = false
+  }
+}
+
 async function loadRemoteMessages() {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
     chatMessages.value = []
@@ -157,8 +223,11 @@ async function refresh() {
   try {
     cloudSession.value = await desktopApi.cloud.getSession()
     if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
-      await loadRemoteSessions()
-      await loadRemoteLogs()
+      await Promise.all([
+        loadRemoteSessions(),
+        loadRemoteLogs(),
+        loadRemoteInstanceModels(),
+      ])
       if (currentSessionKey.value) {
         await loadRemoteMessages()
       } else {
@@ -168,8 +237,11 @@ async function refresh() {
       remoteSessions.value = []
       localSessions.value = []
       chatMessages.value = []
+      remoteInstanceModels.value = []
       currentSessionKey.value = ''
+      currentModelFullName.value = null
       logSummary.value = ''
+      remoteModelError.value = ''
       syncSelectedSession()
     }
   } finally {
@@ -199,6 +271,7 @@ async function sendMessage() {
       instanceId: props.workspace.remoteInstanceId,
       sessionKey: currentSessionKey.value || undefined,
       message: content || '（发送了附件）',
+      model: currentModelFullName.value,
       attachments: pendingAttachments.value,
     })
     composer.value = ''
@@ -401,6 +474,9 @@ watch(
   () => props.workspace.workspaceId,
   () => {
     currentSessionKey.value = ''
+    currentModelFullName.value = null
+    remoteInstanceModels.value = []
+    remoteModelError.value = ''
     pendingAttachments.value = []
     liveRemoteReply.value = ''
     refresh().catch(() => {})
@@ -428,6 +504,9 @@ onBeforeUnmount(() => {
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
+          <NTag v-if="currentModelBinding" size="small" :bordered="false" type="info">
+            {{ currentModelBinding.displayName }}
+          </NTag>
         </div>
       </div>
       <div class="flex shrink-0 gap-1">
@@ -440,8 +519,14 @@ onBeforeUnmount(() => {
 
     <NAlert v-if="!cloudSession?.loggedIn" type="warning" class="m-4 mb-0">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <span>当前未登录云端账号，请先去设置页完成登录。</span>
-        <NButton size="small" tertiary @click="router.push('/desktop/settings')">去设置页</NButton>
+        <span>当前未登录云端账号，请先前往登录页完成连接。</span>
+        <NButton
+          size="small"
+          tertiary
+          @click="router.push({ path: '/desktop/login', query: { redirect: `/desktop/workspaces/${props.workspace.workspaceId}` } })"
+        >
+          去登录页
+        </NButton>
       </div>
     </NAlert>
 
@@ -496,7 +581,17 @@ onBeforeUnmount(() => {
             <div class="text-sm text-[var(--desktop-muted)]">
               远程侧只展示消息流、连接状态和附件，不伪造本地任务步骤。
             </div>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <NSelect
+                v-model:value="currentModelFullName"
+                :options="modelOptions"
+                :loading="loadingModels"
+                :disabled="!modelOptions.length"
+                size="small"
+                filterable
+                class="min-w-[240px] flex-1 sm:flex-none"
+                placeholder="选择聊天模型"
+              />
               <NButton size="small" tertiary :disabled="!currentEntry || currentEntry.isDir" @click="attachCurrentRemoteFile">
                 附加当前文件
               </NButton>
@@ -505,6 +600,16 @@ onBeforeUnmount(() => {
               </NButton>
             </div>
           </div>
+          <NAlert v-if="remoteModelError" type="warning" class="mt-3">
+            {{ remoteModelError }}
+          </NAlert>
+          <NAlert
+            v-else-if="cloudSession?.loggedIn && !loadingModels && !modelOptions.length"
+            type="warning"
+            class="mt-3"
+          >
+            这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
+          </NAlert>
           <div v-if="pendingAttachments.length" class="mt-3 flex flex-wrap gap-2">
             <NTag
               v-for="attachment in pendingAttachments"
@@ -580,11 +685,7 @@ onBeforeUnmount(() => {
           />
           <div class="mt-3 flex items-center justify-between gap-3">
             <div class="text-xs text-[var(--desktop-soft)]">
-              {{
-                currentEntry && !currentEntry.isDir
-                  ? `当前远程文件：${currentEntry.relativePath}`
-                  : '未附加当前文件'
-              }}
+              {{ composerStatusText }}
             </div>
             <NButton
               type="primary"

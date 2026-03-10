@@ -24,6 +24,7 @@ from app.services import model_provider_service as provider_svc
 from app.services import model_service as model_svc
 from app.services.llm_adapter import llm_adapter
 from app.utils.crypto import decrypt_credential
+from app.utils.model_names import build_model_full_name
 
 router = APIRouter(prefix="/model-providers", tags=["model-providers"])
 
@@ -56,7 +57,11 @@ def _model_to_response(model) -> ModelResponse:
             name=model.provider.name,
             display_name=model.provider.display_name,
         )
-    full_name = f"{model.provider.name}/{model.model_id}" if model.provider else model.model_id
+    full_name = (
+        build_model_full_name(model.provider.name, model.model_id)
+        if model.provider
+        else model.model_id
+    )
     return ModelResponse(
         id=model.id,
         provider_id=model.provider_id,

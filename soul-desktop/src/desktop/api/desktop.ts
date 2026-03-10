@@ -138,8 +138,16 @@ export const desktopApi = {
       bridge().cloud.login(toPlainJson(payload)),
     logout: () => bridge().cloud.logout(),
     getSession: () => bridge().cloud.getSession(),
-    requestRemoteInstance: (payload: { name: string; reason?: string | null }) =>
+    requestRemoteInstance: (payload: {
+      name: string
+      reason?: string | null
+      soulId?: string | null
+      models?: string[]
+      defaultModelId?: string | null
+    }) =>
       bridge().cloud.requestRemoteInstance(toPlainJson(payload)),
+    listRemoteModels: () => requireCloudMethod('listRemoteModels')(),
+    listRemoteSouls: (limit = 200) => requireCloudMethod('listRemoteSouls')(limit),
     listRemoteInstanceRequests: (limit = 10) => bridge().cloud.listRemoteInstanceRequests(limit),
     getRemoteInstanceRequest: (requestId: string) => bridge().cloud.getRemoteInstanceRequest(requestId),
     retryRemoteInstanceRequest: (requestId: string) =>
@@ -161,12 +169,15 @@ export const desktopApi = {
     deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),
     uploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) => bridge().cloud.uploadFiles(instanceId, localPaths, targetDir),
     downloadFile: (instanceId: string, relativePath: string, targetDir: string) => bridge().cloud.downloadFile(instanceId, relativePath, targetDir),
+    listRemoteInstanceModels: (instanceId: string) =>
+      requireCloudMethod('listRemoteInstanceModels')(instanceId),
     listChatSessions: (instanceId: string) => bridge().cloud.listChatSessions(instanceId),
     listChatMessages: (instanceId: string, sessionKey: string) => bridge().cloud.listChatMessages(instanceId, sessionKey),
     sendChatMessage: (payload: {
       instanceId: string
       sessionKey?: string
       message: string
+      model?: string | null
       attachments?: Array<{
         path: string
         name: string

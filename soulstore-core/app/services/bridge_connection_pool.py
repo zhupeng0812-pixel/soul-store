@@ -36,9 +36,34 @@ class BridgeConnectionPool:
         self._connections[instance_id] = ws
         logger.info(f"[pool] registered {instance_id} (total={len(self._connections)})")
 
-    async def unregister(self, instance_id: str) -> None:
+    async def unregister(self, instance_id: str, ws: WebSocket | None = None) -> None:
+        current = self._connections.get(instance_id)
+        if ws is not None and current is not ws:
+            return
         self._connections.pop(instance_id, None)
         logger.info(f"[pool] unregistered {instance_id} (total={len(self._connections)})")
+
+    async def close_all(self, reason: str = "service restart") -> None:
+        connections = list(self._connections.items())
+        self._connections.clear()
+
+        for future in self._pending_responses.values():
+            if not future.done():
+                future.cancel()
+        self._pending_responses.clear()
+
+        if not connections:
+            return
+
+        logger.info(f"[pool] closing {len(connections)} bridge connection(s): {reason}")
+
+        async def _close(instance_id: str, ws: WebSocket) -> None:
+            try:
+                await ws.close(code=1012, reason=reason[:123])
+            except Exception as exc:
+                logger.debug(f"[pool] close {instance_id} during shutdown failed: {exc}")
+
+        await asyncio.gather(*(_close(instance_id, ws) for instance_id, ws in connections))
 
     # ── Queries ──────────────────────────────────────────────────
 
@@ -107,7 +132,8 @@ class BridgeConnectionPool:
                 logger.error(f"[pool] frame handler error: {e}")
 
     def add_frame_handler(self, handler: FrameHandler) -> None:
-        self._frame_handlers.append(handler)
+        if handler not in self._frame_handlers:
+            self._frame_handlers.append(handler)
 
 
 # Singleton
