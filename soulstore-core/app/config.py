@@ -46,6 +46,22 @@ class Settings(BaseSettings):
     openclaw_image_storage_dir: str = str(_REPO_ROOT / "output" / "openclaw-images")
     openclaw_image_max_upload_bytes: int = 8 * 1024 * 1024 * 1024
 
+    # Skill artifact storage / OSS
+    skill_artifact_storage_dir: str = str(_REPO_ROOT / "output" / "skill-artifacts")
+    skill_bundle_max_bytes: int = 32 * 1024 * 1024
+    skill_download_presign_ttl_seconds: int = 600
+    skill_oss_enabled: bool = False
+    skill_oss_region: str = ""
+    skill_oss_bucket_release: str = ""
+    skill_oss_bucket_quarantine: str = ""
+    skill_oss_internal_endpoint: str = ""
+    skill_oss_public_cname_endpoint: str = ""
+    skill_oss_use_internal_endpoint: bool = True
+    skill_oss_access_key_id: str = ""
+    skill_oss_access_key_secret: str = ""
+    skill_oss_upload_part_size_mb: int = 16
+    skill_oss_upload_concurrency: int = 4
+
     # OpenClaw diagnostics / OTel 导出
     openclaw_diagnostics_enabled: bool = False
     openclaw_diagnostics_otlp_endpoint: str = ""

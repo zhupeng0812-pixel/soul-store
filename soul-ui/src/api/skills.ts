@@ -14,16 +14,61 @@ export interface SkillListItem {
   created_at: string
   requires_bins: string[]
   requires_env: string[]
+  latest_release_id?: string | null
+  latest_approved_release_id?: string | null
+}
+
+export interface SkillArtifactResponse {
+  id: string
+  release_id: string
+  artifact_type: string
+  storage_backend: string
+  oss_bucket: string | null
+  oss_key: string | null
+  sha256: string
+  size: number
+  compressed_size: number
+  content_type: string | null
+  install_required: boolean
+  lazy_download: boolean
+  artifact_manifest_json: Record<string, unknown>
+  created_at: string
+  download_url?: string | null
+  download_path?: string | null
+}
+
+export interface SkillReleaseResponse {
+  id: string
+  skill_id: string
+  version: string
+  release_status: string
+  manifest_json: Record<string, unknown>
+  source_ref_json: Record<string, unknown>
+  validation_summary: Record<string, unknown>
+  review_note: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+  created_by: string | null
+  artifact_digest: string | null
+  artifact_count: number
+  published_at: string | null
+  created_at: string
+  updated_at: string
+  artifacts: SkillArtifactResponse[]
 }
 
 export interface SkillResponse extends SkillListItem {
   author_id: string | null
+  source_type: string
+  visibility: string
   skill_content: string
   extra_files: Record<string, string>
   requires_os: string[]
   review_note: string | null
   reviewed_by: string | null
   reviewed_at: string | null
+  latest_release?: SkillReleaseResponse | null
+  latest_approved_release?: SkillReleaseResponse | null
   updated_at: string
 }
 
@@ -60,7 +105,8 @@ export interface SkillReviewRequest {
 }
 
 export interface SkillInstallRequest {
-  skill_id: string
+  skill_id?: string
+  release_id?: string
   config?: Record<string, unknown>
 }
 
@@ -73,10 +119,26 @@ export interface InstanceSkillResponse {
   id: string
   instance_id: string
   skill_id: string
+  release_id?: string | null
   enabled: boolean
   config: Record<string, unknown>
+  install_state?: string
+  runtime_status?: string | null
+  last_synced_at?: string | null
+  last_error?: string | null
   installed_at: string
+  updated_at?: string
   skill?: SkillListItem
+  release?: SkillReleaseResponse | null
+}
+
+export interface InstanceSkillCatalogItem {
+  skill: SkillListItem
+  latest_approved_release?: SkillReleaseResponse | null
+  compatible: boolean
+  missing_bins: string[]
+  missing_env: string[]
+  os_mismatch: boolean
 }
 
 export interface EnvReportRequest {
@@ -100,6 +162,11 @@ export async function listSkills(params?: {
 
 export async function getSkill(id: string): Promise<SkillResponse> {
   const { data } = await apiClient.get<SkillResponse>(`/api/v1/skills/${id}`)
+  return data
+}
+
+export async function listSkillReleases(id: string): Promise<SkillReleaseResponse[]> {
+  const { data } = await apiClient.get<SkillReleaseResponse[]>(`/api/v1/skills/${id}/releases`)
   return data
 }
 
@@ -143,6 +210,11 @@ export async function restoreSkill(id: string): Promise<SkillResponse> {
 
 export async function listInstanceSkills(instanceId: string): Promise<InstanceSkillResponse[]> {
   const { data } = await apiClient.get<InstanceSkillResponse[]>(`/api/v1/instances/${instanceId}/skills`)
+  return data
+}
+
+export async function listInstanceSkillCatalog(instanceId: string): Promise<InstanceSkillCatalogItem[]> {
+  const { data } = await apiClient.get<InstanceSkillCatalogItem[]>(`/api/v1/instances/${instanceId}/skills/catalog`)
   return data
 }
 

@@ -42,6 +42,8 @@
 - 跨运行时 Skills 管理计划：`docs/plans/rls11/rls11-002-cross-runtime-skills-management-plan-v1.md`
 - Skill 阿里云 OSS 集成技术说明：`docs/plans/rls11/rls11-002-skill-aliyun-oss-integration-technical-note.md`
 - Skill 自动化审核流水线计划：`docs/plans/rls11/rls11-003-skill-automated-review-pipeline-plan-v1.md`
+- 跨运行时 Skills 管理验收记录：`docs/tests/rls11/rls11-002-cross-runtime-skills-management-acceptance-log-20260310.md`
+- 跨运行时 Skills 管理总结：`docs/summary/rls11-002-cross-runtime-skills-management-summary-20260310.md`
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`
 - 用户资源概览计划：`docs/plans/sec/sec-006-user-resource-overview-plan-v1.md`
 - LLM Token 用量治理与用户配额计划：`docs/plans/sec/sec-008-llm-token-governance-plan-v1.md`

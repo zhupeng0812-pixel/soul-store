@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NCard,
+  NDataTable,
   NTag,
   NSpace,
   NDescriptions,
@@ -17,11 +18,13 @@ import {
 import { Marked } from 'marked'
 import {
   getSkill,
+  listSkillReleases,
   submitReview,
   reviewSkill,
   deprecateSkill,
   restoreSkill,
   deleteSkill,
+  type SkillReleaseResponse,
   type SkillResponse,
 } from '../../api/skills'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -34,6 +37,7 @@ const marked = new Marked()
 
 const skillId = route.params.id as string
 const skill = ref<SkillResponse | null>(null)
+const releases = ref<SkillReleaseResponse[]>([])
 const loading = ref(true)
 const showReviewModal = ref(false)
 const reviewAction = ref<'approve' | 'reject'>('approve')
@@ -65,7 +69,12 @@ const renderedContent = computed(() => {
 async function load() {
   loading.value = true
   try {
-    skill.value = await getSkill(skillId)
+    const [skillDetail, releaseItems] = await Promise.all([
+      getSkill(skillId),
+      listSkillReleases(skillId),
+    ])
+    skill.value = skillDetail
+    releases.value = releaseItems
   } catch {
     message.error('加载技能详情失败')
   } finally {
@@ -73,9 +82,33 @@ async function load() {
   }
 }
 
+const releaseColumns = [
+  {
+    title: '版本',
+    key: 'version',
+    render: (row: SkillReleaseResponse) => `v${row.version}`,
+  },
+  {
+    title: '状态',
+    key: 'release_status',
+    render: (row: SkillReleaseResponse) => row.release_status,
+  },
+  {
+    title: '发布时间',
+    key: 'published_at',
+    render: (row: SkillReleaseResponse) => row.published_at ? new Date(row.published_at).toLocaleString('zh-CN') : '-',
+  },
+  {
+    title: '工件',
+    key: 'artifact_count',
+    render: (row: SkillReleaseResponse) => `${row.artifact_count} 个`,
+  },
+]
+
 async function handleSubmitReview() {
   try {
     skill.value = await submitReview(skillId)
+    await load()
     message.success('已提交审核')
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
@@ -93,6 +126,7 @@ async function handleReview() {
       action: reviewAction.value,
       note: reviewNote.value || undefined,
     })
+    await load()
     message.success(reviewAction.value === 'approve' ? '已通过审核' : '已拒绝')
     showReviewModal.value = false
     reviewNote.value = ''
@@ -111,6 +145,7 @@ async function handleDeprecate() {
     onPositiveClick: async () => {
       try {
         skill.value = await deprecateSkill(skillId)
+        await load()
         message.success('已下架')
       } catch {
         message.error('下架失败')
@@ -122,6 +157,7 @@ async function handleDeprecate() {
 async function handleRestore() {
   try {
     skill.value = await restoreSkill(skillId)
+    await load()
     message.success('已恢复上架')
   } catch {
     message.error('恢复失败')
@@ -156,17 +192,29 @@ onMounted(load)
     <NSpin :show="loading">
       <div v-if="skill" class="grid gap-4 lg:grid-cols-[1fr_280px]">
         <!-- 左侧：SKILL.md 内容 -->
-        <NCard title="技能内容" size="small">
-          <template #header-extra>
-            <NSpace :size="8">
-              <NTag :type="statusColor[skill.status] ?? 'default'" size="small">
-                {{ skill.status }}
-              </NTag>
-              <NTag v-if="skill.is_builtin" type="info" size="small">内置</NTag>
-            </NSpace>
-          </template>
-          <div class="prose prose-sm max-w-none" v-html="renderedContent" />
-        </NCard>
+        <div class="flex flex-col gap-4">
+          <NCard title="技能内容" size="small">
+            <template #header-extra>
+              <NSpace :size="8">
+                <NTag :type="statusColor[skill.status] ?? 'default'" size="small">
+                  {{ skill.status }}
+                </NTag>
+                <NTag v-if="skill.is_builtin" type="info" size="small">内置</NTag>
+              </NSpace>
+            </template>
+            <div class="prose prose-sm max-w-none" v-html="renderedContent" />
+          </NCard>
+
+          <NCard title="Release 历史" size="small">
+            <NDataTable
+              :columns="releaseColumns"
+              :data="releases"
+              :pagination="false"
+              :bordered="false"
+              size="small"
+            />
+          </NCard>
+        </div>
 
         <!-- 右侧信息栏 -->
         <div class="flex flex-col gap-3">
