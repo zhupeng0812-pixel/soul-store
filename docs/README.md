@@ -20,6 +20,7 @@
 - 文档规范：`docs/helps/documentation-process-spec.md`
 - MCP 协议与工程实践参考：`docs/helps/mcp-protocol-best-practices-and-tooling-reference.md`
 - 服务端统一部署指南：`docs/helps/server-deployment-guide.md`
+- ECS 基础服务器初始化指南：`docs/helps/ecs-base-server-initialization-guide.md`
 - OpenClaw 插件交付策略：`docs/helps/openclaw-plugin-delivery-strategy.md`
 - sec-008 Token 治理技术说明：`docs/plans/sec/sec-008-token-governance-technical-note.md`
 - `soulstore-core` 100 并发性能评估：`docs/issues/iss-002-soulstore-core-100-concurrency-performance-assessment-20260309.md`

@@ -1,5 +1,34 @@
 # Scripts
 
+## bootstrap-ecs-base.sh — 初始化可复制的 ECS 基础模板
+
+用于新服务器初始化，支持：
+
+1. `worker`：OpenClaw / Docker 运行节点
+2. `core`：SoulStore Core / UI 宿主机
+3. `all`：单机同时具备 `core + worker` 能力
+
+脚本会按角色安装基础工具、Docker、可选 Core 工具链，并预拉取 OpenClaw 相关公共镜像。
+
+**用法：**
+
+```bash
+# 作为 OpenClaw worker 模板机
+bash scripts/bootstrap-ecs-base.sh --role worker
+
+# 作为 Core 宿主机模板
+bash scripts/bootstrap-ecs-base.sh --role core
+
+# 作为全功能模板
+bash scripts/bootstrap-ecs-base.sh --role all
+```
+
+详细说明见：
+
+`docs/helps/ecs-base-server-initialization-guide.md`
+
+---
+
 ## bootstrap-dev-server.sh — 一键准备服务器开发环境
 
 在 Linux 服务器上安装项目开发常用工具链，并按 profile 安装仓库依赖。
