@@ -28,6 +28,7 @@ import {
   type SkillReleaseResponse,
   type SkillResponse,
 } from '../../api/skills'
+import { apiClient } from '../../api/client'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const route = useRoute()
@@ -78,6 +79,16 @@ const canSubmitSelectedRelease = computed(() => {
 
 const canReviewSelectedRelease = computed(() => {
   return selectedRelease.value?.release_status === 'pending_review'
+})
+
+const selectedReleaseArtifact = computed(() => {
+  const release = selectedRelease.value
+  if (!release) return null
+  return release.artifacts.find(item => item.artifact_type === 'main_bundle') ?? release.artifacts[0] ?? null
+})
+
+const canDownloadSelectedRelease = computed(() => {
+  return Boolean(selectedRelease.value && selectedReleaseArtifact.value && (selectedReleaseArtifact.value.download_url || selectedReleaseArtifact.value.download_path))
 })
 
 const renderedContent = computed(() => {
@@ -227,6 +238,55 @@ async function handleDelete() {
   })
 }
 
+function buildDownloadFilename() {
+  const rawName = skill.value?.display_name?.trim() || skill.value?.slug || 'skill'
+  const safeName = rawName.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, '-')
+  const version = selectedRelease.value?.version?.trim() || 'latest'
+  const timestamp = new Date()
+    .toLocaleString('sv-SE', { hour12: false })
+    .replace(/[-: ]/g, '')
+  return `${safeName}-${version}-${timestamp}.zip`
+}
+
+function triggerBrowserDownload(url: string, filename?: string) {
+  const anchor = document.createElement('a')
+  anchor.href = url
+  if (filename) anchor.download = filename
+  anchor.rel = 'noopener'
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+}
+
+async function handleDownloadSelectedRelease() {
+  if (!selectedRelease.value || !selectedReleaseArtifact.value) {
+    message.warning('当前 Release 没有可下载的技能包')
+    return
+  }
+
+  const filename = buildDownloadFilename()
+  try {
+    if (selectedReleaseArtifact.value.download_url) {
+      triggerBrowserDownload(selectedReleaseArtifact.value.download_url, filename)
+      return
+    }
+
+    if (!selectedReleaseArtifact.value.download_path) {
+      message.warning('当前 Release 没有可下载的技能包')
+      return
+    }
+
+    const response = await apiClient.get(selectedReleaseArtifact.value.download_path, {
+      responseType: 'blob',
+    })
+    const blobUrl = URL.createObjectURL(response.data)
+    triggerBrowserDownload(blobUrl, filename)
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+  } catch {
+    message.error('下载技能包失败')
+  }
+}
+
 function releaseRowProps(row: SkillReleaseResponse) {
   return {
     style: row.id === selectedRelease.value?.id ? 'background: #f8fafc;' : '',
@@ -349,6 +409,13 @@ onMounted(() => {
                 @click="handleRestore"
               >
                 恢复技能包
+              </NButton>
+              <NButton
+                v-if="canDownloadSelectedRelease"
+                block
+                @click="handleDownloadSelectedRelease"
+              >
+                下载选中 Release 技能包
               </NButton>
               <NButton
                 v-if="skill.status === 'draft' && !skill.is_builtin"
