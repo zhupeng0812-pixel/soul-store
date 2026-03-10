@@ -23,6 +23,7 @@
         "backgroundColor": "#6366f1"
       },
       "softwareKeyboardLayoutMode": "resize",
+      "usesCleartextTraffic": true,
       "package": "com.soulstore.mobile",
       "versionCode": 1
     },
