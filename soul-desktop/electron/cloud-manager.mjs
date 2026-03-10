@@ -281,6 +281,15 @@ function encodePath(targetPath) {
 
 async function ensureWorkspaceForInstance(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
+  const state = await readState()
+  const cachedWorkspace = state.workspaces.find(
+    (item) =>
+      item.workspaceType === 'remote_shell' &&
+      normalizeInstanceId(item.remoteInstanceId) === normalizedInstanceId,
+  )
+  if (cachedWorkspace) {
+    return cachedWorkspace
+  }
   const list = await listRemoteWorkspaces()
   const found = list.find(
     (item) => normalizeInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId,
@@ -465,9 +474,24 @@ function mapRemoteInstanceModelBinding(item) {
   }
 }
 
+async function resolveRemoteWorkspaceModelName(instanceId, fallbackModelName = null) {
+  try {
+    const bindings = await listRemoteInstanceModels(instanceId)
+    return (
+      bindings.find((item) => item.isDefault)?.fullName ||
+      bindings[0]?.fullName ||
+      fallbackModelName ||
+      null
+    )
+  } catch {
+    return fallbackModelName || null
+  }
+}
+
 async function mapRemoteWorkspaceSummary(item, auth = null) {
   const nextAuth = auth || await getCloudAuthContext()
   const remoteInstanceId = requireInstanceId(item.id)
+  const modelName = await resolveRemoteWorkspaceModelName(remoteInstanceId, item.model_name || null)
   const workspace = await upsertRemoteWorkspace({
     name: item.name,
     shellName: item.name,
@@ -482,7 +506,7 @@ async function mapRemoteWorkspaceSummary(item, auth = null) {
     workspace,
     bridgeConnected: Boolean(item.bridge_connected),
     deployStatus: item.deploy_status || '',
-    modelName: item.model_name || null,
+    modelName,
     soulId: item.soul_id || null,
     ownerId: item.owner_id || null,
     orgId: item.org_id || null,
@@ -608,11 +632,15 @@ export async function openRemoteWorkspace(instanceId) {
 
 export async function updateRemoteWorkspace(instanceId, payload = {}) {
   const normalizedInstanceId = requireInstanceId(instanceId)
+  const name = String(payload.name || '').trim()
   const modelIds = Array.isArray(payload.modelIds)
     ? payload.modelIds.map((item) => String(item || '').trim()).filter(Boolean)
     : []
   const defaultModelId = String(payload.defaultModelId || '').trim()
 
+  if (!name) {
+    throw new Error('请输入工作区名称')
+  }
   if (!modelIds.length) {
     throw new Error('请至少选择一个模型')
   }
@@ -626,6 +654,7 @@ export async function updateRemoteWorkspace(instanceId, payload = {}) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
+      name,
       soul_id: payload.soulId ?? null,
     }),
   })

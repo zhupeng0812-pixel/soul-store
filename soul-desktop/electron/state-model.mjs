@@ -91,6 +91,7 @@ function normalizeWorkspaceViewState(input = {}) {
     openTabs: asArray(input.openTabs).map(String),
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
+    preferredRemoteModel: input.preferredRemoteModel || null,
     updatedAt: input.updatedAt || nowIso(),
   }
 }

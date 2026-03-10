@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { desktopApi } from '../desktop/api/desktop'
 import DesktopLayout from '../desktop/components/DesktopLayout.vue'
 
 const defaultDesktopRoute = '/desktop/home'
@@ -62,6 +63,24 @@ const router = createRouter({
               name: 'DesktopWorkspaceRuntime',
               component: () => import('../desktop/views/DesktopWorkspaceRuntimeView.vue'),
               meta: { title: '工作区运行时' },
+              async beforeEnter(to) {
+                const workspaceId = String(to.params.workspaceId || '')
+                if (!workspaceId) {
+                  return { name: 'DesktopWorkspaces' }
+                }
+                try {
+                  const workspace = await desktopApi.workspaces.get(workspaceId)
+                  if (workspace?.workspaceType === 'remote_shell') {
+                    return {
+                      name: 'DesktopWorkspace',
+                      params: { workspaceId },
+                    }
+                  }
+                } catch {
+                  return true
+                }
+                return true
+              },
             },
           ],
         },

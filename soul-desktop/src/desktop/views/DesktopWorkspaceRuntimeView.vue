@@ -15,6 +15,7 @@ import {
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
+import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const context = useDesktopWorkspaceContext()
@@ -74,6 +75,83 @@ const upgradeShellForm = ref({
 const cloneWorkspaceForm = ref({
   name: '',
   targetRootPath: '',
+})
+
+useDesktopTitlebarActions(() => {
+  if (!workspace.value) return []
+
+  const actions = [
+    {
+      id: 'rename-workspace',
+      label: '重命名',
+      onClick: openRenameWorkspaceModal,
+    },
+    {
+      id: 'refresh-runtime',
+      label: '刷新状态',
+      loading: context.refreshingRemote.value,
+      onClick: () => refreshRuntimeStatus(),
+    },
+    {
+      id: 'remove-workspace',
+      label: '从列表移除',
+      onClick: () => {
+        workspaceDeleteVisible.value = true
+      },
+    },
+  ]
+
+  if (isRemoteWorkspace.value) {
+    return [
+      ...actions,
+      {
+        id: 'edit-runtime-config',
+        label: '修改配置',
+        onClick: () => {
+          editRemoteWorkspaceVisible.value = true
+        },
+      },
+      {
+        id: 'restart-runtime',
+        label: '重启实例',
+        loading: context.restartingRemoteWorkspace.value,
+        onClick: () => restartRemoteWorkspace(),
+      },
+      {
+        id: 'delete-remote-runtime',
+        label: '删除实例',
+        emphasis: 'danger' as const,
+        loading: context.deletingRemoteWorkspace.value,
+        onClick: () => {
+          deleteRemoteWorkspaceVisible.value = true
+        },
+      },
+    ]
+  }
+
+  if (workspace.value.workspaceType === 'local_temp') {
+    return [
+      ...actions,
+      {
+        id: 'upgrade-shell',
+        label: '注册 Shell',
+        onClick: openUpgradeShellModal,
+      },
+    ]
+  }
+
+  if (workspace.value.workspaceType === 'local_shell') {
+    return [
+      ...actions,
+      {
+        id: 'clone-workspace',
+        label: '克隆工作区',
+        onClick: openCloneWorkspaceModal,
+      },
+    ]
+  }
+
+  return actions
 })
 
 function openRenameWorkspaceModal() {
@@ -253,66 +331,14 @@ function handleRemoteWorkspaceUpdated(summary: Parameters<typeof context.applyRe
           </div>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
-          <NButton size="small" tertiary @click="openRenameWorkspaceModal">重命名工作区</NButton>
-          <NButton
-            v-if="isRemoteWorkspace"
-            size="small"
-            tertiary
-            @click="editRemoteWorkspaceVisible = true"
-          >
-            修改运行时配置
-          </NButton>
-          <NButton
-            v-else-if="workspace.workspaceType === 'local_temp'"
-            size="small"
-            tertiary
-            @click="openUpgradeShellModal"
-          >
-            注册 Shell
-          </NButton>
-          <NButton
-            v-else-if="workspace.workspaceType === 'local_shell'"
-            size="small"
-            tertiary
-            @click="openCloneWorkspaceModal"
-          >
-            克隆工作区
-          </NButton>
+          <div class="text-xs text-[var(--desktop-soft)]">标题栏功能区已承载当前模块的主要操作。</div>
         </div>
       </section>
 
       <section class="desktop-panel-strong p-5 xl:col-span-2">
         <div class="desktop-kicker">Runtime Actions</div>
-        <div class="mt-3 flex flex-wrap gap-2">
-          <NButton size="small" tertiary :loading="context.refreshingRemote.value" @click="refreshRuntimeStatus">
-            刷新状态
-          </NButton>
-          <NButton
-            v-if="isRemoteWorkspace"
-            size="small"
-            tertiary
-            :loading="context.restartingRemoteWorkspace.value"
-            @click="restartRemoteWorkspace"
-          >
-            重启实例
-          </NButton>
-          <NButton
-            size="small"
-            tertiary
-            @click="workspaceDeleteVisible = true"
-          >
-            从列表移除
-          </NButton>
-          <NButton
-            v-if="isRemoteWorkspace"
-            size="small"
-            tertiary
-            type="error"
-            :loading="context.deletingRemoteWorkspace.value"
-            @click="deleteRemoteWorkspaceVisible = true"
-          >
-            删除远程实例
-          </NButton>
+        <div class="mt-3 text-sm leading-6 text-[var(--desktop-muted)]">
+          运行时操作已移动到标题栏功能区，方便在不同模块间保持统一入口。
         </div>
       </section>
     </div>

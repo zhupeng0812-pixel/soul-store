@@ -8,6 +8,7 @@ import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstan
 import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
+import { useDesktopTitlebarActions } from '../titlebar'
 import {
   normalizeRemoteInstanceId,
   shouldDisplayRemoteRequest,
@@ -75,6 +76,35 @@ const remoteEntries = computed<DesktopRemoteListEntry[]>(() => {
   }))
 
   return [...requestEntries, ...workspaceEntries].sort((left, right) => right.updatedAt - left.updatedAt)
+})
+
+useDesktopTitlebarActions(() => {
+  if (!cloudSession.value?.loggedIn) {
+    return [
+      {
+        id: 'cloud-login',
+        label: '云端登录',
+        onClick: () => router.push({ path: '/desktop/login', query: { redirect: '/desktop/workspaces' } }),
+      },
+    ]
+  }
+
+  return [
+    {
+      id: 'request-remote',
+      label: '申请远程实例',
+      emphasis: 'primary',
+      onClick: () => {
+        requestModalVisible.value = true
+      },
+    },
+    {
+      id: 'refresh-remote',
+      label: '刷新远程',
+      loading: remoteLoading.value,
+      onClick: () => refreshRemoteSection(),
+    },
+  ]
 })
 
 function getRemoteRequest(entry: DesktopRemoteListEntry) {
@@ -296,87 +326,27 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="desktop-page">
-    <section class="desktop-panel-strong shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 py-5">
-      <div>
-        <div class="desktop-section-title">远程工作区</div>
-        <div class="desktop-section-copy mt-0.5">这里只展示远程申请和远程实例，本地工作区入口已隐藏</div>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <NButton
-          v-if="!cloudSession?.loggedIn"
-          size="small"
-          tertiary
-          @click="router.push({ path: '/desktop/login', query: { redirect: '/desktop/workspaces' } })"
-        >
-          前往云端登录
-        </NButton>
-        <NButton
-          v-else
-          size="small"
-          type="primary"
-          strong
-          class="desktop-elevated-button"
-          @click="requestModalVisible = true"
-        >
-          申请远程 Claw 实例
-        </NButton>
-      </div>
-    </section>
+    <NSpin :show="loading" class="min-h-0 flex flex-1 flex-col">
+      <section class="desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-4">
+        <div class="shrink-0">
+          <div class="text-xs text-[var(--desktop-soft)]">远程申请和远程实例统一展示在这一个列表里</div>
+        </div>
 
-    <NSpin :show="loading" class="min-h-0 flex-1">
-      <div>
-        <section class="desktop-panel-strong space-y-3 p-4">
-          <div class="flex items-center justify-between gap-3">
-            <div>
-              <div class="desktop-kicker">Remote Workspace</div>
-              <div class="mt-1 text-sm font-semibold text-slate-900">远程工作区</div>
-              <div class="mt-1 text-xs text-[var(--desktop-soft)]">远程申请和远程 Shell 统一展示在这一个列表里</div>
-            </div>
-            <div class="flex items-center gap-2">
-              <NButton
-                v-if="!cloudSession?.loggedIn"
-                size="small"
-                tertiary
-                @click="router.push({ path: '/desktop/login', query: { redirect: '/desktop/workspaces' } })"
-              >
-                前往云端登录
-              </NButton>
-              <NButton
-                v-else
-                size="small"
-                type="primary"
-                strong
-                class="desktop-elevated-button"
-                @click="requestModalVisible = true"
-              >
-                申请远程 Claw 实例
-              </NButton>
-              <NButton
-                v-if="cloudSession?.loggedIn"
-                size="small"
-                tertiary
-                :loading="remoteLoading"
-                @click="refreshRemoteSection"
-              >
-                刷新
-              </NButton>
-            </div>
-          </div>
+        <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="shrink-0 rounded-2xl">
+          {{ remoteErrorMessage }}
+        </NAlert>
+        <NAlert v-if="remoteRequestErrorMessage" type="error" :show-icon="false" class="shrink-0 rounded-2xl">
+          {{ remoteRequestErrorMessage }}
+        </NAlert>
 
-          <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="rounded-2xl">
-            {{ remoteErrorMessage }}
-          </NAlert>
-          <NAlert v-if="remoteRequestErrorMessage" type="error" :show-icon="false" class="rounded-2xl">
-            {{ remoteRequestErrorMessage }}
-          </NAlert>
-          <NEmpty
-            v-else-if="!cloudSession?.loggedIn"
-            description="登录云端账号后，这里会展示远程申请进度和可用的远程工作区。"
-          />
-          <NSpin v-else :show="remoteLoading">
+        <div v-if="!cloudSession?.loggedIn" class="flex min-h-0 flex-1 items-center justify-center">
+          <NEmpty description="登录云端账号后，这里会展示远程申请进度和可用的远程工作区。" />
+        </div>
+
+        <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
+          <div v-if="remoteEntries.length" class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
             <div
-              v-if="remoteEntries.length"
-              class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]"
+              class="grid auto-rows-[minmax(280px,1fr)] items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]"
             >
               <template v-for="entry in remoteEntries" :key="entry.key">
                 <DesktopRemoteRequestCard
@@ -400,10 +370,12 @@ onBeforeUnmount(() => {
                 />
               </template>
             </div>
-            <NEmpty v-else description="当前账号还没有远程申请或可用的远程工作区。" />
-          </NSpin>
-        </section>
-      </div>
+          </div>
+          <div v-else class="flex min-h-0 flex-1 items-center justify-center">
+            <NEmpty description="当前账号还没有远程申请或可用的远程工作区。" />
+          </div>
+        </NSpin>
+      </section>
     </NSpin>
 
     <DesktopRemoteInstanceRequestModal

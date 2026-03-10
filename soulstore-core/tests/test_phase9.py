@@ -357,6 +357,12 @@ class TestInstanceModels:
         assert len(r.json()) == 1
         assert r.json()[0]["model"]["id"] == models[1]["id"]
 
+        shell_r = await client_with_auth.get(f"/api/v1/shells/openclaw/{instance_id}")
+        assert shell_r.status_code == 200, shell_r.text
+        shell_data = shell_r.json()
+        assert shell_data["model_name"] == models[1]["full_name"]
+        assert shell_data["model_provider"] == models[1]["provider"]["name"]
+
 
 # ─────────────────────────────────────────────────────────────────────
 #  Model Test / Connection

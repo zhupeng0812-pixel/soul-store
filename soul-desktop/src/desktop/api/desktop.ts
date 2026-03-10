@@ -2,6 +2,7 @@ import type {
   DesktopBridge,
   DesktopSettings,
   DesktopWorkspace,
+  DesktopWorkspaceViewState,
 } from '../types'
 
 function bridge(): DesktopBridge {
@@ -70,7 +71,7 @@ export const desktopApi = {
   },
   workspaceView: {
     getState: (workspaceId: string) => bridge().workspaceView.getState(workspaceId),
-    updateState: (workspaceId: string, patch: Record<string, unknown>) =>
+    updateState: (workspaceId: string, patch: Partial<DesktopWorkspaceViewState>) =>
       bridge().workspaceView.updateState(workspaceId, toPlainJson(patch)),
   },
   sessions: {
@@ -166,7 +167,12 @@ export const desktopApi = {
     openRemoteWorkspace: (instanceId: string) => bridge().cloud.openRemoteWorkspace(instanceId),
     updateRemoteWorkspace: (
       instanceId: string,
-      payload: { soulId?: string | null; modelIds: string[]; defaultModelId?: string | null },
+      payload: {
+        name: string
+        soulId?: string | null
+        modelIds: string[]
+        defaultModelId?: string | null
+      },
     ) => requireCloudMethod('updateRemoteWorkspace')(instanceId, toPlainJson(payload)),
     restartRemoteWorkspace: (instanceId: string) =>
       requireCloudMethod('restartRemoteWorkspace')(instanceId),

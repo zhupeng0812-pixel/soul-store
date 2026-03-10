@@ -487,7 +487,11 @@ watch(
   },
 )
 
-defineExpose({ refresh: loadRoot })
+defineExpose({
+  refresh: loadRoot,
+  startCreateDir,
+  triggerUpload,
+})
 </script>
 
 <template>
@@ -495,17 +499,6 @@ defineExpose({ refresh: loadRoot })
     <div class="border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>
-        <div class="flex gap-1">
-          <NButton size="small" tertiary :loading="loading" :disabled="props.bridgeConnected === false" @click="loadRoot">
-            刷新
-          </NButton>
-          <NButton size="small" tertiary :disabled="!props.bridgeConnected" @click="startCreateDir">
-            新建目录
-          </NButton>
-          <NButton size="small" tertiary :loading="uploading" :disabled="!props.bridgeConnected" @click="triggerUpload">
-            上传
-          </NButton>
-        </div>
       </div>
       <div v-if="creatingDirIn !== null" class="mt-3 flex items-center gap-2">
         <NInput

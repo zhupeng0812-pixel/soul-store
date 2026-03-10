@@ -4,8 +4,9 @@ import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
-import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
-import type { DesktopLaunchState, DesktopWorkspace } from '../types'
+import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
+import { normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
+import type { DesktopLaunchState, DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
 
 const router = useRouter()
 const message = useMessage()
@@ -13,8 +14,13 @@ const loading = ref(true)
 const allWorkspaces = ref<DesktopWorkspace[]>([])
 const recentWorkspaces = ref<DesktopWorkspace[]>([])
 const onboardingCompleted = ref(false)
-const deletingWorkspace = ref<DesktopWorkspace | null>(null)
+const remoteWorkspaceSummaries = ref<DesktopRemoteWorkspaceSummary[]>([])
+const deletingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
+const restartingRemoteWorkspaceId = ref<string | null>(null)
+const deletingRemoteWorkspaceId = ref<string | null>(null)
 const launchState = ref<DesktopLaunchState | null>(null)
+const resumeDismissed = ref(false)
+const resumeDismissedStorageKey = 'desktop-home-resume-dismissed'
 
 const primaryWorkspace = computed(
   () => allWorkspaces.value.find((item) => item.primary && item.workspaceType === 'remote_shell') || null,
@@ -30,20 +36,91 @@ const canResumeLastWorkspace = computed(
     ),
 )
 
+const resumeRecoveryKey = computed(() => {
+  if (!launchState.value?.lastOpenedWorkspaceId) return ''
+  return [
+    launchState.value.lastOpenedWorkspaceId,
+    launchState.value.lastLaunchAt || '',
+    launchState.value.lastExitAt || '',
+    launchState.value.previousExitWasClean ? 'clean' : 'dirty',
+  ].join(':')
+})
+
+const showResumeActions = computed(() => canResumeLastWorkspace.value && !resumeDismissed.value)
+
+function buildFallbackRemoteWorkspaceSummary(workspace: DesktopWorkspace): DesktopRemoteWorkspaceSummary {
+  return {
+    workspace,
+    bridgeConnected: false,
+    deployStatus: '',
+    modelName: null,
+    soulId: null,
+    ownerId: null,
+    orgId: null,
+    updatedAt: workspace.updatedAt,
+  }
+}
+
+const recentRemoteWorkspaceSummaries = computed<DesktopRemoteWorkspaceSummary[]>(() => {
+  const summariesByWorkspaceId = new Map(
+    remoteWorkspaceSummaries.value.map((summary) => [summary.workspace.workspaceId, summary]),
+  )
+  const summariesByInstanceId = new Map(
+    remoteWorkspaceSummaries.value.map((summary) => [
+      normalizeRemoteInstanceId(summary.workspace.remoteInstanceId),
+      summary,
+    ]),
+  )
+
+  return recentWorkspaces.value.map((workspace) => {
+    const normalizedInstanceId = normalizeRemoteInstanceId(workspace.remoteInstanceId)
+    return (
+      summariesByWorkspaceId.get(workspace.workspaceId) ||
+      summariesByInstanceId.get(normalizedInstanceId) ||
+      buildFallbackRemoteWorkspaceSummary(workspace)
+    )
+  })
+})
+
+function readDismissedRecoveryKey() {
+  try {
+    return window.localStorage.getItem(resumeDismissedStorageKey) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeDismissedRecoveryKey(value: string) {
+  try {
+    window.localStorage.setItem(resumeDismissedStorageKey, value)
+  } catch {
+    // Ignore localStorage failures; the UI can still hide for the current session.
+  }
+}
+
+function syncResumeDismissedState() {
+  resumeDismissed.value = Boolean(
+    resumeRecoveryKey.value && readDismissedRecoveryKey() === resumeRecoveryKey.value,
+  )
+}
+
 async function load() {
   loading.value = true
   try {
-    const [all, settings, nextLaunchState] = await Promise.all([
+    const [all, settings, nextLaunchState, nextRemoteWorkspaceSummaries] = await Promise.all([
       desktopApi.workspaces.list(),
       desktopApi.settings.get(),
       desktopApi.app.getLaunchState(),
+      desktopApi.cloud.listRemoteWorkspaces().catch(() => []),
     ])
     allWorkspaces.value = all
     recentWorkspaces.value = all
       .filter((item) => item.workspaceType === 'remote_shell')
       .slice(0, 6)
+    remoteWorkspaceSummaries.value = nextRemoteWorkspaceSummaries
     onboardingCompleted.value = settings.onboardingCompleted
     launchState.value = nextLaunchState
+    syncResumeDismissedState()
     const nextPrimaryWorkspace = all.find(
       (item) => item.primary && item.workspaceType === 'remote_shell',
     ) || null
@@ -73,25 +150,55 @@ async function completeOnboarding() {
   message.success('已完成桌面端引导')
 }
 
-async function toggleFavorite(workspace: DesktopWorkspace) {
-  await desktopApi.workspaces.update(workspace.workspaceId, { favorite: !workspace.favorite })
-  await load()
+async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
+  if (!summary.workspace.remoteInstanceId) {
+    router.push(`/desktop/workspaces/${summary.workspace.workspaceId}`)
+    return
+  }
+  const workspace = await desktopApi.cloud.openRemoteWorkspace(summary.workspace.remoteInstanceId)
+  router.push(`/desktop/workspaces/${workspace.workspaceId}`)
 }
 
-async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
-  await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
-  await load()
+async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
+  const instanceId = summary.workspace.remoteInstanceId || ''
+  if (!instanceId) return
+  const normalizedInstanceId = normalizeRemoteInstanceId(instanceId)
+  restartingRemoteWorkspaceId.value = instanceId
+  try {
+    const nextSummary = await desktopApi.cloud.restartRemoteWorkspace(instanceId)
+    remoteWorkspaceSummaries.value = remoteWorkspaceSummaries.value.map((item) =>
+      normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId ? nextSummary : item,
+    )
+    message.success('远程实例已提交重启')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '重启远程实例失败')
+  } finally {
+    restartingRemoteWorkspaceId.value = null
+  }
 }
 
-async function removeWorkspace() {
-  if (!deletingWorkspace.value) return
-  await desktopApi.workspaces.delete(deletingWorkspace.value.workspaceId)
-  deletingWorkspace.value = null
-  await load()
+async function removeRemoteWorkspace() {
+  if (!deletingRemoteWorkspace.value?.workspace.remoteInstanceId) return
+  const instanceId = deletingRemoteWorkspace.value.workspace.remoteInstanceId
+  deletingRemoteWorkspaceId.value = instanceId
+  try {
+    await desktopApi.cloud.deleteRemoteWorkspace(instanceId)
+    deletingRemoteWorkspace.value = null
+    message.success('远程实例已删除')
+    await load()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '删除远程实例失败')
+  } finally {
+    deletingRemoteWorkspaceId.value = null
+  }
 }
 
 function resumeLastWorkspace() {
   if (!launchState.value?.lastOpenedWorkspaceId) return
+  resumeDismissed.value = true
+  if (resumeRecoveryKey.value) {
+    writeDismissedRecoveryKey(resumeRecoveryKey.value)
+  }
   router.push(`/desktop/workspaces/${launchState.value.lastOpenedWorkspaceId}`)
 }
 
@@ -108,7 +215,7 @@ onMounted(() => {
 <template>
   <div class="desktop-page">
     <section
-      v-if="launchState && !launchState.previousExitWasClean && canResumeLastWorkspace"
+      v-if="launchState && !launchState.previousExitWasClean && showResumeActions"
       class="desktop-panel-strong shrink-0 border-rose-200 bg-rose-50/90 px-5 py-3.5"
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -164,7 +271,7 @@ onMounted(() => {
               进入主工作区
             </NButton>
             <NButton
-              v-if="canResumeLastWorkspace"
+              v-if="showResumeActions"
               size="small"
               secondary
               @click="resumeLastWorkspace"
@@ -202,7 +309,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="canResumeLastWorkspace" class="desktop-panel-muted px-4 py-4">
+          <div v-if="showResumeActions" class="desktop-panel-muted px-4 py-4">
             <div class="desktop-kicker">最近一次</div>
             <div class="mt-2 text-sm font-semibold text-slate-900">
               返回最近打开的工作区
@@ -231,28 +338,29 @@ onMounted(() => {
         <NEmpty v-if="recentWorkspaces.length === 0" description="还没有远程工作区，先去工作区列表申请或打开一个。" />
         <div
           v-else
-          class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]"
+          class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]"
         >
-          <DesktopWorkspaceCard
-            v-for="workspace in recentWorkspaces"
-            :key="workspace.workspaceId"
-            :workspace="workspace"
-            @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
-            @primary="togglePrimaryWorkspace"
-            @favorite="toggleFavorite"
-            @delete="deletingWorkspace = workspace"
+          <DesktopRemoteWorkspaceCard
+            v-for="summary in recentRemoteWorkspaceSummaries"
+            :key="summary.workspace.workspaceId"
+            :summary="summary"
+            :restarting="restartingRemoteWorkspaceId === summary.workspace.remoteInstanceId"
+            :deleting="deletingRemoteWorkspaceId === summary.workspace.remoteInstanceId"
+            @open="openRemoteWorkspace"
+            @restart="restartRemoteWorkspace"
+            @delete="deletingRemoteWorkspace = $event"
           />
         </div>
       </NSpin>
     </section>
     <DesktopConfirmModal
-      :show="!!deletingWorkspace"
-      title="移除工作区"
-      message="这只会移除桌面端索引，不会删除原始文件目录。"
-      confirm-text="确认移除"
+      :show="!!deletingRemoteWorkspace"
+      title="删除远程实例"
+      message="这会删除云端远程实例，并移除桌面端保存的远程工作区索引。"
+      confirm-text="确认删除"
       danger
-      @update:show="(value) => { if (!value) deletingWorkspace = null }"
-      @confirm="removeWorkspace"
+      @update:show="(value) => { if (!value) deletingRemoteWorkspace = null }"
+      @confirm="removeRemoteWorkspace"
     />
   </div>
 </template>

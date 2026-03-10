@@ -32,12 +32,10 @@ const updatedAtLabel = computed(() =>
   <div class="desktop-panel-muted h-full w-full rounded-[24px] px-4 py-4">
     <div class="flex items-start gap-3">
       <div class="min-w-0">
-          <div class="desktop-kicker">Remote Workspace</div>
-          <div class="mt-1 flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <h3 class="truncate text-[16px] font-semibold tracking-[-0.03em] text-slate-900">
               {{ summary.workspace.name }}
             </h3>
-            <NTag size="small" type="info" :bordered="false">远程工作区</NTag>
             <NTag v-if="summary.workspace.primary" size="small" type="primary" :bordered="false">
               主工作区
             </NTag>

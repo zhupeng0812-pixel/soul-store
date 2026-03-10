@@ -14,8 +14,6 @@ const lightThemeOverrides: GlobalThemeOverrides = {
   common: {
     borderRadius: '12px',
     borderRadiusSmall: '10px',
-    borderRadiusMedium: '12px',
-    borderRadiusLarge: '16px',
     primaryColor: '#18a058',
     primaryColorHover: '#36ad6a',
     primaryColorPressed: '#0c7a43',
@@ -47,8 +45,6 @@ const darkThemeOverrides: GlobalThemeOverrides = {
   common: {
     borderRadius: '12px',
     borderRadiusSmall: '10px',
-    borderRadiusMedium: '12px',
-    borderRadiusLarge: '16px',
     primaryColor: '#34d399',
     primaryColorHover: '#6ee7b7',
     primaryColorPressed: '#10b981',

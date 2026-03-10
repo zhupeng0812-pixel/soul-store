@@ -4,12 +4,38 @@ import { useRouter } from 'vue-router'
 
 import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
+import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const context = useDesktopWorkspaceContext()
 const router = useRouter()
 
 const workspace = computed(() => context.workspace.value)
+
+useDesktopTitlebarActions(() => {
+  if (!workspace.value) return []
+  return [
+    {
+      id: 'workspace-tab-collaborate',
+      label: '协作',
+      emphasis: 'primary',
+      onClick: () => {
+        if (workspace.value) {
+          router.push(`/desktop/workspaces/${workspace.value.workspaceId}`)
+        }
+      },
+    },
+    {
+      id: 'workspace-tab-files',
+      label: '文件',
+      onClick: () => {
+        if (workspace.value) {
+          router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
+        }
+      },
+    },
+  ]
+})
 
 function openFileFromCollaborate(relativePath: string) {
   if (!workspace.value) return

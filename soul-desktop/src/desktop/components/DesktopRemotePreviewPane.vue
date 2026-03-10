@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Marked } from 'marked'
-import { NButton, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import DesktopIcon from './DesktopIcon.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import type { DesktopFileContent, DesktopFileEntry } from '../types'
 
 const props = defineProps<{
   instanceId: string
   entry: DesktopFileEntry | null
+  bridgeConnected?: boolean
+  refreshingFiles?: boolean
+  uploadingFiles?: boolean
+  onRefreshFiles?: () => void
+  onCreateDirectory?: () => void
+  onUploadFiles?: () => void
 }>()
 
 const emit = defineEmits<{
@@ -89,6 +96,59 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="bridgeConnected === false"
+              :loading="refreshingFiles"
+              title="刷新文件"
+              @click="onRefreshFiles?.()"
+            >
+              <template #icon>
+                <DesktopIcon name="refresh" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          刷新文件
+        </NTooltip>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!bridgeConnected"
+              title="新建目录"
+              @click="onCreateDirectory?.()"
+            >
+              <template #icon>
+                <DesktopIcon name="plus" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          新建目录
+        </NTooltip>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :loading="uploadingFiles"
+              :disabled="!bridgeConnected"
+              title="上传文件"
+              @click="onUploadFiles?.()"
+            >
+              <template #icon>
+                <DesktopIcon name="upload" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          上传文件
+        </NTooltip>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
         <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="downloadFile">下载</NButton>
       </div>

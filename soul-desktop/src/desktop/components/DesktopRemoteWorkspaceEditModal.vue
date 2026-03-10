@@ -5,6 +5,7 @@ import {
   NButton,
   NForm,
   NFormItem,
+  NInput,
   NModal,
   NSelect,
   NSpin,
@@ -32,6 +33,7 @@ const emit = defineEmits<{
 
 const message = useMessage()
 const form = reactive({
+  name: '',
   soulId: null as string | null,
   modelIds: [] as string[],
   defaultModelId: null as string | null,
@@ -74,6 +76,7 @@ const soulOptions = computed(() =>
 )
 
 function resetForm() {
+  form.name = ''
   form.soulId = null
   form.modelIds = []
   form.defaultModelId = null
@@ -103,6 +106,7 @@ async function loadOptions() {
     remoteModels.value = models
     remoteSouls.value = souls
     remoteBindings.value = bindings
+    form.name = props.summary?.workspace.name || ''
     form.soulId = props.summary?.soulId || null
 
     if (bindings.length) {
@@ -126,6 +130,11 @@ async function loadOptions() {
 async function submit() {
   const instanceId = props.summary?.workspace.remoteInstanceId || ''
   if (!instanceId) return
+  const trimmedName = form.name.trim()
+  if (!trimmedName) {
+    message.error('请输入工作区名称')
+    return
+  }
   if (!form.modelIds.length) {
     message.error('请至少选择一个模型')
     return
@@ -138,6 +147,7 @@ async function submit() {
   form.submitting = true
   try {
     const summary = await desktopApi.cloud.updateRemoteWorkspace(instanceId, {
+      name: trimmedName,
       soulId: form.soulId,
       modelIds: form.modelIds,
       defaultModelId: form.defaultModelId,
@@ -207,6 +217,14 @@ watch(
           <div class="desktop-panel-muted flex min-h-[44px] items-center px-4 text-sm text-[var(--desktop-text)]">
             {{ summary?.workspace.name || '未选择实例' }}
           </div>
+        </NFormItem>
+        <NFormItem label="工作区名称">
+          <NInput
+            v-model:value="form.name"
+            maxlength="255"
+            show-count
+            placeholder="输入远程工作区名称"
+          />
         </NFormItem>
         <NFormItem label="模型选择">
           <NSelect

@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { NButton } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import {
+  DesktopTitlebarContextKey,
+  type DesktopTitlebarAction,
+} from '../titlebar'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopSidebar from './DesktopSidebar.vue'
 
@@ -12,6 +17,7 @@ const fullBleed = computed(() => Boolean(route.meta.fullBleed))
 const lockMainScroll = computed(() =>
   route.matched.some((record) => Boolean(record.meta.contentOverflowHidden)),
 )
+const titlebarActions = shallowRef<DesktopTitlebarAction[]>([])
 const sidebarCollapsed = ref(true)
 const sidebarStorageKey = 'soul-desktop.sidebar-collapsed'
 
@@ -32,6 +38,20 @@ async function toggleMaximizeWindow() {
 async function closeWindow() {
   await desktopApi.app.closeWindow()
 }
+
+function setTitlebarActions(actions: DesktopTitlebarAction[]) {
+  titlebarActions.value = actions
+}
+
+function clearTitlebarActions() {
+  titlebarActions.value = []
+}
+
+provide(DesktopTitlebarContextKey, {
+  actions: titlebarActions,
+  setActions: setTitlebarActions,
+  clearActions: clearTitlebarActions,
+})
 
 onMounted(() => {
   const stored = window.localStorage.getItem(sidebarStorageKey)
@@ -57,7 +77,7 @@ watch(sidebarCollapsed, (value) => {
         style="-webkit-app-region: no-drag"
       />
 
-      <div class="flex min-w-0 flex-1 items-center gap-3 pl-1">
+      <div class="flex min-w-0 max-w-[320px] flex-[0_1_320px] items-center gap-3 pl-1">
         <span class="inline-flex shrink-0 rounded-full bg-[var(--desktop-brand-soft)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-brand-strong)]">
           Soul
         </span>
@@ -68,6 +88,30 @@ watch(sidebarCollapsed, (value) => {
           <div class="truncate text-[11px] text-[var(--desktop-soft)]">
             SoulStore Desktop
           </div>
+        </div>
+      </div>
+
+      <div
+        class="mx-4 flex min-w-0 flex-1 items-center justify-center"
+        style="-webkit-app-region: no-drag"
+      >
+        <div
+          v-if="titlebarActions.length"
+          class="desktop-scrollbar flex max-w-[860px] min-w-0 flex-1 items-center justify-center gap-2 overflow-x-auto py-1"
+        >
+          <NButton
+            v-for="action in titlebarActions"
+            :key="action.id"
+            size="small"
+            :type="action.emphasis === 'primary' ? 'primary' : action.emphasis === 'danger' ? 'error' : undefined"
+            :tertiary="action.emphasis !== 'primary'"
+            :strong="action.emphasis === 'primary'"
+            :loading="action.loading"
+            :disabled="action.disabled"
+            @click="action.onClick"
+          >
+            {{ action.label }}
+          </NButton>
         </div>
       </div>
 

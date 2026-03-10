@@ -1,20 +1,52 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import DesktopFileTree from '../components/DesktopFileTree.vue'
 import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
 import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
 import { createWorkspaceFileAdapter } from '../files/adapters'
+import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const context = useDesktopWorkspaceContext()
+const router = useRouter()
 
 const workspace = computed(() => context.workspace.value)
 const adapter = computed(() =>
   workspace.value ? createWorkspaceFileAdapter(workspace.value) : null,
 )
-const fileTreeRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const fileTreeRef = ref<{
+  refresh: () => Promise<void>
+  startCreateDir: () => void
+  triggerUpload: () => Promise<void>
+} | null>(null)
+
+useDesktopTitlebarActions(() => {
+  if (!workspace.value) return []
+  return [
+    {
+      id: 'workspace-tab-collaborate',
+      label: '协作',
+      onClick: () => {
+        if (workspace.value) {
+          router.push(`/desktop/workspaces/${workspace.value.workspaceId}`)
+        }
+      },
+    },
+    {
+      id: 'workspace-tab-files',
+      label: '文件',
+      emphasis: 'primary',
+      onClick: () => {
+        if (workspace.value) {
+          router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
+        }
+      },
+    },
+  ]
+})
 
 function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
   context.updateSelectedEntry(entry)
@@ -28,6 +60,18 @@ function handlePreviewSaved() {
       updatedAt: new Date().toISOString(),
     }
   }
+}
+
+function refreshRemoteFiles() {
+  fileTreeRef.value?.refresh().catch(() => {})
+}
+
+function createRemoteDirectory() {
+  fileTreeRef.value?.startCreateDir()
+}
+
+function uploadRemoteFiles() {
+  fileTreeRef.value?.triggerUpload().catch(() => {})
 }
 </script>
 
@@ -47,6 +91,10 @@ function handlePreviewSaved() {
       <DesktopRemotePreviewPane
         :instance-id="workspace.remoteInstanceId || ''"
         :entry="context.selectedEntry.value"
+        :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+        :on-refresh-files="refreshRemoteFiles"
+        :on-create-directory="createRemoteDirectory"
+        :on-upload-files="uploadRemoteFiles"
         @saved="handlePreviewSaved"
       />
     </div>

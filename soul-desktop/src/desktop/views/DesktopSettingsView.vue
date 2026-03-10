@@ -32,6 +32,7 @@ const loading = ref(false)
 const exporting = ref(false)
 const checkingUpdates = ref(false)
 const loggingOutCloud = ref(false)
+const savingTheme = ref(false)
 const savingModels = ref(false)
 const savingProvider = ref(false)
 const savingModel = ref(false)
@@ -178,6 +179,27 @@ async function saveGeneralSettings() {
     message.success('设置已保存')
   } finally {
     loading.value = false
+  }
+}
+
+function emitSettingsPreview(nextSettings: DesktopSettings) {
+  window.dispatchEvent(new CustomEvent('desktop:settings-updated', { detail: nextSettings }))
+}
+
+async function handleThemeChange(theme: string) {
+  if (!settings.value) return
+  const previousTheme = settings.value.theme
+  settings.value.theme = theme
+  emitSettingsPreview({ ...settings.value, theme })
+  savingTheme.value = true
+  try {
+    settings.value = await desktopApi.settings.set({ theme })
+  } catch (error) {
+    settings.value.theme = previousTheme
+    emitSettingsPreview({ ...settings.value, theme: previousTheme })
+    message.error(error instanceof Error ? error.message : '主题切换失败')
+  } finally {
+    savingTheme.value = false
   }
 }
 
@@ -445,7 +467,12 @@ onMounted(() => {
             <NForm label-placement="top" class="flex flex-1 flex-col">
               <div class="grid gap-x-4 sm:grid-cols-2">
                 <NFormItem label="主题">
-                  <NSelect v-model:value="settings.theme" :options="themeOptions" />
+                  <NSelect
+                    v-model:value="settings.theme"
+                    :options="themeOptions"
+                    :loading="savingTheme"
+                    @update:value="handleThemeChange"
+                  />
                 </NFormItem>
                 <NFormItem label="完成 onboarding">
                   <NSwitch v-model:value="settings.onboardingCompleted" />

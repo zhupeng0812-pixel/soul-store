@@ -244,6 +244,7 @@ async def set_instance_models(
     current_user: User = Depends(get_current_user),
 ):
     """Replace all model bindings for an instance."""
+    resolved_models = {}
     instance = await oc_svc.get_openclaw_instance(
         db,
         instance_id,
@@ -261,7 +262,19 @@ async def set_instance_models(
         )
         if not model:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
+        resolved_models[item.model_id] = model
     await model_svc.set_instance_models(db, instance_id, body.models)
+    if body.models:
+        default_item = next((item for item in body.models if item.is_default), body.models[0])
+        default_model = resolved_models.get(default_item.model_id)
+        if default_model and default_model.provider:
+            instance.model_provider = default_model.provider.name
+            instance.model_name = build_model_full_name(
+                default_model.provider.name,
+                default_model.model_id,
+            )
+            instance.deploy_status = "needs_redeploy"
+            await db.flush()
     records = await model_svc.get_instance_models(db, instance_id)
     return [_instance_model_to_response(r) for r in records]
 

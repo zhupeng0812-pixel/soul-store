@@ -34,38 +34,40 @@ const restartingRemoteWorkspace = ref(false)
 const deletingRemoteWorkspace = ref(false)
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+let pendingPersistWorkspaceId: string | null = null
+let pendingPersistState: DesktopWorkspaceViewState | null = null
+let loadWorkspaceToken = 0
 
 const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
 const remoteBridgeOffline = computed(() => remoteWorkspaceSummary.value?.bridgeConnected === false)
 const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
-const sectionTabs = computed(() => {
-  if (!workspace.value) return []
-  return [
-    {
-      key: 'collaborate',
-      label: '协作',
-      to: `/desktop/workspaces/${workspace.value.workspaceId}`,
-      active: route.name === 'DesktopWorkspace',
-    },
-    {
-      key: 'files',
-      label: '文件',
-      to: `/desktop/workspaces/${workspace.value.workspaceId}/files`,
-      active: route.name === 'DesktopWorkspaceFiles',
-    },
-    {
-      key: 'runtime',
-      label: '运行时',
-      to: `/desktop/workspaces/${workspace.value.workspaceId}/runtime`,
-      active: route.name === 'DesktopWorkspaceRuntime',
-    },
-  ]
-})
+
+function ensureCompatibleWorkspaceRoute() {
+  if (
+    route.name === 'DesktopWorkspaceRuntime' &&
+    workspace.value?.workspaceType === 'remote_shell'
+  ) {
+    void router.replace(`/desktop/workspaces/${workspaceId.value}`)
+  }
+}
+
+async function flushPendingWorkspaceState() {
+  if (!pendingPersistWorkspaceId || !pendingPersistState) return
+  const workspaceIdToPersist = pendingPersistWorkspaceId
+  const stateToPersist = pendingPersistState
+  pendingPersistWorkspaceId = null
+  pendingPersistState = null
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+  }
+  await desktopApi.workspaceView.updateState(workspaceIdToPersist, stateToPersist).catch(() => {})
+}
 
 function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
   if (!workspace.value) return
-  workspaceState.value = {
+  const nextState: DesktopWorkspaceViewState = {
     workspaceId: workspace.value.workspaceId,
     selectedFile: workspaceState.value?.selectedFile || null,
     expandedKeys: workspaceState.value?.expandedKeys || [],
@@ -77,13 +79,14 @@ function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
     ...workspaceState.value,
     ...patch,
   }
+  workspaceState.value = nextState
+  pendingPersistWorkspaceId = nextState.workspaceId
+  pendingPersistState = nextState
   if (persistTimer) {
     clearTimeout(persistTimer)
   }
   persistTimer = setTimeout(() => {
-    desktopApi.workspaceView
-      .updateState(workspace.value!.workspaceId, workspaceState.value || {})
-      .catch(() => {})
+    void flushPendingWorkspaceState()
   }, 120)
 }
 
@@ -107,54 +110,71 @@ function updateSelectedEntry(entry: DesktopFileEntry | null) {
   }
 }
 
-async function loadWorkspace() {
-  loading.value = true
+async function hydrateRemoteWorkspaceSummary(
+  targetWorkspace: DesktopWorkspace,
+  requestToken = loadWorkspaceToken,
+) {
+  if (targetWorkspace.workspaceType !== 'remote_shell' || !targetWorkspace.remoteInstanceId) {
+    return
+  }
   try {
-    const [nextWorkspace, nextSettings] = await Promise.all([
+    const cloudSession = await desktopApi.cloud.getSession()
+    if (!cloudSession.loggedIn) return
+    const summaries = await desktopApi.cloud.listRemoteWorkspaces()
+    if (requestToken !== loadWorkspaceToken) return
+    if (workspace.value?.workspaceId !== targetWorkspace.workspaceId) return
+    const matched =
+      summaries.find(
+        (item) => item.workspace.remoteInstanceId === targetWorkspace.remoteInstanceId,
+      ) || null
+    if (!matched) {
+      remoteFatalError.value = '远程资源不存在或当前账号不可见'
+    } else {
+      applyRemoteSummary(matched)
+      remoteWarning.value = null
+    }
+  } catch (error) {
+    if (requestToken !== loadWorkspaceToken) return
+    if (workspace.value?.workspaceId !== targetWorkspace.workspaceId) return
+    const detail = error instanceof Error ? error.message : '远程工作区校验失败'
+    if (isFatalRemoteWorkspaceError(detail)) {
+      remoteFatalError.value = detail
+    } else {
+      remoteWarning.value = detail
+    }
+  }
+}
+
+async function loadWorkspace() {
+  const requestToken = ++loadWorkspaceToken
+  loading.value = true
+  remoteWorkspaceSummary.value = null
+  remoteFatalError.value = null
+  remoteWarning.value = null
+  try {
+    void flushPendingWorkspaceState()
+    const [nextWorkspace, nextSettings, nextWorkspaceState] = await Promise.all([
       desktopApi.workspaces.get(workspaceId.value),
       desktopApi.settings.get(),
+      desktopApi.workspaceView.getState(workspaceId.value),
     ])
+    if (requestToken !== loadWorkspaceToken) return
     workspace.value = nextWorkspace
     settings.value = nextSettings
+    workspaceState.value = nextWorkspace && nextWorkspaceState ? nextWorkspaceState : null
+    selectedPath.value = nextWorkspaceState?.selectedFile || null
     selectedEntry.value = null
+    ensureCompatibleWorkspaceRoute()
     if (!workspace.value) {
       return
     }
-
-    remoteWorkspaceSummary.value = null
-    remoteFatalError.value = null
-    remoteWarning.value = null
-
-    if (workspace.value.workspaceType === 'remote_shell' && workspace.value.remoteInstanceId) {
-      const cloudSession = await desktopApi.cloud.getSession()
-      if (cloudSession.loggedIn) {
-        try {
-          const summaries = await desktopApi.cloud.listRemoteWorkspaces()
-          const matched =
-            summaries.find(
-              (item) => item.workspace.remoteInstanceId === workspace.value?.remoteInstanceId,
-            ) || null
-          if (!matched) {
-            remoteFatalError.value = '远程资源不存在或当前账号不可见'
-          } else {
-            applyRemoteSummary(matched)
-          }
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : '远程工作区校验失败'
-          if (isFatalRemoteWorkspaceError(detail)) {
-            remoteFatalError.value = detail
-          } else {
-            remoteWarning.value = detail
-          }
-        }
-      }
-    }
-
-    await desktopApi.workspaces.touch(workspace.value.workspaceId)
-    workspaceState.value = await desktopApi.workspaceView.getState(workspace.value.workspaceId)
-    selectedPath.value = workspaceState.value?.selectedFile || null
-  } finally {
     loading.value = false
+    void desktopApi.workspaces.touch(workspace.value.workspaceId).catch(() => {})
+    void hydrateRemoteWorkspaceSummary(workspace.value, requestToken)
+  } finally {
+    if (requestToken === loadWorkspaceToken) {
+      loading.value = false
+    }
   }
 }
 
@@ -217,14 +237,19 @@ watch(
   },
 )
 
+watch(
+  () => [route.name, workspace.value?.workspaceType, workspaceId.value],
+  () => {
+    ensureCompatibleWorkspaceRoute()
+  },
+)
+
 onMounted(() => {
   loadWorkspace().catch(() => {})
 })
 
 onBeforeUnmount(() => {
-  if (persistTimer) {
-    clearTimeout(persistTimer)
-  }
+  void flushPendingWorkspaceState()
 })
 </script>
 
@@ -237,23 +262,6 @@ onBeforeUnmount(() => {
   </div>
 
   <div v-else-if="workspace" class="flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-2 pt-0">
-      <button
-        v-for="tab in sectionTabs"
-        :key="tab.key"
-        type="button"
-        class="rounded-full px-4 py-2 text-[12px] font-medium transition"
-        :class="
-          tab.active
-            ? 'bg-[var(--desktop-brand)] text-white shadow-[0_12px_28px_rgba(40,56,74,0.18)]'
-            : 'bg-[var(--desktop-panel-muted)] text-[var(--desktop-muted)] hover:bg-black/5 hover:text-slate-900'
-        "
-        @click="router.push(tab.to)"
-      >
-        {{ tab.label }}
-      </button>
-    </div>
-
     <NAlert v-if="remoteWarning" type="warning" :show-icon="false" class="mx-4 mb-2 shrink-0">
       {{ remoteWarning }}
     </NAlert>

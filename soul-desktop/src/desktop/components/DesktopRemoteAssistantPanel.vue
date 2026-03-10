@@ -9,6 +9,7 @@ import {
   NSelect,
   NSpin,
   NTag,
+  NTooltip,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
@@ -59,6 +60,7 @@ const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
 const liveRemoteReply = ref('')
 const loading = ref(false)
+const refreshing = ref(false)
 const loadingModels = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
@@ -90,6 +92,7 @@ const streamChannelId = crypto.randomUUID()
 let unsubscribeCloud: (() => void) | null = null
 let slowReplyTimer: number | null = null
 let replyPollTimer: number | null = null
+let ignoreNextSessionWatch = false
 
 const currentLocalSession = computed(
   () =>
@@ -122,6 +125,52 @@ const pendingReplyNotice = computed(() => {
     ? '远程实例已经收到消息，Gemini 这次响应较慢，我会继续自动刷新结果。'
     : '远程实例已经收到消息，正在等待模型回复。'
 })
+
+function toCachedRemoteSession(session: DesktopSession) {
+  return {
+    sessionKey: session.backendSessionKey || session.sessionId,
+    title: session.title || null,
+    messageCount: 0,
+    lastMessageAt: session.updatedAt || session.createdAt || null,
+    firstMessage: null,
+  }
+}
+
+function setCurrentSessionKeySilently(sessionKey: string) {
+  if (currentSessionKey.value === sessionKey) return
+  ignoreNextSessionWatch = true
+  currentSessionKey.value = sessionKey
+}
+
+async function hydrateFromLocalCache() {
+  const cachedSessions = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
+    (item) => item.backendSessionKey,
+  )
+  localSessions.value = cachedSessions
+  remoteSessions.value = cachedSessions.map((item) => toCachedRemoteSession(item))
+
+  const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, cachedSessions)
+  const currentExists = cachedSessions.some((item) => item.backendSessionKey === currentSessionKey.value)
+  const nextSessionKey =
+    (currentExists ? currentSessionKey.value : restoredKey || cachedSessions[0]?.backendSessionKey || '') ||
+    ''
+
+  setCurrentSessionKeySilently(nextSessionKey)
+
+  if (nextSessionKey) {
+    const cachedSession = cachedSessions.find((item) => item.backendSessionKey === nextSessionKey) || null
+    chatMessages.value = cachedSession
+      ? await desktopApi.sessions.listMessages(cachedSession.sessionId)
+      : []
+    if (chatMessages.value.length) {
+      scrollToBottom(true)
+    }
+  } else {
+    chatMessages.value = []
+  }
+
+  syncSelectedSession()
+}
 
 function syncSelectedSession() {
   emit('session-changed', resolveRemoteSessionId(currentSessionKey.value, localSessions.value))
@@ -165,15 +214,18 @@ async function loadRemoteSessions() {
   remoteSessions.value = await desktopApi.cloud.listChatSessions(
     props.workspace.remoteInstanceId || '',
   )
-  localSessions.value = await desktopApi.sessions.list(props.workspace.workspaceId)
+  localSessions.value = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
+    (item) => item.backendSessionKey,
+  )
 
   const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, localSessions.value)
   const currentExists = remoteSessions.value.some((item) => item.sessionKey === currentSessionKey.value)
   if (!currentExists) {
-    currentSessionKey.value =
+    setCurrentSessionKeySilently(
       (restoredKey && remoteSessions.value.some((item) => item.sessionKey === restoredKey)
         ? restoredKey
-        : remoteSessions.value[0]?.sessionKey) || ''
+        : remoteSessions.value[0]?.sessionKey) || '',
+    )
   }
   syncSelectedSession()
 }
@@ -284,7 +336,12 @@ function beginReplyWait(messageId: string) {
 }
 
 async function refresh() {
-  loading.value = true
+  const shouldBlock = !remoteSessions.value.length && !chatMessages.value.length && !liveRemoteReply.value
+  if (shouldBlock) {
+    loading.value = true
+  } else {
+    refreshing.value = true
+  }
   try {
     cloudSession.value = await desktopApi.cloud.getSession()
     if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
@@ -298,17 +355,14 @@ async function refresh() {
         chatMessages.value = []
       }
     } else {
-      remoteSessions.value = []
-      localSessions.value = []
-      chatMessages.value = []
       remoteInstanceModels.value = []
-      currentSessionKey.value = ''
       currentModelFullName.value = null
       remoteModelError.value = ''
       syncSelectedSession()
     }
   } finally {
     loading.value = false
+    refreshing.value = false
   }
 }
 
@@ -336,7 +390,7 @@ async function sendMessage() {
   try {
     const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
     if (!currentSessionKey.value) {
-      currentSessionKey.value = sessionKey
+      setCurrentSessionKeySilently(sessionKey)
     }
     await startStream(sessionKey)
     const result = await desktopApi.cloud.sendChatMessage({
@@ -348,7 +402,7 @@ async function sendMessage() {
     })
     composer.value = ''
     pendingAttachments.value = []
-    currentSessionKey.value = result.sessionKey
+    setCurrentSessionKeySilently(result.sessionKey)
     beginReplyWait(result.messageId)
     await loadRemoteSessions()
     await loadRemoteMessages()
@@ -365,7 +419,7 @@ async function sendMessage() {
 
 function startNewSession() {
   finishReplyWait()
-  currentSessionKey.value = ''
+  setCurrentSessionKeySilently('')
   chatMessages.value = []
   liveRemoteReply.value = ''
   streamStatus.value = 'idle'
@@ -571,6 +625,18 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
 watch(
   () => currentSessionKey.value,
   (sessionKey) => {
+    if (ignoreNextSessionWatch) {
+      ignoreNextSessionWatch = false
+      syncSelectedSession()
+      if (!sessionKey) {
+        finishReplyWait()
+        chatMessages.value = []
+        liveRemoteReply.value = ''
+        streamStatus.value = 'idle'
+        desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+      }
+      return
+    }
     syncSelectedSession()
     if (editingSessionKey.value && editingSessionKey.value !== sessionKey) {
       cancelInlineRename()
@@ -586,8 +652,9 @@ watch(
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
       return
     }
+    desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+    streamStatus.value = 'idle'
     loadRemoteMessages().catch(() => {})
-    startStream().catch(() => {})
   },
 )
 
@@ -601,14 +668,24 @@ watch(
 watch(
   () => props.workspace.workspaceId,
   () => {
-    currentSessionKey.value = ''
+    setCurrentSessionKeySilently('')
+    remoteSessions.value = []
+    localSessions.value = []
+    chatMessages.value = []
     currentModelFullName.value = null
     remoteInstanceModels.value = []
     remoteModelError.value = ''
     pendingAttachments.value = []
     liveRemoteReply.value = ''
+    composer.value = ''
     finishReplyWait()
-    refresh().catch(() => {})
+    streamStatus.value = 'idle'
+    desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+    hydrateFromLocalCache()
+      .catch(() => {})
+      .finally(() => {
+        refresh().catch(() => {})
+      })
   },
   { immediate: true },
 )
@@ -636,17 +713,30 @@ onBeforeUnmount(() => {
           </NTag>
         </div>
       </div>
-      <div class="flex shrink-0 gap-1">
-        <NButton size="small" tertiary @click="refresh">刷新</NButton>
-        <NButton size="small" tertiary :disabled="!currentSessionKey" @click="exportHandoff">
+      <div class="flex shrink-0 items-center">
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!currentSessionKey"
+              title="导出交接"
+              @click="exportHandoff"
+            >
+              <template #icon>
+                <DesktopIcon name="handoff" :size="14" />
+              </template>
+            </NButton>
+          </template>
           导出交接
-        </NButton>
+        </NTooltip>
       </div>
     </div>
 
     <NAlert v-if="!cloudSession?.loggedIn" type="warning" class="m-4 mb-0">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <span>当前未登录云端账号，请先前往登录页完成连接。</span>
+        <span>当前未登录云端账号，请先完成云端登录后再继续远程协作。</span>
         <NButton
           size="small"
           tertiary
@@ -661,7 +751,6 @@ onBeforeUnmount(() => {
       <div class="flex w-[220px] shrink-0 flex-col border-r border-[var(--desktop-border)] bg-[rgba(246,241,234,0.65)]">
         <div class="flex items-center justify-between px-3 py-3">
           <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
-          <NButton size="tiny" tertiary :disabled="!cloudSession?.loggedIn" @click="startNewSession">新建</NButton>
         </div>
         <div class="desktop-scrollbar flex-1 overflow-y-auto px-2 pb-2">
           <div
@@ -711,6 +800,43 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程会话" />
+        </div>
+        <div class="flex items-center gap-1 border-t border-[var(--desktop-border)] px-3 py-2">
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="!cloudSession?.loggedIn"
+                title="新建会话"
+                @click="startNewSession"
+              >
+                <template #icon>
+                  <DesktopIcon name="plus" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            新建会话
+          </NTooltip>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="!cloudSession?.loggedIn"
+                :loading="refreshing || loading"
+                title="刷新会话"
+                @click="refresh"
+              >
+                <template #icon>
+                  <DesktopIcon name="refresh" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            刷新会话
+          </NTooltip>
         </div>
       </div>
 

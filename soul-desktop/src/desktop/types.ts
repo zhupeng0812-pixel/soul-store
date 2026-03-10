@@ -524,6 +524,7 @@ export interface DesktopBridge {
     updateRemoteWorkspace(
       instanceId: string,
       payload: {
+        name: string
         soulId?: string | null
         modelIds: string[]
         defaultModelId?: string | null
