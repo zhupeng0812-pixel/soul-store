@@ -688,6 +688,17 @@ class TestGenerateCompose:
         host_port = _sidecar_host_port(inst.id)
         assert f"127.0.0.1:{host_port}:8081" in result
 
+    def test_compose_healthcheck_escapes_gateway_token_for_compose(self):
+        """healthcheck 应使用 $$ 转义，避免 docker compose 在宿主机侧预插值。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import generate_compose
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=False)
+        result = generate_compose([inst], ecs_id)
+        assert '$$OPENCLAW_GATEWAY_TOKEN' in result
+        assert '"$OPENCLAW_GATEWAY_TOKEN"' not in result
+
     def test_sidecar_host_port_range(self):
         """_sidecar_host_port 应返回 20000-29999 范围内的端口。"""
         import sys

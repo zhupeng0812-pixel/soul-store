@@ -400,7 +400,7 @@ def generate_compose(
           cpus: "2.0"
           memory: 2G
     healthcheck:
-      test: ["CMD-SHELL", "node openclaw.mjs health --token \\"$OPENCLAW_GATEWAY_TOKEN\\" 2>/dev/null || exit 1"]
+      test: ["CMD-SHELL", "node openclaw.mjs health --token \\"$$OPENCLAW_GATEWAY_TOKEN\\" 2>/dev/null || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
