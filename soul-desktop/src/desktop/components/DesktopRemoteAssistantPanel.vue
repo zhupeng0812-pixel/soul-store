@@ -63,6 +63,10 @@ const loadingModels = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
 const streamStatus = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
+const awaitingRemoteReply = ref(false)
+const slowRemoteReply = ref(false)
+const pendingReplyMessageId = ref<string | null>(null)
+const pendingReplySessionKey = ref<string | null>(null)
 const composer = ref('')
 const renameSessionVisible = ref(false)
 const deleteSessionVisible = ref(false)
@@ -84,6 +88,8 @@ const pendingAttachments = ref<
 const streamChannelId = crypto.randomUUID()
 
 let unsubscribeCloud: (() => void) | null = null
+let slowReplyTimer: number | null = null
+let replyPollTimer: number | null = null
 
 const currentLocalSession = computed(
   () =>
@@ -110,6 +116,13 @@ const currentModelBinding = computed(
 
 const composerStatusText = computed(() => {
   const parts = []
+  if (awaitingRemoteReply.value) {
+    parts.push(
+      slowRemoteReply.value
+        ? '远程模型回复较慢，仍在等待结果'
+        : '远程模型正在处理这条消息',
+    )
+  }
   if (currentModelBinding.value) {
     parts.push(`当前聊天模型：${currentModelBinding.value.displayName}`)
   }
@@ -117,6 +130,13 @@ const composerStatusText = computed(() => {
     parts.push(`当前远程文件：${props.currentEntry.relativePath}`)
   }
   return parts.join(' · ') || '未附加当前文件'
+})
+
+const pendingReplyNotice = computed(() => {
+  if (!awaitingRemoteReply.value) return ''
+  return slowRemoteReply.value
+    ? '远程实例已经收到消息，Gemini 这次响应较慢，我会继续自动刷新结果。'
+    : '远程实例已经收到消息，正在等待模型回复。'
 })
 
 function syncSelectedSession() {
@@ -212,6 +232,56 @@ async function loadRemoteMessages() {
   scrollToBottom(true)
 }
 
+function clearReplyTimers() {
+  if (slowReplyTimer != null) {
+    window.clearTimeout(slowReplyTimer)
+    slowReplyTimer = null
+  }
+  if (replyPollTimer != null) {
+    window.clearInterval(replyPollTimer)
+    replyPollTimer = null
+  }
+}
+
+function hasReplyAfterPending(messages = chatMessages.value) {
+  if (!pendingReplyMessageId.value || !pendingReplySessionKey.value) return false
+  if (currentSessionKey.value !== pendingReplySessionKey.value) return false
+  const pendingIndex = messages.findIndex((item) => item.messageId === pendingReplyMessageId.value)
+  if (pendingIndex < 0) return false
+  return messages.slice(pendingIndex + 1).some((item) => item.role === 'assistant')
+}
+
+function finishReplyWait() {
+  clearReplyTimers()
+  awaitingRemoteReply.value = false
+  slowRemoteReply.value = false
+  pendingReplyMessageId.value = null
+  pendingReplySessionKey.value = null
+}
+
+function beginReplyWait(messageId: string) {
+  clearReplyTimers()
+  pendingReplyMessageId.value = messageId
+  pendingReplySessionKey.value = currentSessionKey.value
+  awaitingRemoteReply.value = true
+  slowRemoteReply.value = false
+  slowReplyTimer = window.setTimeout(() => {
+    slowRemoteReply.value = true
+  }, 15000)
+  replyPollTimer = window.setInterval(async () => {
+    if (!props.workspace.remoteInstanceId || !currentSessionKey.value) return
+    try {
+      await loadRemoteMessages()
+      if (hasReplyAfterPending()) {
+        finishReplyWait()
+        await loadRemoteSessions()
+      }
+    } catch {
+      // Keep polling until the remote reply lands or the workspace changes.
+    }
+  }, 4000)
+}
+
 async function loadRemoteLogs() {
   if (!props.workspace.remoteInstanceId) return
   const result = await desktopApi.cloud.getRemoteLogSummary(props.workspace.remoteInstanceId)
@@ -249,27 +319,36 @@ async function refresh() {
   }
 }
 
-async function startStream() {
-  if (!props.workspace.remoteInstanceId || !currentSessionKey.value) return
+async function startStream(sessionKey = currentSessionKey.value) {
+  if (!props.workspace.remoteInstanceId || !sessionKey) return
   await desktopApi.cloud.stopChatStream(streamChannelId)
   streamStatus.value = 'connecting'
   liveRemoteReply.value = ''
   await desktopApi.cloud.startChatStream(
     props.workspace.remoteInstanceId,
-    currentSessionKey.value,
+    sessionKey,
     streamChannelId,
   )
 }
 
 async function sendMessage() {
   if (!props.workspace.remoteInstanceId) return
+  if (awaitingRemoteReply.value) {
+    message.warning('上一条远程消息还在处理中，请等待当前回复返回')
+    return
+  }
   const content = composer.value.trim()
   if (!content && pendingAttachments.value.length === 0) return
   sending.value = true
   try {
+    const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
+    if (!currentSessionKey.value) {
+      currentSessionKey.value = sessionKey
+    }
+    await startStream(sessionKey)
     const result = await desktopApi.cloud.sendChatMessage({
       instanceId: props.workspace.remoteInstanceId,
-      sessionKey: currentSessionKey.value || undefined,
+      sessionKey,
       message: content || '（发送了附件）',
       model: currentModelFullName.value,
       attachments: pendingAttachments.value,
@@ -277,10 +356,14 @@ async function sendMessage() {
     composer.value = ''
     pendingAttachments.value = []
     currentSessionKey.value = result.sessionKey
+    beginReplyWait(result.messageId)
     await loadRemoteSessions()
-    await startStream()
     await loadRemoteMessages()
+    if (hasReplyAfterPending()) {
+      finishReplyWait()
+    }
   } catch (error) {
+    finishReplyWait()
     message.error(error instanceof Error ? error.message : '发送失败')
   } finally {
     sending.value = false
@@ -288,6 +371,7 @@ async function sendMessage() {
 }
 
 function startNewSession() {
+  finishReplyWait()
   currentSessionKey.value = ''
   chatMessages.value = []
   liveRemoteReply.value = ''
@@ -444,12 +528,19 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
   if (event.type === 'message') {
     liveRemoteReply.value = ''
     streamStatus.value = 'idle'
-    loadRemoteMessages().catch(() => {})
+    loadRemoteMessages()
+      .then(() => {
+        if (hasReplyAfterPending()) {
+          finishReplyWait()
+        }
+      })
+      .catch(() => {})
     loadRemoteSessions().catch(() => {})
     return
   }
   if (event.type === 'error') {
     streamStatus.value = 'error'
+    finishReplyWait()
     message.error(String(event.payload.message || '远程消息流异常'))
   }
 }
@@ -458,7 +549,11 @@ watch(
   () => currentSessionKey.value,
   (sessionKey) => {
     syncSelectedSession()
+    if (pendingReplySessionKey.value && sessionKey !== pendingReplySessionKey.value) {
+      finishReplyWait()
+    }
     if (!sessionKey) {
+      finishReplyWait()
       chatMessages.value = []
       liveRemoteReply.value = ''
       streamStatus.value = 'idle'
@@ -479,6 +574,7 @@ watch(
     remoteModelError.value = ''
     pendingAttachments.value = []
     liveRemoteReply.value = ''
+    finishReplyWait()
     refresh().catch(() => {})
   },
   { immediate: true },
@@ -490,6 +586,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unsubscribeCloud?.()
+  clearReplyTimers()
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
 })
 </script>
@@ -683,20 +780,27 @@ onBeforeUnmount(() => {
             placeholder="输入消息。支持附加当前远程文件或上传本地文件。"
             @keydown.enter.prevent="($event.shiftKey ? null : sendMessage())"
           />
-          <div class="mt-3 flex items-center justify-between gap-3">
-            <div class="text-xs text-[var(--desktop-soft)]">
-              {{ composerStatusText }}
+            <div class="mt-3 flex items-center justify-between gap-3">
+              <div class="text-xs text-[var(--desktop-soft)]">
+                {{ composerStatusText }}
+              </div>
+              <NTag v-if="pendingReplyNotice" size="small" :bordered="false" type="warning">
+                {{ pendingReplyNotice }}
+              </NTag>
+              <NButton
+                type="primary"
+                strong
+                :loading="sending"
+                :disabled="
+                  !cloudSession?.loggedIn ||
+                  awaitingRemoteReply ||
+                  (!composer.trim() && pendingAttachments.length === 0)
+                "
+                @click="sendMessage"
+              >
+                {{ awaitingRemoteReply ? '等待回复' : '发送' }}
+              </NButton>
             </div>
-            <NButton
-              type="primary"
-              strong
-              :loading="sending"
-              :disabled="!cloudSession?.loggedIn || (!composer.trim() && pendingAttachments.length === 0)"
-              @click="sendMessage"
-            >
-              发送
-            </NButton>
-          </div>
         </div>
       </div>
     </div>
