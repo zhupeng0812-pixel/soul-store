@@ -171,6 +171,7 @@ export interface DesktopWorkspaceViewState {
   openTabs: string[]
   activeTab: string | null
   lastSessionId: string | null
+  preferredRemoteModel: string | null
   updatedAt: string
 }
 

@@ -8,8 +8,6 @@ import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstan
 import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
-import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
-import DesktopWorkspaceCreateModal from '../components/DesktopWorkspaceCreateModal.vue'
 import {
   normalizeRemoteInstanceId,
   shouldDisplayRemoteRequest,
@@ -19,23 +17,18 @@ import type {
   DesktopRemoteInstanceRequest,
   DesktopRemoteWorkspaceSummary,
   DesktopWorkspace,
-  DesktopWorkspaceType,
 } from '../types'
 
 const router = useRouter()
 const message = useMessage()
 const loading = ref(true)
 const remoteLoading = ref(false)
-const workspaces = ref<DesktopWorkspace[]>([])
 const cloudSession = ref<DesktopCloudSession | null>(null)
 const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
 const remoteRequests = ref<DesktopRemoteInstanceRequest[]>([])
 const remoteErrorMessage = ref('')
 const remoteRequestErrorMessage = ref('')
-const createModalVisible = ref(false)
 const requestModalVisible = ref(false)
-const createModalType = ref<DesktopWorkspaceType>('local_temp')
-const deletingWorkspace = ref<DesktopWorkspace | null>(null)
 const deletingRemoteRequest = ref<DesktopRemoteInstanceRequest | null>(null)
 const deletingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
 const editingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
@@ -44,11 +37,6 @@ const deletingRemoteRequestId = ref<string | null>(null)
 const restartingRemoteWorkspaceId = ref<string | null>(null)
 const deletingRemoteWorkspaceId = ref<string | null>(null)
 let remoteRequestPollTimer: ReturnType<typeof setTimeout> | null = null
-
-const grouped = computed(() => ({
-  local_temp: workspaces.value.filter((item) => item.workspaceType === 'local_temp'),
-  local_shell: workspaces.value.filter((item) => item.workspaceType === 'local_shell'),
-}))
 
 type DesktopRemoteListEntry =
   | {
@@ -119,11 +107,9 @@ function scheduleRemoteRequestPolling() {
 async function load() {
   loading.value = true
   try {
-    const [allWorkspaces, nextCloudSession] = await Promise.all([
-      desktopApi.workspaces.list(),
+    const [nextCloudSession] = await Promise.all([
       desktopApi.cloud.getSession(),
     ])
-    workspaces.value = allWorkspaces.filter((item) => item.workspaceType !== 'remote_shell')
     cloudSession.value = nextCloudSession
     if (nextCloudSession.loggedIn) {
       await refreshRemoteSection()
@@ -191,23 +177,9 @@ async function refreshRemoteSection() {
   await Promise.all([loadRemoteWorkspaces(), loadRemoteRequests()])
 }
 
-function openCreateModal(workspaceType: DesktopWorkspaceType) {
-  createModalType.value = workspaceType
-  createModalVisible.value = true
-}
-
-function handleWorkspaceCreated(workspace: DesktopWorkspace) {
-  router.push(`/desktop/workspaces/${workspace.workspaceId}`)
-}
-
-async function toggleFavorite(workspace: DesktopWorkspace) {
-  await desktopApi.workspaces.update(workspace.workspaceId, { favorite: !workspace.favorite })
-  await load()
-}
-
 async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
   await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
-  await load()
+  await refreshRemoteSection()
 }
 
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
@@ -313,13 +285,6 @@ async function removeRemoteRequest() {
   }
 }
 
-async function removeWorkspace() {
-  if (!deletingWorkspace.value) return
-  await desktopApi.workspaces.delete(deletingWorkspace.value.workspaceId)
-  deletingWorkspace.value = null
-  await load()
-}
-
 onMounted(() => {
   load().catch(() => {})
 })
@@ -333,71 +298,33 @@ onBeforeUnmount(() => {
   <div class="desktop-page">
     <section class="desktop-panel-strong shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 py-5">
       <div>
-        <div class="desktop-section-title">工作区</div>
-        <div class="desktop-section-copy mt-0.5">本地临时、本地 Shell 与远程 Shell 使用同一套列表视图</div>
+        <div class="desktop-section-title">远程工作区</div>
+        <div class="desktop-section-copy mt-0.5">这里只展示远程申请和远程实例，本地工作区入口已隐藏</div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="openCreateModal('local_temp')">
-          新建临时工作区
+        <NButton
+          v-if="!cloudSession?.loggedIn"
+          size="small"
+          tertiary
+          @click="router.push({ path: '/desktop/login', query: { redirect: '/desktop/workspaces' } })"
+        >
+          前往云端登录
         </NButton>
-        <NButton size="small" tertiary strong @click="openCreateModal('local_shell')">
-          新建 Shell 工作区
+        <NButton
+          v-else
+          size="small"
+          type="primary"
+          strong
+          class="desktop-elevated-button"
+          @click="requestModalVisible = true"
+        >
+          申请远程 Claw 实例
         </NButton>
       </div>
     </section>
 
     <NSpin :show="loading" class="min-h-0 flex-1">
-      <div class="space-y-5">
-        <section class="desktop-panel-strong space-y-3 p-4">
-          <div class="flex items-center justify-between gap-3">
-            <div>
-              <div class="desktop-kicker">Local Temp</div>
-              <div class="mt-1 text-sm font-semibold text-slate-900">本地临时工作区</div>
-            </div>
-            <span class="text-xs text-[var(--desktop-soft)]">{{ grouped.local_temp.length }} 个</span>
-          </div>
-          <div
-            v-if="grouped.local_temp.length"
-            class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]"
-          >
-            <DesktopWorkspaceCard
-              v-for="workspace in grouped.local_temp"
-              :key="workspace.workspaceId"
-              :workspace="workspace"
-              @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
-              @primary="togglePrimaryWorkspace"
-              @favorite="toggleFavorite"
-              @delete="deletingWorkspace = workspace"
-            />
-          </div>
-          <NEmpty v-else description="暂无本地临时工作区" />
-        </section>
-
-        <section class="desktop-panel-strong space-y-3 p-4">
-          <div class="flex items-center justify-between gap-3">
-            <div>
-              <div class="desktop-kicker">Local Shell</div>
-              <div class="mt-1 text-sm font-semibold text-slate-900">本地 Shell 工作区</div>
-            </div>
-            <span class="text-xs text-[var(--desktop-soft)]">{{ grouped.local_shell.length }} 个</span>
-          </div>
-          <div
-            v-if="grouped.local_shell.length"
-            class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]"
-          >
-            <DesktopWorkspaceCard
-              v-for="workspace in grouped.local_shell"
-              :key="workspace.workspaceId"
-              :workspace="workspace"
-              @open="router.push(`/desktop/workspaces/${workspace.workspaceId}`)"
-              @primary="togglePrimaryWorkspace"
-              @favorite="toggleFavorite"
-              @delete="deletingWorkspace = workspace"
-            />
-          </div>
-          <NEmpty v-else description="暂无本地 Shell 工作区" />
-        </section>
-
+      <div>
         <section class="desktop-panel-strong space-y-3 p-4">
           <div class="flex items-center justify-between gap-3">
             <div>
@@ -479,11 +406,6 @@ onBeforeUnmount(() => {
       </div>
     </NSpin>
 
-    <DesktopWorkspaceCreateModal
-      v-model:show="createModalVisible"
-      :workspace-type="createModalType"
-      @created="handleWorkspaceCreated"
-    />
     <DesktopRemoteInstanceRequestModal
       v-model:show="requestModalVisible"
       @created="handleRemoteInstanceRequestCreated"
@@ -493,15 +415,6 @@ onBeforeUnmount(() => {
       :summary="editingRemoteWorkspace"
       @update:show="(value) => { if (!value) editingRemoteWorkspace = null }"
       @updated="handleRemoteWorkspaceUpdated"
-    />
-    <DesktopConfirmModal
-      :show="!!deletingWorkspace"
-      title="移除工作区"
-      message="这只会移除桌面端索引，不会删除原始文件目录。"
-      confirm-text="确认移除"
-      danger
-      @update:show="(value) => { if (!value) deletingWorkspace = null }"
-      @confirm="removeWorkspace"
     />
     <DesktopConfirmModal
       :show="!!deletingRemoteRequest"

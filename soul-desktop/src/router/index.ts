@@ -42,9 +42,28 @@ const router = createRouter({
         },
         {
           path: 'workspaces/:workspaceId',
-          name: 'DesktopWorkspace',
           component: () => import('../desktop/views/DesktopWorkspaceView.vue'),
-          meta: { title: '工作区详情' },
+          meta: { title: '工作区', contentOverflowHidden: true },
+          children: [
+            {
+              path: '',
+              name: 'DesktopWorkspace',
+              component: () => import('../desktop/views/DesktopWorkspaceCollaborateView.vue'),
+              meta: { title: '工作区协作' },
+            },
+            {
+              path: 'files',
+              name: 'DesktopWorkspaceFiles',
+              component: () => import('../desktop/views/DesktopWorkspaceFilesView.vue'),
+              meta: { title: '工作区文件' },
+            },
+            {
+              path: 'runtime',
+              name: 'DesktopWorkspaceRuntime',
+              component: () => import('../desktop/views/DesktopWorkspaceRuntimeView.vue'),
+              meta: { title: '工作区运行时' },
+            },
+          ],
         },
         {
           path: 'skills',

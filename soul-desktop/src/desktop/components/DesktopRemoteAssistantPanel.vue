@@ -6,8 +6,6 @@ import {
   NButton,
   NEmpty,
   NInput,
-  NModal,
-  NScrollbar,
   NSelect,
   NSpin,
   NTag,
@@ -23,6 +21,7 @@ import type {
   DesktopWorkspace,
 } from '../types'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopIcon from './DesktopIcon.vue'
 import {
   deriveRemoteUploadDir,
   resolveRemoteSessionId,
@@ -33,10 +32,12 @@ const props = defineProps<{
   workspace: DesktopWorkspace
   currentEntry?: DesktopFileEntry | null
   initialSessionId?: string | null
+  initialModelFullName?: string | null
 }>()
 
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
+  (e: 'model-changed', modelFullName: string | null): void
   (e: 'files-changed'): void
 }>()
 
@@ -56,7 +57,6 @@ const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
 const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
-const logSummary = ref('')
 const liveRemoteReply = ref('')
 const loading = ref(false)
 const loadingModels = ref(false)
@@ -68,12 +68,12 @@ const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
 const pendingReplySessionKey = ref<string | null>(null)
 const composer = ref('')
-const renameSessionVisible = ref(false)
 const deleteSessionVisible = ref(false)
 const renamingSession = ref(false)
 const deletingSession = ref(false)
-const renameSessionTitle = ref('')
-const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
+const editingSessionKey = ref('')
+const editingSessionTitle = ref('')
+const messageViewportRef = ref<HTMLElement | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
 const remoteModelError = ref('')
 const pendingAttachments = ref<
@@ -96,10 +96,6 @@ const currentLocalSession = computed(
     localSessions.value.find((item) => item.backendSessionKey === currentSessionKey.value) || null,
 )
 
-const currentRemoteSession = computed(
-  () => remoteSessions.value.find((item) => item.sessionKey === currentSessionKey.value) || null,
-)
-
 const modelOptions = computed(() =>
   remoteInstanceModels.value.map((item) => ({
     label: item.providerDisplayName
@@ -109,27 +105,15 @@ const modelOptions = computed(() =>
   })),
 )
 
-const currentModelBinding = computed(
-  () =>
-    remoteInstanceModels.value.find((item) => item.fullName === currentModelFullName.value) || null,
-)
-
 const composerStatusText = computed(() => {
   const parts = []
-  if (awaitingRemoteReply.value) {
-    parts.push(
-      slowRemoteReply.value
-        ? '远程模型回复较慢，仍在等待结果'
-        : '远程模型正在处理这条消息',
-    )
-  }
-  if (currentModelBinding.value) {
-    parts.push(`当前聊天模型：${currentModelBinding.value.displayName}`)
+  if (pendingAttachments.value.length) {
+    parts.push(`已附加 ${pendingAttachments.value.length} 项`)
   }
   if (props.currentEntry && !props.currentEntry.isDir) {
-    parts.push(`当前远程文件：${props.currentEntry.relativePath}`)
+    parts.push(`当前文件：${props.currentEntry.name}`)
   }
-  return parts.join(' · ') || '未附加当前文件'
+  return parts.join(' · ')
 })
 
 const pendingReplyNotice = computed(() => {
@@ -148,6 +132,14 @@ function formatTime(iso: string | null) {
   return new Date(iso).toLocaleString()
 }
 
+function getSessionDisplayTitle(session: {
+  title: string | null
+  firstMessage: string | null
+  sessionKey: string
+}) {
+  return session.title || session.firstMessage || session.sessionKey
+}
+
 function renderMarkdown(content: string) {
   try {
     return marked.parse(content || '') as string
@@ -159,10 +151,13 @@ function renderMarkdown(content: string) {
 function scrollToBottom(force = false) {
   nextTick(() => {
     messageEndRef.value?.scrollIntoView({ block: 'end', behavior: force ? 'auto' : 'smooth' })
-    scrollbarRef.value?.scrollTo({
-      top: Number.MAX_SAFE_INTEGER,
-      behavior: force ? 'auto' : 'smooth',
-    })
+    const viewport = messageViewportRef.value
+    if (viewport) {
+      viewport.scrollTo({
+        top: viewport.scrollHeight,
+        behavior: force ? 'auto' : 'smooth',
+      })
+    }
   })
 }
 
@@ -197,7 +192,13 @@ async function loadRemoteInstanceModels() {
       props.workspace.remoteInstanceId,
     )
     remoteInstanceModels.value = bindings.filter((item) => item.fullName)
+    const rememberedModel =
+      props.initialModelFullName &&
+      remoteInstanceModels.value.some((item) => item.fullName === props.initialModelFullName)
+        ? props.initialModelFullName
+        : null
     const fallbackModel =
+      rememberedModel ||
       remoteInstanceModels.value.find((item) => item.isDefault)?.fullName ||
       remoteInstanceModels.value[0]?.fullName ||
       null
@@ -282,12 +283,6 @@ function beginReplyWait(messageId: string) {
   }, 4000)
 }
 
-async function loadRemoteLogs() {
-  if (!props.workspace.remoteInstanceId) return
-  const result = await desktopApi.cloud.getRemoteLogSummary(props.workspace.remoteInstanceId)
-  logSummary.value = result.logs
-}
-
 async function refresh() {
   loading.value = true
   try {
@@ -295,7 +290,6 @@ async function refresh() {
     if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
       await Promise.all([
         loadRemoteSessions(),
-        loadRemoteLogs(),
         loadRemoteInstanceModels(),
       ])
       if (currentSessionKey.value) {
@@ -310,7 +304,6 @@ async function refresh() {
       remoteInstanceModels.value = []
       currentSessionKey.value = ''
       currentModelFullName.value = null
-      logSummary.value = ''
       remoteModelError.value = ''
       syncSelectedSession()
     }
@@ -443,23 +436,53 @@ function removeAttachment(targetPath: string) {
   pendingAttachments.value = pendingAttachments.value.filter((item) => item.path !== targetPath)
 }
 
-function openRenameSession() {
-  if (!currentRemoteSession.value) return
-  renameSessionTitle.value = currentRemoteSession.value.title || currentRemoteSession.value.firstMessage || ''
-  renameSessionVisible.value = true
+function cancelInlineRename() {
+  editingSessionKey.value = ''
+  editingSessionTitle.value = ''
 }
 
-async function submitRenameSession() {
-  if (!props.workspace.remoteInstanceId || !currentSessionKey.value || !renameSessionTitle.value.trim()) return
+function openDeleteSession(sessionKey: string) {
+  currentSessionKey.value = sessionKey
+  deleteSessionVisible.value = true
+}
+
+function startInlineRename(session: {
+  sessionKey: string
+  title: string | null
+  firstMessage: string | null
+}) {
+  if (session.sessionKey !== currentSessionKey.value) return
+  editingSessionKey.value = session.sessionKey
+  editingSessionTitle.value = getSessionDisplayTitle(session)
+  nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('[data-inline-session-rename="true"]')
+    input?.focus()
+    input?.select()
+  })
+}
+
+async function submitInlineRename() {
+  if (!props.workspace.remoteInstanceId || !editingSessionKey.value) return
+  const sessionKey = editingSessionKey.value
+  const title = editingSessionTitle.value.trim()
+  const session = remoteSessions.value.find((item) => item.sessionKey === sessionKey)
+  if (!session) {
+    cancelInlineRename()
+    return
+  }
+  if (!title || title === getSessionDisplayTitle(session)) {
+    cancelInlineRename()
+    return
+  }
   renamingSession.value = true
   try {
     await desktopApi.cloud.renameChatSession(
       props.workspace.remoteInstanceId,
-      currentSessionKey.value,
-      renameSessionTitle.value.trim(),
+      sessionKey,
+      title,
     )
-    renameSessionVisible.value = false
     await loadRemoteSessions()
+    cancelInlineRename()
     message.success('远程会话标题已更新')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '更新远程会话标题失败')
@@ -549,6 +572,9 @@ watch(
   () => currentSessionKey.value,
   (sessionKey) => {
     syncSelectedSession()
+    if (editingSessionKey.value && editingSessionKey.value !== sessionKey) {
+      cancelInlineRename()
+    }
     if (pendingReplySessionKey.value && sessionKey !== pendingReplySessionKey.value) {
       finishReplyWait()
     }
@@ -562,6 +588,13 @@ watch(
     }
     loadRemoteMessages().catch(() => {})
     startStream().catch(() => {})
+  },
+)
+
+watch(
+  () => currentModelFullName.value,
+  (modelFullName) => {
+    emit('model-changed', modelFullName || null)
   },
 )
 
@@ -601,9 +634,6 @@ onBeforeUnmount(() => {
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
-          <NTag v-if="currentModelBinding" size="small" :bordered="false" type="info">
-            {{ currentModelBinding.displayName }}
-          </NTag>
         </div>
       </div>
       <div class="flex shrink-0 gap-1">
@@ -633,7 +663,7 @@ onBeforeUnmount(() => {
           <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
           <NButton size="tiny" tertiary :disabled="!cloudSession?.loggedIn" @click="startNewSession">新建</NButton>
         </div>
-        <div class="flex-1 overflow-auto px-2 pb-2">
+        <div class="desktop-scrollbar flex-1 overflow-y-auto px-2 pb-2">
           <div
             v-for="session in remoteSessions"
             :key="session.sessionKey"
@@ -644,9 +674,37 @@ onBeforeUnmount(() => {
                 : 'border-transparent bg-transparent hover:border-[var(--desktop-border)] hover:bg-white/80'
             "
             @click="currentSessionKey = session.sessionKey"
+            @dblclick="startInlineRename(session)"
           >
-            <div class="truncate font-medium text-[var(--desktop-text)]">
-              {{ session.title || session.firstMessage || session.sessionKey }}
+            <div class="flex items-start gap-2">
+              <input
+                v-if="editingSessionKey === session.sessionKey"
+                v-model="editingSessionTitle"
+                type="text"
+                data-inline-session-rename="true"
+                class="min-w-0 flex-1 rounded-lg border border-[var(--desktop-border-strong)] bg-white px-2 py-1 text-[13px] font-medium text-[var(--desktop-text)] outline-none"
+                :disabled="renamingSession"
+                @click.stop
+                @dblclick.stop
+                @keydown.enter.prevent="submitInlineRename"
+                @keydown.esc.prevent="cancelInlineRename"
+                @blur="submitInlineRename"
+              />
+              <div
+                v-else
+                class="min-w-0 flex-1 truncate font-medium text-[var(--desktop-text)]"
+              >
+                {{ getSessionDisplayTitle(session) }}
+              </div>
+              <button
+                v-if="session.sessionKey === currentSessionKey"
+                type="button"
+                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
+                title="删除会话"
+                @click.stop="openDeleteSession(session.sessionKey)"
+              >
+                <DesktopIcon name="trash" :size="14" />
+              </button>
             </div>
             <div class="mt-1 text-xs text-[var(--desktop-soft)]">
               {{ session.messageCount }} 条 · {{ formatTime(session.lastMessageAt) }}
@@ -654,72 +712,10 @@ onBeforeUnmount(() => {
           </div>
           <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程会话" />
         </div>
-        <div class="border-t border-[var(--desktop-border)] px-3 py-3">
-          <div class="flex gap-2">
-            <NButton size="small" tertiary class="flex-1" :disabled="!currentSessionKey" @click="openRenameSession">
-              改标题
-            </NButton>
-            <NButton size="small" tertiary class="flex-1" :disabled="!currentSessionKey" @click="deleteSessionVisible = true">
-              删除
-            </NButton>
-          </div>
-          <div class="mt-3">
-            <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">日志摘要</div>
-            <div class="mt-2 max-h-40 overflow-auto rounded-2xl bg-white/75 p-3 text-xs leading-6 text-[var(--desktop-muted)]">
-              {{ logSummary || '暂无日志摘要' }}
-            </div>
-          </div>
-        </div>
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div class="border-b border-[var(--desktop-border)] px-4 py-3">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="text-sm text-[var(--desktop-muted)]">
-              远程侧只展示消息流、连接状态和附件，不伪造本地任务步骤。
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <NSelect
-                v-model:value="currentModelFullName"
-                :options="modelOptions"
-                :loading="loadingModels"
-                :disabled="!modelOptions.length"
-                size="small"
-                filterable
-                class="min-w-[240px] flex-1 sm:flex-none"
-                placeholder="选择聊天模型"
-              />
-              <NButton size="small" tertiary :disabled="!currentEntry || currentEntry.isDir" @click="attachCurrentRemoteFile">
-                附加当前文件
-              </NButton>
-              <NButton size="small" tertiary :loading="uploading" :disabled="!cloudSession?.loggedIn" @click="uploadLocalFiles">
-                上传本地文件
-              </NButton>
-            </div>
-          </div>
-          <NAlert v-if="remoteModelError" type="warning" class="mt-3">
-            {{ remoteModelError }}
-          </NAlert>
-          <NAlert
-            v-else-if="cloudSession?.loggedIn && !loadingModels && !modelOptions.length"
-            type="warning"
-            class="mt-3"
-          >
-            这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
-          </NAlert>
-          <div v-if="pendingAttachments.length" class="mt-3 flex flex-wrap gap-2">
-            <NTag
-              v-for="attachment in pendingAttachments"
-              :key="attachment.path"
-              closable
-              @close="removeAttachment(attachment.path)"
-            >
-              {{ attachment.name }}
-            </NTag>
-          </div>
-        </div>
-
-        <NScrollbar ref="scrollbarRef" class="flex-1 px-4 py-4">
+        <div ref="messageViewportRef" class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4">
           <NSpin :show="loading">
             <NEmpty
               v-if="!chatMessages.length && !liveRemoteReply"
@@ -770,9 +766,29 @@ onBeforeUnmount(() => {
             </div>
             <div ref="messageEndRef" class="h-px w-full" />
           </NSpin>
-        </NScrollbar>
+        </div>
 
         <div class="border-t border-[var(--desktop-border)] px-4 py-3">
+          <NAlert v-if="remoteModelError" type="warning" class="mb-3">
+            {{ remoteModelError }}
+          </NAlert>
+          <NAlert
+            v-else-if="cloudSession?.loggedIn && !loadingModels && !modelOptions.length"
+            type="warning"
+            class="mb-3"
+          >
+            这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
+          </NAlert>
+          <div v-if="pendingAttachments.length" class="mb-3 flex flex-wrap gap-2">
+            <NTag
+              v-for="attachment in pendingAttachments"
+              :key="attachment.path"
+              closable
+              @close="removeAttachment(attachment.path)"
+            >
+              {{ attachment.name }}
+            </NTag>
+          </div>
           <NInput
             v-model:value="composer"
             type="textarea"
@@ -780,47 +796,66 @@ onBeforeUnmount(() => {
             placeholder="输入消息。支持附加当前远程文件或上传本地文件。"
             @keydown.enter.prevent="($event.shiftKey ? null : sendMessage())"
           />
-            <div class="mt-3 flex items-center justify-between gap-3">
-              <div class="text-xs text-[var(--desktop-soft)]">
-                {{ composerStatusText }}
-              </div>
-              <NTag v-if="pendingReplyNotice" size="small" :bordered="false" type="warning">
-                {{ pendingReplyNotice }}
-              </NTag>
-              <NButton
-                type="primary"
-                strong
-                :loading="sending"
-                :disabled="
-                  !cloudSession?.loggedIn ||
-                  awaitingRemoteReply ||
-                  (!composer.trim() && pendingAttachments.length === 0)
-                "
-                @click="sendMessage"
-              >
-                {{ awaitingRemoteReply ? '等待回复' : '发送' }}
-              </NButton>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <NSelect
+              v-model:value="currentModelFullName"
+              :options="modelOptions"
+              :loading="loadingModels"
+              :disabled="!modelOptions.length"
+              size="small"
+              filterable
+              class="min-w-[220px] flex-1 sm:max-w-[320px] sm:flex-none"
+              placeholder="选择聊天模型"
+            />
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!currentEntry || currentEntry.isDir"
+              title="附加当前文件"
+              @click="attachCurrentRemoteFile"
+            >
+              <template #icon>
+                <DesktopIcon name="paperclip" :size="15" />
+              </template>
+            </NButton>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :loading="uploading"
+              :disabled="!cloudSession?.loggedIn"
+              title="上传本地文件"
+              @click="uploadLocalFiles"
+            >
+              <template #icon>
+                <DesktopIcon name="upload" :size="15" />
+              </template>
+            </NButton>
+            <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
+              {{ composerStatusText }}
             </div>
+            <div v-else class="flex-1" />
+            <NTag v-if="pendingReplyNotice" size="small" :bordered="false" type="warning">
+              {{ pendingReplyNotice }}
+            </NTag>
+            <NButton
+              type="primary"
+              strong
+              :loading="sending"
+              :disabled="
+                !cloudSession?.loggedIn ||
+                awaitingRemoteReply ||
+                (!composer.trim() && pendingAttachments.length === 0)
+              "
+              @click="sendMessage"
+            >
+              {{ awaitingRemoteReply ? '等待回复' : '发送' }}
+            </NButton>
+          </div>
         </div>
       </div>
     </div>
-
-    <NModal
-      v-model:show="renameSessionVisible"
-      preset="card"
-      :style="{ width: '440px', maxWidth: 'calc(100vw - 32px)' }"
-      title="重命名远程会话"
-    >
-      <NInput v-model:value="renameSessionTitle" placeholder="输入会话标题" />
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <NButton @click="renameSessionVisible = false">取消</NButton>
-          <NButton type="primary" strong :loading="renamingSession" @click="submitRenameSession">
-            保存
-          </NButton>
-        </div>
-      </template>
-    </NModal>
 
     <DesktopConfirmModal
       v-model:show="deleteSessionVisible"

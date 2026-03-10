@@ -5,8 +5,7 @@ import { NButton, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopWorkspaceCard from '../components/DesktopWorkspaceCard.vue'
-import DesktopWorkspaceCreateModal from '../components/DesktopWorkspaceCreateModal.vue'
-import type { DesktopLaunchState, DesktopWorkspace, DesktopWorkspaceType } from '../types'
+import type { DesktopLaunchState, DesktopWorkspace } from '../types'
 
 const router = useRouter()
 const message = useMessage()
@@ -14,20 +13,20 @@ const loading = ref(true)
 const allWorkspaces = ref<DesktopWorkspace[]>([])
 const recentWorkspaces = ref<DesktopWorkspace[]>([])
 const onboardingCompleted = ref(false)
-const createModalVisible = ref(false)
-const createModalType = ref<DesktopWorkspaceType>('local_temp')
 const deletingWorkspace = ref<DesktopWorkspace | null>(null)
 const launchState = ref<DesktopLaunchState | null>(null)
 
 const primaryWorkspace = computed(
-  () => allWorkspaces.value.find((item) => item.primary) || null,
+  () => allWorkspaces.value.find((item) => item.primary && item.workspaceType === 'remote_shell') || null,
 )
 
 const canResumeLastWorkspace = computed(
   () =>
     !!launchState.value?.lastOpenedWorkspaceId &&
     allWorkspaces.value.some(
-      (item) => item.workspaceId === launchState.value?.lastOpenedWorkspaceId,
+      (item) =>
+        item.workspaceId === launchState.value?.lastOpenedWorkspaceId &&
+        item.workspaceType === 'remote_shell',
     ),
 )
 
@@ -41,14 +40,20 @@ async function load() {
     ])
     allWorkspaces.value = all
     recentWorkspaces.value = all
-      .filter((item) => item.workspaceType !== 'remote_shell')
+      .filter((item) => item.workspaceType === 'remote_shell')
       .slice(0, 6)
     onboardingCompleted.value = settings.onboardingCompleted
     launchState.value = nextLaunchState
-    const nextPrimaryWorkspace = all.find((item) => item.primary) || null
+    const nextPrimaryWorkspace = all.find(
+      (item) => item.primary && item.workspaceType === 'remote_shell',
+    ) || null
     const canResume = Boolean(
       nextLaunchState.lastOpenedWorkspaceId &&
-      all.some((item) => item.workspaceId === nextLaunchState.lastOpenedWorkspaceId),
+      all.some(
+        (item) =>
+          item.workspaceId === nextLaunchState.lastOpenedWorkspaceId &&
+          item.workspaceType === 'remote_shell',
+      ),
     )
     if (
       nextPrimaryWorkspace &&
@@ -66,17 +71,6 @@ async function completeOnboarding() {
   await desktopApi.settings.set({ onboardingCompleted: true })
   onboardingCompleted.value = true
   message.success('已完成桌面端引导')
-}
-
-function openCreateModal(workspaceType: DesktopWorkspaceType) {
-  createModalType.value = workspaceType
-  createModalVisible.value = true
-}
-
-async function handleWorkspaceCreated(workspace: DesktopWorkspace) {
-  await desktopApi.settings.set({ onboardingCompleted: true })
-  message.success('工作区已创建')
-  router.push(`/desktop/workspaces/${workspace.workspaceId}`)
 }
 
 async function toggleFavorite(workspace: DesktopWorkspace) {
@@ -136,9 +130,9 @@ onMounted(() => {
         <div>
           <div class="text-sm font-semibold text-amber-950">首次使用引导</div>
           <div class="mt-2 space-y-1 text-xs leading-6 text-amber-900">
-            <div>• 本地临时工作区：快速共创，不保留长期身份。</div>
-            <div>• 本地 Shell 工作区：保留长期记忆，适合持续使用。</div>
-            <div>• 远程 Shell 工作区：登录云端后可在工作区列表中打开。</div>
+            <div>• 远程工作区：在云端实例里统一管理会话、文件和模型。</div>
+            <div>• 工作区列表：查看远程申请进度、打开远程实例、执行远程运维。</div>
+            <div>• 设置页：继续配置模型、账户和桌面端行为。</div>
           </div>
         </div>
         <NButton size="small" type="primary" strong @click="completeOnboarding">知道了</NButton>
@@ -152,26 +146,14 @@ onMounted(() => {
             Soul Desktop
           </div>
           <h1 class="mt-4 text-[28px] font-semibold tracking-[-0.04em] text-slate-900">
-            让本地工作区和远程协作使用同一套界面语言
+            让远程工作区成为桌面端的唯一主入口
           </h1>
           <p class="mt-3 max-w-2xl text-[14px] leading-7 text-[var(--desktop-muted)]">
-            在桌面端里统一管理文件、会话和模型入口。你可以从本地临时工作区开始，也可以直接回到最近一次的持续工作现场。
+            在桌面端里统一管理远程实例、会话、文件和模型入口。本地工作区入口已隐藏，首页和列表都只保留远程协作流。
           </p>
           <div class="mt-5 flex flex-wrap gap-2">
-            <NButton
-              type="primary"
-              strong
-              size="small"
-              class="desktop-elevated-button"
-              @click="openCreateModal('local_temp')"
-            >
-              新建临时工作区
-            </NButton>
-            <NButton size="small" tertiary strong @click="openCreateModal('local_shell')">
-              新建 Shell 工作区
-            </NButton>
-            <NButton size="small" secondary @click="router.push('/desktop/workspaces')">
-              查看全部工作区
+            <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="router.push('/desktop/workspaces')">
+              打开远程工作区
             </NButton>
             <NButton
               v-if="primaryWorkspace"
@@ -239,14 +221,14 @@ onMounted(() => {
     <section class="desktop-panel flex-1 overflow-auto p-5">
       <div class="mb-4 flex items-center justify-between gap-3">
         <div>
-          <div class="desktop-section-title">最近工作区</div>
-          <div class="desktop-section-copy mt-0.5">从最近打开的工作区里快速继续</div>
+          <div class="desktop-section-title">最近远程工作区</div>
+          <div class="desktop-section-copy mt-0.5">从最近打开的远程工作区里快速继续</div>
         </div>
         <NButton size="small" tertiary @click="router.push('/desktop/workspaces')">查看全部</NButton>
       </div>
 
       <NSpin :show="loading">
-        <NEmpty v-if="recentWorkspaces.length === 0" description="还没有工作区，先创建一个开始。" />
+        <NEmpty v-if="recentWorkspaces.length === 0" description="还没有远程工作区，先去工作区列表申请或打开一个。" />
         <div
           v-else
           class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]"
@@ -263,12 +245,6 @@ onMounted(() => {
         </div>
       </NSpin>
     </section>
-
-    <DesktopWorkspaceCreateModal
-      v-model:show="createModalVisible"
-      :workspace-type="createModalType"
-      @created="handleWorkspaceCreated"
-    />
     <DesktopConfirmModal
       :show="!!deletingWorkspace"
       title="移除工作区"

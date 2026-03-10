@@ -15,6 +15,10 @@ function toPlainJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
+function emitSettingsUpdated(settings: DesktopSettings) {
+  window.dispatchEvent(new CustomEvent('desktop:settings-updated', { detail: settings }))
+}
+
 function requireCloudMethod<K extends keyof DesktopBridge['cloud']>(
   methodName: K,
 ): DesktopBridge['cloud'][K] {
@@ -92,7 +96,11 @@ export const desktopApi = {
   },
   settings: {
     get: () => bridge().settings.get(),
-    set: (patch: Partial<DesktopSettings>) => bridge().settings.set(toPlainJson(patch)),
+    set: async (patch: Partial<DesktopSettings>) => {
+      const nextSettings = await bridge().settings.set(toPlainJson(patch))
+      emitSettingsUpdated(nextSettings)
+      return nextSettings
+    },
     getSecret: (key: string) => bridge().settings.getSecret(key),
     setSecret: (key: string, value: string | null) =>
       bridge().settings.setSecret(key, value),

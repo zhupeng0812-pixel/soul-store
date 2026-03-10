@@ -7,6 +7,11 @@ import DesktopSidebar from './DesktopSidebar.vue'
 
 const route = useRoute()
 const title = computed(() => String(route.meta.title || 'Soul Desktop'))
+const hideSidebar = computed(() => Boolean(route.meta.hideSidebar))
+const fullBleed = computed(() => Boolean(route.meta.fullBleed))
+const lockMainScroll = computed(() =>
+  route.matched.some((record) => Boolean(record.meta.contentOverflowHidden)),
+)
 const sidebarCollapsed = ref(true)
 const sidebarStorageKey = 'soul-desktop.sidebar-collapsed'
 
@@ -57,7 +62,7 @@ watch(sidebarCollapsed, (value) => {
           Soul
         </span>
         <div class="min-w-0">
-          <div class="truncate text-[13px] font-semibold tracking-[-0.01em] text-slate-900">
+          <div class="truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--desktop-text)]">
             {{ title }}
           </div>
           <div class="truncate text-[11px] text-[var(--desktop-soft)]">
@@ -84,8 +89,18 @@ watch(sidebarCollapsed, (value) => {
     </div>
 
     <div class="flex min-h-0 flex-1 overflow-hidden">
-      <DesktopSidebar :collapsed="sidebarCollapsed" @toggle="toggleSidebar" />
-      <main class="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-4">
+      <DesktopSidebar
+        v-if="!hideSidebar"
+        :collapsed="sidebarCollapsed"
+        @toggle="toggleSidebar"
+      />
+      <main
+        class="min-h-0 flex-1"
+        :class="[
+          lockMainScroll ? 'overflow-hidden' : 'overflow-auto',
+          fullBleed ? '' : 'px-4 pb-4 pt-4',
+        ]"
+      >
         <router-view />
       </main>
     </div>
@@ -94,7 +109,7 @@ watch(sidebarCollapsed, (value) => {
 
 <style scoped>
 .titlebar {
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--desktop-titlebar-bg);
   backdrop-filter: blur(18px);
 }
 
@@ -114,14 +129,14 @@ watch(sidebarCollapsed, (value) => {
 }
 
 .wc-btn:hover {
-  background: rgba(15, 23, 42, 0.05);
+  background: var(--desktop-window-button-hover-bg);
   border-color: var(--desktop-border);
   color: var(--desktop-text);
 }
 
 .wc-btn-close:hover {
-  background: rgba(239, 68, 68, 0.12);
-  border-color: rgba(239, 68, 68, 0.2);
-  color: rgb(185, 28, 28);
+  background: var(--desktop-window-close-hover-bg);
+  border-color: var(--desktop-window-close-border);
+  color: var(--desktop-window-close-text);
 }
 </style>
