@@ -108,6 +108,21 @@ output/deploy/
 5. `SOUL_DEPLOY_BOOTSTRAP_SUPERADMIN=1` 时，`start.sh` 会确保 superadmin 存在；默认不重置已有密码，除非显式设置 `SOUL_DEPLOY_RESET_SUPERADMIN_PASSWORD=1`
 6. `SOUL_DEPLOY_RUN_SEED=1` 只建议用于开发/演示环境；它会创建 Demo Soul、本地 ECS 和 OpenClaw 实例，正式环境应保持 `0`
 
+## 4.1 OpenClaw `latest` 镜像的重要行为
+
+当前实例如果使用 `ghcr.io/openclaw/openclaw:latest` 这类 `registry` 镜像，需要明确：
+
+1. 当前部署链路不会在每次实例部署时自动执行 `docker pull`
+2. `docker compose up -d` 对这类镜像通常会直接复用目标机本地已有的 `latest`
+3. 所以这里的 `latest` 实际表示“目标机当前缓存的 latest”，不是“仓库里的远端最新内容”
+4. 如果你希望实例升级到远端仓库中的最新 `ghcr.io/openclaw/openclaw:latest`，必须先在目标机手动执行：
+
+```bash
+docker pull ghcr.io/openclaw/openclaw:latest
+```
+
+5. 然后再重新部署实例，新的镜像才会被使用
+
 ## 5. 推荐发布流程
 
 ### 5.1 首次部署

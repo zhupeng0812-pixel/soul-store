@@ -88,6 +88,15 @@
 
 1. `soulstore/soul-agent:latest` 不在初始化阶段预拉取，因为它是项目侧构建产物，不是公共镜像
 2. 首次部署本机 OpenClaw 实例时，Core 会按当前 release 自带的 `soul-agent/` 进行构建；如果你已经有预制镜像，也可以直接 `docker load`
+3. 预拉取 `ghcr.io/openclaw/openclaw:latest` 的目的，是让新机器首次部署更快；当前实例部署不会在每次部署时自动再次 `docker pull`
+4. 也就是说，后续实例如果继续使用 `ghcr.io/openclaw/openclaw:latest`，实际使用的是这台机器本地缓存中的 `latest`
+5. 如果你想更新到远端仓库里的最新 `latest`，需要先在这台机器上手动执行：
+
+```bash
+docker pull ghcr.io/openclaw/openclaw:latest
+```
+
+6. 然后再重新部署实例
 
 ## 3. 初始化后目录
 

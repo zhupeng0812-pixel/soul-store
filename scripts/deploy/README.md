@@ -57,6 +57,19 @@ bash scripts/deploy/status.sh
 bash scripts/deploy/logs.sh core
 ```
 
+## 重要说明
+
+1. 当前 `OpenClaw` 的 `registry` 镜像部署不会在每次部署时自动执行 `docker pull`
+2. 即使实例镜像写的是 `ghcr.io/openclaw/openclaw:latest`，`docker compose up -d` 也通常会直接复用目标机上已经存在的本地镜像
+3. 这意味着 `latest` 在当前方案里不是“每次部署自动刷新到远端最新版本”，而是“当前机器本地缓存里的 latest”
+4. 如果你想让实例升级到仓库里的最新 `ghcr.io/openclaw/openclaw:latest`，必须先在目标机显式执行：
+
+```bash
+docker pull ghcr.io/openclaw/openclaw:latest
+```
+
+5. 拉取完成后，再重新部署对应实例，新的本地镜像才会生效
+
 ## 依赖
 
 - `docker` + `docker compose` 或 `docker-compose`
