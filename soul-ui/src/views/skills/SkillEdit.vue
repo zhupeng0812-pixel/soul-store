@@ -290,79 +290,115 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-5">
     <BreadcrumbNav :items="breadcrumbItems" />
 
     <NSpin :show="loading">
-      <div class="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-        <div class="flex flex-col gap-4">
-          <NAlert type="info" :show-icon="false">
-            <template #header>{{ pageTitle }}</template>
-            <div v-if="isBundleMode">
-              当前保存方式是上传完整技能包压缩文件，后端会解析 `SKILL.md`、整理 `files/*`，并生成 artifact 存储到配置好的后端存储。
-            </div>
-            <div v-else-if="isNew">
-              首次创建会生成一个 `draft` Release。
-            </div>
-            <div v-else-if="canEditExistingDraft">
-              当前正在编辑最新的 `{{ selectedRelease?.release_status }}` Release。
-            </div>
-            <div v-else>
-              当前技能包已有已审核版本，本次保存会新建一个 Draft Release，不会覆盖已上架版本。
-            </div>
-          </NAlert>
+      <div class="flex flex-col gap-5">
+        <NAlert type="info" :show-icon="false">
+          <template #header>{{ pageTitle }}</template>
+          <div v-if="isBundleMode">
+            当前保存方式是上传完整技能包压缩文件，后端会解析 `SKILL.md`、整理 `files/*`，并生成 artifact 存储到配置好的后端存储。
+          </div>
+          <div v-else-if="isNew">
+            首次创建会生成一个 `draft` Release。
+          </div>
+          <div v-else-if="canEditExistingDraft">
+            当前正在编辑最新的 `{{ selectedRelease?.release_status }}` Release。
+          </div>
+          <div v-else>
+            当前技能包已有已审核版本，本次保存会新建一个 Draft Release，不会覆盖已上架版本。
+          </div>
+        </NAlert>
 
-          <NCard size="small">
-            <NForm label-placement="top">
-              <NFormItem label="提交方式">
-                <NRadioGroup v-model:value="editorMode" name="editor-mode">
-                  <NSpace>
-                    <NRadioButton value="bundle">上传技能包</NRadioButton>
-                    <NRadioButton value="manual">手动编辑</NRadioButton>
-                  </NSpace>
-                </NRadioGroup>
-              </NFormItem>
-            </NForm>
-
-            <input
-              ref="bundleInputRef"
-              type="file"
-              accept=".zip,.tar,.tar.gz,.tgz,application/zip,application/x-tar,application/gzip"
-              class="hidden"
-              @change="handleBundleChange"
-            />
-            <input ref="fileInputRef" type="file" accept=".md,text/markdown" class="hidden" @change="handleFileChange" />
-
-            <NAlert v-if="isBundleMode" type="default" class="mb-4">
-              <div class="flex flex-col gap-3">
-                <div>推荐上传目录压缩包，目录中至少包含 `SKILL.md`，其余文件会被规范化到 `files/` 后再入库。</div>
+        <NCard size="small" title="提交方式">
+          <div class="mb-4 text-sm text-gray-500">
+            先选择录入方式，再填写基础信息和依赖配置。
+          </div>
+          <NForm label-placement="top">
+            <NFormItem label="录入模式" class="mb-0">
+              <NRadioGroup v-model:value="editorMode" name="editor-mode">
                 <NSpace>
-                  <NButton size="small" @click="triggerBundleInput">选择 bundle 文件</NButton>
-                  <NButton v-if="bundleFile" size="small" secondary @click="clearBundleFile">清除</NButton>
+                  <NRadioButton value="bundle">上传技能包</NRadioButton>
+                  <NRadioButton value="manual">手动编辑</NRadioButton>
                 </NSpace>
-                <div v-if="bundleFile" class="text-sm text-gray-600">
-                  已选择：{{ bundleFile.name }}（{{ Math.ceil(bundleFile.size / 1024) }} KB）
-                </div>
+              </NRadioGroup>
+            </NFormItem>
+          </NForm>
+        </NCard>
+
+        <input
+          ref="bundleInputRef"
+          type="file"
+          accept=".zip,.tar,.tar.gz,.tgz,application/zip,application/x-tar,application/gzip"
+          class="hidden"
+          @change="handleBundleChange"
+        />
+        <input ref="fileInputRef" type="file" accept=".md,text/markdown" class="hidden" @change="handleFileChange" />
+
+        <NCard size="small" :title="isBundleMode ? '技能包文件' : 'SKILL.md 内容'">
+          <div class="flex flex-col gap-4">
+            <div class="text-sm text-gray-500">
+              <span v-if="isBundleMode">
+                推荐上传目录压缩包，目录中至少包含 `SKILL.md`，其余文件会被规范化到 `files/` 后再入库。
+              </span>
+              <span v-else>
+                可以直接粘贴 `SKILL.md`，也可以先上传已有文件后再继续编辑。
+              </span>
+            </div>
+
+            <div v-if="isBundleMode" class="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <div class="flex flex-wrap items-center gap-3">
+                <NButton @click="triggerBundleInput">选择 bundle 文件</NButton>
+                <NButton v-if="bundleFile" secondary @click="clearBundleFile">清除</NButton>
               </div>
-            </NAlert>
+              <div v-if="bundleFile" class="mt-3 text-sm text-gray-600">
+                已选择：{{ bundleFile.name }}（{{ Math.ceil(bundleFile.size / 1024) }} KB）
+              </div>
+            </div>
 
-            <NButton v-else size="small" class="mb-4" @click="triggerFileInput">
-              上传 SKILL.md
-            </NButton>
+            <div v-else class="flex flex-col gap-4">
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                <div class="text-sm text-gray-600">
+                  上传后会自动解析 frontmatter，并尽量填充展示名称、描述和版本号。
+                </div>
+                <NButton @click="triggerFileInput">上传 SKILL.md</NButton>
+              </div>
 
-            <NForm label-placement="top" :model="form">
-              <NFormItem :label="isBundleMode ? '展示名称（可选覆盖）' : '展示名称 *'">
+              <NForm label-placement="top" :model="form">
+                <NFormItem label="SKILL.md 内容 *" class="mb-0">
+                  <NInput
+                    v-model:value="form.skill_content"
+                    type="textarea"
+                    :rows="16"
+                    placeholder="粘贴或上传 SKILL.md 内容"
+                    style="font-family: monospace; font-size: 13px"
+                  />
+                </NFormItem>
+              </NForm>
+            </div>
+          </div>
+        </NCard>
+
+        <NCard size="small" title="基础信息">
+          <div class="mb-4 text-sm text-gray-500">
+            这些信息会用于技能列表展示、筛选和发布版本管理。
+          </div>
+          <NForm label-placement="top" :model="form">
+            <div class="grid gap-4">
+              <NFormItem :label="isBundleMode ? '展示名称（可选覆盖）' : '展示名称 *'" class="mb-0">
                 <NInput
                   v-model:value="form.display_name"
                   placeholder="例如：网页搜索助手"
                   :disabled="!isNew && !canEditExistingDraft"
                 />
               </NFormItem>
+
               <div class="grid gap-4 md:grid-cols-2">
-                <NFormItem label="分类">
+                <NFormItem label="分类" class="mb-0">
                   <NSelect v-model:value="form.category" :options="categoryOptions" :disabled="!isNew && !canEditExistingDraft" />
                 </NFormItem>
-                <NFormItem label="可见性">
+                <NFormItem label="可见性" class="mb-0">
                   <NSelect
                     v-model:value="form.visibility"
                     :options="visibilityOptions"
@@ -370,56 +406,53 @@ onMounted(() => {
                   />
                 </NFormItem>
               </div>
-              <NFormItem :label="isBundleMode ? 'Release 版本（可选覆盖）' : 'Release 版本'">
+
+              <NFormItem :label="isBundleMode ? 'Release 版本（可选覆盖）' : 'Release 版本'" class="mb-0">
                 <NInput v-model:value="form.version" placeholder="1.0.0" />
               </NFormItem>
-              <NFormItem label="描述">
-                <NInput v-model:value="form.description" type="textarea" :rows="3" placeholder="简要描述技能用途" />
+
+              <NFormItem label="描述" class="mb-0">
+                <NInput v-model:value="form.description" type="textarea" :rows="4" placeholder="简要描述技能用途、适用场景和主要能力" />
               </NFormItem>
-              <NFormItem label="标签">
+
+              <NFormItem label="标签" class="mb-0">
                 <NDynamicTags v-model:value="form.tags" :disabled="!isNew && !canEditExistingDraft" />
               </NFormItem>
-              <NFormItem v-if="!isBundleMode" label="SKILL.md 内容 *">
-                <NInput
-                  v-model:value="form.skill_content"
-                  type="textarea"
-                  :rows="16"
-                  placeholder="粘贴或上传 SKILL.md 内容"
-                  style="font-family: monospace; font-size: 13px"
-                />
-              </NFormItem>
-            </NForm>
+            </div>
+          </NForm>
+        </NCard>
 
-            <NSpace class="mt-4">
-              <NButton :loading="saving" @click="handleSave">{{ submitLabel }}</NButton>
-              <NButton @click="router.back()">取消</NButton>
-            </NSpace>
-          </NCard>
-        </div>
-
-        <div class="flex flex-col gap-4">
-          <NCard size="small" title="依赖配置">
-            <NForm label-placement="top">
-              <NFormItem label="requires_bins">
+        <NCard size="small" title="依赖配置">
+          <div class="mb-4 text-sm text-gray-500">
+            按需填写运行依赖，便于安装前做环境检查。
+          </div>
+          <NForm label-placement="top">
+            <div class="grid gap-4">
+              <NFormItem label="requires_bins" class="mb-0">
                 <NDynamicTags v-model:value="form.requires_bins" />
               </NFormItem>
-              <NFormItem label="requires_env">
+              <NFormItem label="requires_env" class="mb-0">
                 <NDynamicTags v-model:value="form.requires_env" />
               </NFormItem>
-              <NFormItem label="requires_os">
+              <NFormItem label="requires_os" class="mb-0">
                 <NDynamicTags v-model:value="form.requires_os" />
               </NFormItem>
-            </NForm>
-          </NCard>
-
-          <NCard v-if="!isNew" size="small" title="当前上下文">
-            <div class="space-y-2 text-sm text-gray-600">
-              <div>技能包：{{ skillName }}</div>
-              <div v-if="skillStatus">包状态：{{ skillStatus }}</div>
-              <div v-if="selectedRelease">当前基准 Release：v{{ selectedRelease.version }}</div>
-              <div v-if="latestApprovedVersion">已上架版本：v{{ latestApprovedVersion }}</div>
             </div>
-          </NCard>
+          </NForm>
+        </NCard>
+
+        <NCard v-if="!isNew" size="small" title="当前上下文">
+          <div class="grid gap-2 text-sm text-gray-600">
+            <div>技能包：{{ skillName }}</div>
+            <div v-if="skillStatus">包状态：{{ skillStatus }}</div>
+            <div v-if="selectedRelease">当前基准 Release：v{{ selectedRelease.version }}</div>
+            <div v-if="latestApprovedVersion">已上架版本：v{{ latestApprovedVersion }}</div>
+          </div>
+        </NCard>
+
+        <div class="flex flex-wrap items-center justify-end gap-3 pb-2">
+          <NButton @click="router.back()">取消</NButton>
+          <NButton type="primary" :loading="saving" @click="handleSave">{{ submitLabel }}</NButton>
         </div>
       </div>
     </NSpin>

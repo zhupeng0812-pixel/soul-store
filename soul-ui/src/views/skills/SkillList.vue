@@ -106,11 +106,16 @@ onMounted(() => {
       </NSpace>
     </div>
 
-    <div class="flex flex-wrap gap-3">
+    <div
+      :class="[
+        'grid gap-3',
+        isAdmin ? 'md:grid-cols-[minmax(0,1fr)_10rem_10rem]' : 'md:grid-cols-[minmax(0,1fr)_10rem]',
+      ]"
+    >
       <NInput
         v-model:value="searchQuery"
         placeholder="搜索技能名、描述、slug"
-        class="max-w-sm"
+        class="w-full"
         clearable
         @input="onSearchInput"
       />
@@ -118,7 +123,7 @@ onMounted(() => {
         v-model:value="selectedCategory"
         :options="categoryOptions"
         placeholder="全部分类"
-        class="w-40"
+        class="w-full"
         @update:value="loadSkills"
       />
       <NSelect
@@ -126,7 +131,7 @@ onMounted(() => {
         v-model:value="selectedStatus"
         :options="statusOptions"
         placeholder="全部状态"
-        class="w-40"
+        class="w-full"
         @update:value="loadSkills"
       />
     </div>
@@ -134,7 +139,7 @@ onMounted(() => {
     <NSpin :show="loading">
       <NEmpty v-if="!loading && skills.length === 0" description="暂无技能包" class="mt-12" />
       <NGrid v-else :cols="gridCols" :x-gap="16" :y-gap="16">
-        <NGridItem v-for="skill in skills" :key="skill.id">
+        <NGridItem v-for="skill in skills" :key="skill.id" class="h-full">
           <SkillCard :skill="skill" @click="router.push(`/skills/${skill.id}`)" />
         </NGridItem>
       </NGrid>
