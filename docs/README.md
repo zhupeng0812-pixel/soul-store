@@ -37,6 +37,11 @@
 - LLM Token 用量治理与用户配额需求：`docs/requirements/sec/sec-008-llm-token-governance-requirement.md`
 - 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
+- 跨运行时 Skills 管理需求：`docs/requirements/rls11/rls11-002-cross-runtime-skills-management-requirement.md`
+- Skill 自动化审核流水线需求：`docs/requirements/rls11/rls11-003-skill-automated-review-pipeline-requirement.md`
+- 跨运行时 Skills 管理计划：`docs/plans/rls11/rls11-002-cross-runtime-skills-management-plan-v1.md`
+- Skill 阿里云 OSS 集成技术说明：`docs/plans/rls11/rls11-002-skill-aliyun-oss-integration-technical-note.md`
+- Skill 自动化审核流水线计划：`docs/plans/rls11/rls11-003-skill-automated-review-pipeline-plan-v1.md`
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`
 - 用户资源概览计划：`docs/plans/sec/sec-006-user-resource-overview-plan-v1.md`
 - LLM Token 用量治理与用户配额计划：`docs/plans/sec/sec-008-llm-token-governance-plan-v1.md`
