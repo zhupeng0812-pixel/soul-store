@@ -1,9 +1,11 @@
 """SSH 连接测试与远程命令执行。"""
 import asyncio
 import logging
+import shutil
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import asyncssh
@@ -17,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 MAX_STDOUT_SIZE = 1024 * 1024  # 1MB
 MAX_STDERR_SIZE = 1024 * 1024  # 1MB
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
 
 # ── SSH Connection Pool ──────────────────────────────────────────
@@ -91,6 +94,49 @@ def _wrap_login_shell(command: str) -> str:
     return f"bash -l -c '{escaped}'"
 
 
+def _is_local_host(host: str | None) -> bool:
+    return (host or "").strip().lower() in LOCAL_HOSTS
+
+
+def _is_local_conn_kw(conn_kw: dict) -> bool:
+    return _is_local_host(conn_kw.get("host"))
+
+
+async def _run_local_command(
+    command: str,
+    timeout: int,
+    working_directory: str | None = None,
+) -> SshExecResponse:
+    started = time.monotonic()
+    proc = await asyncio.create_subprocess_shell(
+        _wrap_login_shell(command),
+        cwd=working_directory,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        executable="/bin/bash",
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.communicate()
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return SshExecResponse(
+            exit_code=-1,
+            stdout="",
+            stderr="Command timed out",
+            duration_ms=duration_ms,
+        )
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+    return SshExecResponse(
+        exit_code=proc.returncode if proc.returncode is not None else -1,
+        stdout=_truncate(stdout.decode(errors="replace"), MAX_STDOUT_SIZE),
+        stderr=_truncate(stderr.decode(errors="replace"), MAX_STDERR_SIZE),
+        duration_ms=duration_ms,
+    )
+
+
 async def test_connection(
     db: AsyncSession,
     ecs_id: uuid.UUID,
@@ -98,6 +144,25 @@ async def test_connection(
     host, port, username, auth_type, password, private_key, passphrase = (
         await ecs_svc.get_ssh_credentials(db, ecs_id)
     )
+    if _is_local_host(host):
+        result = await _run_local_command(
+            "hostname && cat /etc/os-release 2>/dev/null | head -5 || true && uname -r && uptime 2>/dev/null || true",
+            timeout=15,
+        )
+        if result.exit_code != 0:
+            return SshTestResult(success=False, message=result.stderr or "Local command failed")
+        lines = (result.stdout or "").strip().split("\n")
+        server_info = {
+            "hostname": lines[0] if lines else "",
+            "os": lines[1] if len(lines) > 1 else "",
+            "kernel": lines[-2] if len(lines) > 2 else "",
+            "uptime": lines[-1] if lines else "",
+        }
+        return SshTestResult(
+            success=True,
+            message="本地执行环境可用",
+            server_info=server_info,
+        )
     try:
         conn_kw: dict = {
             "host": host,
@@ -170,6 +235,8 @@ async def execute_command(
     working_directory: str | None = None,
 ) -> SshExecResponse:
     conn_kw = await _build_conn_kw(db, ecs_id)
+    if _is_local_conn_kw(conn_kw):
+        return await _run_local_command(command, timeout=timeout, working_directory=working_directory)
     if "client_keys" not in conn_kw and "password" not in conn_kw:
         return SshExecResponse(exit_code=-1, stdout="", stderr="No password or private key configured", duration_ms=0)
 
@@ -235,30 +302,42 @@ async def proxy_file_request(
     label = display_name or f"{container_name}:{container_port}"
     ecs_key = str(ecs_id)
     conn_kw = await _build_conn_kw(db, ecs_id)
-    if "client_keys" not in conn_kw and "password" not in conn_kw:
+    if not _is_local_conn_kw(conn_kw) and "client_keys" not in conn_kw and "password" not in conn_kw:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="soul-agent is offline: no SSH credentials configured",
         )
 
-    try:
-        ssh_conn = await ssh_pool.get_connection(ecs_key, **conn_kw)
-    except (asyncssh.Error, OSError) as e:
-        logger.warning(f"[ssh_proxy] SSH connection failed for ecs {ecs_id}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"soul-agent is offline: SSH error – {e}",
-        )
+    if _is_local_conn_kw(conn_kw):
+        try:
+            reader, writer = await asyncio.open_connection(container_name, container_port)
+        except Exception as e:
+            logger.warning(f"[ssh_proxy] local tcp connect to {container_name}:{container_port} failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"soul-agent is offline: cannot connect to {label}",
+            )
+    else:
+        try:
+            ssh_conn = await ssh_pool.get_connection(ecs_key, **conn_kw)
+        except (asyncssh.Error, OSError) as e:
+            logger.warning(f"[ssh_proxy] SSH connection failed for ecs {ecs_id}: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"soul-agent is offline: SSH error – {e}",
+            )
 
-    try:
-        reader, writer = await ssh_conn.open_connection(container_name, container_port)
-    except Exception as e:
-        ssh_pool.invalidate(ecs_key)
-        logger.warning(f"[ssh_proxy] direct-tcpip to {container_name}:{container_port} failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"soul-agent is offline: cannot connect to {label}",
-        )
+        try:
+            reader, writer = await ssh_conn.open_connection(container_name, container_port)
+        except Exception as e:
+            # direct-tcpip 到容器端口失败通常只是目标服务未就绪，
+            # 不代表底层 SSH 连接不可用。这里不能失效整个连接池条目，
+            # 否则会连带中断同一 SSH 连接上正在执行的部署命令。
+            logger.warning(f"[ssh_proxy] direct-tcpip to {container_name}:{container_port} failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"soul-agent is offline: cannot connect to {label}",
+            )
 
     # Build raw HTTP/1.0 request
     headers: dict[str, str] = {
@@ -338,6 +417,12 @@ async def upload_file(
 ) -> None:
     """Upload a single local file to the remote ECS via SFTP."""
     conn_kw = await _build_conn_kw(db, ecs_id)
+    if _is_local_conn_kw(conn_kw):
+        target = Path(remote_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(local_path, target)
+        logger.info(f"[local] copied {local_path} → {remote_path}")
+        return
     if "client_keys" not in conn_kw and "password" not in conn_kw:
         raise RuntimeError("No password or private key configured")
     conn = await ssh_pool.get_connection(str(ecs_id), **conn_kw)
@@ -354,6 +439,16 @@ async def upload_directory(
 ) -> None:
     """Upload a local directory to the remote ECS via SFTP."""
     conn_kw = await _build_conn_kw(db, ecs_id)
+    if _is_local_conn_kw(conn_kw):
+        src = Path(local_path)
+        dst_root = Path(remote_path)
+        target = dst_root / src.name if dst_root.exists() and dst_root.is_dir() else dst_root
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(src, target)
+        logger.info(f"[local] copied directory {local_path} -> {target}")
+        return
     if "client_keys" not in conn_kw and "password" not in conn_kw:
         raise RuntimeError("No password or private key configured")
     conn = await ssh_pool.get_connection(str(ecs_id), **conn_kw)

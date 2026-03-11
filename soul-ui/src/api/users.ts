@@ -4,6 +4,7 @@ import type {
   UserUpdate,
   UserResponse,
   UserListResponse,
+  UserResourceOverviewResponse,
 } from '../types'
 
 export async function listUsers(params?: {
@@ -18,6 +19,16 @@ export async function listUsers(params?: {
 
 export async function getUser(id: string): Promise<UserResponse> {
   const { data } = await apiClient.get<UserResponse>(`/api/v1/users/${id}`)
+  return data
+}
+
+export async function getUserResourceOverview(id: string): Promise<UserResourceOverviewResponse> {
+  const { data } = await apiClient.get<UserResourceOverviewResponse>(`/api/v1/users/${id}/resource-overview`)
+  return data
+}
+
+export async function getMyResourceOverview(): Promise<UserResourceOverviewResponse> {
+  const { data } = await apiClient.get<UserResourceOverviewResponse>('/api/v1/users/me/resource-overview')
   return data
 }
 

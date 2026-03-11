@@ -3,6 +3,7 @@ import path from 'node:path'
 import {
   appendMessage,
   createSession,
+  deleteWorkspace,
   getSecret,
   getSettings,
   readState,
@@ -20,8 +21,48 @@ const USER_KEY = 'desktop_cloud_user'
 const streamControllers = new Map()
 let broadcastEvent = () => {}
 
+function hasProtocol(value) {
+  return /^[a-z][a-z\d+\-.]*:\/\//i.test(String(value || '').trim())
+}
+
+function inferProtocol(serverUrl) {
+  const host = String(serverUrl || '')
+    .trim()
+    .split('/')[0]
+    .replace(/:\d+$/, '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase()
+
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return 'http'
+  }
+
+  return 'https'
+}
+
 function normalizeServerUrl(serverUrl) {
-  return String(serverUrl || '').trim().replace(/\/$/, '')
+  const trimmed = String(serverUrl || '').trim()
+  if (!trimmed) return ''
+
+  const candidate = hasProtocol(trimmed) ? trimmed : `${inferProtocol(trimmed)}://${trimmed}`
+
+  try {
+    const url = new URL(candidate)
+    url.hash = ''
+    url.search = ''
+    url.pathname = url.pathname.replace(/\/+$/, '')
+    return `${url.origin}${url.pathname}`.replace(/\/$/, '')
+  } catch {
+    return candidate.replace(/\/$/, '')
+  }
 }
 
 function buildUrl(serverUrl, pathname) {
@@ -44,11 +85,15 @@ function requireInstanceId(instanceId) {
 }
 
 function mapHttpError(status, detail) {
+  const formattedDetail = formatErrorDetail(detail)
   if (status === 401) return '登录已过期，请重新登录'
   if (status === 403) return '你没有权限访问该远程资源'
   if (status === 404) return '远程资源不存在或当前账号不可见'
+  if (status === 503 && /soul-agent/i.test(formattedDetail)) {
+    return '远程文件服务未就绪，请刷新远程或重新部署实例'
+  }
   if (status === 503) return '远程实例离线或桥接未连接'
-  return formatErrorDetail(detail) || `请求失败: HTTP ${status}`
+  return formattedDetail || `请求失败: HTTP ${status}`
 }
 
 function formatErrorDetail(detail) {
@@ -236,6 +281,15 @@ function encodePath(targetPath) {
 
 async function ensureWorkspaceForInstance(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
+  const state = await readState()
+  const cachedWorkspace = state.workspaces.find(
+    (item) =>
+      item.workspaceType === 'remote_shell' &&
+      normalizeInstanceId(item.remoteInstanceId) === normalizedInstanceId,
+  )
+  if (cachedWorkspace) {
+    return cachedWorkspace
+  }
   const list = await listRemoteWorkspaces()
   const found = list.find(
     (item) => normalizeInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId,
@@ -351,34 +405,220 @@ export async function getCloudSession() {
   }
 }
 
+function mapRemoteInstanceRequest(item) {
+  return {
+    id: item.id,
+    orgId: item.org_id || null,
+    requesterId: item.requester_id,
+    reviewedBy: item.reviewed_by || null,
+    instanceId: item.instance_id || null,
+    targetEcsId: item.target_ecs_id || null,
+    imageId: item.image_id || null,
+    requestedModelIds: Array.isArray(item.requested_model_ids)
+      ? item.requested_model_ids.map((value) => String(value))
+      : [],
+    defaultModelId: item.default_model_id || null,
+    soulId: item.soul_id || null,
+    name: item.name,
+    reason: item.reason || null,
+    modelProvider: item.model_provider || null,
+    modelName: item.model_name || null,
+    modelBaseUrl: item.model_base_url || null,
+    status: item.status,
+    approvalMode: item.approval_mode || 'auto_default',
+    reviewNote: item.review_note || null,
+    failureReason: item.failure_reason || null,
+    reviewedAt: item.reviewed_at || null,
+    fulfilledAt: item.fulfilled_at || null,
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
+  }
+}
+
+function mapRemoteCatalogModel(item) {
+  return {
+    id: item.id,
+    providerId: item.provider_id,
+    providerName: item.provider?.name || null,
+    providerDisplayName: item.provider?.display_name || null,
+    modelId: item.model_id,
+    displayName: item.display_name || item.model_id,
+    description: item.description || null,
+    fullName: item.full_name || item.model_id,
+    enabled: Boolean(item.enabled),
+  }
+}
+
+function mapRemoteSoulSummary(item) {
+  return {
+    id: item.id,
+    name: item.name,
+    version: Number(item.version || 1),
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
+  }
+}
+
+function mapRemoteInstanceModelBinding(item) {
+  return {
+    id: item.id,
+    modelId: item.model?.id || '',
+    providerId: item.model?.provider_id || null,
+    providerName: item.model?.provider?.name || null,
+    providerDisplayName: item.model?.provider?.display_name || null,
+    modelName: item.model?.model_id || '',
+    displayName: item.model?.display_name || item.model?.model_id || 'Unknown model',
+    fullName: item.model?.full_name || item.model?.model_id || '',
+    isDefault: Boolean(item.is_default),
+    sortOrder: Number(item.sort_order || 0),
+  }
+}
+
+async function resolveRemoteWorkspaceModelName(instanceId, fallbackModelName = null) {
+  try {
+    const bindings = await listRemoteInstanceModels(instanceId)
+    return (
+      bindings.find((item) => item.isDefault)?.fullName ||
+      bindings[0]?.fullName ||
+      fallbackModelName ||
+      null
+    )
+  } catch {
+    return fallbackModelName || null
+  }
+}
+
+async function mapRemoteWorkspaceSummary(item, auth = null) {
+  const nextAuth = auth || await getCloudAuthContext()
+  const remoteInstanceId = requireInstanceId(item.id)
+  const modelName = await resolveRemoteWorkspaceModelName(remoteInstanceId, item.model_name || null)
+  const workspace = await upsertRemoteWorkspace({
+    name: item.name,
+    shellName: item.name,
+    shellDescription: item.deploy_status || '',
+    memoryPolicy: 'remote_managed',
+    remoteInstanceId,
+    remoteRootPath: '',
+    serverOrigin: nextAuth.serverUrl,
+    accountId: nextAuth.user?.id || '',
+  })
+  return {
+    workspace,
+    bridgeConnected: Boolean(item.bridge_connected),
+    deployStatus: item.deploy_status || '',
+    modelName,
+    soulId: item.soul_id || null,
+    ownerId: item.owner_id || null,
+    orgId: item.org_id || null,
+    updatedAt: item.updated_at || item.created_at,
+  }
+}
+
+async function pruneMissingRemoteWorkspaces(summaries, auth) {
+  const normalizedServerUrl = normalizeServerUrl(auth?.serverUrl || '')
+  if (!normalizedServerUrl) return
+
+  const keepIds = new Set(
+    summaries
+      .map((item) => normalizeInstanceId(item.workspace.remoteInstanceId))
+      .filter(Boolean),
+  )
+  const state = await readState()
+  const staleWorkspaceIds = state.workspaces
+    .filter(
+      (item) =>
+        item.workspaceType === 'remote_shell' &&
+        normalizeServerUrl(item.serverOrigin || '') === normalizedServerUrl &&
+        (!auth?.user?.id || !item.accountId || item.accountId === auth.user.id) &&
+        !keepIds.has(normalizeInstanceId(item.remoteInstanceId)),
+    )
+    .map((item) => item.workspaceId)
+
+  for (const workspaceId of staleWorkspaceIds) {
+    await deleteWorkspace(workspaceId)
+  }
+}
+
+export async function requestRemoteInstance(payload) {
+  const data = await fetchJson('/api/v1/openclaw-instance-requests', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: String(payload.name || '').trim(),
+      reason: payload.reason ? String(payload.reason).trim() : undefined,
+      soul_id: payload.soulId || undefined,
+      models: Array.isArray(payload.models)
+        ? payload.models
+            .map((modelId) => String(modelId || '').trim())
+            .filter(Boolean)
+            .map((modelId) => ({ model_id: modelId }))
+        : undefined,
+      default_model_id: payload.defaultModelId || undefined,
+    }),
+  })
+  return mapRemoteInstanceRequest(data)
+}
+
+export async function listRemoteModels() {
+  const data = await fetchJson('/api/v1/models?enabled=true')
+  return Array.isArray(data) ? data.map((item) => mapRemoteCatalogModel(item)) : []
+}
+
+export async function listRemoteSouls(limit = 200) {
+  const data = await fetchJson(`/api/v1/souls?limit=${encodeURIComponent(String(limit || 200))}`)
+  return Array.isArray(data) ? data.map((item) => mapRemoteSoulSummary(item)) : []
+}
+
+export async function listRemoteInstanceRequests(limit = 10) {
+  const data = await fetchJson(
+    `/api/v1/openclaw-instance-requests?limit=${encodeURIComponent(String(limit || 10))}`,
+  )
+  return data.map((item) => mapRemoteInstanceRequest(item))
+}
+
+export async function getRemoteInstanceRequest(requestId) {
+  const normalizedRequestId = String(requestId || '').trim()
+  if (!normalizedRequestId) {
+    throw new Error('远程申请单标识无效')
+  }
+  const data = await fetchJson(`/api/v1/openclaw-instance-requests/${encodeURIComponent(normalizedRequestId)}`)
+  return mapRemoteInstanceRequest(data)
+}
+
+export async function retryRemoteInstanceRequest(requestId) {
+  const normalizedRequestId = String(requestId || '').trim()
+  if (!normalizedRequestId) {
+    throw new Error('远程申请单标识无效')
+  }
+  const data = await fetchJson(
+    `/api/v1/openclaw-instance-requests/${encodeURIComponent(normalizedRequestId)}/retry`,
+    {
+      method: 'POST',
+    },
+  )
+  return mapRemoteInstanceRequest(data)
+}
+
+export async function deleteRemoteInstanceRequest(requestId) {
+  const normalizedRequestId = String(requestId || '').trim()
+  if (!normalizedRequestId) {
+    throw new Error('远程申请单标识无效')
+  }
+  await fetchJson(`/api/v1/openclaw-instance-requests/${encodeURIComponent(normalizedRequestId)}`, {
+    method: 'DELETE',
+  })
+  return { ok: true }
+}
+
 export async function listRemoteWorkspaces() {
   const auth = await getCloudAuthContext()
   if (!auth.serverUrl) return []
   const items = await fetchJson('/api/v1/shells/openclaw/list')
-  const results = []
-  for (const item of items) {
-    const remoteInstanceId = requireInstanceId(item.id)
-    const workspace = await upsertRemoteWorkspace({
-      name: item.name,
-      shellName: item.name,
-      shellDescription: item.deploy_status || '',
-      memoryPolicy: 'remote_managed',
-      remoteInstanceId,
-      remoteRootPath: '',
-      serverOrigin: auth.serverUrl,
-      accountId: auth.user?.id || '',
-    })
-    results.push({
-      workspace,
-      bridgeConnected: Boolean(item.bridge_connected),
-      deployStatus: item.deploy_status || '',
-      modelName: item.model_name || null,
-      ownerId: item.owner_id || null,
-      orgId: item.org_id || null,
-      updatedAt: item.updated_at || item.created_at,
-    })
-  }
-  return results
+  const summaries = await Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, auth)))
+  await pruneMissingRemoteWorkspaces(summaries, auth)
+  return summaries
 }
 
 export async function openRemoteWorkspace(instanceId) {
@@ -388,6 +628,84 @@ export async function openRemoteWorkspace(instanceId) {
   )
   if (!summary) throw new Error('远程实例不存在或不可见')
   return summary.workspace
+}
+
+export async function updateRemoteWorkspace(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const name = String(payload.name || '').trim()
+  const modelIds = Array.isArray(payload.modelIds)
+    ? payload.modelIds.map((item) => String(item || '').trim()).filter(Boolean)
+    : []
+  const defaultModelId = String(payload.defaultModelId || '').trim()
+
+  if (!name) {
+    throw new Error('请输入工作区名称')
+  }
+  if (!modelIds.length) {
+    throw new Error('请至少选择一个模型')
+  }
+  if (!defaultModelId || !modelIds.includes(defaultModelId)) {
+    throw new Error('请为远程实例选择一个默认模型')
+  }
+
+  await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name,
+      soul_id: payload.soulId ?? null,
+    }),
+  })
+
+  await fetchJson(`/api/v1/models/instances/${normalizedInstanceId}/models`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      models: modelIds.map((modelId) => ({
+        model_id: modelId,
+        is_default: modelId === defaultModelId,
+      })),
+    }),
+  })
+
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/deploy`, {
+    method: 'POST',
+  })
+  return mapRemoteWorkspaceSummary(data)
+}
+
+export async function restartRemoteWorkspace(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/restart`, {
+    method: 'POST',
+  })
+  return mapRemoteWorkspaceSummary(data)
+}
+
+export async function deleteRemoteWorkspace(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const state = await readState()
+  const workspaceIds = state.workspaces
+    .filter(
+      (item) =>
+        item.workspaceType === 'remote_shell' &&
+        normalizeInstanceId(item.remoteInstanceId) === normalizedInstanceId,
+    )
+    .map((item) => item.workspaceId)
+
+  await fetchJson(`/api/v1/shells/${normalizedInstanceId}`, {
+    method: 'DELETE',
+  })
+
+  for (const workspaceId of workspaceIds) {
+    await deleteWorkspace(workspaceId)
+  }
+
+  return { ok: true }
 }
 
 export async function getRemoteLogSummary(instanceId) {
@@ -578,6 +896,16 @@ export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
   }
 }
 
+export async function listRemoteInstanceModels(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(
+    `/api/v1/models/instances/${encodeURIComponent(normalizedInstanceId)}/models`,
+  )
+  return Array.isArray(data)
+    ? data.map((item) => mapRemoteInstanceModelBinding(item))
+    : []
+}
+
 export async function listRemoteChatSessions(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const workspace = await ensureWorkspaceForInstance(normalizedInstanceId)
@@ -657,6 +985,7 @@ export async function sendRemoteChatMessage(payload) {
       instance_id: normalizedInstanceId,
       session_key: payload.sessionKey,
       message: payload.message,
+      model: payload.model || undefined,
       attachments: payload.attachments?.map((item) => ({
         type: item.type,
         path: item.path,

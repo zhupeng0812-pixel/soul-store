@@ -1,10 +1,18 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 UserTypeLiteral = Literal["superadmin", "admin", "normal"]
+UserResourceTypeLiteral = Literal["soul", "shell", "openclaw", "template", "skill"]
+UserResourceGroupTypeLiteral = Literal[
+    "souls",
+    "shells",
+    "openclaw_instances",
+    "templates",
+    "skills",
+]
 
 
 class UserCreate(BaseModel):
@@ -79,3 +87,26 @@ class UserListResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class UserResourceSummary(BaseModel):
+    id: uuid.UUID
+    resource_type: UserResourceTypeLiteral
+    name: str
+    subtitle: str | None = None
+    status: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class UserResourceGroupResponse(BaseModel):
+    group_type: UserResourceGroupTypeLiteral
+    label: str
+    count: int
+    items: list[UserResourceSummary] = Field(default_factory=list)
+
+
+class UserResourceOverviewResponse(BaseModel):
+    user: UserResponse
+    groups: list[UserResourceGroupResponse] = Field(default_factory=list)

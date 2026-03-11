@@ -24,6 +24,10 @@ export function canAccessShells(user: UserInfo | null): boolean {
   return !!user
 }
 
+export function canManageOpenClaw(user: UserInfo | null): boolean {
+  return isAdmin(user)
+}
+
 export function canAccessEcs(user: UserInfo | null): boolean {
   if (!user) return false
   return isAdmin(user)
@@ -45,6 +49,10 @@ export function canAccessMonitoring(user: UserInfo | null): boolean {
 
 export function canAccessGraph(user: UserInfo | null): boolean {
   return isAdmin(user)
+}
+
+export function getDefaultHomePath(user: UserInfo | null): string {
+  return isAdmin(user) ? '/' : '/me'
 }
 
 /** Soul 可见性检查（public 对所有已登录用户可见，private 仅 admin 或所有者） */

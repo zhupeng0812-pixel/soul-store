@@ -1,9 +1,6 @@
-FROM python:3.12-slim
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
 WORKDIR /app
-
-# Install uv
-RUN pip install --no-cache-dir uv
 
 # Copy dependency files and install deps (excluding the project itself for layer caching)
 COPY pyproject.toml uv.lock* README.md ./

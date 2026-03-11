@@ -19,6 +19,14 @@
 
 - 文档规范：`docs/helps/documentation-process-spec.md`
 - MCP 协议与工程实践参考：`docs/helps/mcp-protocol-best-practices-and-tooling-reference.md`
+- 服务端统一部署指南：`docs/helps/server-deployment-guide.md`
+- ECS 基础服务器初始化指南：`docs/helps/ecs-base-server-initialization-guide.md`
+- OpenClaw 插件交付策略：`docs/helps/openclaw-plugin-delivery-strategy.md`
+- Skills 审核规则当前基线：`docs/helps/skills-review-rules-current-baseline.md`
+- 大规模后端架构升级方案：`docs/plans/ops/ops-001-large-scale-backend-architecture-upgrade-plan-v1.md`
+- sec-008 Token 治理技术说明：`docs/plans/sec/sec-008-token-governance-technical-note.md`
+- `soulstore-core` 100 并发性能评估：`docs/issues/iss-002-soulstore-core-100-concurrency-performance-assessment-20260309.md`
+- OpenClaw 部署 SSH 连接池竞态问题：`docs/issues/iss-003-openclaw-deploy-ssh-pool-race-20260310.md`
 - 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
 - MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
 - 产品路线图：`docs/pmm/product-roadmap-20260307.md`
@@ -26,8 +34,30 @@
 - 权限设计：`docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md`
 - 权限矩阵：`docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md`
 - OpenClaw 镜像治理：`docs/requirements/sec/sec-003-openclaw-image-governance-requirement.md`
+- 用户资源概览需求：`docs/requirements/sec/sec-006-user-resource-overview-requirement.md`
+- LLM Token 用量治理与用户配额需求：`docs/requirements/sec/sec-008-llm-token-governance-requirement.md`
+- 个人中心与管理员协助实例开通需求：`docs/requirements/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-requirement.md`
+- 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
+- 钉钉企业身份登录与组织同步需求：`docs/requirements/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-requirement.md`
+- 钉钉企业身份登录与组织同步验收记录：`docs/tests/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-acceptance-log-20260310.md`
+- 钉钉企业身份登录与组织同步总结：`docs/summary/rls11-004-dingtalk-enterprise-identity-and-directory-sync-summary-20260310.md`
+- 跨运行时 Skills 管理需求：`docs/requirements/rls11/rls11-002-cross-runtime-skills-management-requirement.md`
+- Skill 自动化审核流水线需求：`docs/requirements/rls11/rls11-003-skill-automated-review-pipeline-requirement.md`
+- 钉钉企业身份登录与组织同步计划：`docs/plans/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-plan-v1.md`
+- 跨运行时 Skills 管理计划：`docs/plans/rls11/rls11-002-cross-runtime-skills-management-plan-v1.md`
+- Skill 阿里云 OSS 集成技术说明：`docs/plans/rls11/rls11-002-skill-aliyun-oss-integration-technical-note.md`
+- Skill 自动化审核流水线计划：`docs/plans/rls11/rls11-003-skill-automated-review-pipeline-plan-v1.md`
+- 跨运行时 Skills 管理验收记录：`docs/tests/rls11/rls11-002-cross-runtime-skills-management-acceptance-log-20260310.md`
+- 跨运行时 Skills 管理总结：`docs/summary/rls11-002-cross-runtime-skills-management-summary-20260310.md`
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`
+- 用户资源概览计划：`docs/plans/sec/sec-006-user-resource-overview-plan-v1.md`
+- LLM Token 用量治理与用户配额计划：`docs/plans/sec/sec-008-llm-token-governance-plan-v1.md`
+- 个人中心与管理员协助实例开通计划：`docs/plans/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-plan-v1.md`
+- LLM Token 用量治理验收记录：`docs/tests/sec/sec-008-token-governance-acceptance-log-20260309.md`
+- LLM Token 用量治理真实联调指南：`docs/tests/sec/sec-008-real-openclaw-validation-guide-20260309.md`
+- LLM Token 用量治理总结：`docs/summary/sec-008-token-governance-summary-20260309.md`
+- 用户行为统计计划（post-1.0.x）：`docs/plans/sec/sec-007-user-behavior-analytics-plan-v1.md`
 - 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
 - 桌面端 Alpha Baseline 总结：`docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md`

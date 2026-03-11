@@ -17,9 +17,22 @@ import { listUsers, createUser, updateUser, deleteUser, getUser } from '../../ap
 import { listOrgs } from '../../api/orgs'
 import { listDepartments } from '../../api/orgs'
 import { listRoles } from '../../api/roles'
-import type { UserListResponse, UserResponse, OrgListResponse, DepartmentResponse, RoleListResponse } from '../../types'
-import { formatDate } from '../../utils/format'
+import {
+  listUserQuotas,
+  upsertUserQuota,
+  deleteUserQuota,
+  type UserQuotaListItem,
+} from '../../api/monitoring'
+import type {
+  UserListResponse,
+  UserResponse,
+  OrgListResponse,
+  DepartmentResponse,
+  RoleListResponse,
+  UserType,
+} from '../../types'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import UserResourceOverviewModal from '../../components/UserResourceOverviewModal.vue'
 import { useAuthStore } from '../../stores/auth'
 
 const message = useMessage()
@@ -32,11 +45,13 @@ const loading = ref(true)
 const search = ref('')
 const filterOrgId = ref<string | null>(null)
 const showCreate = ref(false)
-const showEdit = ref(false)
+const showResourceOverview = ref(false)
 const createLoading = ref(false)
 const editLoading = ref(false)
-const editUserId = ref<string | null>(null)
+const quotaLoading = ref(false)
+const detailUser = ref<UserListResponse | null>(null)
 const departmentOptions = ref<{ label: string; value: string }[]>([])
+const quotaMap = ref<Record<string, UserQuotaListItem>>({})
 const createForm = ref({
   username: '',
   display_name: '',
@@ -50,8 +65,17 @@ const editForm = ref({
   org_id: null as string | null,
   department_ids: [] as string[],
   role_ids: [] as string[],
-  type: 'normal',
+  type: 'normal' as UserType,
   status: 'active',
+})
+const quotaForm = ref({
+  monthly_budget_tokens: 50000,
+  warning_threshold_ratio: 0.8,
+  hard_limit_enabled: true,
+  default_chat_reservation_tokens: 4096 as number | null,
+  default_playground_reservation_tokens: 4096 as number | null,
+  active: true,
+  notes: '',
 })
 
 const breadcrumbItems = [
@@ -90,6 +114,23 @@ const roleNameMap = computed(() => {
   return m
 })
 const deptNameMap = ref(new Map<string, string>())
+const detailUserOrgName = computed(() => detailUser.value ? renderOrgName(detailUser.value.org_id) : '—')
+const detailUserDepartmentText = computed(() => detailUser.value ? renderDeptNames(detailUser.value.department_ids || []) : '—')
+const detailUserRoleText = computed(() => detailUser.value ? renderRoleNames(detailUser.value.role_ids || []) : '—')
+const activeDetailQuota = computed(() => detailUser.value ? quotaMap.value[detailUser.value.id] ?? null : null)
+const userTableScrollX = 940
+
+function quotaText(userId: string) {
+  const quota = quotaMap.value[userId]
+  if (!quota || quota.is_unlimited) return '未设置'
+  return `${formatToken(quota.used_tokens)} / ${formatToken(quota.monthly_budget_tokens || 0)}`
+}
+
+function quotaRemainingText(userId: string) {
+  const quota = quotaMap.value[userId]
+  if (!quota || quota.is_unlimited) return '—'
+  return formatToken(quota.remaining_tokens || 0)
+}
 
 function renderOrgName(orgId: string | null) {
   if (!orgId) return '—'
@@ -105,27 +146,22 @@ function renderRoleNames(ids: string[]) {
 }
 
 const columns: DataTableColumns<UserListResponse> = [
-  { title: '用户名', key: 'username', width: 120, sorter: (a, b) => a.username.localeCompare(b.username) },
-  { title: '显示名', key: 'display_name', width: 120, sorter: (a, b) => (a.display_name || '').localeCompare(b.display_name || '') },
-  { title: '组织', key: 'org_id', width: 120, render: (r) => renderOrgName(r.org_id) },
-  { title: '部门', key: 'department_ids', width: 160, ellipsis: { tooltip: true }, render: (r) => renderDeptNames(r.department_ids || []) },
-  { title: '角色', key: 'role_ids', width: 160, ellipsis: { tooltip: true }, render: (r) => renderRoleNames(r.role_ids || []) },
-  { title: '类型', key: 'type', width: 100 },
-  { title: '状态', key: 'status', width: 80 },
-  {
-    title: '创建时间',
-    key: 'created_at',
-    width: 170,
-    render: (r) => formatDate(r.created_at),
-    sorter: (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-  },
+  { title: '用户名', key: 'username', width: 112, ellipsis: { tooltip: true }, sorter: (a, b) => a.username.localeCompare(b.username) },
+  { title: '显示名', key: 'display_name', width: 112, ellipsis: { tooltip: true }, sorter: (a, b) => (a.display_name || '').localeCompare(b.display_name || '') },
+  { title: '组织', key: 'org_id', width: 110, ellipsis: { tooltip: true }, render: (r) => renderOrgName(r.org_id) },
+  { title: '部门', key: 'department_ids', width: 136, ellipsis: { tooltip: true }, render: (r) => renderDeptNames(r.department_ids || []) },
+  { title: '角色', key: 'role_ids', width: 136, ellipsis: { tooltip: true }, render: (r) => renderRoleNames(r.role_ids || []) },
+  { title: '类型', key: 'type', width: 84 },
+  { title: '状态', key: 'status', width: 78 },
+  { title: '额度', key: 'quota', width: 124, ellipsis: { tooltip: true }, render: (r) => quotaText(r.id) },
+  { title: '剩余', key: 'quota_remaining', width: 104, render: (r) => quotaRemainingText(r.id) },
   {
     title: '操作',
     key: 'actions',
-    width: 140,
+    width: 128,
     render: (r) =>
       h('div', { class: 'flex gap-1' }, [
-        h(NButton, { size: 'small', onClick: () => openEdit(r.id) }, () => '编辑'),
+        h(NButton, { size: 'small', type: 'info', ghost: true, onClick: () => openResourceOverview(r) }, () => '详情'),
         h(NButton, { size: 'small', type: 'error', onClick: () => handleDelete(r.id, r.username) }, () => '删除'),
       ]),
   },
@@ -193,44 +229,72 @@ function handleDelete(id: string, name: string) {
 async function load() {
   loading.value = true
   try {
-    const [userList, orgList, roleList] = await Promise.all([
+    const [userList, orgList, roleList, quotaList] = await Promise.all([
       listUsers({ limit: 100, org_id: filterOrgId.value || undefined }),
       listOrgs(),
       listRoles(),
+      listUserQuotas().catch(() => [] as UserQuotaListItem[]),
     ])
     list.value = userList
     orgs.value = orgList
     roles.value = roleList
+    quotaMap.value = Object.fromEntries(quotaList.map((item) => [item.user_id, item]))
     await loadDeptNamesForUserList()
   } finally {
     loading.value = false
   }
 }
 
-function openEdit(userId: string) {
-  editUserId.value = userId
-  showEdit.value = true
-  getUser(userId).then((u: UserResponse) => {
-    editForm.value = {
-      display_name: u.display_name || '',
-      org_id: u.org_id,
-      department_ids: u.department_ids || [],
-      role_ids: u.role_ids || [],
-      type: u.type,
-      status: u.status,
-    }
-    loadDepartmentOptions(u.org_id)
-  }).catch(() => {
-    message.error('加载用户失败')
-    showEdit.value = false
-  })
+function fillEditForm(user: Pick<UserResponse, 'display_name' | 'org_id' | 'department_ids' | 'role_ids' | 'type' | 'status'>) {
+  editForm.value = {
+    display_name: user.display_name || '',
+    org_id: user.org_id,
+    department_ids: user.department_ids || [],
+    role_ids: user.role_ids || [],
+    type: user.type,
+    status: user.status,
+  }
+}
+
+function fillQuotaForm(userId: string) {
+  const current = quotaMap.value[userId]
+  quotaForm.value = {
+    monthly_budget_tokens: current?.monthly_budget_tokens || 50000,
+    warning_threshold_ratio: current?.warning_threshold_ratio || 0.8,
+    hard_limit_enabled: current?.hard_limit_enabled ?? true,
+    default_chat_reservation_tokens: current?.default_chat_reservation_tokens ?? 4096,
+    default_playground_reservation_tokens: current?.default_playground_reservation_tokens ?? 4096,
+    active: current?.active ?? true,
+    notes: current?.notes || '',
+  }
+}
+
+async function hydrateDetailUser(userId: string) {
+  try {
+    const user = await getUser(userId)
+    if (detailUser.value?.id !== userId) return
+    detailUser.value = user
+    fillEditForm(user)
+    await loadDepartmentOptions(user.org_id)
+  } catch {
+    message.error('加载用户详情失败')
+  }
+}
+
+function openResourceOverview(user: UserListResponse) {
+  detailUser.value = user
+  fillEditForm(user)
+  fillQuotaForm(user.id)
+  void loadDepartmentOptions(user.org_id)
+  showResourceOverview.value = true
+  void hydrateDetailUser(user.id)
 }
 
 async function handleEditSubmit() {
-  if (!editUserId.value) return
+  if (!detailUser.value) return
   editLoading.value = true
   try {
-    await updateUser(editUserId.value, {
+    const updated = await updateUser(detailUser.value.id, {
       display_name: editForm.value.display_name,
       org_id: editForm.value.org_id,
       department_ids: editForm.value.department_ids,
@@ -238,14 +302,64 @@ async function handleEditSubmit() {
       type: editForm.value.type,
       status: editForm.value.status,
     })
+    detailUser.value = updated
     message.success('已保存')
-    showEdit.value = false
     await load()
   } catch (e: unknown) {
     message.error((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? '保存失败')
   } finally {
     editLoading.value = false
   }
+}
+
+async function handleQuotaSubmit() {
+  if (!detailUser.value) return
+  quotaLoading.value = true
+  try {
+    await upsertUserQuota(detailUser.value.id, {
+      monthly_budget_tokens: quotaForm.value.monthly_budget_tokens,
+      warning_threshold_ratio: quotaForm.value.warning_threshold_ratio,
+      hard_limit_enabled: quotaForm.value.hard_limit_enabled,
+      default_chat_reservation_tokens: quotaForm.value.default_chat_reservation_tokens,
+      default_playground_reservation_tokens: quotaForm.value.default_playground_reservation_tokens,
+      active: quotaForm.value.active,
+      notes: quotaForm.value.notes || undefined,
+    })
+    message.success('额度已保存')
+    await load()
+  } catch {
+    message.error('额度保存失败')
+  } finally {
+    quotaLoading.value = false
+  }
+}
+
+function handleQuotaDelete() {
+  if (!detailUser.value) return
+  dialog.warning({
+    title: '确认删除额度配置',
+    content: `确定清空用户「${detailUser.value.username}」的 Token 配额配置吗？`,
+    positiveText: '确认',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await deleteUserQuota(detailUser.value!.id)
+        message.success('额度配置已删除')
+        await load()
+        fillQuotaForm(detailUser.value!.id)
+      } catch {
+        message.error('删除额度配置失败')
+      }
+    },
+  })
+}
+
+function formatToken(value: number | null | undefined) {
+  const n = Number(value ?? 0)
+  if (!Number.isFinite(n)) return '0'
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(Math.floor(n))
 }
 
 async function handleCreate() {
@@ -310,7 +424,15 @@ onMounted(load)
       <NButton type="primary" @click="showCreate = true">新增用户</NButton>
     </div>
     <NSpin :show="loading">
-      <NDataTable :columns="columns" :data="filteredList" :row-key="(r) => r.id" />
+      <div class="overflow-x-auto">
+        <NDataTable
+          :columns="columns"
+          :data="filteredList"
+          :row-key="(r) => r.id"
+          size="small"
+          :scroll-x="userTableScrollX"
+        />
+      </div>
     </NSpin>
 
     <NModal
@@ -361,65 +483,24 @@ onMounted(load)
       </NForm>
     </NModal>
 
-    <NModal
-      :show="showEdit"
-      title="编辑用户"
-      preset="card"
-      style="width: 480px"
-      :mask-closable="false"
-      @update:show="(v: boolean) => { showEdit = v }"
-    >
-      <NForm label-placement="top">
-        <NFormItem label="显示名">
-          <NInput v-model:value="editForm.display_name" placeholder="显示名" />
-        </NFormItem>
-        <NFormItem label="所属组织">
-          <NSelect
-            v-model:value="editForm.org_id"
-            :options="orgOptions"
-            placeholder="选择组织"
-            clearable
-          />
-        </NFormItem>
-        <NFormItem v-if="editForm.org_id" label="部门">
-          <NSelect
-            v-model:value="editForm.department_ids"
-            :options="departmentOptions"
-            placeholder="可多选"
-            multiple
-          />
-        </NFormItem>
-        <NFormItem label="角色">
-          <NSelect
-            v-model:value="editForm.role_ids"
-            :options="roleOptions"
-            placeholder="可多选"
-            multiple
-          />
-        </NFormItem>
-        <NFormItem label="类型">
-          <NSelect
-            v-model:value="editForm.type"
-            :options="[
-              { label: '普通用户', value: 'normal' },
-              { label: '管理员', value: 'admin' },
-              { label: '超级管理员', value: 'superadmin' },
-            ]"
-          />
-        </NFormItem>
-        <NFormItem label="状态">
-          <NSelect
-            v-model:value="editForm.status"
-            :options="[
-              { label: '正常', value: 'active' },
-              { label: '禁用', value: 'disabled' },
-            ]"
-          />
-        </NFormItem>
-        <NFormItem>
-          <NButton type="primary" :loading="editLoading" @click="handleEditSubmit">保存</NButton>
-        </NFormItem>
-      </NForm>
-    </NModal>
+    <UserResourceOverviewModal
+      v-model:show="showResourceOverview"
+      :user="detailUser"
+      :org-name="detailUserOrgName"
+      :department-text="detailUserDepartmentText"
+      :role-text="detailUserRoleText"
+      :quota-summary="activeDetailQuota"
+      :quota-form="quotaForm"
+      :quota-loading="quotaLoading"
+      :edit-form="editForm"
+      :edit-loading="editLoading"
+      :org-options="orgOptions"
+      :role-options="roleOptions"
+      :department-options="departmentOptions"
+      :is-superadmin="isSuperadmin"
+      @submit-edit="handleEditSubmit"
+      @submit-quota="handleQuotaSubmit"
+      @delete-quota="handleQuotaDelete"
+    />
   </div>
 </template>

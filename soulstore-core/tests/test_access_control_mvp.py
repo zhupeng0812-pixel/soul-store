@@ -135,6 +135,7 @@ async def test_resource_ownership_and_scope_are_enforced(
 ):
     context = await _bootstrap_org_users(client, auth_headers)
     admin_user = context["admin_user"]
+    normal_user = context["normal_user"]
     admin_headers = context["admin_headers"]
     normal_headers = context["normal_headers"]
     org = context["org"]
@@ -207,6 +208,25 @@ async def test_resource_ownership_and_scope_are_enforced(
     )
     assert get_instance_response.status_code == 404
 
+    own_soul_response = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={"name": f"User Soul {uuid.uuid4().hex[:6]}", "soul": "normal soul"},
+    )
+    assert own_soul_response.status_code == 200, own_soul_response.text
+    own_soul = own_soul_response.json()
+    assert own_soul["owner_id"] == normal_user["id"]
+
+    my_resources_response = await client.get(
+        f"{BASE}/users/me/resource-overview",
+        headers=normal_headers,
+    )
+    assert my_resources_response.status_code == 200, my_resources_response.text
+    my_resources = my_resources_response.json()
+    assert my_resources["user"]["id"] == normal_user["id"]
+    soul_group = next(group for group in my_resources["groups"] if group["group_type"] == "souls")
+    assert {item["id"] for item in soul_group["items"]} == {own_soul["id"]}
+
     chat_sessions_response = await client.get(
         f"{BASE}/chat/sessions",
         headers=normal_headers,
@@ -222,7 +242,7 @@ async def test_resource_ownership_and_scope_are_enforced(
             "ecs_id": ecs["id"],
         },
     )
-    assert create_foreign_instance_response.status_code == 404
+    assert create_foreign_instance_response.status_code == 403
 
 
 @pytest.mark.asyncio

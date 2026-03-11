@@ -6,7 +6,7 @@ status: draft
 track: sec
 owner: damon
 created: 2026-03-08
-updated: 2026-03-08
+updated: 2026-03-10
 related_docs:
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
   - docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md
@@ -144,6 +144,9 @@ related_docs:
 
 1. compose 直接使用已校验的 `image_ref`
 2. 不允许把任意用户输入原样拼进 shell 命令
+3. 当前默认行为下，部署不会在每次实例部署时自动执行 `docker pull`
+4. 因此像 `ghcr.io/openclaw/openclaw:latest` 这类引用，实际使用的是目标 ECS 本地缓存中的镜像版本，而不是每次部署时自动刷新远端最新内容
+5. 如果管理员希望更新到 registry 中的最新版本，必须先在目标 ECS 上显式拉取，再重新部署实例
 
 ### `uploaded_archive`
 

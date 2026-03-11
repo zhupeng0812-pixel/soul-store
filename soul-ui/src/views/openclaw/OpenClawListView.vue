@@ -5,16 +5,20 @@ import { NDataTable, NButton, NSpace, NInput, NTag, NSpin, useMessage, useDialog
 import type { DataTableColumns } from 'naive-ui'
 import { listOpenClawInstances } from '../../api/openclaw'
 import { deleteShell } from '../../api/shells'
+import { useAuthStore } from '../../stores/auth'
 import type { OpenClawInstanceListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
+const auth = useAuthStore()
 const list = ref<OpenClawInstanceListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
+const canManageInstance = computed(() => canManageOpenClaw(auth.user))
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: 'OpenClaw 实例' }]
 
@@ -107,23 +111,30 @@ const columns: DataTableColumns<OpenClawInstanceListResponse> = [
     width: 200,
     render: (r) =>
       h(NSpace, null, {
-        default: () => [
-          h(
-            NButton,
-            { size: 'small', onClick: () => router.push(`/openclaw/${r.id}`) },
-            () => '详情',
-          ),
-          h(
-            NButton,
-            { size: 'small', onClick: () => router.push(`/chat/${r.id}`) },
-            () => '聊天',
-          ),
-          h(
-            NButton,
-            { size: 'small', onClick: () => handleDelete(r.id, r.name) },
-            () => '删除',
-          ),
-        ],
+        default: () => {
+          const actions = [
+            h(
+              NButton,
+              { size: 'small', onClick: () => router.push(`/openclaw/${r.id}`) },
+              () => '详情',
+            ),
+            h(
+              NButton,
+              { size: 'small', onClick: () => router.push(`/chat/${r.id}`) },
+              () => '聊天',
+            ),
+          ]
+          if (canManageInstance.value) {
+            actions.push(
+              h(
+                NButton,
+                { size: 'small', onClick: () => handleDelete(r.id, r.name) },
+                () => '删除',
+              ),
+            )
+          }
+          return actions
+        },
       }),
   },
 ]
@@ -169,7 +180,7 @@ onMounted(async () => {
         clearable
         style="max-width: 240px"
       />
-      <NButton type="primary" @click="router.push('/openclaw/create')">
+      <NButton v-if="canManageInstance" type="primary" @click="router.push('/openclaw/create')">
         创建实例
       </NButton>
     </div>

@@ -147,12 +147,28 @@ async def test_orgs_departments_and_departments_crud(
     dept = r.json()
     dept_id = dept["id"]
 
+    r = await client.post(
+        f"{BASE}/orgs/{org_id}/departments",
+        headers=auth_headers,
+        json={"name": "算法组", "parent_id": dept_id, "sort_order": 1},
+    )
+    assert r.status_code == 200
+    child_dept_id = r.json()["id"]
+
     r = await client.get(
         f"{BASE}/orgs/{org_id}/departments",
         headers=auth_headers,
     )
     assert r.status_code == 200
-    assert len(r.json()) >= 1
+    assert len(r.json()) == 1
+
+    r = await client.get(
+        f"{BASE}/orgs/{org_id}/departments",
+        headers=auth_headers,
+        params={"include_all": "true"},
+    )
+    assert r.status_code == 200
+    assert len(r.json()) == 2
 
     r = await client.get(f"{BASE}/departments/{dept_id}", headers=auth_headers)
     assert r.status_code == 200
@@ -171,18 +187,20 @@ async def test_orgs_departments_and_departments_crud(
     )
     assert r.status_code == 204
 
+    r = await client.delete(f"{BASE}/departments/{child_dept_id}", headers=auth_headers)
+    assert r.status_code == 204
+
     r = await client.delete(f"{BASE}/departments/{dept_id}", headers=auth_headers)
     assert r.status_code == 204
 
 
 @pytest.mark.asyncio
-async def test_orgs_sync_dingtalk_stub(client: AsyncClient, auth_headers: dict):
+async def test_orgs_sync_dingtalk_requires_existing_org(client: AsyncClient, auth_headers: dict):
     r = await client.post(
         f"{BASE}/orgs/{uuid.uuid4()}/sync-dingtalk",
         headers=auth_headers,
     )
-    assert r.status_code == 200
-    assert "Not implemented" in r.json().get("message", "")
+    assert r.status_code == 404
 
 
 # ---------- 角色 ----------

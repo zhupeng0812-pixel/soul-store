@@ -1,19 +1,37 @@
 <script setup lang="ts">
 import { ref, onMounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NDataTable, NButton, NSpace, NInput, NSpin, useMessage, useDialog } from 'naive-ui'
+import {
+  NButton,
+  NDataTable,
+  NInput,
+  NModal,
+  NRadio,
+  NRadioGroup,
+  NSpace,
+  NSpin,
+  useDialog,
+  useMessage,
+} from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { listSouls, deleteSoul } from '../../api/souls'
+import { useAuthStore } from '../../stores/auth'
 import type { SoulListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
+const auth = useAuthStore()
 const list = ref<SoulListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
+const showDeployModal = ref(false)
+const deploySoul = ref<SoulListResponse | null>(null)
+const deployShellType = ref<'openclaw'>('openclaw')
+const canDeployShell = computed(() => canManageOpenClaw(auth.user))
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '灵魂列表' }]
 
@@ -54,13 +72,21 @@ const columns: DataTableColumns<SoulListResponse> = [
   {
     title: '操作',
     key: 'actions',
-    width: 220,
+    width: 320,
     render: (r) =>
       h(NSpace, null, {
-        default: () => [
-          h(NButton, { size: 'small', onClick: () => router.push(`/souls/${r.id}`) }, () => '查看'),
-          h(NButton, { size: 'small', onClick: () => handleDelete(r.id, r.name) }, () => '删除'),
-        ],
+        default: () => {
+          const actions = [
+            h(NButton, { size: 'small', onClick: () => router.push(`/souls/${r.id}`) }, () => '查看'),
+          ]
+          if (canDeployShell.value) {
+            actions.push(
+              h(NButton, { size: 'small', type: 'primary', ghost: true, onClick: () => openDeployModal(r) }, () => '部署 Shell'),
+            )
+          }
+          actions.push(h(NButton, { size: 'small', onClick: () => handleDelete(r.id, r.name) }, () => '删除'))
+          return actions
+        },
       }),
   },
 ]
@@ -72,6 +98,28 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function openDeployModal(soul: SoulListResponse) {
+  if (!canDeployShell.value) return
+  deploySoul.value = soul
+  deployShellType.value = 'openclaw'
+  showDeployModal.value = true
+}
+
+function confirmDeployShell() {
+  if (!deploySoul.value) return
+  if (deployShellType.value === 'openclaw') {
+    router.push({
+      path: '/openclaw/create',
+      query: {
+        soul_id: deploySoul.value.id,
+        soul_name: deploySoul.value.name,
+        source: 'soul-list',
+      },
+    })
+  }
+  showDeployModal.value = false
 }
 
 function handleDelete(id: string, name: string) {
@@ -115,5 +163,26 @@ onMounted(load)
         :row-key="(r) => r.id"
       />
     </NSpin>
+
+    <NModal v-if="canDeployShell" v-model:show="showDeployModal" preset="card" title="部署 Shell" style="width: 520px">
+      <div class="space-y-4">
+        <div class="text-sm text-gray-600">
+          为灵魂
+          <strong>{{ deploySoul?.name }}</strong>
+          选择一个目标 Shell 类型。首版默认支持 OpenClaw，确认后会自动跳转到创建页并预填灵魂字段。
+        </div>
+        <NRadioGroup v-model:value="deployShellType">
+          <NSpace vertical>
+            <NRadio value="openclaw">OpenClaw 实例</NRadio>
+          </NSpace>
+        </NRadioGroup>
+      </div>
+      <template #footer>
+        <NSpace justify="end">
+          <NButton @click="showDeployModal = false">取消</NButton>
+          <NButton type="primary" @click="confirmDeployShell">继续配置</NButton>
+        </NSpace>
+      </template>
+    </NModal>
   </div>
 </template>

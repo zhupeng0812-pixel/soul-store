@@ -15,8 +15,8 @@ export const useAuthStore = defineStore('auth', () => {
     await loadUser()
   }
 
-  async function loginWithDingtalk(authCode: string) {
-    await apiDingtalkLogin(authCode)
+  async function loginWithDingtalk(authCode: string, orgId?: string | null) {
+    await apiDingtalkLogin(authCode, orgId)
     await loadUser()
   }
 

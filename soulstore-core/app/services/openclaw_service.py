@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.openclaw_image import OpenClawImage
 from app.models.openclaw_instance import OpenClawInstance
+from app.services import openclaw_config_service as config_svc
 from app.schemas.shell import OpenClawInstanceCreate, OpenClawInstanceUpdate
 from app.services import openclaw_image_service as image_svc
 from app.utils.crypto import encrypt_credential
@@ -219,3 +220,26 @@ async def get_instance_by_bridge_token(
         .where(OpenClawInstance.bridge_token == bridge_token)
     )
     return result.scalar_one_or_none()
+
+
+async def update_channel_settings(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    channels: dict,
+) -> OpenClawInstance:
+    config_svc.save_channel_settings(instance, channels)
+    instance.deploy_status = "needs_redeploy"
+    await db.flush()
+    return instance
+
+
+async def update_manual_openclaw_config(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    mode: str,
+    config: dict | None,
+) -> OpenClawInstance:
+    config_svc.save_manual_config(instance, mode, config)
+    instance.deploy_status = "needs_redeploy"
+    await db.flush()
+    return instance

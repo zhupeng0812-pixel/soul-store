@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ${SOUL_DEPLOY_DB_CONTAINER:-soulstore-postgres}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SOUL_DEPLOY_DB_USER:-soulstore}
+      POSTGRES_PASSWORD: ${SOUL_DEPLOY_DB_PASSWORD:-soulstore_dev}
+      POSTGRES_DB: ${SOUL_DEPLOY_DB_NAME:-soulstore}
+    ports:
+      - "${SOUL_DEPLOY_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOUL_DEPLOY_DB_USER:-soulstore} -d ${SOUL_DEPLOY_DB_NAME:-soulstore}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+    name: ${SOUL_DEPLOY_DB_VOLUME:-soulstore_pgdata}

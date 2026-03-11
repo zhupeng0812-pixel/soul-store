@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { NModal, NSpin, NEmpty, useMessage } from 'naive-ui'
-import { listSkills, installSkill, type SkillListItem } from '../../api/skills'
+import { ref, watch } from 'vue'
+import { NModal, NSpin, NEmpty, NTag, useMessage } from 'naive-ui'
+import {
+  listInstanceSkillCatalog,
+  installSkill,
+  type InstanceSkillCatalogItem,
+} from '../../api/skills'
 import SkillCard from './SkillCard.vue'
 
 interface Props {
@@ -13,14 +17,14 @@ const props = defineProps<Props>()
 const emit = defineEmits<{ 'update:show': [boolean]; installed: [] }>()
 
 const message = useMessage()
-const skills = ref<SkillListItem[]>([])
+const catalog = ref<InstanceSkillCatalogItem[]>([])
 const loading = ref(false)
 const installing = ref<string | null>(null)
 
 async function load() {
   loading.value = true
   try {
-    skills.value = await listSkills({ status: 'approved', limit: 100 })
+    catalog.value = await listInstanceSkillCatalog(props.instanceId)
   } catch {
     message.error('加载技能列表失败')
   } finally {
@@ -28,10 +32,13 @@ async function load() {
   }
 }
 
-async function handleInstall(skillId: string) {
-  installing.value = skillId
+async function handleInstall(item: InstanceSkillCatalogItem) {
+  installing.value = item.skill.id
   try {
-    await installSkill(props.instanceId, { skill_id: skillId })
+    await installSkill(props.instanceId, {
+      release_id: item.latest_approved_release?.id,
+      skill_id: item.skill.id,
+    })
     message.success('安装成功')
     emit('installed')
     emit('update:show', false)
@@ -52,7 +59,15 @@ async function handleInstall(skillId: string) {
   }
 }
 
-onMounted(load)
+watch(
+  () => props.show,
+  (show) => {
+    if (show) {
+      void load()
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -64,15 +79,35 @@ onMounted(load)
     @update:show="emit('update:show', $event)"
   >
     <NSpin :show="loading">
-      <NEmpty v-if="!loading && skills.length === 0" description="暂无可安装的技能" />
+      <NEmpty v-if="!loading && catalog.length === 0" description="暂无可安装的技能" />
       <div v-else class="grid gap-3 sm:grid-cols-2">
-        <div v-for="skill in skills" :key="skill.id">
+        <div v-for="item in catalog" :key="item.skill.id" class="space-y-2">
           <SkillCard
-            :skill="skill"
+            :skill="item.skill"
             :show-actions="true"
             @click="() => {}"
-            @install="handleInstall(skill.id)"
+            @install="handleInstall(item)"
           />
+          <div class="flex flex-wrap items-center gap-2 px-1">
+            <NTag v-if="item.latest_approved_release" size="tiny" type="info">
+              Release v{{ item.latest_approved_release.version }}
+            </NTag>
+            <NTag v-if="item.compatible" size="tiny" type="success">
+              兼容
+            </NTag>
+            <NTag v-else size="tiny" type="warning">
+              需补依赖
+            </NTag>
+            <NTag v-for="bin in item.missing_bins" :key="`bin-${item.skill.id}-${bin}`" size="tiny">
+              缺命令: {{ bin }}
+            </NTag>
+            <NTag v-for="env in item.missing_env" :key="`env-${item.skill.id}-${env}`" size="tiny">
+              缺环境变量: {{ env }}
+            </NTag>
+            <NTag v-if="item.os_mismatch" size="tiny" type="error">
+              系统不匹配
+            </NTag>
+          </div>
         </div>
       </div>
     </NSpin>

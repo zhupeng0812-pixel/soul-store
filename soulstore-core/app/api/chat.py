@@ -25,12 +25,40 @@ from app.schemas.chat import (
     ChatSessionUpdateRequest,
 )
 from app.services import chat_service
+from app.services import model_service as model_svc
 from app.services import openclaw_service as oc_svc
 from app.services import session_registry
 from app.services import sse_manager
 from app.services.bridge_connection_pool import bridge_pool
+from app.utils.model_names import derive_instance_runtime_model_refs
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+def _raise_for_bridge_response(
+    response_frame: dict | None,
+    *,
+    timeout_detail: str,
+    rejected_detail: str,
+) -> None:
+    if not response_frame:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=timeout_detail,
+        )
+
+    if response_frame.get("ok", False):
+        return
+
+    error = response_frame.get("error") or {}
+    error_message = error.get("message") or rejected_detail
+    error_code = str(error.get("code") or "").upper()
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST
+        if error_code == "INVALID_REQUEST"
+        else status.HTTP_502_BAD_GATEWAY,
+        detail=error_message,
+    )
 
 
 @router.post("/send", response_model=ChatSendResponse)
@@ -58,6 +86,15 @@ async def send_message(
             detail="Instance bridge is offline",
         )
 
+    if body.model:
+        instance_models = await model_svc.get_instance_models(db, instance.id)
+        allowed_models = {ref.full_name for ref in derive_instance_runtime_model_refs(instance_models)}
+        if allowed_models and body.model not in allowed_models:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected model is not enabled for this instance",
+            )
+
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
     session = await chat_service.ensure_session(
         db,
@@ -73,7 +110,12 @@ async def send_message(
 
     # 构造附件 metadata
     attachments_data = [a.model_dump() for a in body.attachments]
-    metadata = {"attachments": attachments_data} if attachments_data else None
+    metadata = {}
+    if attachments_data:
+        metadata["attachments"] = attachments_data
+    if body.model:
+        metadata["requested_model"] = body.model
+    metadata = metadata or None
 
     # Persist user message（附件存入 metadata_json）
     user_msg = await chat_service.create_message(
@@ -96,26 +138,50 @@ async def send_message(
                 attachment_notes.append(f"[文件: {att.name} 已上传到 {att.path}，大小: {att.size} 字节]")
         ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
 
+    if body.model:
+        patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
+        patch_frame = {
+            "type": "req",
+            "id": patch_request_id,
+            "method": "sessions.patch",
+            "params": {
+                "key": session_key,
+                "model": body.model,
+            },
+        }
+        patch_response = await bridge_pool.send_and_wait(
+            instance_id_str,
+            patch_frame,
+            timeout=8.0,
+        )
+        _raise_for_bridge_response(
+            patch_response,
+            timeout_detail="Failed to switch model on instance",
+            rejected_detail="Instance rejected model switch request",
+        )
+
     # Build OpenClaw req frame and send via bridge
     request_id = f"chat-{uuid.uuid4().hex[:8]}"
+    params = {
+        "message": ai_message,
+        "sessionKey": session_key,
+        "idempotencyKey": request_id,
+        "attachments": attachments_data,
+    }
+
     req_frame = {
         "type": "req",
         "id": request_id,
         "method": "chat.send",
-        "params": {
-            "message": ai_message,
-            "sessionKey": session_key,
-            "idempotencyKey": request_id,
-            "attachments": attachments_data,
-        },
+        "params": params,
     }
 
-    sent = await bridge_pool.send_to_instance(instance_id_str, req_frame)
-    if not sent:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to send message to instance",
-        )
+    response_frame = await bridge_pool.send_and_wait(instance_id_str, req_frame, timeout=8.0)
+    _raise_for_bridge_response(
+        response_frame,
+        timeout_detail="Failed to send message to instance",
+        rejected_detail="Instance rejected chat request",
+    )
 
     return ChatSendResponse(message_id=user_msg.id, session_key=session_key)
 

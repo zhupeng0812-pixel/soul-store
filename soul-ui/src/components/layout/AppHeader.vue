@@ -95,7 +95,7 @@ const visibleBreadcrumbs = computed(() => {
 })
 
 const pageTitle = computed(() => {
-  const dynamicTitle = breadcrumbs.value.at(-1)?.label
+  const dynamicTitle = breadcrumbs.value[breadcrumbs.value.length - 1]?.label
   if (dynamicTitle && dynamicTitleRouteNames.has(String(route.name ?? ''))) {
     return dynamicTitle
   }

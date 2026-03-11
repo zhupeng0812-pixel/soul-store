@@ -9,8 +9,8 @@ updated: 2026-03-07
 related_docs:
   - docs/requirements/rls1/rls1-001-release-1-0-mvp-requirement.md
   - docs/requirements/rls11/rls11-001-release-1-1-requirement.md
+  - docs/requirements/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-requirement.md
   - docs/summary/release-1.0-status-summary-20260307.md
-  - docs/drafts/exp/exp-001-dingtalk-sso-draft-legacy-20260305.md
   - docs/drafts/mobile/mobile-001-soul-mobile-draft-legacy-20260306.md
   - docs/drafts/nanobot/nanobot-001-shell-integration-draft-damon-20260305.md
   - docs/drafts/legacy/legacy-004-digital-employee-memory-system-draft-max-20260302.md
@@ -105,13 +105,14 @@ related_docs:
 ### 4.3 版本价值
 
 1. 企业员工不再维护额外密码体系，可通过钉钉身份进入平台
-2. 实例从单人拥有转向组织协作
-3. 用户具备最小数据迁移能力
-4. Web 主平台能在移动浏览器完成核心操作
+2. 企业管理员可同步组织架构与员工信息，减少手工建号维护
+3. 实例从单人拥有转向组织协作
+4. 用户具备最小数据迁移能力
+5. Web 主平台能在移动浏览器完成核心操作
 
 ### 4.4 风险提醒
 
-1. 钉钉登录若默认自动建号过宽，容易引入组织归属错误
+1. 钉钉登录若默认自动建号过宽，或同步删除策略过激，容易引入组织归属错误和账号治理问题
 2. 实例共享会放大权限矩阵复杂度
 3. WebSocket 升级若替换过猛，容易造成现网聊天回归
 
@@ -127,14 +128,14 @@ related_docs:
 
 #### 企业接入深化
 
-1. 钉钉组织 / 部门同步
-2. 钉钉账号与 SoulStore 组织映射规则配置
-3. 企业身份开通 / 禁用 / 离职回收流程
+1. 企业身份开通 / 禁用 / 离职回收流程增强
+2. 钉钉事件回调与增量同步
+3. 多身份提供方统一抽象
 
 理由：
 
-- 现有钉钉草稿已提到 corpId、部门信息和组织自动关联
-- 这类能力更适合放在基础登录打通之后的下一阶段
+- `Release 1.1` 已覆盖组织级钉钉配置、通讯录同步和员工扫码登录闭环
+- `Release 1.2` 更适合做回调驱动的增量治理和多提供方扩展
 
 #### 备份与恢复
 
@@ -268,4 +269,3 @@ related_docs:
 4. `Release 1.3`：平台可多壳和数字员工化
 
 这样可以避免继续使用 `Phase 10/11/12` 这类已经发生语义漂移的编号。
-

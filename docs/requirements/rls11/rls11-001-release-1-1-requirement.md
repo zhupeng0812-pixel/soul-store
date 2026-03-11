@@ -9,7 +9,7 @@ created: 2026-03-07
 updated: 2026-03-07
 related_docs:
   - docs/requirements/rls1/rls1-001-release-1-0-mvp-requirement.md
-  - docs/drafts/exp/exp-001-dingtalk-sso-draft-legacy-20260305.md
+  - docs/requirements/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-requirement.md
   - docs/summary/release-1.0-status-summary-20260307.md
   - docs/summary/release-1.0-mvp-gap-summary-20260304.md
   - docs/helps/documentation-process-spec.md
@@ -105,12 +105,12 @@ related_docs:
 
 1. `Release 1.1` 以钉钉登录为主，不要求同时接入企业微信、飞书等其他 SSO 提供方
 2. 首版重点覆盖 Web 登录与账号绑定，不要求单独交付移动端钉钉 SDK 深度集成
-3. 通讯录部门同步、corpId 深度映射、组织结构自动导入属于后续增强项，不要求在 1.1 首版完成
+3. 钉钉组织架构同步、员工归属落库与组织级扫码登录闭环由独立需求文档 `rls11-004` 进一步展开
 
 大概实现方案：
 
 1. 基于现有 `soulstore-core/app/api/auth.py`、`soulstore-core/app/services/user_service.py` 和钉钉预留配置扩展正式登录链路
-2. 将 `docs/drafts/exp/exp-001-dingtalk-sso-draft-legacy-20260305.md` 中的 `GET /auth/dingtalk/config`、`POST /auth/dingtalk`、绑定 / 解绑方案收敛为正式实现
+2. 将钉钉扫码登录与组织级通讯录同步统一收敛到 `rls11-004`
 3. 前端登录页增加钉钉扫码 Tab 或入口，配置关闭时自动隐藏
 4. 个人设置页增加第三方账号区域，展示绑定状态和解绑限制
 5. 为 `external_ids->>'dingtalk_union_id'` 增加索引或等效查询优化，避免登录查找退化
@@ -374,7 +374,7 @@ related_docs:
 ## 下一步建议
 
 1. 先基于本需求文档拆出 `Release 1.1` 的实施计划文档
-2. 优先将 `docs/drafts/exp/exp-001-dingtalk-sso-draft-legacy-20260305.md` 收敛为正式实施计划
+2. 优先将钉钉主题收敛到独立正式需求与实施计划文档
 3. 补一份实例共享的权限矩阵与数据模型草案
 4. 单独补一份聊天 WebSocket 升级方案，明确协议、灰度和 fallback 设计
 5. 在移动端适配开始前，先冻结 `Release 1.1` 的核心页面清单，避免范围失控

@@ -7,8 +7,18 @@ export interface LoginRequest {
 
 export interface DingtalkConfig {
   enabled: boolean
+  org_id?: string | null
   app_key: string
   redirect_uri: string
+}
+
+export interface DingtalkLoginOption {
+  org_id: string
+  org_name: string
+}
+
+export interface DingtalkLoginOptionsResponse {
+  organizations: DingtalkLoginOption[]
 }
 
 export interface TokenResponse {
@@ -30,6 +40,8 @@ export interface UserInfo {
   org_id: string | null
   department_ids: string[]
   role_ids: string[]
+  dingtalk_bound?: boolean
+  dingtalk_sync_status?: string | null
 }
 
 // Soul
@@ -73,6 +85,7 @@ export interface SoulResponse {
   memory: string
   owner_id: string
   org_id: string | null
+  visibility: string
   created_at: string
   updated_at: string
 }
@@ -83,6 +96,10 @@ export interface SoulListResponse {
   version: number
   template_id: string | null
   owner_id: string
+  owner_display_name?: string | null
+  owner_username?: string | null
+  owner_department_ids?: string[]
+  owner_department_names?: string[]
   org_id: string | null
   created_at: string
   updated_at: string
@@ -188,6 +205,7 @@ export interface ShellCreate {
 export interface ShellResponse {
   id: string
   name: string
+  shell_type: string
   agent_type: string
   source: string
   provision: Record<string, unknown>
@@ -198,6 +216,8 @@ export interface ShellResponse {
   health: Record<string, unknown>
   org_id: string | null
   owner_id: string | null
+  ecs_id: string | null
+  soul_id: string | null
   created_at: string
   updated_at: string
 }
@@ -205,10 +225,13 @@ export interface ShellResponse {
 export interface ShellListResponse {
   id: string
   name: string
+  shell_type: string
   agent_type: string
   health: Record<string, unknown>
   org_id: string | null
   owner_id: string | null
+  ecs_id: string | null
+  soul_id: string | null
   created_at: string
   updated_at: string
 }
@@ -266,6 +289,37 @@ export interface UserListResponse {
   created_at: string
 }
 
+export type UserResourceType = 'soul' | 'shell' | 'openclaw' | 'template' | 'skill'
+export type UserResourceGroupType =
+  | 'souls'
+  | 'shells'
+  | 'openclaw_instances'
+  | 'templates'
+  | 'skills'
+
+export interface UserResourceSummary {
+  id: string
+  resource_type: UserResourceType
+  name: string
+  subtitle: string | null
+  status: string | null
+  created_at: string
+  updated_at: string | null
+  extra: Record<string, unknown>
+}
+
+export interface UserResourceGroupResponse {
+  group_type: UserResourceGroupType
+  label: string
+  count: number
+  items: UserResourceSummary[]
+}
+
+export interface UserResourceOverviewResponse {
+  user: UserResponse
+  groups: UserResourceGroupResponse[]
+}
+
 // Org & Department
 export interface OrgResponse {
   id: string
@@ -292,6 +346,54 @@ export interface DepartmentResponse {
   parent_id: string | null
   sort_order: number
   leader_user_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type DingtalkLoginPolicy = 'synced_only' | 'auto_create_within_org'
+
+export interface OrgDingtalkConfigResponse {
+  id: string
+  org_id: string
+  enabled: boolean
+  app_key: string
+  redirect_uri: string
+  login_policy: DingtalkLoginPolicy
+  corp_id: string | null
+  has_secret: boolean
+  app_secret_masked: string
+  last_verified_at: string | null
+  last_verified_result_json: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface OrgDingtalkConfigUpsert {
+  enabled: boolean
+  app_key: string
+  app_secret?: string | null
+  redirect_uri: string
+  login_policy: DingtalkLoginPolicy
+  corp_id?: string | null
+}
+
+export interface DingtalkConfigVerifyResponse {
+  ok: boolean
+  detail: string
+  corp_id: string | null
+  checked_at: string
+}
+
+export interface DingtalkSyncJobResponse {
+  id: string
+  org_id: string
+  trigger_mode: string
+  status: string
+  started_by: string | null
+  started_at: string | null
+  finished_at: string | null
+  summary_json: Record<string, unknown>
+  error_message: string | null
   created_at: string
   updated_at: string
 }
@@ -441,6 +543,61 @@ export interface OpenClawInstanceListResponse {
   bridge_connected: boolean
   model_provider: string | null
   model_name: string | null
+}
+
+export type OpenClawJsonConfigMode = 'generated' | 'manual'
+
+export interface OpenClawFeishuChannelConfig {
+  enabled: boolean
+  app_id: string
+  app_secret: string
+  bot_name: string | null
+  domain: string | null
+  connection_mode: 'websocket' | 'webhook'
+  verification_token: string | null
+  encrypt_key: string | null
+  dm_policy: 'pairing' | 'allowlist' | 'open' | 'disabled'
+  allow_from: string[]
+  group_policy: 'open' | 'allowlist' | 'disabled'
+  group_allow_from: string[]
+}
+
+export interface OpenClawDiscordChannelConfig {
+  enabled: boolean
+  token: string
+  dm_policy: 'open' | 'allowlist' | 'disabled'
+  allow_from: string[]
+  group_mode: 'open' | 'disabled'
+  require_mention: boolean
+}
+
+export interface OpenClawDingtalkChannelConfig {
+  enabled: boolean
+  client_id: string
+  client_secret: string
+  session_timeout_ms: number
+}
+
+export interface OpenClawChannelSettings {
+  feishu: OpenClawFeishuChannelConfig
+  discord: OpenClawDiscordChannelConfig
+  dingtalk: OpenClawDingtalkChannelConfig
+}
+
+export interface OpenClawChannelSettingsResponse extends OpenClawChannelSettings {
+  remote_synced: boolean
+  remote_sync_error: string | null
+  remote_path: string | null
+}
+
+export interface OpenClawJsonConfigResponse {
+  mode: OpenClawJsonConfigMode
+  generated_config: Record<string, unknown>
+  manual_config: Record<string, unknown> | null
+  effective_config: Record<string, unknown>
+  remote_synced: boolean
+  remote_sync_error: string | null
+  remote_path: string | null
 }
 
 // Chat

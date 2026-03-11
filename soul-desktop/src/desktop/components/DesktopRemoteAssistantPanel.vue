@@ -6,20 +6,23 @@ import {
   NButton,
   NEmpty,
   NInput,
-  NModal,
-  NScrollbar,
+  NSelect,
+  NSpin,
   NTag,
+  NTooltip,
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
+  DesktopRemoteInstanceModelBinding,
   DesktopMessage,
   DesktopSession,
   DesktopWorkspace,
 } from '../types'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopIcon from './DesktopIcon.vue'
 import {
   deriveRemoteUploadDir,
   resolveRemoteSessionId,
@@ -30,10 +33,46 @@ const props = defineProps<{
   workspace: DesktopWorkspace
   currentEntry?: DesktopFileEntry | null
   initialSessionId?: string | null
+  initialModelFullName?: string | null
 }>()
+
+interface MentionSuggestionOption {
+  key: string
+  name: string
+  path: string
+  isDir: boolean
+}
+
+interface ComposerMentionContext {
+  replaceStart: number
+  replaceEnd: number
+  directory: string
+  search: string
+}
+
+type SlashCommandScope = 'root' | 'model'
+
+interface SlashSuggestionOption {
+  key: string
+  command: string
+  label: string
+  description: string
+  insertText: string
+  scope: SlashCommandScope
+  hasChildren?: boolean
+  badge?: string | null
+}
+
+interface ComposerSlashContext {
+  replaceStart: number
+  replaceEnd: number
+  scope: SlashCommandScope
+  search: string
+}
 
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
+  (e: 'model-changed', modelFullName: string | null): void
   (e: 'files-changed'): void
 }>()
 
@@ -48,23 +87,51 @@ const remoteSessions = ref<Array<{
   lastMessageAt: string | null
   firstMessage: string | null
 }>>([])
+const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
+const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
-const logSummary = ref('')
 const liveRemoteReply = ref('')
 const loading = ref(false)
+const refreshing = ref(false)
+const loadingModels = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
 const streamStatus = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
+const awaitingRemoteReply = ref(false)
+const slowRemoteReply = ref(false)
+const pendingReplyMessageId = ref<string | null>(null)
+const pendingReplySessionKey = ref<string | null>(null)
 const composer = ref('')
-const renameSessionVisible = ref(false)
 const deleteSessionVisible = ref(false)
 const renamingSession = ref(false)
 const deletingSession = ref(false)
-const renameSessionTitle = ref('')
-const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
+const editingSessionKey = ref('')
+const editingSessionTitle = ref('')
+const messageViewportRef = ref<HTMLElement | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
+const composerFieldRef = ref<HTMLElement | null>(null)
+const mentionListRef = ref<HTMLElement | null>(null)
+const remoteModelError = ref('')
+const mentionOpen = ref(false)
+const mentionLoading = ref(false)
+const mentionError = ref('')
+const mentionDirectory = ref('')
+const mentionSearch = ref('')
+const mentionReplaceStart = ref(-1)
+const mentionReplaceEnd = ref(-1)
+const mentionSuggestions = ref<MentionSuggestionOption[]>([])
+const mentionHighlightedIndex = ref(0)
+const slashListRef = ref<HTMLElement | null>(null)
+const slashOpen = ref(false)
+const slashScope = ref<SlashCommandScope>('root')
+const slashSearch = ref('')
+const slashReplaceStart = ref(-1)
+const slashReplaceEnd = ref(-1)
+const slashHighlightedIndex = ref(0)
+const slashSuggestions = ref<SlashSuggestionOption[]>([])
+const dropzoneActive = ref(false)
 const pendingAttachments = ref<
   Array<{
     type: 'image' | 'file'
@@ -77,15 +144,172 @@ const pendingAttachments = ref<
 const streamChannelId = crypto.randomUUID()
 
 let unsubscribeCloud: (() => void) | null = null
+let slowReplyTimer: number | null = null
+let replyPollTimer: number | null = null
+let ignoreNextSessionWatch = false
+let mentionLoadToken = 0
+let skipNextMentionCursorSync = false
+let dropzoneDepth = 0
+
+const mentionDirectoryCache = new Map<string, DesktopFileEntry[]>()
 
 const currentLocalSession = computed(
   () =>
     localSessions.value.find((item) => item.backendSessionKey === currentSessionKey.value) || null,
 )
 
-const currentRemoteSession = computed(
-  () => remoteSessions.value.find((item) => item.sessionKey === currentSessionKey.value) || null,
+const modelOptions = computed(() =>
+  remoteInstanceModels.value.map((item) => ({
+    label: item.providerDisplayName
+      ? `${item.displayName} · ${item.providerDisplayName}`
+      : item.displayName,
+    value: item.fullName,
+  })),
 )
+
+const composerStatusText = computed(() => {
+  const parts = []
+  if (pendingAttachments.value.length) {
+    parts.push(`已附加 ${pendingAttachments.value.length} 项`)
+  }
+  const mentionedPaths = extractMentionedRemotePaths(composer.value)
+  if (mentionedPaths.length) {
+    parts.push(`@文件 ${mentionedPaths.length} 项`)
+  }
+  if (props.currentEntry && !props.currentEntry.isDir) {
+    parts.push(`当前文件：${props.currentEntry.name}`)
+  }
+  return parts.join(' · ')
+})
+
+const pendingReplyNotice = computed(() => {
+  if (!awaitingRemoteReply.value) return ''
+  return slowRemoteReply.value
+    ? '远程实例已经收到消息，Gemini 这次响应较慢，我会继续自动刷新结果。'
+    : '远程实例已经收到消息，正在等待模型回复。'
+})
+
+const mentionDirectoryLabel = computed(() => (mentionDirectory.value ? `/${mentionDirectory.value}` : '/'))
+
+const highlightedMention = computed(
+  () => mentionSuggestions.value[mentionHighlightedIndex.value] || null,
+)
+
+const slashCommandCatalog = computed<SlashSuggestionOption[]>(() => {
+  const builtins: SlashSuggestionOption[] = [
+    {
+      key: 'slash-commands',
+      command: '/commands',
+      label: '/commands',
+      description: '让当前远程实例列出可用 slash 命令',
+      insertText: '/commands',
+      scope: 'root',
+      badge: '实例',
+    },
+    {
+      key: 'slash-help',
+      command: '/help',
+      label: '/help',
+      description: '查看当前远程实例的帮助信息',
+      insertText: '/help',
+      scope: 'root',
+      badge: '实例',
+    },
+    {
+      key: 'slash-agents',
+      command: '/agents',
+      label: '/agents',
+      description: '查看当前远程实例可用的 agents',
+      insertText: '/agents',
+      scope: 'root',
+      badge: '实例',
+    },
+    {
+      key: 'slash-model',
+      command: '/model',
+      label: '/model',
+      description: '切换当前远程实例的模型，候选项来自这台实例',
+      insertText: '/model ',
+      scope: 'root',
+      hasChildren: true,
+      badge: remoteInstanceModels.value.length ? `${remoteInstanceModels.value.length} 模型` : '模型',
+    },
+  ]
+
+  const modelCommands = remoteInstanceModels.value.map((item) => ({
+    key: `slash-model-${item.fullName}`,
+    command: '/model',
+    label: item.displayName,
+    description: item.providerDisplayName
+      ? `${item.fullName} · ${item.providerDisplayName}`
+      : item.fullName,
+    insertText: `/model ${item.fullName}`,
+    scope: 'model' as const,
+    badge: item.isDefault ? '默认' : null,
+  }))
+
+  return [...builtins, ...modelCommands]
+})
+
+const highlightedSlash = computed(
+  () => slashSuggestions.value[slashHighlightedIndex.value] || null,
+)
+
+const isSlashCommandMode = computed(() => composer.value.trimStart().startsWith('/'))
+
+const slashCommandNotice = computed(() => {
+  if (!isSlashCommandMode.value) return ''
+  if (pendingAttachments.value.length) {
+    return 'Slash 命令会直接发送到当前远程实例，请先移除附件后再发送。'
+  }
+  return 'Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。'
+})
+
+function toCachedRemoteSession(session: DesktopSession) {
+  return {
+    sessionKey: session.backendSessionKey || session.sessionId,
+    title: session.title || null,
+    messageCount: 0,
+    lastMessageAt: session.updatedAt || session.createdAt || null,
+    firstMessage: null,
+  }
+}
+
+function setCurrentSessionKeySilently(sessionKey: string) {
+  if (currentSessionKey.value === sessionKey) return
+  ignoreNextSessionWatch = true
+  currentSessionKey.value = sessionKey
+}
+
+async function hydrateFromLocalCache() {
+  const cachedSessions = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
+    (item) => item.backendSessionKey,
+  )
+  localSessions.value = cachedSessions
+  remoteSessions.value = cachedSessions.map((item) => toCachedRemoteSession(item))
+
+  const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, cachedSessions)
+  const currentExists = cachedSessions.some((item) => item.backendSessionKey === currentSessionKey.value)
+  const nextSessionKey =
+    (currentExists ? currentSessionKey.value : restoredKey || cachedSessions[0]?.backendSessionKey || '') ||
+    ''
+
+  setCurrentSessionKeySilently(nextSessionKey)
+
+  if (nextSessionKey) {
+    const cachedSession = cachedSessions.find((item) => item.backendSessionKey === nextSessionKey) || null
+    chatMessages.value = cachedSession
+      ? await desktopApi.sessions.listMessages(cachedSession.sessionId)
+      : []
+    if (chatMessages.value.length) {
+      scrollToBottom(true)
+    }
+  } else {
+    chatMessages.value = []
+  }
+
+  syncSelectedSession()
+}
 
 function syncSelectedSession() {
   emit('session-changed', resolveRemoteSessionId(currentSessionKey.value, localSessions.value))
@@ -94,6 +318,14 @@ function syncSelectedSession() {
 function formatTime(iso: string | null) {
   if (!iso) return ''
   return new Date(iso).toLocaleString()
+}
+
+function getSessionDisplayTitle(session: {
+  title: string | null
+  firstMessage: string | null
+  sessionKey: string
+}) {
+  return session.title || session.firstMessage || session.sessionKey
 }
 
 function renderMarkdown(content: string) {
@@ -107,28 +339,668 @@ function renderMarkdown(content: string) {
 function scrollToBottom(force = false) {
   nextTick(() => {
     messageEndRef.value?.scrollIntoView({ block: 'end', behavior: force ? 'auto' : 'smooth' })
-    scrollbarRef.value?.scrollTo({
-      top: Number.MAX_SAFE_INTEGER,
-      behavior: force ? 'auto' : 'smooth',
-    })
+    const viewport = messageViewportRef.value
+    if (viewport) {
+      viewport.scrollTo({
+        top: viewport.scrollHeight,
+        behavior: force ? 'auto' : 'smooth',
+      })
+    }
   })
+}
+
+function getComposerTextarea() {
+  return composerFieldRef.value?.querySelector('textarea') || null
+}
+
+function closeSlashSuggestions() {
+  slashOpen.value = false
+  slashScope.value = 'root'
+  slashSearch.value = ''
+  slashReplaceStart.value = -1
+  slashReplaceEnd.value = -1
+  slashHighlightedIndex.value = 0
+  slashSuggestions.value = []
+}
+
+function closeMentionSuggestions() {
+  mentionLoadToken += 1
+  mentionOpen.value = false
+  mentionLoading.value = false
+  mentionError.value = ''
+  mentionDirectory.value = ''
+  mentionSearch.value = ''
+  mentionReplaceStart.value = -1
+  mentionReplaceEnd.value = -1
+  mentionSuggestions.value = []
+  mentionHighlightedIndex.value = 0
+}
+
+function parseComposerSlashContext(text: string, caret: number): ComposerSlashContext | null {
+  const leadingWhitespaceLength = text.match(/^\s*/)?.[0].length || 0
+  const trimmedStart = text.slice(leadingWhitespaceLength)
+
+  if (!trimmedStart.startsWith('/')) return null
+  if (trimmedStart.includes('\n')) return null
+  if (caret < leadingWhitespaceLength + 1) return null
+
+  const commandText = text.slice(leadingWhitespaceLength, caret)
+  if (!commandText.startsWith('/')) return null
+
+  const content = commandText.slice(1)
+  const spaceIndex = content.indexOf(' ')
+
+  if (spaceIndex < 0) {
+    return {
+      replaceStart: leadingWhitespaceLength,
+      replaceEnd: text.length,
+      scope: 'root',
+      search: content.trim(),
+    }
+  }
+
+  const commandName = content.slice(0, spaceIndex).trim().toLowerCase()
+  const remainder = content.slice(spaceIndex + 1)
+
+  if (commandName === 'model') {
+    return {
+      replaceStart: leadingWhitespaceLength,
+      replaceEnd: text.length,
+      scope: 'model',
+      search: remainder.trim(),
+    }
+  }
+
+  return null
+}
+
+function resolveSlashModelSelection(text: string) {
+  const normalized = String(text || '').trim()
+  if (!normalized.startsWith('/')) return null
+
+  const withoutSlash = normalized.slice(1).trim()
+  const spaceIndex = withoutSlash.indexOf(' ')
+  if (spaceIndex < 0) return null
+
+  const commandName = withoutSlash.slice(0, spaceIndex).trim().toLowerCase()
+  if (commandName !== 'model') return null
+
+  const rawTarget = withoutSlash.slice(spaceIndex + 1).trim().toLowerCase()
+  if (!rawTarget) return null
+
+  const exactMatch =
+    remoteInstanceModels.value.find((item) => item.fullName.toLowerCase() === rawTarget) ||
+    remoteInstanceModels.value.find((item) => item.modelName.toLowerCase() === rawTarget) ||
+    remoteInstanceModels.value.find((item) => item.displayName.toLowerCase() === rawTarget)
+
+  return exactMatch?.fullName || null
+}
+
+function parseComposerMentionContext(text: string, caret: number): ComposerMentionContext | null {
+  if (caret < 0 || caret > text.length) return null
+  const prefix = text.slice(0, caret)
+  const atIndex = prefix.lastIndexOf('@')
+  if (atIndex < 0) return null
+
+  const beforeChar = atIndex > 0 ? text[atIndex - 1] || '' : ''
+  if (beforeChar && !/[\s([{<"'`，。！？、：；（）【】]/.test(beforeChar)) {
+    return null
+  }
+
+  const query = text.slice(atIndex + 1, caret)
+  if (/[\s]/.test(query)) return null
+
+  let replaceEnd = caret
+  while (replaceEnd < text.length && !/\s/.test(text[replaceEnd] || '')) {
+    replaceEnd += 1
+  }
+
+  const normalizedQuery = query.replace(/^\/+/, '')
+  const slashIndex = normalizedQuery.lastIndexOf('/')
+  const directory =
+    slashIndex >= 0 ? normalizedQuery.slice(0, slashIndex).replace(/\/+$/g, '') : ''
+  const search = slashIndex >= 0 ? normalizedQuery.slice(slashIndex + 1) : normalizedQuery
+
+  return {
+    replaceStart: atIndex,
+    replaceEnd,
+    directory,
+    search,
+  }
+}
+
+function rankMentionEntry(entry: DesktopFileEntry, search: string) {
+  const normalizedSearch = search.trim().toLowerCase()
+  if (!normalizedSearch) {
+    return entry.isDir ? 0 : 10
+  }
+
+  const name = entry.name.toLowerCase()
+  const path = entry.relativePath.toLowerCase()
+  const matchRank = name.startsWith(normalizedSearch)
+    ? 0
+    : name.includes(normalizedSearch)
+      ? 1
+      : path.includes(normalizedSearch)
+        ? 2
+        : 99
+
+  return (entry.isDir ? 0 : 10) + matchRank
+}
+
+function extractMentionedRemotePaths(text: string) {
+  const matches = text.matchAll(/(^|[\s([{<"'`，。！？、：；（）【】])@([^\s]+)/g)
+  const unique = new Set<string>()
+  for (const match of matches) {
+    const rawPath = String(match[2] || '')
+      .replace(/^\/+/, '')
+      .replace(/[，。！？、；：,.;!?]+$/g, '')
+      .trim()
+    if (!rawPath || rawPath.endsWith('/')) continue
+    unique.add(rawPath)
+  }
+  return [...unique]
+}
+
+function toMentionSuggestions(entries: DesktopFileEntry[], search: string) {
+  const normalizedSearch = search.trim().toLowerCase()
+  return entries
+    .filter((entry) => {
+      if (!normalizedSearch) return true
+      return (
+        entry.name.toLowerCase().includes(normalizedSearch) ||
+        entry.relativePath.toLowerCase().includes(normalizedSearch)
+      )
+    })
+    .sort((left, right) => {
+      const rankDiff = rankMentionEntry(left, normalizedSearch) - rankMentionEntry(right, normalizedSearch)
+      if (rankDiff !== 0) return rankDiff
+      return left.name.localeCompare(right.name, 'zh-Hans-CN')
+    })
+    .slice(0, 12)
+    .map((entry) => ({
+      key: entry.relativePath,
+      name: entry.name,
+      path: entry.relativePath,
+      isDir: entry.isDir,
+    }))
+}
+
+function toSlashSuggestions(scope: SlashCommandScope, search: string) {
+  const normalizedSearch = search.trim().toLowerCase()
+  return slashCommandCatalog.value
+    .filter((item) => item.scope === scope)
+    .filter((item) => {
+      if (!normalizedSearch) return true
+      return (
+        item.label.toLowerCase().includes(normalizedSearch) ||
+        item.command.toLowerCase().includes(normalizedSearch) ||
+        item.description.toLowerCase().includes(normalizedSearch)
+      )
+    })
+    .sort((left, right) => {
+      if (scope === 'model' && left.badge === '默认' && right.badge !== '默认') return -1
+      if (scope === 'model' && left.badge !== '默认' && right.badge === '默认') return 1
+      return left.label.localeCompare(right.label, 'zh-Hans-CN')
+    })
+}
+
+async function ensureMentionDirectoryEntries(directory = '') {
+  const cacheKey = directory || ''
+  const cached = mentionDirectoryCache.get(cacheKey)
+  if (cached) return cached
+  const entries = await desktopApi.cloud.listFiles(props.workspace.remoteInstanceId || '', cacheKey)
+  mentionDirectoryCache.set(cacheKey, entries)
+  return entries
+}
+
+function scrollSlashOptionIntoView(index: number) {
+  nextTick(() => {
+    const target = slashListRef.value?.querySelector<HTMLElement>(
+      `[data-slash-option-index="${index}"]`,
+    )
+    target?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function refreshSlashSuggestions(selectionStart?: number | null) {
+  const textarea = getComposerTextarea()
+  const caret = selectionStart ?? textarea?.selectionStart ?? composer.value.length
+  const context = parseComposerSlashContext(composer.value, caret)
+  if (!context) {
+    closeSlashSuggestions()
+    return false
+  }
+
+  slashOpen.value = true
+  slashScope.value = context.scope
+  slashSearch.value = context.search
+  slashReplaceStart.value = context.replaceStart
+  slashReplaceEnd.value = context.replaceEnd
+  slashSuggestions.value = toSlashSuggestions(context.scope, context.search)
+  slashHighlightedIndex.value = 0
+  closeMentionSuggestions()
+  return true
+}
+
+function scrollMentionOptionIntoView(index: number) {
+  nextTick(() => {
+    const target = mentionListRef.value?.querySelector<HTMLElement>(
+      `[data-mention-option-index="${index}"]`,
+    )
+    target?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+async function refreshMentionSuggestions(selectionStart?: number | null) {
+  if (!props.workspace.remoteInstanceId || !cloudSession.value?.loggedIn) {
+    closeMentionSuggestions()
+    return
+  }
+
+  const textarea = getComposerTextarea()
+  const caret = selectionStart ?? textarea?.selectionStart ?? composer.value.length
+  const context = parseComposerMentionContext(composer.value, caret)
+  if (!context) {
+    closeMentionSuggestions()
+    return
+  }
+
+  mentionOpen.value = true
+  mentionLoading.value = true
+  mentionError.value = ''
+  mentionDirectory.value = context.directory
+  mentionSearch.value = context.search
+  mentionReplaceStart.value = context.replaceStart
+  mentionReplaceEnd.value = context.replaceEnd
+  mentionHighlightedIndex.value = 0
+
+  const currentToken = ++mentionLoadToken
+  try {
+    const entries = await ensureMentionDirectoryEntries(context.directory)
+    if (currentToken !== mentionLoadToken) return
+    mentionSuggestions.value = toMentionSuggestions(entries, context.search)
+  } catch (error) {
+    if (currentToken !== mentionLoadToken) return
+    mentionSuggestions.value = []
+    mentionError.value = error instanceof Error ? error.message : '加载工作区文件建议失败'
+  } finally {
+    if (currentToken === mentionLoadToken) {
+      mentionLoading.value = false
+    }
+  }
+}
+
+function scheduleMentionRefresh(selectionStart?: number | null) {
+  window.requestAnimationFrame(() => {
+    refreshMentionSuggestions(selectionStart).catch(() => {})
+  })
+}
+
+function scheduleComposerSuggestionRefresh(selectionStart?: number | null) {
+  window.requestAnimationFrame(() => {
+    if (refreshSlashSuggestions(selectionStart)) return
+    refreshMentionSuggestions(selectionStart).catch(() => {})
+  })
+}
+
+function updateComposerSelection(position: number) {
+  nextTick(() => {
+    const textarea = getComposerTextarea()
+    if (!textarea) return
+    textarea.focus()
+    textarea.setSelectionRange(position, position)
+  })
+}
+
+function applyMentionSuggestion(
+  suggestion: MentionSuggestionOption,
+  options?: { browseChildren?: boolean },
+) {
+  const browseChildren = Boolean(options?.browseChildren && suggestion.isDir)
+  const token = suggestion.isDir ? `@${suggestion.path}/` : `@${suggestion.path}`
+  const before = composer.value.slice(0, mentionReplaceStart.value)
+  const after = composer.value.slice(mentionReplaceEnd.value)
+  const spacer =
+    browseChildren || after.startsWith(' ') || after.startsWith('\n') || after.startsWith('\t')
+      ? ''
+      : ' '
+  composer.value = `${before}${token}${spacer}${after}`
+  const nextCursor = `${before}${token}${spacer}`.length
+  updateComposerSelection(nextCursor)
+
+  if (browseChildren) {
+    scheduleMentionRefresh(nextCursor)
+    return
+  }
+
+  closeMentionSuggestions()
+}
+
+function applySlashSuggestion(
+  suggestion: SlashSuggestionOption,
+  options?: { browseChildren?: boolean },
+) {
+  const browseChildren = Boolean(options?.browseChildren && suggestion.hasChildren)
+  const before = composer.value.slice(0, slashReplaceStart.value)
+  const after = browseChildren ? '' : composer.value.slice(slashReplaceEnd.value)
+  composer.value = `${before}${suggestion.insertText}${after}`
+  const nextCursor = `${before}${suggestion.insertText}`.length
+  updateComposerSelection(nextCursor)
+
+  if (browseChildren) {
+    window.requestAnimationFrame(() => {
+      refreshSlashSuggestions(nextCursor)
+    })
+    return
+  }
+
+  closeSlashSuggestions()
+}
+
+function moveMentionHighlight(offset: number) {
+  if (!mentionSuggestions.value.length) return
+  const nextIndex =
+    (mentionHighlightedIndex.value + offset + mentionSuggestions.value.length) %
+    mentionSuggestions.value.length
+  mentionHighlightedIndex.value = nextIndex
+  scrollMentionOptionIntoView(nextIndex)
+}
+
+function moveSlashHighlight(offset: number) {
+  if (!slashSuggestions.value.length) return
+  const nextIndex =
+    (slashHighlightedIndex.value + offset + slashSuggestions.value.length) %
+    slashSuggestions.value.length
+  slashHighlightedIndex.value = nextIndex
+  scrollSlashOptionIntoView(nextIndex)
+}
+
+function handleComposerKeydown(event: KeyboardEvent) {
+  if (slashOpen.value) {
+    if (event.key === 'ArrowDown' && slashSuggestions.value.length) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      moveSlashHighlight(1)
+      return
+    }
+    if (event.key === 'ArrowUp' && slashSuggestions.value.length) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      moveSlashHighlight(-1)
+      return
+    }
+    if (event.key === 'ArrowRight' && highlightedSlash.value?.hasChildren) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      applySlashSuggestion(highlightedSlash.value, { browseChildren: true })
+      return
+    }
+    if ((event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) && highlightedSlash.value) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      applySlashSuggestion(highlightedSlash.value, {
+        browseChildren: highlightedSlash.value.hasChildren,
+      })
+      return
+    }
+    if (event.key === 'Escape') {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      closeSlashSuggestions()
+      return
+    }
+  }
+
+  if (mentionOpen.value) {
+    if (event.key === 'ArrowDown' && mentionSuggestions.value.length) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      moveMentionHighlight(1)
+      return
+    }
+    if (event.key === 'ArrowUp' && mentionSuggestions.value.length) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      moveMentionHighlight(-1)
+      return
+    }
+    if (event.key === 'ArrowRight' && highlightedMention.value?.isDir) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      applyMentionSuggestion(highlightedMention.value, { browseChildren: true })
+      return
+    }
+    if ((event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) && highlightedMention.value) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      applyMentionSuggestion(highlightedMention.value)
+      return
+    }
+    if (event.key === 'Escape') {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      closeMentionSuggestions()
+      return
+    }
+  }
+
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    void sendMessage()
+  }
+}
+
+function handleComposerCursorChange(event?: Event) {
+  if (skipNextMentionCursorSync) {
+    skipNextMentionCursorSync = false
+    return
+  }
+  const target = event?.target as HTMLTextAreaElement | null
+  scheduleComposerSuggestionRefresh(target?.selectionStart ?? null)
+}
+
+function invalidateMentionDirectoryCache() {
+  mentionDirectoryCache.clear()
+  if (mentionOpen.value) {
+    scheduleMentionRefresh()
+  }
+}
+
+function isFileDrag(event: DragEvent) {
+  const types = Array.from(event.dataTransfer?.types || [])
+  return types.includes('Files')
+}
+
+async function extractDroppedLocalPaths(event: DragEvent) {
+  const items = Array.from(event.dataTransfer?.items || [])
+  const directoryKeys = new Set<string>()
+  for (const item of items) {
+    const entry =
+      typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null
+    if (entry?.isDirectory) {
+      directoryKeys.add(entry.name)
+    }
+  }
+
+  const files = Array.from(event.dataTransfer?.files || [])
+  return files
+    .map((file) => ({
+      path: String((file as File & { path?: string }).path || ''),
+      name: file.name,
+    }))
+    .filter((item) => item.path && !directoryKeys.has(item.name))
+    .map((item) => item.path)
+}
+
+async function uploadLocalPaths(localPaths: string[]) {
+  if (!props.workspace.remoteInstanceId || !localPaths.length) return
+  uploading.value = true
+  try {
+    const targetDir = deriveRemoteUploadDir(
+      props.currentEntry || null,
+      props.workspace.remoteRootPath || '',
+    )
+    const result = await desktopApi.cloud.uploadFiles(
+      props.workspace.remoteInstanceId,
+      localPaths,
+      targetDir,
+    )
+    pendingAttachments.value = [
+      ...pendingAttachments.value,
+      ...result.uploaded.map((item) => ({
+        type: 'file' as const,
+        name: item.split('/').pop() || item,
+        path: item,
+        size: 0,
+      })),
+    ]
+    invalidateMentionDirectoryCache()
+    emit('files-changed')
+    message.success(`已上传 ${result.uploaded.length} 个文件`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '上传失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+function resetDropzone() {
+  dropzoneDepth = 0
+  dropzoneActive.value = false
+}
+
+function handleComposerDragEnter(event: DragEvent) {
+  if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
+  event.preventDefault()
+  dropzoneDepth += 1
+  dropzoneActive.value = true
+}
+
+function handleComposerDragOver(event: DragEvent) {
+  if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  dropzoneActive.value = true
+}
+
+function handleComposerDragLeave(event: DragEvent) {
+  if (!isFileDrag(event)) return
+  event.preventDefault()
+  dropzoneDepth = Math.max(0, dropzoneDepth - 1)
+  if (dropzoneDepth === 0) {
+    dropzoneActive.value = false
+  }
+}
+
+async function handleComposerDrop(event: DragEvent) {
+  if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
+  event.preventDefault()
+  resetDropzone()
+  const localPaths = await extractDroppedLocalPaths(event)
+  if (!localPaths.length) {
+    message.warning('当前只支持拖入本地文件，文件夹请先展开后拖入具体文件')
+    return
+  }
+  await uploadLocalPaths(localPaths)
+}
+
+async function resolveMentionAttachments(text: string) {
+  const paths = extractMentionedRemotePaths(text)
+  if (!paths.length || !props.workspace.remoteInstanceId) return []
+
+  const attachments: Array<{
+    type: 'image' | 'file'
+    name: string
+    path: string
+    size: number
+    mimeType?: string | null
+  }> = []
+
+  for (const path of paths) {
+    const slashIndex = path.lastIndexOf('/')
+    const directory = slashIndex >= 0 ? path.slice(0, slashIndex) : ''
+    const targetName = slashIndex >= 0 ? path.slice(slashIndex + 1) : path
+    if (!targetName) continue
+
+    try {
+      const entries = await ensureMentionDirectoryEntries(directory)
+      const entry = entries.find((item) => item.relativePath === path || item.name === targetName)
+      if (!entry || entry.isDir) continue
+      attachments.push({
+        type: 'file',
+        name: entry.name,
+        path: entry.relativePath,
+        size: entry.size,
+      })
+    } catch {
+      // Ignore unresolved mention paths so free text remains usable.
+    }
+  }
+
+  return attachments
 }
 
 async function loadRemoteSessions() {
   remoteSessions.value = await desktopApi.cloud.listChatSessions(
     props.workspace.remoteInstanceId || '',
   )
-  localSessions.value = await desktopApi.sessions.list(props.workspace.workspaceId)
+  localSessions.value = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
+    (item) => item.backendSessionKey,
+  )
 
   const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, localSessions.value)
   const currentExists = remoteSessions.value.some((item) => item.sessionKey === currentSessionKey.value)
   if (!currentExists) {
-    currentSessionKey.value =
+    setCurrentSessionKeySilently(
       (restoredKey && remoteSessions.value.some((item) => item.sessionKey === restoredKey)
         ? restoredKey
-        : remoteSessions.value[0]?.sessionKey) || ''
+        : remoteSessions.value[0]?.sessionKey) || '',
+    )
   }
   syncSelectedSession()
+}
+
+async function loadRemoteInstanceModels() {
+  if (!props.workspace.remoteInstanceId) {
+    remoteInstanceModels.value = []
+    currentModelFullName.value = null
+    remoteModelError.value = ''
+    return
+  }
+  loadingModels.value = true
+  remoteModelError.value = ''
+  try {
+    const bindings = await desktopApi.cloud.listRemoteInstanceModels(
+      props.workspace.remoteInstanceId,
+    )
+    remoteInstanceModels.value = bindings.filter((item) => item.fullName)
+    const rememberedModel =
+      props.initialModelFullName &&
+      remoteInstanceModels.value.some((item) => item.fullName === props.initialModelFullName)
+        ? props.initialModelFullName
+        : null
+    const fallbackModel =
+      rememberedModel ||
+      remoteInstanceModels.value.find((item) => item.isDefault)?.fullName ||
+      remoteInstanceModels.value[0]?.fullName ||
+      null
+    if (
+      !currentModelFullName.value ||
+      !remoteInstanceModels.value.some((item) => item.fullName === currentModelFullName.value)
+    ) {
+      currentModelFullName.value = fallbackModel
+    }
+  } catch (error) {
+    remoteInstanceModels.value = []
+    currentModelFullName.value = null
+    remoteModelError.value =
+      error instanceof Error ? error.message : '加载远程实例模型失败'
+  } finally {
+    loadingModels.value = false
+  }
 }
 
 async function loadRemoteMessages() {
@@ -146,68 +1018,147 @@ async function loadRemoteMessages() {
   scrollToBottom(true)
 }
 
-async function loadRemoteLogs() {
-  if (!props.workspace.remoteInstanceId) return
-  const result = await desktopApi.cloud.getRemoteLogSummary(props.workspace.remoteInstanceId)
-  logSummary.value = result.logs
+function clearReplyTimers() {
+  if (slowReplyTimer != null) {
+    window.clearTimeout(slowReplyTimer)
+    slowReplyTimer = null
+  }
+  if (replyPollTimer != null) {
+    window.clearInterval(replyPollTimer)
+    replyPollTimer = null
+  }
+}
+
+function hasReplyAfterPending(messages = chatMessages.value) {
+  if (!pendingReplyMessageId.value || !pendingReplySessionKey.value) return false
+  if (currentSessionKey.value !== pendingReplySessionKey.value) return false
+  const pendingIndex = messages.findIndex((item) => item.messageId === pendingReplyMessageId.value)
+  if (pendingIndex < 0) return false
+  return messages.slice(pendingIndex + 1).some((item) => item.role === 'assistant')
+}
+
+function finishReplyWait() {
+  clearReplyTimers()
+  awaitingRemoteReply.value = false
+  slowRemoteReply.value = false
+  pendingReplyMessageId.value = null
+  pendingReplySessionKey.value = null
+}
+
+function beginReplyWait(messageId: string) {
+  clearReplyTimers()
+  pendingReplyMessageId.value = messageId
+  pendingReplySessionKey.value = currentSessionKey.value
+  awaitingRemoteReply.value = true
+  slowRemoteReply.value = false
+  slowReplyTimer = window.setTimeout(() => {
+    slowRemoteReply.value = true
+  }, 15000)
+  replyPollTimer = window.setInterval(async () => {
+    if (!props.workspace.remoteInstanceId || !currentSessionKey.value) return
+    try {
+      await loadRemoteMessages()
+      if (hasReplyAfterPending()) {
+        finishReplyWait()
+        await loadRemoteSessions()
+      }
+    } catch {
+      // Keep polling until the remote reply lands or the workspace changes.
+    }
+  }, 4000)
 }
 
 async function refresh() {
-  loading.value = true
+  const shouldBlock = !remoteSessions.value.length && !chatMessages.value.length && !liveRemoteReply.value
+  if (shouldBlock) {
+    loading.value = true
+  } else {
+    refreshing.value = true
+  }
   try {
     cloudSession.value = await desktopApi.cloud.getSession()
     if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
-      await loadRemoteSessions()
-      await loadRemoteLogs()
+      await Promise.all([
+        loadRemoteSessions(),
+        loadRemoteInstanceModels(),
+      ])
       if (currentSessionKey.value) {
         await loadRemoteMessages()
       } else {
         chatMessages.value = []
       }
     } else {
-      remoteSessions.value = []
-      localSessions.value = []
-      chatMessages.value = []
-      currentSessionKey.value = ''
-      logSummary.value = ''
+      remoteInstanceModels.value = []
+      currentModelFullName.value = null
+      remoteModelError.value = ''
       syncSelectedSession()
     }
   } finally {
     loading.value = false
+    refreshing.value = false
   }
 }
 
-async function startStream() {
-  if (!props.workspace.remoteInstanceId || !currentSessionKey.value) return
+async function startStream(sessionKey = currentSessionKey.value) {
+  if (!props.workspace.remoteInstanceId || !sessionKey) return
   await desktopApi.cloud.stopChatStream(streamChannelId)
   streamStatus.value = 'connecting'
   liveRemoteReply.value = ''
   await desktopApi.cloud.startChatStream(
     props.workspace.remoteInstanceId,
-    currentSessionKey.value,
+    sessionKey,
     streamChannelId,
   )
 }
 
 async function sendMessage() {
   if (!props.workspace.remoteInstanceId) return
+  if (awaitingRemoteReply.value) {
+    message.warning('上一条远程消息还在处理中，请等待当前回复返回')
+    return
+  }
   const content = composer.value.trim()
-  if (!content && pendingAttachments.value.length === 0) return
+  const slashMode = content.startsWith('/')
+  const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
+  if (slashMode && pendingAttachments.value.length) {
+    message.warning('Slash 命令不能和附件一起发送，请先移除附件')
+    return
+  }
+  const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
+  const attachments = [...pendingAttachments.value, ...autoMentionAttachments].filter(
+    (attachment, index, list) => list.findIndex((item) => item.path === attachment.path) === index,
+  )
+  if (!content && attachments.length === 0) return
   sending.value = true
+  closeSlashSuggestions()
+  closeMentionSuggestions()
   try {
+    const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
+    if (!currentSessionKey.value) {
+      setCurrentSessionKeySilently(sessionKey)
+    }
+    await startStream(sessionKey)
     const result = await desktopApi.cloud.sendChatMessage({
       instanceId: props.workspace.remoteInstanceId,
-      sessionKey: currentSessionKey.value || undefined,
+      sessionKey,
       message: content || '（发送了附件）',
-      attachments: pendingAttachments.value,
+      model: slashMode ? null : currentModelFullName.value,
+      attachments,
     })
     composer.value = ''
     pendingAttachments.value = []
-    currentSessionKey.value = result.sessionKey
+    if (slashSelectedModel) {
+      currentModelFullName.value = slashSelectedModel
+    }
+    setCurrentSessionKeySilently(result.sessionKey)
+    beginReplyWait(result.messageId)
     await loadRemoteSessions()
-    await startStream()
     await loadRemoteMessages()
+    if (hasReplyAfterPending()) {
+      finishReplyWait()
+    }
   } catch (error) {
+    finishReplyWait()
     message.error(error instanceof Error ? error.message : '发送失败')
   } finally {
     sending.value = false
@@ -215,56 +1166,19 @@ async function sendMessage() {
 }
 
 function startNewSession() {
-  currentSessionKey.value = ''
+  finishReplyWait()
+  setCurrentSessionKeySilently('')
   chatMessages.value = []
   liveRemoteReply.value = ''
   streamStatus.value = 'idle'
   syncSelectedSession()
 }
 
-function attachCurrentRemoteFile() {
-  const entry = props.currentEntry
-  if (!entry || entry.isDir) return
-  if (pendingAttachments.value.some((item) => item.path === entry.relativePath)) return
-  pendingAttachments.value = [
-    ...pendingAttachments.value,
-    {
-      type: 'file',
-      name: entry.name,
-      path: entry.relativePath,
-      size: entry.size,
-    },
-  ]
-}
-
 async function uploadLocalFiles() {
   if (!props.workspace.remoteInstanceId) return
   const localPaths = await desktopApi.app.selectFiles()
   if (!localPaths.length) return
-  uploading.value = true
-  try {
-    const targetDir = deriveRemoteUploadDir(props.currentEntry || null, props.workspace.remoteRootPath || '')
-    const result = await desktopApi.cloud.uploadFiles(
-      props.workspace.remoteInstanceId,
-      localPaths,
-      targetDir,
-    )
-    pendingAttachments.value = [
-      ...pendingAttachments.value,
-      ...result.uploaded.map((item) => ({
-        type: 'file' as const,
-        name: item.split('/').pop() || item,
-        path: item,
-        size: 0,
-      })),
-    ]
-    emit('files-changed')
-    message.success(`已上传 ${result.uploaded.length} 个文件`)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '上传失败')
-  } finally {
-    uploading.value = false
-  }
+  await uploadLocalPaths(localPaths)
 }
 
 async function downloadAttachment(attachment: {
@@ -286,23 +1200,53 @@ function removeAttachment(targetPath: string) {
   pendingAttachments.value = pendingAttachments.value.filter((item) => item.path !== targetPath)
 }
 
-function openRenameSession() {
-  if (!currentRemoteSession.value) return
-  renameSessionTitle.value = currentRemoteSession.value.title || currentRemoteSession.value.firstMessage || ''
-  renameSessionVisible.value = true
+function cancelInlineRename() {
+  editingSessionKey.value = ''
+  editingSessionTitle.value = ''
 }
 
-async function submitRenameSession() {
-  if (!props.workspace.remoteInstanceId || !currentSessionKey.value || !renameSessionTitle.value.trim()) return
+function openDeleteSession(sessionKey: string) {
+  currentSessionKey.value = sessionKey
+  deleteSessionVisible.value = true
+}
+
+function startInlineRename(session: {
+  sessionKey: string
+  title: string | null
+  firstMessage: string | null
+}) {
+  if (session.sessionKey !== currentSessionKey.value) return
+  editingSessionKey.value = session.sessionKey
+  editingSessionTitle.value = getSessionDisplayTitle(session)
+  nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('[data-inline-session-rename="true"]')
+    input?.focus()
+    input?.select()
+  })
+}
+
+async function submitInlineRename() {
+  if (!props.workspace.remoteInstanceId || !editingSessionKey.value) return
+  const sessionKey = editingSessionKey.value
+  const title = editingSessionTitle.value.trim()
+  const session = remoteSessions.value.find((item) => item.sessionKey === sessionKey)
+  if (!session) {
+    cancelInlineRename()
+    return
+  }
+  if (!title || title === getSessionDisplayTitle(session)) {
+    cancelInlineRename()
+    return
+  }
   renamingSession.value = true
   try {
     await desktopApi.cloud.renameChatSession(
       props.workspace.remoteInstanceId,
-      currentSessionKey.value,
-      renameSessionTitle.value.trim(),
+      sessionKey,
+      title,
     )
-    renameSessionVisible.value = false
     await loadRemoteSessions()
+    cancelInlineRename()
     message.success('远程会话标题已更新')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '更新远程会话标题失败')
@@ -371,39 +1315,98 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
   if (event.type === 'message') {
     liveRemoteReply.value = ''
     streamStatus.value = 'idle'
-    loadRemoteMessages().catch(() => {})
+    loadRemoteMessages()
+      .then(() => {
+        if (hasReplyAfterPending()) {
+          finishReplyWait()
+        }
+      })
+      .catch(() => {})
     loadRemoteSessions().catch(() => {})
     return
   }
   if (event.type === 'error') {
     streamStatus.value = 'error'
+    finishReplyWait()
     message.error(String(event.payload.message || '远程消息流异常'))
   }
 }
 
 watch(
+  () => composer.value,
+  () => {
+    scheduleComposerSuggestionRefresh()
+  },
+)
+
+watch(
   () => currentSessionKey.value,
   (sessionKey) => {
+    if (ignoreNextSessionWatch) {
+      ignoreNextSessionWatch = false
+      syncSelectedSession()
+      if (!sessionKey) {
+        finishReplyWait()
+        chatMessages.value = []
+        liveRemoteReply.value = ''
+        streamStatus.value = 'idle'
+        desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+      }
+      return
+    }
     syncSelectedSession()
+    if (editingSessionKey.value && editingSessionKey.value !== sessionKey) {
+      cancelInlineRename()
+    }
+    if (pendingReplySessionKey.value && sessionKey !== pendingReplySessionKey.value) {
+      finishReplyWait()
+    }
     if (!sessionKey) {
+      finishReplyWait()
       chatMessages.value = []
       liveRemoteReply.value = ''
       streamStatus.value = 'idle'
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
       return
     }
+    desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+    streamStatus.value = 'idle'
     loadRemoteMessages().catch(() => {})
-    startStream().catch(() => {})
+  },
+)
+
+watch(
+  () => currentModelFullName.value,
+  (modelFullName) => {
+    emit('model-changed', modelFullName || null)
   },
 )
 
 watch(
   () => props.workspace.workspaceId,
   () => {
-    currentSessionKey.value = ''
+    setCurrentSessionKeySilently('')
+    remoteSessions.value = []
+    localSessions.value = []
+    chatMessages.value = []
+    currentModelFullName.value = null
+    remoteInstanceModels.value = []
+    remoteModelError.value = ''
     pendingAttachments.value = []
+    resetDropzone()
+    mentionDirectoryCache.clear()
+    closeSlashSuggestions()
+    closeMentionSuggestions()
     liveRemoteReply.value = ''
-    refresh().catch(() => {})
+    composer.value = ''
+    finishReplyWait()
+    streamStatus.value = 'idle'
+    desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+    hydrateFromLocalCache()
+      .catch(() => {})
+      .finally(() => {
+        refresh().catch(() => {})
+      })
   },
   { immediate: true },
 )
@@ -414,6 +1417,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unsubscribeCloud?.()
+  clearReplyTimers()
+  resetDropzone()
+  mentionDirectoryCache.clear()
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
 })
 </script>
@@ -430,18 +1436,37 @@ onBeforeUnmount(() => {
           </NTag>
         </div>
       </div>
-      <div class="flex shrink-0 gap-1">
-        <NButton size="small" tertiary @click="refresh">刷新</NButton>
-        <NButton size="small" tertiary :disabled="!currentSessionKey" @click="exportHandoff">
+      <div class="flex shrink-0 items-center">
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!currentSessionKey"
+              title="导出交接"
+              @click="exportHandoff"
+            >
+              <template #icon>
+                <DesktopIcon name="handoff" :size="14" />
+              </template>
+            </NButton>
+          </template>
           导出交接
-        </NButton>
+        </NTooltip>
       </div>
     </div>
 
     <NAlert v-if="!cloudSession?.loggedIn" type="warning" class="m-4 mb-0">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <span>当前未登录云端账号，请先去设置页完成登录。</span>
-        <NButton size="small" tertiary @click="router.push('/desktop/settings')">去设置页</NButton>
+        <span>当前未登录云端账号，请先完成云端登录后再继续远程协作。</span>
+        <NButton
+          size="small"
+          tertiary
+          @click="router.push({ path: '/desktop/login', query: { redirect: `/desktop/workspaces/${props.workspace.workspaceId}` } })"
+        >
+          去登录页
+        </NButton>
       </div>
     </NAlert>
 
@@ -449,9 +1474,8 @@ onBeforeUnmount(() => {
       <div class="flex w-[220px] shrink-0 flex-col border-r border-[var(--desktop-border)] bg-[rgba(246,241,234,0.65)]">
         <div class="flex items-center justify-between px-3 py-3">
           <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
-          <NButton size="tiny" tertiary :disabled="!cloudSession?.loggedIn" @click="startNewSession">新建</NButton>
         </div>
-        <div class="flex-1 overflow-auto px-2 pb-2">
+        <div class="desktop-scrollbar flex-1 overflow-y-auto px-2 pb-2">
           <div
             v-for="session in remoteSessions"
             :key="session.sessionKey"
@@ -462,9 +1486,37 @@ onBeforeUnmount(() => {
                 : 'border-transparent bg-transparent hover:border-[var(--desktop-border)] hover:bg-white/80'
             "
             @click="currentSessionKey = session.sessionKey"
+            @dblclick="startInlineRename(session)"
           >
-            <div class="truncate font-medium text-[var(--desktop-text)]">
-              {{ session.title || session.firstMessage || session.sessionKey }}
+            <div class="flex items-start gap-2">
+              <input
+                v-if="editingSessionKey === session.sessionKey"
+                v-model="editingSessionTitle"
+                type="text"
+                data-inline-session-rename="true"
+                class="min-w-0 flex-1 rounded-lg border border-[var(--desktop-border-strong)] bg-white px-2 py-1 text-[13px] font-medium text-[var(--desktop-text)] outline-none"
+                :disabled="renamingSession"
+                @click.stop
+                @dblclick.stop
+                @keydown.enter.prevent="submitInlineRename"
+                @keydown.esc.prevent="cancelInlineRename"
+                @blur="submitInlineRename"
+              />
+              <div
+                v-else
+                class="min-w-0 flex-1 truncate font-medium text-[var(--desktop-text)]"
+              >
+                {{ getSessionDisplayTitle(session) }}
+              </div>
+              <button
+                v-if="session.sessionKey === currentSessionKey"
+                type="button"
+                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
+                title="删除会话"
+                @click.stop="openDeleteSession(session.sessionKey)"
+              >
+                <DesktopIcon name="trash" :size="14" />
+              </button>
             </div>
             <div class="mt-1 text-xs text-[var(--desktop-soft)]">
               {{ session.messageCount }} 条 · {{ formatTime(session.lastMessageAt) }}
@@ -472,52 +1524,47 @@ onBeforeUnmount(() => {
           </div>
           <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程会话" />
         </div>
-        <div class="border-t border-[var(--desktop-border)] px-3 py-3">
-          <div class="flex gap-2">
-            <NButton size="small" tertiary class="flex-1" :disabled="!currentSessionKey" @click="openRenameSession">
-              改标题
-            </NButton>
-            <NButton size="small" tertiary class="flex-1" :disabled="!currentSessionKey" @click="deleteSessionVisible = true">
-              删除
-            </NButton>
-          </div>
-          <div class="mt-3">
-            <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">日志摘要</div>
-            <div class="mt-2 max-h-40 overflow-auto rounded-2xl bg-white/75 p-3 text-xs leading-6 text-[var(--desktop-muted)]">
-              {{ logSummary || '暂无日志摘要' }}
-            </div>
-          </div>
+        <div class="flex items-center gap-1 border-t border-[var(--desktop-border)] px-3 py-2">
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="!cloudSession?.loggedIn"
+                title="新建会话"
+                @click="startNewSession"
+              >
+                <template #icon>
+                  <DesktopIcon name="plus" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            新建会话
+          </NTooltip>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="!cloudSession?.loggedIn"
+                :loading="refreshing || loading"
+                title="刷新会话"
+                @click="refresh"
+              >
+                <template #icon>
+                  <DesktopIcon name="refresh" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            刷新会话
+          </NTooltip>
         </div>
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div class="border-b border-[var(--desktop-border)] px-4 py-3">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="text-sm text-[var(--desktop-muted)]">
-              远程侧只展示消息流、连接状态和附件，不伪造本地任务步骤。
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <NButton size="small" tertiary :disabled="!currentEntry || currentEntry.isDir" @click="attachCurrentRemoteFile">
-                附加当前文件
-              </NButton>
-              <NButton size="small" tertiary :loading="uploading" :disabled="!cloudSession?.loggedIn" @click="uploadLocalFiles">
-                上传本地文件
-              </NButton>
-            </div>
-          </div>
-          <div v-if="pendingAttachments.length" class="mt-3 flex flex-wrap gap-2">
-            <NTag
-              v-for="attachment in pendingAttachments"
-              :key="attachment.path"
-              closable
-              @close="removeAttachment(attachment.path)"
-            >
-              {{ attachment.name }}
-            </NTag>
-          </div>
-        </div>
-
-        <NScrollbar ref="scrollbarRef" class="flex-1 px-4 py-4">
+        <div ref="messageViewportRef" class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4">
           <NSpin :show="loading">
             <NEmpty
               v-if="!chatMessages.length && !liveRemoteReply"
@@ -568,54 +1615,237 @@ onBeforeUnmount(() => {
             </div>
             <div ref="messageEndRef" class="h-px w-full" />
           </NSpin>
-        </NScrollbar>
+        </div>
 
-        <div class="border-t border-[var(--desktop-border)] px-4 py-3">
-          <NInput
-            v-model:value="composer"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 5 }"
-            placeholder="输入消息。支持附加当前远程文件或上传本地文件。"
-            @keydown.enter.prevent="($event.shiftKey ? null : sendMessage())"
-          />
-          <div class="mt-3 flex items-center justify-between gap-3">
-            <div class="text-xs text-[var(--desktop-soft)]">
-              {{
-                currentEntry && !currentEntry.isDir
-                  ? `当前远程文件：${currentEntry.relativePath}`
-                  : '未附加当前文件'
-              }}
+        <div
+          class="relative border-t border-[var(--desktop-border)] px-4 py-3"
+          @dragenter="handleComposerDragEnter"
+          @dragover="handleComposerDragOver"
+          @dragleave="handleComposerDragLeave"
+          @drop="handleComposerDrop"
+        >
+          <div
+            v-if="dropzoneActive"
+            class="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-[24px] border-2 border-dashed border-[rgba(90,164,105,0.55)] bg-[rgba(90,164,105,0.12)] text-sm font-medium text-[var(--desktop-text)] backdrop-blur-sm"
+          >
+            拖动到这里即可上传本地文件
+          </div>
+          <NAlert v-if="remoteModelError" type="warning" class="mb-3">
+            {{ remoteModelError }}
+          </NAlert>
+          <NAlert
+            v-else-if="cloudSession?.loggedIn && !loadingModels && !modelOptions.length"
+            type="warning"
+            class="mb-3"
+          >
+            这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
+          </NAlert>
+          <div v-if="pendingAttachments.length" class="mb-3 flex flex-wrap gap-2">
+            <NTag
+              v-for="attachment in pendingAttachments"
+              :key="attachment.path"
+              closable
+              @close="removeAttachment(attachment.path)"
+            >
+              {{ attachment.name }}
+            </NTag>
+          </div>
+          <div ref="composerFieldRef" class="relative">
+            <div
+              v-if="slashOpen"
+              class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
+            >
+              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
+                <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
+                  Slash Commands
+                </div>
+                <div class="text-xs text-[var(--desktop-soft)]">
+                  {{ slashScope === 'model' ? '当前实例模型' : '当前远程实例' }}
+                </div>
+              </div>
+
+              <div
+                v-if="slashSuggestions.length"
+                ref="slashListRef"
+                class="desktop-scrollbar max-h-64 overflow-y-auto p-2"
+              >
+                <button
+                  v-for="(suggestion, index) in slashSuggestions"
+                  :key="suggestion.key"
+                  type="button"
+                  class="flex w-full items-start gap-3 rounded-2xl px-3 py-2 text-left transition"
+                  :class="
+                    index === slashHighlightedIndex
+                      ? 'bg-[rgba(90,164,105,0.12)] text-[var(--desktop-text)]'
+                      : 'text-[var(--desktop-text)] hover:bg-[rgba(36,31,28,0.05)]'
+                  "
+                  :data-slash-option-index="index"
+                  @mousedown.prevent
+                  @click="
+                    applySlashSuggestion(suggestion, {
+                      browseChildren: Boolean(suggestion.hasChildren),
+                    })
+                  "
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <div class="truncate text-sm font-medium">
+                        {{ suggestion.label }}
+                      </div>
+                      <NTag v-if="suggestion.badge" size="small" :bordered="false" type="info">
+                        {{ suggestion.badge }}
+                      </NTag>
+                    </div>
+                    <div class="mt-1 text-xs text-[var(--desktop-soft)]">
+                      {{ suggestion.description }}
+                    </div>
+                  </div>
+                  <div
+                    v-if="suggestion.hasChildren"
+                    class="text-xs font-medium text-[var(--desktop-soft)]"
+                  >
+                    ->
+                  </div>
+                </button>
+              </div>
+              <div v-else class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+                没有匹配的 slash 命令，可以继续直接输入完整命令。
+              </div>
+
+              <div class="border-t border-[var(--desktop-border)] px-3 py-2 text-[11px] text-[var(--desktop-soft)]">
+                命令会直接发送到当前远程实例。上下键选择，Enter 或 Tab 插入，右方向键可展开模型命令。
+              </div>
             </div>
+
+            <div
+              v-if="mentionOpen"
+              class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
+            >
+              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
+                <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
+                  Workspace Files
+                </div>
+                <div class="text-xs text-[var(--desktop-soft)]">{{ mentionDirectoryLabel }}</div>
+              </div>
+
+              <div v-if="mentionLoading" class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+                正在加载文件建议...
+              </div>
+              <div v-else-if="mentionError" class="px-3 py-3 text-sm text-rose-600">
+                {{ mentionError }}
+              </div>
+              <div
+                v-else-if="mentionSuggestions.length"
+                ref="mentionListRef"
+                class="desktop-scrollbar max-h-64 overflow-y-auto p-2"
+              >
+                <button
+                  v-for="(suggestion, index) in mentionSuggestions"
+                  :key="suggestion.key"
+                  type="button"
+                  class="flex w-full items-start gap-3 rounded-2xl px-3 py-2 text-left transition"
+                  :class="
+                    index === mentionHighlightedIndex
+                      ? 'bg-[rgba(90,164,105,0.12)] text-[var(--desktop-text)]'
+                      : 'text-[var(--desktop-text)] hover:bg-[rgba(36,31,28,0.05)]'
+                  "
+                  :data-mention-option-index="index"
+                  @mousedown.prevent
+                  @click="applyMentionSuggestion(suggestion)"
+                  @contextmenu.prevent="suggestion.isDir ? applyMentionSuggestion(suggestion, { browseChildren: true }) : null"
+                >
+                  <div
+                    class="mt-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em]"
+                    :class="
+                      suggestion.isDir
+                        ? 'bg-sky-100 text-sky-700'
+                        : 'bg-emerald-100 text-emerald-700'
+                    "
+                  >
+                    {{ suggestion.isDir ? '目录' : '文件' }}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-sm font-medium">
+                      {{ suggestion.isDir ? `${suggestion.name}/` : suggestion.name }}
+                    </div>
+                    <div class="truncate text-xs text-[var(--desktop-soft)]">
+                      {{ suggestion.path }}
+                    </div>
+                  </div>
+                </button>
+              </div>
+              <div v-else class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+                当前目录下没有匹配项
+              </div>
+
+              <div class="border-t border-[var(--desktop-border)] px-3 py-2 text-[11px] text-[var(--desktop-soft)]">
+                上下键选择，Enter 或 Tab 插入，目录支持右键继续展开下一级
+              </div>
+            </div>
+
+            <NInput
+              v-model:value="composer"
+              type="textarea"
+              :autosize="{ minRows: 2, maxRows: 5 }"
+              placeholder="输入消息。支持 / OpenClaw 命令、@ 工作区文件、上传本地文件，或直接拖入文件。"
+              @keydown="handleComposerKeydown"
+              @keyup="handleComposerCursorChange"
+              @click="handleComposerCursorChange"
+              @mouseup="handleComposerCursorChange"
+              @focus="handleComposerCursorChange"
+            />
+          </div>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <NSelect
+              v-model:value="currentModelFullName"
+              :options="modelOptions"
+              :loading="loadingModels"
+              :disabled="!modelOptions.length"
+              size="small"
+              filterable
+              class="min-w-[220px] flex-1 sm:max-w-[320px] sm:flex-none"
+              placeholder="选择聊天模型"
+            />
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :loading="uploading"
+              :disabled="!cloudSession?.loggedIn"
+              title="上传本地文件"
+              @click="uploadLocalFiles"
+            >
+              <template #icon>
+                <DesktopIcon name="upload" :size="15" />
+              </template>
+            </NButton>
+            <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
+              {{ composerStatusText }}
+            </div>
+            <div v-else class="flex-1" />
+            <NTag v-if="slashCommandNotice" size="small" :bordered="false" type="info">
+              {{ slashCommandNotice }}
+            </NTag>
+            <NTag v-if="pendingReplyNotice" size="small" :bordered="false" type="warning">
+              {{ pendingReplyNotice }}
+            </NTag>
             <NButton
               type="primary"
               strong
               :loading="sending"
-              :disabled="!cloudSession?.loggedIn || (!composer.trim() && pendingAttachments.length === 0)"
+              :disabled="
+                !cloudSession?.loggedIn ||
+                awaitingRemoteReply ||
+                (!composer.trim() && pendingAttachments.length === 0)
+              "
               @click="sendMessage"
             >
-              发送
+              {{ awaitingRemoteReply ? '等待回复' : '发送' }}
             </NButton>
           </div>
         </div>
       </div>
     </div>
-
-    <NModal
-      v-model:show="renameSessionVisible"
-      preset="card"
-      :style="{ width: '440px', maxWidth: 'calc(100vw - 32px)' }"
-      title="重命名远程会话"
-    >
-      <NInput v-model:value="renameSessionTitle" placeholder="输入会话标题" />
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <NButton @click="renameSessionVisible = false">取消</NButton>
-          <NButton type="primary" strong :loading="renamingSession" @click="submitRenameSession">
-            保存
-          </NButton>
-        </div>
-      </template>
-    </NModal>
 
     <DesktopConfirmModal
       v-model:show="deleteSessionVisible"

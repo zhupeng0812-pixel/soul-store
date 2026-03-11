@@ -22,6 +22,7 @@ import {
   NRadioGroup,
   NDivider,
   NModal,
+  NPopover,
   useMessage,
   useDialog,
 } from 'naive-ui'
@@ -39,19 +40,24 @@ import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
 import { getInstanceModels, setInstanceModels, listModels } from '../../api/models'
 import { listProviders } from '../../api/modelProviders'
+import { useAuthStore } from '../../stores/auth'
 import type {
   OpenClawInstanceResponse, SoulListResponse, DeployLogResponse,
   ModelResponse, ModelProviderResponse, InstanceModelResponse, OpenClawImageResponse,
 } from '../../types'
 import { formatDate } from '../../utils/format'
+import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
+import OpenClawChannelConfigPanel from '../../components/OpenClawChannelConfigPanel.vue'
+import OpenClawJsonEditor from '../../components/OpenClawJsonEditor.vue'
 import InstanceStatsCard from '../../components/monitoring/InstanceStatsCard.vue'
 
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
+const auth = useAuthStore()
 
 const instanceId = route.params.id as string
 const instance = ref<OpenClawInstanceResponse | null>(null)
@@ -247,6 +253,7 @@ const breadcrumbItems = [
   { label: 'OpenClaw 实例', path: '/openclaw' },
   { label: '实例详情' },
 ]
+const canManageInstance = computed(() => canManageOpenClaw(auth.user))
 
 function deployStatusType(s: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
   if (s === 'online') return 'success'
@@ -378,47 +385,63 @@ async function handleDeploy() {
   }
 }
 
-async function handleStop() {
-  actionLoading.value = true
-  try {
-    instance.value = await stopOpenClawInstance(instanceId)
-    message.success('已停止')
-    activeTab.value = 'deploy-logs'
-    await loadDeployLogs()
-    startLogsPoll()
-  } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    dialog.error({
-      title: '停止失败',
-      content: err.response?.data?.detail || '操作失败',
-      positiveText: '我知道了',
-      style: { maxWidth: '600px' },
-    })
-  } finally {
-    actionLoading.value = false
-  }
+function handleStop() {
+  dialog.warning({
+    title: '确认停止',
+    content: '停止后实例将不再运行，可随时重新部署启动。确定要停止吗？',
+    positiveText: '停止',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      actionLoading.value = true
+      try {
+        instance.value = await stopOpenClawInstance(instanceId)
+        message.success('已停止')
+        activeTab.value = 'deploy-logs'
+        await loadDeployLogs()
+        startLogsPoll()
+      } catch (e: unknown) {
+        const err = e as { response?: { data?: { detail?: string } } }
+        dialog.error({
+          title: '停止失败',
+          content: err.response?.data?.detail || '操作失败',
+          positiveText: '我知道了',
+          style: { maxWidth: '600px' },
+        })
+      } finally {
+        actionLoading.value = false
+      }
+    },
+  })
 }
 
-async function handleRestart() {
-  actionLoading.value = true
-  try {
-    instance.value = await restartOpenClawInstance(instanceId)
-    message.success('已重启')
-    startPolling()
-    activeTab.value = 'deploy-logs'
-    await loadDeployLogs()
-    startLogsPoll()
-  } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    dialog.error({
-      title: '重启失败',
-      content: err.response?.data?.detail || '操作失败',
-      positiveText: '我知道了',
-      style: { maxWidth: '600px' },
+function handleRestart() {
+  dialog.warning({
+    title: '确认重启',
+    content: '重启将先停止再重新部署实例，过程中服务短暂不可用。确定要重启吗？',
+    positiveText: '重启',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      actionLoading.value = true
+      try {
+        instance.value = await restartOpenClawInstance(instanceId)
+        message.success('已重启')
+        startPolling()
+        activeTab.value = 'deploy-logs'
+        await loadDeployLogs()
+        startLogsPoll()
+      } catch (e: unknown) {
+          const err = e as { response?: { data?: { detail?: string } } }
+          dialog.error({
+            title: '重启失败',
+            content: err.response?.data?.detail || '操作失败',
+            positiveText: '我知道了',
+            style: { maxWidth: '600px' },
+          })
+        } finally {
+          actionLoading.value = false
+        }
+      },
     })
-  } finally {
-    actionLoading.value = false
-  }
 }
 
 async function loadDeployLogs() {
@@ -569,20 +592,27 @@ async function saveImage() {
   }
 }
 
+async function handleConfigUpdated(notice: string) {
+  redeployNotice.value = notice
+  await refresh()
+}
+
 onMounted(async () => {
   await refresh()
   if (isDeploying.value) startPolling()
-  try {
-    const [souls, images] = await Promise.all([
-      listSouls({ limit: 200 }),
-      listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
-    ])
-    soulList.value = souls
-    imageList.value = images
-    ensureCurrentImageOption()
-  } catch { /* ignore */ }
-  loadDeployLogs()
-  loadInstanceModels()
+  if (canManageInstance.value) {
+    try {
+      const [souls, images] = await Promise.all([
+        listSouls({ limit: 200 }),
+        listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
+      ])
+      soulList.value = souls
+      imageList.value = images
+      ensureCurrentImageOption()
+    } catch { /* ignore */ }
+    loadDeployLogs()
+    loadInstanceModels()
+  }
 })
 
 onUnmounted(() => {
@@ -596,6 +626,7 @@ onUnmounted(() => {
     <BreadcrumbNav :items="breadcrumbItems" />
     <NSpin :show="loading">
       <template v-if="instance">
+        <!-- Action bar + deploy status (merged into one row) -->
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div v-if="editingName" class="flex items-center gap-3">
             <NInput
@@ -608,61 +639,96 @@ onUnmounted(() => {
             <NButton size="small" type="primary" :loading="nameSaveLoading" @click="saveName">保存</NButton>
             <NButton size="small" @click="cancelEditName">取消</NButton>
           </div>
-          <NSpace class="ml-auto">
-            <NButton v-if="!editingName" size="small" @click="startEditName">编辑名称</NButton>
-            <NButton @click="router.push(`/chat/${instanceId}`)">聊天</NButton>
-            <NButton type="primary" :loading="actionLoading" @click="handleDeploy">
-              部署
+          <div v-else class="flex items-center gap-2">
+            <span class="text-base font-semibold text-gray-800 truncate">{{ instance.name }}</span>
+            <NButton
+              v-if="canManageInstance"
+              text
+              size="small"
+              title="编辑名称"
+              style="color: #9ca3af"
+              @click="startEditName"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
             </NButton>
-            <NButton :loading="actionLoading" @click="handleStop">停止</NButton>
-            <NButton :loading="actionLoading" @click="handleRestart">重启</NButton>
-            <NButton type="error" @click="handleDelete">删除</NButton>
+            <!-- 部署进度：当前状态 tag，hover 显示完整步骤 -->
+            <NPopover trigger="hover" placement="bottom-start">
+              <template #trigger>
+                <NTag
+                  :type="deployStatusType(instance.deploy_status)"
+                  size="small"
+                  style="cursor: default"
+                >
+                  {{ deployStatusLabel[instance.deploy_status] || instance.deploy_status }}
+                </NTag>
+              </template>
+              <div style="min-width: 360px">
+                <div class="text-xs text-gray-400 mb-2">部署进度</div>
+                <NSteps
+                  :current="deployStepCurrent"
+                  :status="deployStepStatus"
+                  size="small"
+                >
+                  <NStep title="待部署" />
+                  <NStep title="生成配置" />
+                  <NStep title="部署容器" />
+                  <NStep title="已部署" />
+                  <NStep title="Bridge 连接" />
+                  <NStep title="在线" />
+                </NSteps>
+              </div>
+            </NPopover>
+          </div>
+          <NSpace class="ml-auto" align="center">
+            <NButton @click="router.push(`/chat/${instanceId}`)">聊天</NButton>
+            <template v-if="canManageInstance">
+              <NButton type="primary" :loading="actionLoading" @click="handleDeploy">部署</NButton>
+              <NButton :loading="actionLoading" @click="handleStop">停止</NButton>
+              <NButton :loading="actionLoading" @click="handleRestart">重启</NButton>
+              <NButton type="error" @click="handleDelete">删除</NButton>
+            </template>
           </NSpace>
         </div>
 
-        <!-- Deploy Progress -->
-        <NCard title="部署进度" size="small">
-          <NSteps
-            :current="deployStepCurrent"
-            :status="deployStepStatus"
-            size="small"
-          >
-            <NStep title="待部署" />
-            <NStep title="生成配置" />
-            <NStep title="部署容器" />
-            <NStep title="已部署" />
-            <NStep title="Bridge 连接" />
-            <NStep title="在线" />
-          </NSteps>
-          <NAlert
-            v-if="instance.deploy_status === 'failed' && deployError"
-            type="error"
-            class="mt-3"
-            title="部署失败"
-          >
-            {{ deployError }}
-          </NAlert>
-          <NAlert
-            v-else-if="instance.deploy_status === 'failed'"
-            type="error"
-            class="mt-3"
-            title="部署失败"
-          >
+        <!-- Deploy failure / stopped alerts -->
+        <NAlert
+          v-if="instance.deploy_status === 'failed' && deployError && canManageInstance"
+          type="error"
+          title="部署失败"
+        >
+          {{ deployError }}
+        </NAlert>
+        <NAlert
+          v-else-if="instance.deploy_status === 'failed'"
+          type="error"
+          title="部署失败"
+        >
+          <template v-if="canManageInstance">
             部署过程出错。请查看下方容器日志获取详细信息，或点击「部署」重试。
-          </NAlert>
-          <NAlert
-            v-if="instance.deploy_status === 'stopped'"
-            type="warning"
-            class="mt-3"
-            title="已停止"
-          >
+          </template>
+          <template v-else>
+            当前实例部署异常，请联系管理员检查部署日志并重新处理。
+          </template>
+        </NAlert>
+        <NAlert
+          v-if="instance.deploy_status === 'stopped'"
+          type="warning"
+          title="已停止"
+        >
+          <template v-if="canManageInstance">
             实例已停止运行。点击「部署」重新启动。
-          </NAlert>
-        </NCard>
+          </template>
+          <template v-else>
+            实例当前已停止，请联系管理员重新启动或重新部署。
+          </template>
+        </NAlert>
 
         <!-- Soul-changed redeploy alert -->
         <NAlert
-          v-if="redeployNotice"
+          v-if="redeployNotice && canManageInstance"
           type="warning"
           class="mt-2"
           title="配置已更新"
@@ -675,12 +741,25 @@ onUnmounted(() => {
           </NButton>
         </NAlert>
 
-        <!-- Tabs: 概览 / 模型配置 / 文件管理 / 容器日志 / 部署历史 -->
+        <!-- Tabs: 概览 / 模型配置 / 渠道配置 / openclaw.json / 文件管理 / 容器日志 / 部署历史 -->
         <NTabs v-model:value="activeTab" type="line">
           <!-- Overview Tab -->
           <NTabPane name="overview" tab="概览">
-            <!-- 实例运行状态快照（F7-16） -->
-            <InstanceStatsCard :instance-id="instanceId" title="实例状态快照" class="mb-4" />
+            <!-- 实例运行状态快照：仅在实例在线时有意义 -->
+            <InstanceStatsCard
+              v-if="instance.deploy_status === 'online'"
+              :instance-id="instanceId"
+              title="实例状态快照"
+              class="mb-4"
+            />
+            <NCard
+              v-else
+              title="实例状态快照"
+              size="small"
+              class="mb-4"
+            >
+              <span class="text-sm text-gray-400">实例未在线，快照数据在部署并连接后可见。</span>
+            </NCard>
 
             <NCard title="基本信息">
               <NDescriptions :column="2" label-placement="left" bordered>
@@ -710,13 +789,13 @@ onUnmounted(() => {
                 </NDescriptionsItem>
                 <NDescriptionsItem label="ECS ID">
                   <span
-                    v-if="instance.ecs_id"
+                    v-if="instance.ecs_id && canManageInstance"
                     class="cursor-pointer text-blue-600 hover:underline"
                     @click="router.push(`/ecs/${instance.ecs_id}`)"
                   >
                     {{ instance.ecs_id }}
                   </span>
-                  <span v-else>—</span>
+                  <span v-else>{{ instance.ecs_id || '—' }}</span>
                 </NDescriptionsItem>
                 <NDescriptionsItem label="灵魂">
                   <div class="flex items-center gap-2">
@@ -729,7 +808,7 @@ onUnmounted(() => {
                         {{ instance.soul_id }}
                       </span>
                       <span v-else class="text-gray-400">—</span>
-                      <NButton size="tiny" @click="startEditSoul">更换</NButton>
+                      <NButton v-if="canManageInstance" size="tiny" @click="startEditSoul">更换</NButton>
                     </template>
                     <template v-else>
                       <NSelect
@@ -744,7 +823,7 @@ onUnmounted(() => {
                       <NButton size="tiny" @click="cancelEditSoul">取消</NButton>
                     </template>
                   </div>
-                  <div v-if="editingSoul" class="mt-1 text-xs text-orange-500">
+                  <div v-if="editingSoul && canManageInstance" class="mt-1 text-xs text-orange-500">
                     更换灵魂后需重新部署才能生效
                   </div>
                 </NDescriptionsItem>
@@ -755,7 +834,7 @@ onUnmounted(() => {
                       <NTag v-if="instance.image_source_type" size="small">
                         {{ sourceTypeLabel[instance.image_source_type] }}
                       </NTag>
-                      <NButton size="tiny" @click="startEditImage">更换</NButton>
+                      <NButton v-if="canManageInstance" size="tiny" @click="startEditImage">更换</NButton>
                     </template>
                     <template v-else>
                       <NSelect
@@ -789,7 +868,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Model Config Tab -->
-          <NTabPane name="models" tab="模型配置">
+          <NTabPane v-if="canManageInstance" name="models" tab="模型配置">
             <NCard title="当前模型配置" size="small">
               <template #header-extra>
                 <NButton size="small" type="primary" @click="openAddModelModal">
@@ -841,6 +920,14 @@ onUnmounted(() => {
             </NAlert>
           </NTabPane>
 
+          <NTabPane v-if="canManageInstance" name="channels" tab="渠道配置">
+            <OpenClawChannelConfigPanel :instance-id="instanceId" @updated="handleConfigUpdated" />
+          </NTabPane>
+
+          <NTabPane v-if="canManageInstance" name="openclaw-json" tab="openclaw.json">
+            <OpenClawJsonEditor :instance-id="instanceId" @updated="handleConfigUpdated" />
+          </NTabPane>
+
           <!-- File Manager Tab -->
           <NTabPane name="files" tab="文件管理">
             <NCard title="soul-agent 文件管理">
@@ -849,7 +936,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Logs Tab -->
-          <NTabPane name="logs" tab="容器日志">
+          <NTabPane v-if="canManageInstance" name="logs" tab="容器日志">
             <NCard title="容器日志">
               <template #header-extra>
                 <NButton size="small" :loading="logsLoading" @click="handleLoadLogs">
@@ -867,7 +954,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Deploy Logs Tab -->
-          <NTabPane name="deploy-logs" tab="部署历史">
+          <NTabPane v-if="canManageInstance" name="deploy-logs" tab="部署历史">
             <NCard title="部署历史">
               <template #header-extra>
                 <NButton size="small" :loading="deployLogsLoading" @click="loadDeployLogs">

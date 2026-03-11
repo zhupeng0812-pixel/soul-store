@@ -5,6 +5,9 @@ Phase-7 Sprint-1 ~ Sprint-4 测试用例
 - Sprint-3: Skill CRUD、审核流程、安装/卸载、SKILL.md 解析、环境采集
 - Sprint-4: Token 用量统计 API、ECS 资源监控端点
 """
+import uuid
+from types import SimpleNamespace
+
 import pytest
 from httpx import AsyncClient
 
@@ -386,6 +389,227 @@ class TestChatAttachmentAPI:
             "message": "hello",
         })
         assert response.status_code == 404
+
+    async def test_send_message_rejects_model_not_bound_to_instance(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试远程聊天只能使用实例已绑定模型"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        provider = SimpleNamespace(name="anthropic", display_name="Anthropic")
+        allowed_model = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider,
+            model_id="claude-sonnet-4-20250514",
+        )
+        instance = SimpleNamespace(id=instance_id)
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [SimpleNamespace(model=allowed_model)]
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "openai/gpt-4o",
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Selected model is not enabled for this instance"
+
+    async def test_send_message_passes_selected_model_to_bridge(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试远程聊天会先切换会话模型，再发送聊天消息。"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        message_id = uuid.uuid4()
+        provider = SimpleNamespace(name="anthropic", display_name="Anthropic")
+        bound_model = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider,
+            model_id="claude-sonnet-4-20250514",
+        )
+        instance = SimpleNamespace(id=instance_id)
+        captured = {"calls": []}
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [SimpleNamespace(model=bound_model)]
+
+        async def fake_ensure_session(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_create_message(*args, **kwargs):
+            captured["metadata_json"] = kwargs.get("metadata_json")
+            return SimpleNamespace(id=message_id)
+
+        async def fake_send_and_wait(instance_key, frame, timeout=8.0):
+            captured["instance_key"] = instance_key
+            captured["timeout"] = timeout
+            captured["calls"].append(frame)
+            return {"type": "res", "id": frame["id"], "ok": True}
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
+        monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
+        monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+        monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "anthropic/claude-sonnet-4-20250514",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["message_id"] == str(message_id)
+        assert captured["instance_key"] == str(instance_id)
+        assert captured["metadata_json"]["requested_model"] == "anthropic/claude-sonnet-4-20250514"
+        assert [frame["method"] for frame in captured["calls"]] == [
+            "sessions.patch",
+            "chat.send",
+        ]
+        assert captured["calls"][0]["params"] == {
+            "key": response.json()["session_key"],
+            "model": "anthropic/claude-sonnet-4-20250514",
+        }
+        assert captured["calls"][1]["params"]["message"] == "hello"
+        assert captured["calls"][1]["params"]["sessionKey"] == response.json()["session_key"]
+        assert "model" not in captured["calls"][1]["params"]
+
+    async def test_send_message_returns_model_switch_error_details(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试会话模型切换失败时，Chat API 会把错误直接返回给前端。"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        provider = SimpleNamespace(name="google", display_name="Google")
+        bound_model = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider,
+            model_id="gemini-3-flash-preview",
+        )
+        instance = SimpleNamespace(id=instance_id)
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [SimpleNamespace(model=bound_model)]
+
+        async def fake_ensure_session(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_create_message(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_send_and_wait(instance_key, frame, timeout=8.0):
+            if frame["method"] == "sessions.patch":
+                return {
+                    "type": "res",
+                    "id": frame["id"],
+                    "ok": False,
+                    "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "invalid model: gemini-3-flash-preview",
+                    },
+                }
+            return {"type": "res", "id": frame["id"], "ok": True}
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
+        monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
+        monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+        monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "google/gemini-3-flash-preview",
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "invalid model: gemini-3-flash-preview"
+
+    async def test_send_message_returns_bridge_invalid_request_details(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试实例立即拒绝请求时，Chat API 会把错误直接返回给前端。"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        instance = SimpleNamespace(id=instance_id)
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_ensure_session(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_create_message(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_send_and_wait(instance_key, frame, timeout=8.0):
+            return {
+                "type": "res",
+                "id": frame["id"],
+                "ok": False,
+                "error": {
+                    "code": "INVALID_REQUEST",
+                    "message": "invalid chat.send params: unexpected property 'model'",
+                },
+            }
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
+        monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
+        monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+        monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "invalid chat.send params: unexpected property 'model'"
 
 
 # ==================== Sprint-3: 技能管理测试 ====================

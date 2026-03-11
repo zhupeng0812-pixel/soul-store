@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -53,19 +54,30 @@ import {
   deleteRemoteChatSession,
   downloadRemoteFile,
   getCloudSession,
+  deleteRemoteInstanceRequest,
+  getRemoteInstanceRequest,
   getRemoteLogSummary,
   installRemoteSkill,
+  deleteRemoteWorkspace,
+  listRemoteInstanceModels,
   listRemoteChatMessages,
   listRemoteChatSessions,
   listRemoteFiles,
+  listRemoteInstanceRequests,
   listRemoteInstanceSkills,
+  listRemoteModels,
   listRemoteSkills,
+  listRemoteSouls,
   listRemoteWorkspaces,
   mkdirRemoteFile,
   openRemoteWorkspace,
   readRemoteFile,
+  updateRemoteWorkspace,
+  restartRemoteWorkspace,
   renameRemoteChatSession,
   renameRemoteFile,
+  requestRemoteInstance,
+  retryRemoteInstanceRequest,
   sendRemoteChatMessage,
   setCloudEventBroadcaster,
   startRemoteChatStream,
@@ -81,16 +93,317 @@ import { exportDesktopHandoff } from './handoff-manager.mjs'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const isDev = !app.isPackaged
+const isWindows = process.platform === 'win32'
+const initialDesktopHash = '/desktop/home'
+const shouldOpenDevTools =
+  isDev && ['1', 'true', 'yes'].includes(process.env.SOUL_DESKTOP_OPEN_DEVTOOLS?.trim().toLowerCase() ?? '')
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+const mainWindowLoadRetryLimit = isDev ? 4 : 2
 
 let mainWindow = null
+let startupLogPathPromise = null
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function serializeForLog(value) {
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+    }
+  }
+  if (value == null) return null
+  if (typeof value === 'string') return value
+  if (typeof value === 'object') {
+    try {
+      return JSON.parse(JSON.stringify(value))
+    } catch {
+      return String(value)
+    }
+  }
+  return value
+}
+
+async function getStartupLogPath() {
+  if (!startupLogPathPromise) {
+    startupLogPathPromise = (async () => {
+      const diagnosticsDir = path.join(app.getPath('userData'), 'soul-desktop', 'diagnostics')
+      await fs.mkdir(diagnosticsDir, { recursive: true })
+      return path.join(diagnosticsDir, `startup-${Date.now()}.log`)
+    })()
+  }
+  return startupLogPathPromise
+}
+
+async function appendStartupLog(message, details = null) {
+  const payload = details == null ? '' : ` ${JSON.stringify(serializeForLog(details))}`
+  const line = `[${new Date().toISOString()}] ${message}${payload}\n`
+  try {
+    const logPath = await getStartupLogPath()
+    await fs.appendFile(logPath, line, 'utf-8')
+  } catch {
+    // Startup logging is best-effort only.
+  }
+  console.log(`[desktop:start] ${message}`, details ?? '')
+}
+
+function getMainWindowTarget() {
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim()
+  if (isDev && devServerUrl) {
+    return {
+      kind: 'url',
+      value: `${devServerUrl}/#${initialDesktopHash}`,
+    }
+  }
+  return {
+    kind: 'file',
+    value: path.join(__dirname, '../dist/index.html'),
+    hash: initialDesktopHash,
+  }
+}
+
+async function showStartupFailurePage(window, error) {
+  if (!window || window.isDestroyed()) {
+    return
+  }
+  const logPath = await getStartupLogPath().catch(() => '')
+  const escapedError = String(error?.message || error || 'Unknown startup error')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  const escapedLogPath = String(logPath || 'Unavailable')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  const html = `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Soul Desktop Startup Failed</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #f6f0e7 0%, #f1f4f7 100%);
+        color: #1f2937;
+      }
+      main {
+        width: min(720px, calc(100vw - 48px));
+        border: 1px solid rgba(31, 41, 55, 0.1);
+        border-radius: 24px;
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+        padding: 28px 32px;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-size: 28px;
+      }
+      p {
+        margin: 0 0 12px;
+        line-height: 1.6;
+      }
+      pre {
+        margin: 16px 0;
+        padding: 16px;
+        border-radius: 16px;
+        background: #111827;
+        color: #f9fafb;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      }
+      .meta {
+        color: #6b7280;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="meta">Soul Desktop</div>
+      <h1>启动没有成功</h1>
+      <p>桌面端已经自动重试过多次，但主页面仍然没有加载出来。</p>
+      <p>建议优先使用新的 Windows 启动脚本重新拉起，它会先确认 Vite 页面真正可用，再启动 Electron。</p>
+      <pre>${escapedError}</pre>
+      <p class="meta">启动日志: ${escapedLogPath}</p>
+    </main>
+  </body>
+</html>`
+  await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+}
+
+function focusMainWindow() {
+  const existingWindow =
+    mainWindow && !mainWindow.isDestroyed()
+      ? mainWindow
+      : BrowserWindow.getAllWindows().find((window) => !window.isDestroyed()) ?? null
+
+  if (!existingWindow) {
+    return
+  }
+
+  mainWindow = existingWindow
+  if (existingWindow.isMinimized()) {
+    existingWindow.restore()
+  }
+  existingWindow.show()
+  existingWindow.focus()
+}
+
+function registerWindowDiagnostics(window) {
+  window.webContents.on('did-start-loading', () => {
+    void appendStartupLog('did-start-loading', {
+      url: window.webContents.getURL(),
+    })
+  })
+  window.webContents.on('dom-ready', () => {
+    void appendStartupLog('dom-ready', {
+      url: window.webContents.getURL(),
+    })
+  })
+  window.webContents.on('did-finish-load', () => {
+    void appendStartupLog('did-finish-load', {
+      url: window.webContents.getURL(),
+      title: window.getTitle(),
+    })
+  })
+  window.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return
+    void appendStartupLog('did-fail-load', {
+      errorCode,
+      errorDescription,
+      validatedURL,
+    })
+  })
+  window.webContents.on('preload-error', (_event, preloadPath, error) => {
+    void appendStartupLog('preload-error', {
+      preloadPath,
+      error,
+    })
+  })
+  window.webContents.on('render-process-gone', (_event, details) => {
+    void appendStartupLog('render-process-gone', details)
+  })
+  window.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level < 2 && !/ERR_|Failed to load|Cannot find module/i.test(message)) {
+      return
+    }
+    void appendStartupLog('console-message', {
+      level,
+      message,
+      line,
+      sourceId,
+    })
+  })
+  window.on('unresponsive', () => {
+    void appendStartupLog('window-unresponsive', {
+      url: window.webContents.getURL(),
+    })
+  })
+  window.on('responsive', () => {
+    void appendStartupLog('window-responsive', {
+      url: window.webContents.getURL(),
+    })
+  })
+}
+
+async function loadMainWindow(window) {
+  let lastError = null
+
+  for (let attempt = 1; attempt <= mainWindowLoadRetryLimit; attempt += 1) {
+    if (!window || window.isDestroyed()) {
+      return
+    }
+    const target = getMainWindowTarget()
+    await appendStartupLog('load-attempt', {
+      attempt,
+      target,
+    })
+
+    try {
+      await new Promise((resolve, reject) => {
+        let settled = false
+        const cleanup = () => {
+          window.webContents.removeListener('did-fail-load', handleFail)
+          window.webContents.removeListener('did-finish-load', handleFinish)
+        }
+        const finish = (callback, value) => {
+          if (settled) return
+          settled = true
+          cleanup()
+          callback(value)
+        }
+        const handleFinish = () => {
+          finish(resolve)
+        }
+        const handleFail = (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+          if (!isMainFrame || errorCode === -3) return
+          finish(
+            reject,
+            new Error(
+              `Failed to load ${validatedURL || target.value}: ${errorDescription} (${errorCode})`,
+            ),
+          )
+        }
+
+        window.webContents.on('did-fail-load', handleFail)
+        window.webContents.once('did-finish-load', handleFinish)
+
+        const loadTask =
+          target.kind === 'url'
+            ? window.loadURL(target.value)
+            : window.loadFile(target.value, { hash: target.hash })
+
+        Promise.resolve(loadTask).catch((error) => {
+          finish(reject, error)
+        })
+      })
+
+      await appendStartupLog('load-success', {
+        attempt,
+        url: window.webContents.getURL(),
+      })
+      return
+    } catch (error) {
+      lastError = error
+      await appendStartupLog('load-failed', {
+        attempt,
+        error,
+      })
+      if (attempt < mainWindowLoadRetryLimit) {
+        await delay(900 * attempt)
+      }
+    }
+  }
+
+  await appendStartupLog('load-exhausted', { error: lastError })
+  await showStartupFailurePage(window, lastError)
+}
 
 function createMainWindow() {
-  mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1480,
     height: 960,
     minWidth: 1200,
     minHeight: 760,
     backgroundColor: '#f4efe5',
+    frame: !isWindows,
+    autoHideMenuBar: isWindows,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     show: false,
     webPreferences: {
@@ -101,18 +414,29 @@ function createMainWindow() {
     },
   })
 
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL
-  if (isDev && devServerUrl) {
-    mainWindow.loadURL(`${devServerUrl}/#/desktop/home`)
-    mainWindow.webContents.openDevTools({ mode: 'detach' })
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'), {
-      hash: '/desktop/home',
-    })
-  }
+  mainWindow = window
+  registerWindowDiagnostics(window)
+  void appendStartupLog('window-created', {
+    isDev,
+    isWindows,
+    target: getMainWindowTarget(),
+  })
+  void loadMainWindow(window)
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow?.show()
+  window.once('ready-to-show', () => {
+    window.show()
+    void appendStartupLog('window-ready-to-show', {
+      url: window.webContents.getURL(),
+    })
+    if (shouldOpenDevTools) {
+      window.webContents.openDevTools({ mode: 'detach' })
+    }
+  })
+
+  window.on('closed', () => {
+    if (mainWindow === window) {
+      mainWindow = null
+    }
   })
 }
 
@@ -214,8 +538,18 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:login', (_event, payload) => cloudLogin(payload))
   ipcMain.handle('desktop:cloud:logout', () => cloudLogout())
   ipcMain.handle('desktop:cloud:get-session', () => getCloudSession())
+  ipcMain.handle('desktop:cloud:request-instance', (_event, payload) => requestRemoteInstance(payload))
+  ipcMain.handle('desktop:cloud:list-models', () => listRemoteModels())
+  ipcMain.handle('desktop:cloud:list-souls', (_event, limit) => listRemoteSouls(limit))
+  ipcMain.handle('desktop:cloud:list-instance-requests', (_event, limit) => listRemoteInstanceRequests(limit))
+  ipcMain.handle('desktop:cloud:get-instance-request', (_event, requestId) => getRemoteInstanceRequest(requestId))
+  ipcMain.handle('desktop:cloud:retry-instance-request', (_event, requestId) => retryRemoteInstanceRequest(requestId))
+  ipcMain.handle('desktop:cloud:delete-instance-request', (_event, requestId) => deleteRemoteInstanceRequest(requestId))
   ipcMain.handle('desktop:cloud:list-workspaces', () => listRemoteWorkspaces())
   ipcMain.handle('desktop:cloud:open-workspace', (_event, instanceId) => openRemoteWorkspace(instanceId))
+  ipcMain.handle('desktop:cloud:update-workspace', (_event, instanceId, payload) => updateRemoteWorkspace(instanceId, payload))
+  ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
+  ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))
   ipcMain.handle('desktop:cloud:list-files', (_event, instanceId, relativePath) => listRemoteFiles(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:read-file', (_event, instanceId, relativePath) => readRemoteFile(instanceId, relativePath))
@@ -225,6 +559,7 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:upload-files', (_event, instanceId, localPaths, targetDir) => uploadRemoteFiles(instanceId, localPaths, targetDir))
   ipcMain.handle('desktop:cloud:download-file', (_event, instanceId, relativePath, targetDir) => downloadRemoteFile(instanceId, relativePath, targetDir))
+  ipcMain.handle('desktop:cloud:list-instance-models', (_event, instanceId) => listRemoteInstanceModels(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-sessions', (_event, instanceId) => listRemoteChatSessions(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-messages', (_event, instanceId, sessionKey) => listRemoteChatMessages(instanceId, sessionKey))
   ipcMain.handle('desktop:cloud:send-chat-message', (_event, payload) => sendRemoteChatMessage(payload))
@@ -241,23 +576,39 @@ function registerHandlers() {
   ipcMain.handle('desktop:handoff:export', (_event, payload) => exportDesktopHandoff(payload, mainWindow))
 }
 
-app.whenReady().then(async () => {
-  await markAppLaunch()
-  registerHandlers()
-  setRuntimeEventBroadcaster((event) => {
-    mainWindow?.webContents.send('desktop:runtime:event', event)
-  })
-  setCloudEventBroadcaster((event) => {
-    mainWindow?.webContents.send('desktop:cloud:event', event)
-  })
-  createMainWindow()
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow()
-    }
-  })
+process.on('uncaughtException', (error) => {
+  void appendStartupLog('uncaught-exception', error)
 })
+
+process.on('unhandledRejection', (reason) => {
+  void appendStartupLog('unhandled-rejection', reason)
+})
+
+if (gotSingleInstanceLock) {
+  app.on('second-instance', () => {
+    focusMainWindow()
+  })
+
+  app.whenReady().then(async () => {
+    await markAppLaunch()
+    registerHandlers()
+    setRuntimeEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:runtime:event', event)
+    })
+    setCloudEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:cloud:event', event)
+    })
+    createMainWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow()
+        return
+      }
+      focusMainWindow()
+    })
+  })
+}
 
 app.on('before-quit', () => {
   markAppExitClean().catch(() => {})

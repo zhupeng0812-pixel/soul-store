@@ -112,9 +112,13 @@ async def list_departments(
     db: AsyncSession,
     org_id: uuid.UUID,
     parent_id: uuid.UUID | None = None,
+    *,
+    include_all: bool = False,
 ) -> list[Department]:
     q = select(Department).where(Department.org_id == org_id).order_by(Department.sort_order, Department.created_at)
-    if parent_id is not None:
+    if include_all:
+        pass
+    elif parent_id is not None:
         q = q.where(Department.parent_id == parent_id)
     else:
         q = q.where(Department.parent_id.is_(None))

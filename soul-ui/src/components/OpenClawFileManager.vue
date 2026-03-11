@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { ref, h, onMounted, watch } from 'vue'
+import { ref, h, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import {
-  NButton, NInput, NTree, NSpin, NTag, NAlert, NSpace, NDescriptions, NDescriptionsItem, NEmpty,
-  NPopconfirm, NTooltip,
+  NButton, NInput, NTree, NSpin, NTag, NAlert, NEmpty,
+  NPopconfirm, NTooltip, NProgress,
   useMessage, type TreeOption,
 } from 'naive-ui'
+import CodeMirrorEditor from './CodeMirrorEditor.vue'
 import {
   listOpenClawFiles,
   getOpenClawFile,
+  getOpenClawFileBlob,
   putOpenClawFile,
   createOpenClawDir,
   renameOpenClawFile,
@@ -31,7 +33,8 @@ interface FileTreeOption extends TreeOption {
   children?: FileTreeOption[]
 }
 
-const props = defineProps<{ instanceId: string }>()
+const props = defineProps<{ instanceId: string; showToolbar?: boolean }>()
+const showToolbar = computed(() => props.showToolbar !== false)
 const message = useMessage()
 
 const agentOnline = ref<boolean | null>(null)
@@ -48,6 +51,144 @@ const fileContentOriginal = ref('')
 const loadingContent = ref(false)
 const saving = ref(false)
 const editingContent = ref(false)
+
+// ── 文件预览增强 ────────────────────────────────────────────
+type FileViewType = 'text' | 'image' | 'pdf' | 'binary'
+const fileViewType = ref<FileViewType>('text')
+const fileBlobUrl = ref<string | null>(null)
+const downloadProgress = ref(0)
+/** 大文本文件：尺寸超过阈值时，需要用户主动点击才加载 */
+const largeFileConfirmed = ref(false)
+
+const TEXT_EXTS = new Set([
+  'txt', 'md', 'mdx', 'rst', 'log', 'csv',
+  'json', 'yaml', 'yml', 'toml', 'xml', 'html', 'htm',
+  'css', 'scss', 'less', 'js', 'ts', 'jsx', 'tsx', 'vue',
+  'py', 'sh', 'bash', 'zsh', 'fish', 'rb', 'go', 'rs',
+  'java', 'kt', 'swift', 'c', 'cpp', 'h', 'hpp', 'cs', 'php',
+  'sql', 'env', 'cfg', 'conf', 'ini', 'dockerfile', 'gitignore',
+])
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'])
+const PDF_EXTS = new Set(['pdf'])
+
+/** 大文本自动加载上限：2 MB；超过此值需用户确认 */
+const TEXT_AUTO_LOAD_LIMIT = 2 * 1024 * 1024
+/**
+ * 文本展示截断阈值：10 MB
+ * CodeMirror 6 自带虚拟滚动，无需再为普通大文件截断。
+ * 此阈值仅作极端情况（> 10MB 文本）的最后保障。
+ */
+const DISPLAY_TRUNCATION_LIMIT = 10 * 1024 * 1024
+
+/** 展示截断状态 */
+const fileContentTruncated = ref(false)
+/** 完整原始内容（截断时缓存，供"显示全部"使用） */
+const fileFullContent = ref('')
+/** 是否正在将完整内容渲染到 textarea */
+const loadingFullContent = ref(false)
+
+/** 自动换行（对 log / 长行文本有用） */
+const wordWrap = ref(false)
+
+// ── CodeMirror Editor ref ──────────────────────────────────
+const cmEditorRef = ref<InstanceType<typeof CodeMirrorEditor> | null>(null)
+/** 每次文本内容加载完成后递增，触发 CM6 组件 remount */
+const contentLoadKey = ref(0)
+
+// ── 预览缓存（同一 instanceId 内复用，切换 instance 时清空） ──
+const CACHE_MAX_ENTRIES = 30
+const previewCache = new Map<string, string>()
+
+function getCached(path: string): string | null {
+  return previewCache.get(path) ?? null
+}
+
+function setCache(path: string, content: string) {
+  if (previewCache.size >= CACHE_MAX_ENTRIES) {
+    const firstKey = previewCache.keys().next().value as string
+    previewCache.delete(firstKey)
+  }
+  previewCache.set(path, content)
+}
+
+// ── JSON 格式化 Web Worker ─────────────────────────────────
+let jsonWorker: Worker | null = null
+const formattingJson = ref(false)
+/** 仅对 .json 文件显示格式化按钮 */
+const isJsonFile = computed(() =>
+  (String(selectedNode.value?.label ?? '').split('.').pop()?.toLowerCase()) === 'json'
+)
+
+function getJsonWorker(): Worker {
+  if (!jsonWorker) {
+    jsonWorker = new Worker(
+      new URL('../workers/json-format.worker.ts', import.meta.url),
+      { type: 'module' },
+    )
+  }
+  return jsonWorker
+}
+
+async function formatJson() {
+  const content = cmEditorRef.value?.getContent() ?? fileContent.value
+  if (!content) return
+  formattingJson.value = true
+  try {
+    const worker = getJsonWorker()
+    await new Promise<void>((resolve, reject) => {
+      worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: string; error?: string }>) => {
+        if (e.data.ok && e.data.result != null) {
+          cmEditorRef.value?.setContent(e.data.result)
+          fileContent.value = e.data.result
+          resolve()
+        } else {
+          reject(new Error(e.data.error ?? '格式化失败'))
+        }
+      }
+      worker.onerror = (err) => reject(err)
+      worker.postMessage({ content })
+    })
+    message.success('JSON 已格式化')
+  } catch (e: unknown) {
+    const err = e as { message?: string }
+    message.error(`JSON 格式不正确：${err.message ?? '解析失败'}`)
+  } finally {
+    formattingJson.value = false
+  }
+}
+
+async function copySelectedText() {
+  const text = fileContentTruncated.value
+    ? fileFullContent.value
+    : (cmEditorRef.value?.getContent() ?? fileContent.value)
+  try {
+    await window.navigator.clipboard.writeText(text)
+    message.success('已复制到剪贴板')
+  } catch {
+    message.error('复制失败')
+  }
+}
+
+function detectViewType(filename: string): FileViewType {
+  const ext = (filename.split('.').pop() ?? '').toLowerCase()
+  if (IMAGE_EXTS.has(ext)) return 'image'
+  if (PDF_EXTS.has(ext)) return 'pdf'
+  if (TEXT_EXTS.has(ext) || ext === '') return 'text'
+  return 'binary'
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function revokeBlobUrl() {
+  if (fileBlobUrl.value) {
+    URL.revokeObjectURL(fileBlobUrl.value)
+    fileBlobUrl.value = null
+  }
+}
 
 /** 已加载过子节点的 key 集合，避免重复请求 */
 const loadedKeys = ref<Set<string>>(new Set())
@@ -188,6 +329,7 @@ async function refreshDirectory(dirPath: string) {
   }
 }
 
+/** 加载根目录，并在首次加载时自动展开 workspace 第一层 */
 async function loadRoots() {
   if (!props.instanceId) return
   loadingFiles.value = true
@@ -202,6 +344,15 @@ async function loadRoots() {
     const entries = parseEntries(dirData, '')
     treeData.value = entriesToTreeNodes(entries, '')
     agentOnline.value = true
+    // 首次加载时自动展开 workspace 第一层
+    if (expandedKeys.value.length === 0) {
+      const wsNode = treeData.value.find((n) => n.label === 'workspace')
+      if (wsNode) {
+        const wsKey = String(wsNode.key)
+        expandedKeys.value = [wsKey]
+        await loadChildrenForNode(wsNode)
+      }
+    }
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } }; message?: string }
     const detail = err.response?.data?.detail ?? err.message ?? '连接失败'
@@ -231,6 +382,63 @@ async function loadRoots() {
   }
 }
 
+/**
+ * 增量刷新：重新拉取所有已展开目录的内容，保留展开状态和已打开文件。
+ * 用于刷新按钮，避免重置整个文件树导致打开的文件被关闭。
+ */
+async function refresh() {
+  if (!props.instanceId) return
+  loadingFiles.value = true
+  agentError.value = ''
+
+  // 记录当前状态
+  const prevExpandedKeys = [...expandedKeys.value]
+  const prevSelectedKey = selectedKeys.value[0] ?? null
+
+  // 清空已加载缓存，强制重新拉取
+  loadedKeys.value = new Set()
+
+  try {
+    const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
+    const entries = parseEntries(dirData, '')
+    treeData.value = entriesToTreeNodes(entries, '')
+    agentOnline.value = true
+
+    // 按顺序重新加载所有已展开的目录（浅层优先）
+    const sortedKeys = [...prevExpandedKeys].sort((a, b) => a.split('/').length - b.split('/').length)
+    for (const key of sortedKeys) {
+      const node = findNode(treeData.value, key)
+      if (node && node.isDir) {
+        await loadChildrenForNode(node)
+      }
+    }
+
+    // 恢复展开状态
+    expandedKeys.value = prevExpandedKeys.filter((k) => !!findNode(treeData.value, k))
+
+    // 恢复已选文件/目录
+    if (prevSelectedKey) {
+      const node = findNode(treeData.value, prevSelectedKey)
+      if (node) {
+        selectedKeys.value = [prevSelectedKey]
+        selectedNode.value = node
+        if (!node.isDir) {
+          await loadFileContent(node)
+        }
+      } else {
+        selectedKeys.value = []
+        selectedNode.value = null
+      }
+    }
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } }; message?: string }
+    agentError.value = err.response?.data?.detail ?? err.message ?? '刷新失败'
+    agentOnline.value = false
+  } finally {
+    loadingFiles.value = false
+  }
+}
+
 function onExpand(keys: (string | number)[]) {
   expandedKeys.value = keys as string[]
   keys.forEach((k) => {
@@ -252,44 +460,136 @@ function onSelect(keys: (string | number)[]) {
   selectedNode.value = node ?? null
   if (!node) return
   if (node.isDir) {
+    revokeBlobUrl()
     fileContent.value = ''
     fileContentOriginal.value = ''
+    fileFullContent.value = ''
+    fileContentTruncated.value = false
     editingContent.value = false
+    largeFileConfirmed.value = false
     return
   }
   loadFileContent(node)
 }
 
-async function loadFileContent(node: FileTreeOption) {
+async function loadFileContent(node: FileTreeOption, force = false) {
+  revokeBlobUrl()
   fileContent.value = ''
   fileContentOriginal.value = ''
+  fileFullContent.value = ''
+  fileContentTruncated.value = false
   editingContent.value = false
+  downloadProgress.value = 0
+
+  const vtype = detectViewType(String(node.label ?? ''))
+  fileViewType.value = vtype
+
+  // binary 文件不加载内容，直接显示说明卡片
+  if (vtype === 'binary') return
+
+  // 大文本文件：未经用户确认时不自动加载
+  if (vtype === 'text' && !force) {
+    const sz = node.size ?? 0
+    if (sz > TEXT_AUTO_LOAD_LIMIT) {
+      largeFileConfirmed.value = false
+      return
+    }
+  }
+  largeFileConfirmed.value = true
+
+  // ── 预览缓存命中 ─────────────────────────────────────────
+  if (vtype === 'text') {
+    const cached = getCached(node.path)
+    if (cached) {
+      fileFullContent.value = cached
+      fileContentOriginal.value = cached
+      if (cached.length > DISPLAY_TRUNCATION_LIMIT) {
+        fileContent.value = cached.slice(0, DISPLAY_TRUNCATION_LIMIT)
+        fileContentTruncated.value = true
+      } else {
+        fileContent.value = cached
+        fileContentTruncated.value = false
+      }
+      contentLoadKey.value++
+      return
+    }
+  }
+
   loadingContent.value = true
   try {
-    const content = await getOpenClawFile(props.instanceId, node.path)
-    fileContent.value = content
-    fileContentOriginal.value = content
+    if (vtype === 'pdf' || vtype === 'image') {
+      const blob = await getOpenClawFileBlob(props.instanceId, node.path, (p) => {
+        downloadProgress.value = p
+      })
+      fileBlobUrl.value = URL.createObjectURL(blob)
+    } else {
+      const content = await getOpenClawFile(props.instanceId, node.path, (p) => {
+        downloadProgress.value = p
+      })
+
+      // 缓存完整内容
+      setCache(node.path, content)
+
+      fileFullContent.value = content
+      fileContentOriginal.value = content
+
+      if (content.length > DISPLAY_TRUNCATION_LIMIT) {
+        fileContent.value = content.slice(0, DISPLAY_TRUNCATION_LIMIT)
+        fileContentTruncated.value = true
+      } else {
+        fileContent.value = content
+        fileContentTruncated.value = false
+      }
+
+      // 递增 key → CM6 以新内容重新挂载
+      contentLoadKey.value++
+      // 等 CM6 DOM 渲染完成后再隐藏 spinner（分帧渲染）
+      await nextTick()
+    }
   } catch {
     message.error('读取文件失败')
-    fileContent.value = ''
-    fileContentOriginal.value = ''
   } finally {
     loadingContent.value = false
+    downloadProgress.value = 100
+  }
+}
+
+/** 将完整内容推入 CM6 编辑器（用户手动触发） */
+async function loadFullContent() {
+  if (!fileFullContent.value) return
+  loadingFullContent.value = true
+  try {
+    const full = fileFullContent.value
+    fileContent.value = full
+    fileContentOriginal.value = full
+    // 通知 CM6 替换文档内容（无需 remount）
+    cmEditorRef.value?.setContent(full)
+    await nextTick()
+    fileContentTruncated.value = false
+  } finally {
+    loadingFullContent.value = false
   }
 }
 
 function cancelEdit() {
   fileContent.value = fileContentOriginal.value
+  cmEditorRef.value?.setContent(fileContentOriginal.value)
   editingContent.value = false
 }
 
 async function saveFile() {
   const node = selectedNode.value
   if (!node || node.isDir) return
+  // 优先从 CM6 读取最新编辑内容
+  const contentToSave = cmEditorRef.value?.getContent() ?? fileContent.value
   saving.value = true
   try {
-    await putOpenClawFile(props.instanceId, node.path, fileContent.value)
-    fileContentOriginal.value = fileContent.value
+    await putOpenClawFile(props.instanceId, node.path, contentToSave)
+    fileContent.value = contentToSave
+    fileContentOriginal.value = contentToSave
+    fileFullContent.value = contentToSave
+    // 更新缓存
+    setCache(node.path, contentToSave)
     editingContent.value = false
     message.success('保存成功')
   } catch {
@@ -302,8 +602,14 @@ async function saveFile() {
 // --- Download ---
 async function downloadFile(node: FileTreeOption) {
   try {
-    const content = await getOpenClawFile(props.instanceId, node.path)
-    const blob = new Blob([content], { type: 'text/plain' })
+    const vtype = detectViewType(String(node.label ?? ''))
+    let blob: Blob
+    if (vtype === 'text') {
+      const content = await getOpenClawFile(props.instanceId, node.path)
+      blob = new Blob([content], { type: 'text/plain' })
+    } else {
+      blob = await getOpenClawFileBlob(props.instanceId, node.path)
+    }
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -455,19 +761,26 @@ function renderLabel({ option }: { option: TreeOption }) {
       h(NButton, {
         size: 'tiny',
         onClick: (e: MouseEvent) => { e.stopPropagation(); renamingKey.value = null },
-      }, { default: () => '✕' }),
+      }, { default: () => '×' }),
     ])
   }
 
-  return h('div', { class: 'flex items-center justify-between w-full group' }, [
-    h('span', { class: 'truncate' }, String(node.label ?? '')),
-    h('span', { class: 'ml-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity' }, [
+  const label = String(node.label ?? '')
+  return h('div', { class: 'relative flex items-center w-full overflow-hidden group' }, [
+    h(NTooltip, { trigger: 'hover', delay: 600, placement: 'top-start' }, {
+      trigger: () => h('span', { class: 'truncate block w-full' }, label),
+      default: () => label,
+    }),
+    h('span', {
+      class: 'absolute right-0 inset-y-0 flex items-center gap-0.5 pl-4 opacity-0 group-hover:opacity-100 transition-opacity',
+      style: 'background: linear-gradient(to right, transparent, white 35%)',
+    }, [
       h(NTooltip, { trigger: 'hover' }, {
         trigger: () => h(NButton, {
           size: 'tiny',
           quaternary: true,
           onClick: (e: MouseEvent) => { e.stopPropagation(); startRename(node) },
-        }, { default: () => '✏' }),
+        }, { default: () => '✎' }),
         default: () => '重命名',
       }),
       !node.isDir
@@ -496,13 +809,24 @@ function renderLabel({ option }: { option: TreeOption }) {
 }
 
 onMounted(loadRoots)
-watch(() => props.instanceId, loadRoots)
+onUnmounted(() => {
+  revokeBlobUrl()
+  jsonWorker?.terminate()
+  jsonWorker = null
+  previewCache.clear()
+})
+watch(() => props.instanceId, () => {
+  previewCache.clear()
+  loadRoots()
+})
+
+defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, triggerUpload })
 </script>
 
 <template>
-  <div class="space-y-3">
+  <div class="flex flex-col h-full">
     <!-- Soul-agent status bar -->
-    <div class="flex items-center gap-3">
+    <div v-if="showToolbar" class="flex shrink-0 items-center gap-3 pb-3">
       <template v-if="agentOnline === null">
         <NSpin size="small" />
         <span class="text-sm text-gray-500">检测 soul-agent 状态...</span>
@@ -520,17 +844,17 @@ watch(() => props.instanceId, loadRoots)
       <NButton size="small" :loading="loadingFiles" @click="loadRoots">刷新</NButton>
       <NButton size="small" :disabled="!agentOnline" @click="startCreateDir">新建目录</NButton>
       <NButton size="small" :disabled="!agentOnline" @click="triggerUpload">上传文件</NButton>
-      <input
-        ref="uploadInputRef"
-        type="file"
-        multiple
-        class="hidden"
-        @change="handleUploadChange"
-      />
     </div>
+    <input
+      ref="uploadInputRef"
+      type="file"
+      multiple
+      class="hidden"
+      @change="handleUploadChange"
+    />
 
     <!-- Create dir inline input -->
-    <div v-if="creatingDirIn !== null" class="flex items-center gap-2">
+    <div v-if="creatingDirIn !== null" class="flex shrink-0 items-center gap-2 pb-3">
       <span class="text-sm text-gray-500">
         新目录路径：{{ creatingDirIn ? creatingDirIn + '/' : '根目录/' }}
       </span>
@@ -547,19 +871,19 @@ watch(() => props.instanceId, loadRoots)
       <NButton size="small" @click="creatingDirIn = null">取消</NButton>
     </div>
 
-    <NAlert v-if="agentOnline === false" type="warning" title="soul-agent 未运行">
+    <NAlert v-if="agentOnline === false" class="shrink-0" type="warning" title="soul-agent 未运行">
       soul-agent 未运行，请确保实例已部署并在线。
       <div v-if="agentError" class="mt-1 text-xs text-gray-500">{{ agentError }}</div>
     </NAlert>
 
-    <div v-if="agentOnline" class="flex gap-4" style="min-height: 420px">
+    <div v-if="agentOnline" class="flex flex-1 min-h-0 min-w-0 overflow-hidden gap-2">
       <!-- Left: file tree -->
-      <div class="w-64 shrink-0 rounded-lg border border-gray-200 bg-white">
-        <div class="border-b border-gray-200 px-3 py-2 text-sm font-medium text-gray-600">
+      <div class="flex w-44 shrink-0 flex-col border-r border-gray-200">
+        <div class="shrink-0 border-b border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-500">
           文件树
         </div>
-        <NSpin :show="loadingFiles">
-          <div class="max-h-[400px] overflow-auto p-2">
+        <NSpin :show="loadingFiles" class="flex-1 min-h-0">
+          <div class="h-full overflow-auto p-1.5">
             <NTree
               v-if="treeData.length"
               :data="treeData"
@@ -567,6 +891,7 @@ watch(() => props.instanceId, loadRoots)
               :selected-keys="selectedKeys"
               block-line
               selectable
+              :indent="12"
               key-field="key"
               label-field="label"
               children-field="children"
@@ -581,69 +906,231 @@ watch(() => props.instanceId, loadRoots)
       </div>
 
       <!-- Right: detail / content -->
-      <div class="flex-1 rounded-lg border border-gray-200 bg-white flex flex-col min-h-0">
+      <div class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
         <template v-if="!selectedNode">
-          <div class="flex flex-1 items-center justify-center text-sm text-gray-400 p-6">
+          <div class="flex flex-1 items-center justify-center text-sm text-gray-400">
             在左侧选中文件或文件夹查看详情
           </div>
         </template>
         <template v-else-if="selectedNode.isDir">
-          <div class="border-b border-gray-200 px-4 py-3">
-            <span class="text-sm font-medium text-gray-700">文件夹信息</span>
+          <div class="shrink-0 border-b border-gray-200 px-3 py-2">
+            <span class="text-sm font-medium text-gray-700 font-mono">{{ selectedNode.path || '/' }}</span>
+            <span class="ml-2 text-xs text-gray-400">文件夹</span>
           </div>
-          <div class="p-4 overflow-auto">
-            <NDescriptions :column="1" label-placement="left" class="detail-desc">
-              <NDescriptionsItem label="名称">
-                {{ selectedNode.label }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="路径">
-                <span class="font-mono text-sm">{{ selectedNode.path || '/' }}</span>
-              </NDescriptionsItem>
-              <NDescriptionsItem label="类型">
-                文件夹
-              </NDescriptionsItem>
-            </NDescriptions>
-            <p class="mt-3 text-xs text-gray-500">
-              展开左侧树节点可查看该目录下的子文件与子文件夹。
-            </p>
+          <div class="p-3 overflow-auto text-xs text-gray-500">
+            展开左侧树节点可查看该目录下的子文件与子文件夹。
           </div>
         </template>
         <template v-else>
-          <!-- 文件内容 -->
-          <div class="border-b border-gray-200 px-4 py-2 flex items-center justify-between shrink-0">
-            <span class="text-sm font-medium text-gray-700 truncate" :title="selectedNode.path">
-              {{ selectedNode.label }}
+          <!-- 文件头部：路径 + 操作按钮 -->
+          <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex min-w-0 items-center justify-between gap-2">
+            <span class="min-w-0 flex-1 text-sm font-mono text-gray-700 truncate" :title="selectedNode.path">
+              {{ selectedNode.path }}
             </span>
-            <NSpace size="small">
-              <NButton size="small" @click="downloadFile(selectedNode)">下载</NButton>
-              <template v-if="!editingContent">
-                <NButton size="small" @click="editingContent = true">编辑</NButton>
+            <!-- 文件信息 & 工具栏 -->
+            <div class="shrink-0 flex items-center gap-1">
+              <!-- 行数 / 字节（文本已加载时） -->
+              <template v-if="fileViewType === 'text' && (fileContent || fileContentTruncated)">
+                <span class="text-xs text-gray-400 mr-1 select-none">
+                  <template v-if="fileContentTruncated">
+                    {{ fileFullContent.split('\n').length.toLocaleString() }} 行 ·
+                    {{ formatBytes(fileFullContent.length) }}
+                  </template>
+                  <template v-else-if="fileContent">
+                    {{ fileContent.split('\n').length.toLocaleString() }} 行 ·
+                    {{ formatBytes(fileContent.length) }}
+                  </template>
+                </span>
+
+                <!-- 自动换行切换 -->
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      :type="wordWrap ? 'primary' : 'default'"
+                      @click="wordWrap = !wordWrap"
+                    >↵</NButton>
+                  </template>
+                  {{ wordWrap ? '关闭自动换行' : '开启自动换行' }}
+                </NTooltip>
+
+                <!-- JSON 格式化（仅 .json 文件 & 编辑模式下显示） -->
+                <NTooltip v-if="isJsonFile && editingContent" trigger="hover">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      :loading="formattingJson"
+                      @click="formatJson"
+                    >{ }</NButton>
+                  </template>
+                  格式化 JSON（Web Worker）
+                </NTooltip>
+
+                <!-- 复制到剪贴板 -->
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      @click="copySelectedText"
+                    >⎘</NButton>
+                  </template>
+                  复制全部内容
+                </NTooltip>
               </template>
-              <template v-else>
-                <NButton size="small" type="primary" :loading="saving" @click="saveFile">保存</NButton>
-                <NButton size="small" @click="cancelEdit">取消</NButton>
+
+              <!-- 下载 -->
+              <NTooltip trigger="hover">
+                <template #trigger>
+                  <NButton size="small" @click="downloadFile(selectedNode)">⬇</NButton>
+                </template>
+                下载
+              </NTooltip>
+
+              <!-- 编辑按钮：仅文本文件、内容已加载且未截断时显示 -->
+              <template v-if="fileViewType === 'text' && fileContent && !fileContentTruncated">
+                <template v-if="!editingContent">
+                  <NTooltip trigger="hover">
+                    <template #trigger>
+                      <NButton size="small" @click="editingContent = true">✎</NButton>
+                    </template>
+                    编辑
+                  </NTooltip>
+                </template>
+                <template v-else>
+                  <NTooltip trigger="hover">
+                    <template #trigger>
+                      <NButton size="small" type="primary" :loading="saving" @click="saveFile">✓</NButton>
+                    </template>
+                    保存
+                  </NTooltip>
+                  <NTooltip trigger="hover">
+                    <template #trigger>
+                      <NButton size="small" @click="cancelEdit">✕</NButton>
+                    </template>
+                    取消
+                  </NTooltip>
+                </template>
               </template>
-            </NSpace>
+            </div>
           </div>
-          <div class="p-3 flex-1 min-h-0 flex flex-col">
-            <NDescriptions v-if="selectedNode.size != null" :column="1" label-placement="left" class="mb-2">
-              <NDescriptionsItem label="路径">
-                <span class="font-mono text-xs text-gray-600">{{ selectedNode.path }}</span>
-              </NDescriptionsItem>
-              <NDescriptionsItem label="大小">
-                {{ ((selectedNode.size ?? 0) / 1024).toFixed(2) }} KB
-              </NDescriptionsItem>
-            </NDescriptions>
-            <NSpin :show="loadingContent" class="flex-1 min-h-0">
-              <NInput
-                v-model:value="fileContent"
-                type="textarea"
-                :autosize="{ minRows: 14 }"
-                :readonly="!editingContent"
-                class="font-mono text-sm flex-1 min-h-0"
-                :style="editingContent ? '' : 'background: #f9fafb'"
+
+          <!-- 截断提示条（阶段二） -->
+          <div
+            v-if="fileContentTruncated"
+            class="shrink-0 flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-3 py-1.5"
+          >
+            <span class="text-xs text-amber-700">
+              仅显示前 100 KB，完整文件 {{ formatBytes(fileFullContent.length) }}，编辑前请先加载全部内容
+            </span>
+            <div class="flex shrink-0 items-center gap-2">
+              <NButton
+                size="tiny"
+                type="warning"
+                :loading="loadingFullContent"
+                @click="loadFullContent"
+              >
+                显示全部
+              </NButton>
+              <NButton size="tiny" @click="downloadFile(selectedNode!)">⬇ 下载</NButton>
+            </div>
+          </div>
+
+          <!-- 下载进度条 -->
+          <div
+            v-if="loadingContent && downloadProgress > 0 && downloadProgress < 100"
+            class="shrink-0 px-3 py-1"
+          >
+            <NProgress
+              type="line"
+              :percentage="downloadProgress"
+              :height="4"
+              :border-radius="2"
+              :fill-border-radius="2"
+              :show-indicator="false"
+            />
+            <div class="mt-0.5 text-right text-xs text-gray-400">{{ downloadProgress }}%</div>
+          </div>
+
+          <!-- 内容区域：根据文件类型分支渲染 -->
+          <div class="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col file-content-area">
+
+            <!-- ① PDF 预览 -->
+            <template v-if="fileViewType === 'pdf'">
+              <NSpin v-if="loadingContent" class="flex-1 flex items-center justify-center" :show="true">
+                <div class="py-12 text-sm text-gray-400">正在加载 PDF...</div>
+              </NSpin>
+              <iframe
+                v-else-if="fileBlobUrl"
+                :src="fileBlobUrl"
+                class="flex-1 w-full border-0"
+                style="min-height: 0"
               />
-            </NSpin>
+              <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 text-gray-400">
+                <span class="text-3xl">📄</span>
+                <span class="text-sm">PDF 加载失败</span>
+              </div>
+            </template>
+
+            <!-- ② 图片预览 -->
+            <template v-else-if="fileViewType === 'image'">
+              <NSpin v-if="loadingContent" class="flex-1 flex items-center justify-center" :show="true">
+                <div class="py-12 text-sm text-gray-400">正在加载图片...</div>
+              </NSpin>
+              <div v-else-if="fileBlobUrl" class="flex-1 overflow-auto p-3 flex items-start justify-center">
+                <img :src="fileBlobUrl" class="max-w-full object-contain" alt="preview" />
+              </div>
+              <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 text-gray-400">
+                <span class="text-3xl">🖼️</span>
+                <span class="text-sm">图片加载失败</span>
+              </div>
+            </template>
+
+            <!-- ③ Binary 文件：不支持预览 -->
+            <template v-else-if="fileViewType === 'binary'">
+              <div class="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+                <span class="text-4xl">📦</span>
+                <div class="text-sm font-medium text-gray-600">二进制文件，不支持在线预览</div>
+                <div v-if="selectedNode.size != null" class="text-xs text-gray-400">
+                  文件大小：{{ formatBytes(selectedNode.size ?? 0) }}
+                </div>
+                <NButton size="small" @click="downloadFile(selectedNode)">⬇ 下载文件</NButton>
+              </div>
+            </template>
+
+            <!-- ④ 大文本文件：等待用户确认 -->
+            <template v-else-if="fileViewType === 'text' && !largeFileConfirmed && !loadingContent && !fileContent">
+              <div class="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+                <span class="text-4xl">📃</span>
+                <div class="text-sm font-medium text-gray-600">
+                  文件较大（{{ formatBytes(selectedNode.size ?? 0) }}），直接加载可能导致页面卡顿
+                </div>
+                <div class="flex gap-2">
+                  <NButton size="small" type="primary" @click="loadFileContent(selectedNode, true)">
+                    加载预览
+                  </NButton>
+                  <NButton size="small" @click="downloadFile(selectedNode)">⬇ 下载</NButton>
+                </div>
+              </div>
+            </template>
+
+            <!-- ⑤ 文本内容：CodeMirror 6（虚拟滚动 + 语法高亮） -->
+            <template v-else>
+              <!-- min-w-0 overflow-hidden：阻止 CM6 内容撑破外层 flex 容器 -->
+              <NSpin :show="loadingContent || loadingFullContent" class="flex-1 min-h-0 min-w-0 overflow-hidden">
+                <CodeMirrorEditor
+                  v-if="fileContent || !loadingContent"
+                  :key="String(selectedNode?.path) + '-' + contentLoadKey"
+                  ref="cmEditorRef"
+                  :content="fileContent"
+                  :filename="String(selectedNode?.label ?? '')"
+                  :readonly="!editingContent"
+                  :word-wrap="wordWrap"
+                  class="flex-1 min-h-0 min-w-0"
+                  style="height: 100%"
+                />
+              </NSpin>
+            </template>
+
           </div>
         </template>
       </div>
@@ -655,5 +1142,22 @@ watch(() => props.instanceId, loadRoots)
 .detail-desc :deep(.n-descriptions-item-label) {
   width: 5rem;
   color: #6b7280;
+}
+
+/* 文件内容区：让 NSpin → n-spin-content 充满高度，并约束宽度不溢出 */
+.file-content-area :deep(.n-spin-container) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;       /* 阻止 flex 子元素撑破父容器 */
+  overflow: hidden;
+}
+.file-content-area :deep(.n-spin-content) {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;       /* 同上 */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 </style>

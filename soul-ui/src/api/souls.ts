@@ -8,7 +8,12 @@ import type {
   TemplateResponse,
 } from '../types'
 
-export async function listSouls(params?: { limit?: number; offset?: number }): Promise<SoulListResponse[]> {
+export async function listSouls(params?: {
+  limit?: number
+  offset?: number
+  search?: string
+  department_id?: string
+}): Promise<SoulListResponse[]> {
   const { data } = await apiClient.get<SoulListResponse[]>('/api/v1/souls', { params })
   return data
 }

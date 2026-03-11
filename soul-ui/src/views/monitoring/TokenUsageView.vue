@@ -98,6 +98,68 @@
       </NCard>
     </div>
 
+    <!-- Provider / Source / Status -->
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <NCard title="Provider 排行" size="small">
+        <div v-if="loadingByProvider" class="py-6 text-center">
+          <NSpin :size="20" />
+        </div>
+        <div v-else-if="byProvider.length === 0" class="text-center text-gray-400 py-8">
+          暂无数据
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="item in byProvider"
+            :key="item.provider"
+            class="flex items-center gap-2"
+          >
+            <NTag size="small" class="shrink-0">{{ item.provider }}</NTag>
+            <NProgress
+              type="line"
+              :percentage="Math.round((item.total_tokens / (summary?.total_tokens || 1)) * 100)"
+              :show-indicator="false"
+              class="flex-1"
+            />
+            <span class="text-xs text-gray-600 w-16 text-right shrink-0">
+              {{ formatNumber(item.total_tokens) }}
+            </span>
+          </div>
+        </div>
+      </NCard>
+
+      <NCard title="来源分桶" size="small">
+        <div v-if="!summary || Object.keys(summary.source_breakdown).length === 0" class="text-center text-gray-400 py-8">
+          暂无数据
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="[source, tokens] in sourceBreakdownSorted"
+            :key="source"
+            class="flex items-center justify-between gap-2"
+          >
+            <NTag size="small">{{ source }}</NTag>
+            <span class="text-xs text-gray-600">{{ formatNumber(tokens) }}</span>
+          </div>
+        </div>
+      </NCard>
+
+      <NCard title="状态分桶" size="small">
+        <div v-if="!summary || Object.keys(summary.status_breakdown).length === 0" class="text-center text-gray-400 py-8">
+          暂无数据
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="[status, tokens] in statusBreakdownSorted"
+            :key="status"
+            class="flex items-center justify-between gap-2"
+          >
+            <NTag size="small" :type="statusTagType(status)">{{ status }}</NTag>
+            <span class="text-xs text-gray-600">{{ formatNumber(tokens) }}</span>
+          </div>
+        </div>
+      </NCard>
+    </div>
+
     <!-- 实例消耗排行 -->
     <NCard title="实例消耗排行" size="small">
       <NSpin v-if="loadingByInstance" :size="20" />
@@ -158,6 +220,34 @@
       </NTable>
     </NCard>
 
+    <NCard v-if="reconciliation.length > 0 || loadingReconciliation" title="OpenClaw 对账偏差" size="small">
+      <NSpin v-if="loadingReconciliation" :size="20" />
+      <NTable v-else size="small" :single-line="false">
+        <thead>
+          <tr>
+            <th>实例</th>
+            <th>会话</th>
+            <th>Provider / Model</th>
+            <th>Gateway</th>
+            <th>Ledger</th>
+            <th>Diff</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in reconciliation" :key="`${item.instance_id}:${item.session_key}`">
+            <td class="font-mono text-xs text-gray-600">{{ item.instance_id.slice(0, 8) }}…</td>
+            <td class="font-mono text-xs text-gray-600">{{ item.session_key.slice(0, 12) }}</td>
+            <td class="text-xs text-gray-600">{{ item.provider || '—' }} / {{ item.model || '—' }}</td>
+            <td>{{ formatNumber(item.snapshot_total_tokens) }}</td>
+            <td>{{ formatNumber(item.ledger_total_tokens) }}</td>
+            <td :class="item.diff_tokens > 0 ? 'text-amber-600' : 'text-red-600'">{{ formatNumber(item.diff_tokens) }}</td>
+            <td><NTag size="small" :type="statusTagType(item.status)">{{ item.status }}</NTag></td>
+          </tr>
+        </tbody>
+      </NTable>
+    </NCard>
+
     <!-- 最近明细 -->
     <NCard title="最近调用明细" size="small">
       <NSpin v-if="loadingRecords" :size="20" />
@@ -168,7 +258,10 @@
         <thead>
           <tr>
             <th>时间</th>
+            <th>来源</th>
+            <th>Provider</th>
             <th>模型</th>
+            <th>状态</th>
             <th>Prompt</th>
             <th>Completion</th>
             <th>Total</th>
@@ -177,10 +270,13 @@
         <tbody>
           <tr v-for="r in records" :key="r.id">
             <td class="text-xs text-gray-500 whitespace-nowrap">{{ formatDate(r.created_at) }}</td>
+            <td><NTag size="small">{{ r.source_type || '—' }}</NTag></td>
+            <td><NTag size="small" type="info">{{ r.provider || 'unknown' }}</NTag></td>
             <td><NTag size="small">{{ r.model ?? '—' }}</NTag></td>
+            <td><NTag size="small" :type="statusTagType(r.record_status)">{{ r.record_status }}</NTag></td>
             <td>{{ formatNumber(r.prompt_tokens) }}</td>
             <td>{{ formatNumber(r.completion_tokens) }}</td>
-            <td class="font-medium">{{ formatNumber(r.total_tokens) }}</td>
+            <td class="font-medium">{{ formatNumber(r.charged_tokens ?? r.total_tokens) }}</td>
           </tr>
         </tbody>
       </NTable>
@@ -194,9 +290,13 @@ import { NCard, NProgress, NSelect, NSpin, NTable, NTag } from 'naive-ui'
 import {
   getMyTokenUsage,
   getTokenUsageByInstance,
+  getTokenUsageByProvider,
   getTokenUsageByUser,
   getTokenUsageSummary,
+  reconcileTokenUsage,
+  type ReconciliationResult,
   type TokenUsageByInstance,
+  type TokenUsageByProvider,
   type TokenUsageByUser,
   type TokenUsageRecord,
   type TokenUsageSummary,
@@ -214,9 +314,13 @@ const summary = ref<TokenUsageSummary | null>(null)
 const records = ref<TokenUsageRecord[]>([])
 const byInstance = ref<TokenUsageByInstance[]>([])
 const byUser = ref<TokenUsageByUser[]>([])
+const byProvider = ref<TokenUsageByProvider[]>([])
+const reconciliation = ref<ReconciliationResult[]>([])
 const loadingRecords = ref(false)
 const loadingByInstance = ref(false)
 const loadingByUser = ref(false)
+const loadingByProvider = ref(false)
+const loadingReconciliation = ref(false)
 
 const sortedDailyUsage = computed(() =>
   [...(summary.value?.daily_usage ?? [])].sort((a, b) => a.date.localeCompare(b.date))
@@ -227,6 +331,12 @@ const maxDailyTokens = computed(() =>
 const modelBreakdownSorted = computed((): [string, number][] =>
   (Object.entries(summary.value?.model_breakdown ?? {}) as [string, number][]).sort((a, b) => b[1] - a[1])
 )
+const sourceBreakdownSorted = computed((): [string, number][] =>
+  (Object.entries(summary.value?.source_breakdown ?? {}) as [string, number][]).sort((a, b) => b[1] - a[1])
+)
+const statusBreakdownSorted = computed((): [string, number][] =>
+  (Object.entries(summary.value?.status_breakdown ?? {}) as [string, number][]).sort((a, b) => b[1] - a[1])
+)
 
 async function loadData() {
   summary.value = null
@@ -235,6 +345,8 @@ async function loadData() {
   loadingRecords.value = true
   loadingByInstance.value = true
   loadingByUser.value = true
+  loadingByProvider.value = true
+  loadingReconciliation.value = true
 
   getMyTokenUsage(50, 0)
     .then(r => { records.value = r })
@@ -250,6 +362,16 @@ async function loadData() {
     .then(r => { byUser.value = r })
     .catch(() => { byUser.value = [] })
     .finally(() => { loadingByUser.value = false })
+
+  getTokenUsageByProvider(days.value)
+    .then(r => { byProvider.value = r })
+    .catch(() => { byProvider.value = [] })
+    .finally(() => { loadingByProvider.value = false })
+
+  reconcileTokenUsage({ limit: 20, only_mismatched: true })
+    .then(r => { reconciliation.value = r })
+    .catch(() => { reconciliation.value = [] })
+    .finally(() => { loadingReconciliation.value = false })
 }
 
 const formatNumber = (n: number): string => {
@@ -269,6 +391,13 @@ const formatDate = (s: string | null | undefined): string => {
   const hh = d.getHours().toString().padStart(2, '0')
   const mi = d.getMinutes().toString().padStart(2, '0')
   return `${mm}/${dd} ${hh}:${mi}`
+}
+
+const statusTagType = (status: string) => {
+  if (status === 'recorded' || status === 'balanced') return 'success'
+  if (status === 'replaced' || status === 'under_recorded') return 'warning'
+  if (status === 'released' || status === 'expired' || status === 'over_recorded') return 'error'
+  return 'default'
 }
 
 onMounted(loadData)

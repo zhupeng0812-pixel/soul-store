@@ -40,10 +40,49 @@ class Settings(BaseSettings):
     # soul-agent 源码目录（含 Dockerfile），用于本地构建镜像后传输到 ECS
     # 留空时使用 monorepo 自动检测路径（{repo_root}/soul-agent）
     soul_agent_source_dir: str = str(_REPO_ROOT / "soul-agent")
+    soul_agent_docker_build_timeout_seconds: int = 1800
 
     # OpenClaw 镜像归档在 Core 上的受控存储目录
     openclaw_image_storage_dir: str = str(_REPO_ROOT / "output" / "openclaw-images")
     openclaw_image_max_upload_bytes: int = 8 * 1024 * 1024 * 1024
+
+    # Skill artifact storage / OSS
+    skill_artifact_storage_dir: str = str(_REPO_ROOT / "output" / "skill-artifacts")
+    skill_bundle_max_bytes: int = 32 * 1024 * 1024
+    skill_download_presign_ttl_seconds: int = 600
+    skill_oss_enabled: bool = False
+    skill_oss_region: str = ""
+    skill_oss_bucket_release: str = ""
+    skill_oss_bucket_quarantine: str = ""
+    skill_oss_internal_endpoint: str = ""
+    skill_oss_public_cname_endpoint: str = ""
+    skill_oss_use_internal_endpoint: bool = True
+    skill_oss_access_key_id: str = ""
+    skill_oss_access_key_secret: str = ""
+    skill_oss_upload_part_size_mb: int = 16
+    skill_oss_upload_concurrency: int = 4
+
+    # OpenClaw diagnostics / OTel 导出
+    openclaw_diagnostics_enabled: bool = False
+    openclaw_diagnostics_otlp_endpoint: str = ""
+    openclaw_diagnostics_otlp_protocol: str = "http/protobuf"
+    openclaw_diagnostics_service_name_prefix: str = "openclaw-gateway"
+    openclaw_diagnostics_export_traces: bool = True
+    openclaw_diagnostics_export_metrics: bool = True
+    openclaw_diagnostics_export_logs: bool = True
+    openclaw_diagnostics_sample_rate: float = 1.0
+
+    # Token governance / quota
+    token_governance_enabled: bool = True
+    token_governance_ingest_token: str = ""
+    token_governance_timezone: str = "Asia/Shanghai"
+    token_quota_warn_ratio: float = 0.8
+    token_quota_reservation_ttl_seconds: int = 1800
+    token_quota_default_chat_reservation_tokens: int = 4096
+    token_quota_default_playground_reservation_tokens: int = 4096
+    token_quota_default_openclaw_reservation_tokens: int = 4096
+    token_reconciliation_interval_seconds: int = 0
+    token_reconciliation_tolerance_tokens: int = 0
 
     # 钉钉 SSO 登录
     dingtalk_app_key: str = ""           # 钉钉应用 AppKey (client_id)

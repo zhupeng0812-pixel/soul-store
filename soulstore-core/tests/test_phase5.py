@@ -392,6 +392,10 @@ class TestSoulAgentCLI:
         content = self._read_cli()
         assert "SOUL_AGENT_SYNC_INTERVAL" in content
 
+    def test_serve_file_only_mode(self):
+        content = self._read_cli()
+        assert "file-only" in content.lower() or "no soul sync" in content.lower()
+
     def test_sync_daemon_flag(self):
         """sync 命令应有 --daemon 选项。"""
         content = self._read_cli()
@@ -630,6 +634,7 @@ class TestGenerateCompose:
             soul_id = uuid.UUID("aaaabbbb-cccc-dddd-eeee-ffffaaaabbbb") if with_soul else None
             gateway_token = ""
             bridge_token = ""
+            image = None
             model_provider = None
             model_name = None
             api_key_encrypted = ""
@@ -638,15 +643,19 @@ class TestGenerateCompose:
 
         return MockInstance()
 
-    def test_compose_without_soul_no_sidecar(self):
-        """没有 soul_id 的实例不生成 sidecar。"""
+    def test_compose_without_soul_adds_file_sidecar(self):
+        """没有 soul_id 的实例也应生成文件 sidecar。"""
         import sys
         sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
         from app.services.deploy_service import generate_compose
         ecs_id = uuid.uuid4()
         inst = self._make_mock_instance(with_soul=False)
         result = generate_compose([inst], ecs_id)
-        assert "soul-agent" not in result
+        assert "soul-agent" in result
+        assert "SOUL_AGENT_INSTANCE_ID" in result
+        assert "SOUL_AGENT_SOUL_ID" not in result
+        assert "SOUL_AGENT_APIKEY" not in result
+        assert "--soul-id" not in result
 
     def test_compose_with_soul_adds_sidecar(self):
         """有 soul_id 且传入 soul_agent_tokens 时，生成 sidecar。"""
@@ -661,6 +670,41 @@ class TestGenerateCompose:
         assert "soulstore/soul-agent:latest" in result
         assert "test-token-123" in result
         assert "serve" in result
+        assert "--soul-id" in result
+
+    def test_compose_with_soul_without_token_falls_back_to_file_sidecar(self):
+        """有 soul_id 但没有 token 时，仍保留文件 sidecar。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import generate_compose
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=True)
+        result = generate_compose([inst], ecs_id, soul_agent_tokens={}, core_url_for_sidecar="http://core:8000")
+        assert "soul-agent" in result
+        assert "SOUL_AGENT_SOUL_ID" not in result
+        assert "SOUL_AGENT_APIKEY" not in result
+        assert "--soul-id" not in result
+
+    def test_compose_healthcheck_escapes_gateway_token_for_compose(self):
+        """healthcheck 应保留容器内变量，不应被 docker compose 在宿主机侧提前展开。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import generate_compose
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=False)
+        result = generate_compose([inst], ecs_id)
+        assert "$$OPENCLAW_GATEWAY_TOKEN" in result
+
+    def test_compose_maps_host_docker_internal_for_local_bridge(self):
+        """本地 Docker 实例应能通过 host.docker.internal 回连 Core bridge。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import generate_compose
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=False)
+        result = generate_compose([inst], ecs_id)
+        assert 'extra_hosts:' in result
+        assert '"host.docker.internal:host-gateway"' in result
 
     def test_compose_sidecar_resource_limits(self):
         """sidecar 应有资源限制 0.5 CPU / 256M。"""

@@ -22,7 +22,7 @@ const nodeTypes = {
   user: markRaw(UserNode),
   organization: markRaw(OrgNode),
   department: markRaw(DeptNode),
-}
+} as any
 
 const authStore = useAuthStore()
 const nodes = ref<Node[]>([])
@@ -44,8 +44,9 @@ async function initOrgOptions() {
   try {
     const orgs = await listOrgs()
     orgOptions.value = orgs.map((o) => ({ label: o.name, value: o.id }))
-    if (orgOptions.value.length > 0 && !selectedOrgId.value) {
-      selectedOrgId.value = orgOptions.value[0].value
+    const firstOrg = orgOptions.value[0]
+    if (firstOrg && !selectedOrgId.value) {
+      selectedOrgId.value = firstOrg.value
     }
   } catch {
     // ignore

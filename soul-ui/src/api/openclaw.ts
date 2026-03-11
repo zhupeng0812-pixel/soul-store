@@ -1,10 +1,14 @@
 import { apiClient } from './client'
 import type {
+  OpenClawChannelSettings,
+  OpenClawChannelSettingsResponse,
   OpenClawInstanceCreate,
   OpenClawInstanceUpdate,
   OpenClawInstanceResponse,
   OpenClawInstanceListResponse,
   DeployLogResponse,
+  OpenClawJsonConfigMode,
+  OpenClawJsonConfigResponse,
 } from '../types'
 
 export async function listOpenClawInstances(params?: {
@@ -96,6 +100,46 @@ export async function patchOpenClawInstance(
   return data
 }
 
+export async function getOpenClawChannelSettings(
+  id: string,
+): Promise<OpenClawChannelSettingsResponse> {
+  const { data } = await apiClient.get<OpenClawChannelSettingsResponse>(
+    `/api/v1/shells/openclaw/${id}/channels`,
+  )
+  return data
+}
+
+export async function updateOpenClawChannelSettings(
+  id: string,
+  body: OpenClawChannelSettings,
+): Promise<OpenClawChannelSettingsResponse> {
+  const { data } = await apiClient.put<OpenClawChannelSettingsResponse>(
+    `/api/v1/shells/openclaw/${id}/channels`,
+    body,
+  )
+  return data
+}
+
+export async function getOpenClawJsonConfig(
+  id: string,
+): Promise<OpenClawJsonConfigResponse> {
+  const { data } = await apiClient.get<OpenClawJsonConfigResponse>(
+    `/api/v1/shells/openclaw/${id}/openclaw-config`,
+  )
+  return data
+}
+
+export async function updateOpenClawJsonConfig(
+  id: string,
+  body: { mode: OpenClawJsonConfigMode; config: Record<string, unknown> | null },
+): Promise<OpenClawJsonConfigResponse> {
+  const { data } = await apiClient.put<OpenClawJsonConfigResponse>(
+    `/api/v1/shells/openclaw/${id}/openclaw-config`,
+    body,
+  )
+  return data
+}
+
 /** 列出根目录内容时传 ROOT_PATH，会请求 GET .../files/ 使后端收到 path="" */
 export const OPENCLAW_LIST_ROOT_PATH = '.' as const
 
@@ -121,10 +165,33 @@ const encodeFilePath = (p: string) => p.split('/').map((s) => encodeURIComponent
 export async function getOpenClawFile(
   instanceId: string,
   path: string,
+  onProgress?: (percent: number) => void,
 ): Promise<string> {
   const { data } = await apiClient.get<string>(
     `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
-    { responseType: 'text' },
+    {
+      responseType: 'text',
+      onDownloadProgress: onProgress
+        ? (e) => { if (e.total) onProgress(Math.round((e.loaded / e.total) * 100)) }
+        : undefined,
+    },
+  )
+  return data
+}
+
+export async function getOpenClawFileBlob(
+  instanceId: string,
+  path: string,
+  onProgress?: (percent: number) => void,
+): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(
+    `/api/v1/openclaw/${instanceId}/files/${encodeFilePath(path)}`,
+    {
+      responseType: 'blob',
+      onDownloadProgress: onProgress
+        ? (e) => { if (e.total) onProgress(Math.round((e.loaded / e.total) * 100)) }
+        : undefined,
+    },
   )
   return data
 }

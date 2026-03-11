@@ -99,10 +99,10 @@ export interface InstanceResourceStats {
 }
 
 export const getEcsStats = (ecsId: string, forceRefresh = false) =>
-  apiClient.get<EcsResourceStats>(`/ecs/${ecsId}/stats`, {
+  apiClient.get<EcsResourceStats>(`/api/v1/ecs/${ecsId}/stats`, {
     params: { force_refresh: forceRefresh }
   }).then(r => r.data)
 
 export const getInstanceStats = (instanceId: string) =>
-  apiClient.get<InstanceResourceStats>(`/instances/${instanceId}/stats`)
+  apiClient.get<InstanceResourceStats>(`/api/v1/instances/${instanceId}/stats`)
     .then(r => r.data)

@@ -12,6 +12,7 @@ from app.db.database import async_session
 from app.services import chat_service
 from app.services import session_registry
 from app.services import sse_manager
+from app.services import token_governance_service as quota_svc
 from app.api.token_usage import record_token_usage
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,41 @@ def _normalize_session_key(key: str) -> str:
     if key.startswith(AGENT_SESSION_PREFIX):
         return key[len(AGENT_SESSION_PREFIX):]
     return key
+
+
+def _extract_assistant_text(payload: dict) -> str:
+    """Extract assistant-facing text from chat.final payloads, including error finals."""
+    message = payload.get("message", {}) or {}
+    content = message.get("content", [])
+    text_parts: list[str] = []
+
+    if isinstance(content, str):
+        stripped = content.strip()
+        if stripped:
+            text_parts.append(stripped)
+    elif isinstance(content, list):
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            text = str(part.get("text") or "").strip()
+            if not text:
+                continue
+            part_type = str(part.get("type") or "").strip().lower()
+            if part_type in ("", "text", "output_text"):
+                text_parts.append(text)
+
+    if text_parts:
+        return "\n".join(text_parts)
+
+    error_message = str(message.get("errorMessage") or payload.get("errorMessage") or "").strip()
+    if error_message:
+        return f"⚠️ Agent failed before reply: {error_message}"
+
+    stop_reason = str(message.get("stopReason") or payload.get("stopReason") or "").strip()
+    if stop_reason and stop_reason.lower() not in ("", "stop"):
+        return f"⚠️ Agent stopped before reply: {stop_reason}"
+
+    return ""
 
 
 async def handle_bridge_frame(instance_id: str, frame: dict) -> None:
@@ -52,6 +88,14 @@ async def _handle_response(instance_id: str, frame: dict) -> None:
             f"[event-handler] error response for {instance_id} "
             f"req={request_id}: {error.get('code')} {error.get('message')}"
         )
+        if request_id:
+            async with async_session() as db:
+                await quota_svc.release_reservation_by_request_id(
+                    db,
+                    source_request_id=request_id,
+                    reason="bridge_error_response",
+                )
+                await db.commit()
         return
 
     logger.debug(f"[event-handler] ok response for {instance_id} req={request_id}")
@@ -112,12 +156,7 @@ async def _handle_chat_final(instance_id: str, payload: dict) -> None:
     if role != "assistant":
         return
 
-    content_parts = message.get("content", [])
-    text_parts = [
-        p.get("text", "") for p in content_parts
-        if isinstance(p, dict) and p.get("type") == "text"
-    ]
-    text = "\n".join(t for t in text_parts if t)
+    text = _extract_assistant_text(payload)
     if not text:
         return
 
@@ -167,20 +206,47 @@ async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
         if isinstance(usage, dict) and (usage.get("inputTokens") or usage.get("promptTokens")):
             prompt = usage.get("inputTokens") or usage.get("promptTokens") or 0
             completion = usage.get("outputTokens") or usage.get("completionTokens") or 0
-            # 通过 session_registry 查找发起该会话的用户
-            user_id = session_registry.get_user_id(instance_id, session_key)
+            user_id, org_id = await quota_svc.resolve_chat_owner(
+                db,
+                instance_id=uuid.UUID(instance_id),
+                session_key=session_key,
+                run_id=run_id,
+            )
             try:
                 await record_token_usage(
                     db,
+                    org_id=org_id,
                     instance_id=uuid.UUID(instance_id),
                     user_id=user_id,
+                    run_id=run_id,
+                    source_event_id=f"legacy-bridge:{instance_id}:{run_id}" if run_id else None,
+                    provider=data.get("provider"),
                     model=data.get("model") or "unknown",
                     session_key=session_key,
+                    source_type="legacy_bridge",
+                    record_status="recorded",
                     prompt_tokens=int(prompt),
                     completion_tokens=int(completion),
+                    usage_payload_raw=usage,
                 )
             except Exception as e:
                 logger.warning(f"[event-handler] record_token_usage failed: {e}")
+        else:
+            user_id, _ = await quota_svc.resolve_chat_owner(
+                db,
+                instance_id=uuid.UUID(instance_id),
+                session_key=session_key,
+                run_id=run_id,
+            )
+            await quota_svc.release_oldest_matching_reservation(
+                db,
+                user_id=user_id,
+                source_type="legacy_bridge",
+                instance_id=uuid.UUID(instance_id),
+                session_key=session_key,
+                run_id=run_id,
+                reason="bridge_end_without_usage",
+            )
         await db.commit()
 
 
@@ -192,7 +258,12 @@ async def _persist_assistant_message(
 ) -> None:
     try:
         async with async_session() as db:
-            owner_id = session_registry.get_user_id(instance_id, session_key)
+            owner_id, _ = await quota_svc.resolve_chat_owner(
+                db,
+                instance_id=uuid.UUID(instance_id),
+                session_key=session_key,
+                run_id=run_id,
+            )
             await chat_service.ensure_session(
                 db,
                 instance_id=uuid.UUID(instance_id),
