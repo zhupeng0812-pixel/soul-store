@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 const TEXT_EXTENSIONS = new Set([
-  '.txt', '.md', '.markdown', '.json', '.yaml', '.yml', '.csv', '.tsv',
+  '.txt', '.txet', '.md', '.markdown', '.json', '.yaml', '.yml', '.csv', '.tsv',
   '.js', '.ts', '.tsx', '.jsx', '.py', '.java', '.go', '.rs', '.css',
   '.html', '.xml', '.ini', '.toml', '.sql', '.sh', '.bat',
 ])

@@ -43,6 +43,10 @@ const isTextLike = computed(() => {
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
+const isEditorOnlyTextDocument = computed(() =>
+  /\.(txt|txet)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
+)
+
 const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
 const isOfficeDocumentSelected = computed(() =>
   /\.(doc|docx)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
@@ -223,8 +227,8 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         >
           <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
         </div>
-        <div v-else-if="isTextLike" class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
-          <div class="min-h-0">
+        <div v-else-if="isTextLike" class="h-full min-h-0">
+          <div v-if="isEditorOnlyTextDocument" class="h-full min-h-0">
             <DesktopCodeEditor
               fill-height
               :model-value="draft"
@@ -233,9 +237,20 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               @update:model-value="handleDraftUpdate"
             />
           </div>
-          <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
-            <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
-            <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
+          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
+            <div class="min-h-0">
+              <DesktopCodeEditor
+                fill-height
+                :model-value="draft"
+                :file-path="entry?.relativePath || ''"
+                :kind="current?.kind || 'text'"
+                @update:model-value="handleDraftUpdate"
+              />
+            </div>
+            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
+              <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
+              <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
+            </div>
           </div>
         </div>
         <div

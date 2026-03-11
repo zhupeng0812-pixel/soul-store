@@ -131,15 +131,9 @@ const paths = computed(() => {
         'M15 15 20.25 20.25',
       ]
     case 'rotate-left':
-      return [
-        'M3 4v6h6',
-        'M3.51 15A9 9 0 1 0 6 7.5L3 10',
-      ]
+      return ['M19.95 11a8 8 0 1 0 -.5 4m.5 5v-5h-5']
     case 'rotate-right':
-      return [
-        'M21 4v6h-6',
-        'M20.49 15A9 9 0 1 1 18 7.5L21 10',
-      ]
+      return ['M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5']
     case 'maximize':
       return ['M5 5h14v14H5z']
     case 'close':

@@ -61,10 +61,7 @@ interface InstalledSkillEntry {
   skill?: DesktopRemoteSkillCatalogItem | null
 }
 
-const installedSkillDiscoveryRoots = [
-  '/app/skills',
-  '/home/node/.openclaw/workspace/skills',
-] as const
+const installedSkillDiscoveryFallbackRoots = ['/app/skills', '/home/node/.openclaw/workspace/skills']
 const installedSkillPollIntervalMs = 60_000
 
 const router = useRouter()
@@ -515,8 +512,28 @@ async function discoverInstalledSkills(instanceId: string) {
   const normalizedInstanceId = normalizeInstanceId(instanceId)
   if (!normalizedInstanceId) return []
 
+  const candidateRoots = new Set<string>(['skills', 'workspace/skills'])
+  try {
+    const rootEntries = await desktopApi.cloud.listFiles(normalizedInstanceId)
+    rootEntries
+      .filter((entry) => entry.isDir)
+      .forEach((entry) => {
+        const path = String(entry.relativePath || '').replace(/\/+$/, '')
+        if (!path) return
+        if (entry.name === 'skills') {
+          candidateRoots.add(path)
+        }
+        if (entry.name === 'workspace') {
+          candidateRoots.add(`${path}/skills`)
+        }
+      })
+  } catch {
+    // Ignore root listing failures and fall back to known skill paths.
+  }
+  installedSkillDiscoveryFallbackRoots.forEach((root) => candidateRoots.add(root))
+
   const discoveredGroups = await Promise.all(
-    installedSkillDiscoveryRoots.map(async (root) => {
+    [...candidateRoots].map(async (root) => {
       try {
         const entries = await desktopApi.cloud.listFiles(normalizedInstanceId, root)
         return entries
@@ -866,11 +883,8 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="skills-list-toolbar">
-                <div class="flex flex-wrap items-center justify-end gap-2 text-xs text-[var(--desktop-soft)]">
-                  <span v-if="activeView === 'catalog' || activeView === 'installed'">{{ currentViewCount }} 条</span>
-                  <span v-if="selectedWorkspaceSummary">实例 {{ selectedWorkspaceSummary.workspace.name }}</span>
+                <div v-if="activeView === 'installed'" class="flex justify-end">
                   <NButton
-                    v-if="activeView === 'installed'"
                     size="small"
                     secondary
                     :loading="targetLoading"
@@ -899,7 +913,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="skills-list-body min-h-0 flex-1 overflow-hidden">
-              <NSpin :show="loading || targetLoading" class="block h-full">
+              <NSpin :show="loading || targetLoading" class="skills-list-spin block h-full">
                 <div v-if="!isLoggedIn" class="flex h-full min-h-[360px] items-center justify-center">
                   <div class="desktop-panel-muted max-w-[520px] px-6 py-8 text-center">
                     <div class="text-[34px] opacity-60">🔐</div>
@@ -914,14 +928,17 @@ onBeforeUnmount(() => {
                 </div>
                 <div
                   v-else-if="activeView === 'catalog'"
-                  class="desktop-scrollbar min-h-0 h-full overflow-y-auto overflow-x-hidden pr-1"
+                  class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pb-4"
                 >
                   <NEmpty
                     v-if="filteredCatalogEntries.length === 0"
                     class="mt-14"
                     :description="catalogEmptyDescription"
                   />
-                  <div v-else class="grid content-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
+                  <div
+                    v-else
+                    class="grid content-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]"
+                  >
                     <article
                       v-for="entry in filteredCatalogEntries"
                       :key="entry.skill.id"
@@ -1037,7 +1054,7 @@ onBeforeUnmount(() => {
 
                 <div
                   v-else-if="activeView === 'installed'"
-                  class="desktop-scrollbar min-h-0 h-full overflow-y-auto overflow-x-hidden pr-1"
+                  class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pb-4"
                 >
                   <NEmpty
                     v-if="filteredInstalledEntries.length === 0"
@@ -1270,7 +1287,38 @@ onBeforeUnmount(() => {
 }
 
 .skills-list-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
   padding: 14px 16px 16px;
+}
+
+.skills-list-spin {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+}
+
+:deep(.skills-list-spin > .n-spin-container) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+:deep(.skills-list-spin > .n-spin-container > .n-spin-content) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
 }
 
 .skills-card {

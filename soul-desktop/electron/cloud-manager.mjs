@@ -378,7 +378,7 @@ function guessPreviewKind(name) {
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
   if (lower.endsWith('.pdf')) return 'pdf'
   if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
-  if (/\.(txt|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
+  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
     return 'text'
   }
   return 'binary'
@@ -1613,29 +1613,31 @@ export async function listRemoteSkills(params = {}) {
   if (params.category) query.set('category', params.category)
   if (params.status) query.set('status', params.status)
   const suffix = query.toString() ? `?${query.toString()}` : ''
-  const data = await fetchJson(`/api/v1/skills${suffix}`)
-  return Array.isArray(data) ? data.map((item) => mapRemoteSkillCatalogItem(item)) : []
+  const data = unwrapRemoteCollectionItems(await fetchJson(`/api/v1/skills${suffix}`))
+  return data.map((item) => mapRemoteSkillCatalogItem(item))
 }
 
 export async function listRemoteInstanceSkillCatalog(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
-  const data = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills/catalog`)
-  return Array.isArray(data)
-    ? data.map((item) => ({
-        skill: mapRemoteSkillCatalogItem(item.skill),
-        latestApprovedRelease: mapRemoteSkillReleaseSummary(item.latest_approved_release),
-        compatible: Boolean(item.compatible),
-        missingBins: Array.isArray(item.missing_bins) ? item.missing_bins : [],
-        missingEnv: Array.isArray(item.missing_env) ? item.missing_env : [],
-        osMismatch: Boolean(item.os_mismatch),
-      }))
-    : []
+  const data = unwrapRemoteCollectionItems(
+    await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills/catalog`),
+  )
+  return data.map((item) => ({
+    skill: mapRemoteSkillCatalogItem(item.skill),
+    latestApprovedRelease: mapRemoteSkillReleaseSummary(item.latest_approved_release),
+    compatible: Boolean(item.compatible),
+    missingBins: Array.isArray(item.missing_bins) ? item.missing_bins : [],
+    missingEnv: Array.isArray(item.missing_env) ? item.missing_env : [],
+    osMismatch: Boolean(item.os_mismatch),
+  }))
 }
 
 export async function listRemoteInstanceSkills(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
-  const data = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`)
-  return Array.isArray(data) ? data.map((item) => mapRemoteInstanceSkill(item)) : []
+  const data = unwrapRemoteCollectionItems(
+    await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`),
+  )
+  return data.map((item) => mapRemoteInstanceSkill(item))
 }
 
 export async function installRemoteSkill(instanceId, payload) {

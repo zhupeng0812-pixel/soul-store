@@ -52,6 +52,10 @@ const isTextLike = computed(() => {
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
+const isEditorOnlyTextDocument = computed(() =>
+  /\.(txt|txet)$/i.test(String(activeTab.value?.filePath || '')),
+)
+
 const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
 
 const markdownHtml = computed(() => {
@@ -259,8 +263,8 @@ watch(
         <div v-else-if="current?.kind === 'pdf' && current.dataUrl" class="h-full min-h-0 overflow-hidden rounded-2xl border border-[var(--desktop-border)] bg-white">
           <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
         </div>
-        <div v-else-if="isTextLike" class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
-          <div class="min-h-0">
+        <div v-else-if="isTextLike" class="h-full min-h-0">
+          <div v-if="isEditorOnlyTextDocument" class="h-full min-h-0">
             <DesktopCodeEditor
               fill-height
               :model-value="activeTab?.draft || ''"
@@ -269,9 +273,20 @@ watch(
               @update:model-value="handleDraftChange"
             />
           </div>
-          <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
-            <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
-            <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ activeTab?.draft }}</pre>
+          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
+            <div class="min-h-0">
+              <DesktopCodeEditor
+                fill-height
+                :model-value="activeTab?.draft || ''"
+                :file-path="activeTab?.filePath || ''"
+                :kind="current?.kind || 'text'"
+                @update:model-value="handleDraftChange"
+              />
+            </div>
+            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
+              <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
+              <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ activeTab?.draft }}</pre>
+            </div>
           </div>
         </div>
         <div v-else class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed">
