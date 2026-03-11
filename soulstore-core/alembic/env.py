@@ -26,6 +26,8 @@ from app.models.apikey import ApiKey
 from app.models.deploy_log import DeployLog
 from app.models.skill import Skill, InstanceSkill
 from app.models.token_usage import TokenUsage
+from app.models.org_dingtalk_config import OrgDingtalkConfig
+from app.models.dingtalk_sync_job import DingtalkSyncJob
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

@@ -36,10 +36,15 @@
 - OpenClaw 镜像治理：`docs/requirements/sec/sec-003-openclaw-image-governance-requirement.md`
 - 用户资源概览需求：`docs/requirements/sec/sec-006-user-resource-overview-requirement.md`
 - LLM Token 用量治理与用户配额需求：`docs/requirements/sec/sec-008-llm-token-governance-requirement.md`
+- 个人中心与管理员协助实例开通需求：`docs/requirements/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-requirement.md`
 - 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
+- 钉钉企业身份登录与组织同步需求：`docs/requirements/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-requirement.md`
+- 钉钉企业身份登录与组织同步验收记录：`docs/tests/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-acceptance-log-20260310.md`
+- 钉钉企业身份登录与组织同步总结：`docs/summary/rls11-004-dingtalk-enterprise-identity-and-directory-sync-summary-20260310.md`
 - 跨运行时 Skills 管理需求：`docs/requirements/rls11/rls11-002-cross-runtime-skills-management-requirement.md`
 - Skill 自动化审核流水线需求：`docs/requirements/rls11/rls11-003-skill-automated-review-pipeline-requirement.md`
+- 钉钉企业身份登录与组织同步计划：`docs/plans/rls11/rls11-004-dingtalk-enterprise-identity-and-directory-sync-plan-v1.md`
 - 跨运行时 Skills 管理计划：`docs/plans/rls11/rls11-002-cross-runtime-skills-management-plan-v1.md`
 - Skill 阿里云 OSS 集成技术说明：`docs/plans/rls11/rls11-002-skill-aliyun-oss-integration-technical-note.md`
 - Skill 自动化审核流水线计划：`docs/plans/rls11/rls11-003-skill-automated-review-pipeline-plan-v1.md`
@@ -48,6 +53,7 @@
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`
 - 用户资源概览计划：`docs/plans/sec/sec-006-user-resource-overview-plan-v1.md`
 - LLM Token 用量治理与用户配额计划：`docs/plans/sec/sec-008-llm-token-governance-plan-v1.md`
+- 个人中心与管理员协助实例开通计划：`docs/plans/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-plan-v1.md`
 - LLM Token 用量治理验收记录：`docs/tests/sec/sec-008-token-governance-acceptance-log-20260309.md`
 - LLM Token 用量治理真实联调指南：`docs/tests/sec/sec-008-real-openclaw-validation-guide-20260309.md`
 - LLM Token 用量治理总结：`docs/summary/sec-008-token-governance-summary-20260309.md`

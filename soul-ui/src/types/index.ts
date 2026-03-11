@@ -7,8 +7,18 @@ export interface LoginRequest {
 
 export interface DingtalkConfig {
   enabled: boolean
+  org_id?: string | null
   app_key: string
   redirect_uri: string
+}
+
+export interface DingtalkLoginOption {
+  org_id: string
+  org_name: string
+}
+
+export interface DingtalkLoginOptionsResponse {
+  organizations: DingtalkLoginOption[]
 }
 
 export interface TokenResponse {
@@ -30,6 +40,8 @@ export interface UserInfo {
   org_id: string | null
   department_ids: string[]
   role_ids: string[]
+  dingtalk_bound?: boolean
+  dingtalk_sync_status?: string | null
 }
 
 // Soul
@@ -334,6 +346,54 @@ export interface DepartmentResponse {
   parent_id: string | null
   sort_order: number
   leader_user_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type DingtalkLoginPolicy = 'synced_only' | 'auto_create_within_org'
+
+export interface OrgDingtalkConfigResponse {
+  id: string
+  org_id: string
+  enabled: boolean
+  app_key: string
+  redirect_uri: string
+  login_policy: DingtalkLoginPolicy
+  corp_id: string | null
+  has_secret: boolean
+  app_secret_masked: string
+  last_verified_at: string | null
+  last_verified_result_json: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface OrgDingtalkConfigUpsert {
+  enabled: boolean
+  app_key: string
+  app_secret?: string | null
+  redirect_uri: string
+  login_policy: DingtalkLoginPolicy
+  corp_id?: string | null
+}
+
+export interface DingtalkConfigVerifyResponse {
+  ok: boolean
+  detail: string
+  corp_id: string | null
+  checked_at: string
+}
+
+export interface DingtalkSyncJobResponse {
+  id: string
+  org_id: string
+  trigger_mode: string
+  status: string
+  started_by: string | null
+  started_at: string | null
+  finished_at: string | null
+  summary_json: Record<string, unknown>
+  error_message: string | null
   created_at: string
   updated_at: string
 }
