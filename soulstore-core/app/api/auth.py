@@ -16,10 +16,24 @@ from app.schemas.auth import (
     TokenResponse,
     UserInfo,
 )
-from app.schemas.dingtalk import DingtalkLoginOptionsResponse
+from app.schemas.dingtalk import (
+    DingtalkDesktopLoginCompleteRequest,
+    DingtalkDesktopLoginCompleteResponse,
+    DingtalkDesktopLoginExchangeRequest,
+    DingtalkDesktopLoginStartRequest,
+    DingtalkDesktopLoginStartResponse,
+    DingtalkDesktopLoginStatusResponse,
+    DingtalkLoginOptionsResponse,
+)
+from app.services import org_dingtalk_service
 from app.services.auth_service import login as do_login
 from app.services.auth_service import login_with_dingtalk, refresh_tokens, user_to_info
-from app.services import org_dingtalk_service
+from app.services.dingtalk_desktop_login_service import (
+    complete_dingtalk_desktop_login,
+    exchange_dingtalk_desktop_login,
+    get_dingtalk_desktop_login_status,
+    start_dingtalk_desktop_login,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -40,9 +54,6 @@ async def refresh(
     return await refresh_tokens(db, body.refresh_token)
 
 
-# ── 钉钉 SSO ────────────────────────────────────────────────────────
-
-
 @router.get("/dingtalk/login-options", response_model=DingtalkLoginOptionsResponse)
 async def dingtalk_login_options(
     db: AsyncSession = Depends(get_db),
@@ -56,7 +67,6 @@ async def dingtalk_config(
     org_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
 ):
-    """返回钉钉登录公开配置（AppKey 和 redirect_uri），供前端初始化扫码组件。"""
     if org_id:
         return await org_dingtalk_service.get_public_login_config(db, org_id)
 
@@ -77,8 +87,64 @@ async def auth_dingtalk(
     body: DingtalkLoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """钉钉扫码登录：前端传入 authCode，后端换 token 并签发 JWT。"""
     return await login_with_dingtalk(db, body.auth_code, org_id=body.org_id)
+
+
+@router.post("/dingtalk/desktop/start", response_model=DingtalkDesktopLoginStartResponse)
+async def start_dingtalk_desktop_auth(
+    body: DingtalkDesktopLoginStartRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await start_dingtalk_desktop_login(
+        db,
+        org_id=body.org_id,
+        redirect=body.redirect,
+    )
+    await db.commit()
+    return result
+
+
+@router.get("/dingtalk/desktop/status", response_model=DingtalkDesktopLoginStatusResponse)
+async def get_dingtalk_desktop_auth_status(
+    login_id: uuid.UUID,
+    poll_token: str,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await get_dingtalk_desktop_login_status(
+        db,
+        login_id=login_id,
+        poll_token=poll_token,
+    )
+    await db.commit()
+    return result
+
+
+@router.post("/dingtalk/desktop/complete", response_model=DingtalkDesktopLoginCompleteResponse)
+async def complete_dingtalk_desktop_auth(
+    body: DingtalkDesktopLoginCompleteRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await complete_dingtalk_desktop_login(
+        db,
+        auth_code=body.auth_code,
+        state_token=body.state,
+    )
+    await db.commit()
+    return result
+
+
+@router.post("/dingtalk/desktop/exchange", response_model=TokenResponse)
+async def exchange_dingtalk_desktop_auth(
+    body: DingtalkDesktopLoginExchangeRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await exchange_dingtalk_desktop_login(
+        db,
+        login_id=body.login_id,
+        poll_token=body.poll_token,
+    )
+    await db.commit()
+    return result
 
 
 @router.post("/dingtalk/bind", response_model=UserInfo)
@@ -87,10 +153,9 @@ async def bind_dingtalk(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """已登录用户绑定钉钉账号。"""
     from app.services.dingtalk_service import exchange_auth_code, get_user_info
-    from app.services.user_service import bind_dingtalk as do_bind
     from app.services.org_dingtalk_service import resolve_runtime_login_config
+    from app.services.user_service import bind_dingtalk as do_bind
 
     target_org_id = current_user.org_id or body.org_id
     config = await resolve_runtime_login_config(db, target_org_id)
@@ -119,7 +184,6 @@ async def unbind_dingtalk(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """解绑钉钉账号（需已设置密码）。"""
     from app.services.user_service import unbind_dingtalk as do_unbind
 
     user = await do_unbind(db, current_user)
@@ -128,12 +192,8 @@ async def unbind_dingtalk(
     return user_to_info(user)
 
 
-# ── 其他 ────────────────────────────────────────────────────────────
-
-
 @router.post("/logout")
 async def logout():
-    """登出：客户端丢弃 token。Phase 1 无服务端吊销。"""
     return {"message": "ok"}
 
 

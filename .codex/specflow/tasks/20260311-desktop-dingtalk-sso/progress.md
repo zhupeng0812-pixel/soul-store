@@ -1,0 +1,138 @@
+# 进度记录（Progress）
+
+## 1. 看板
+- TODO：无
+- DOING：无
+- DONE：Step 1, Step 2, Step 3, Step 4
+- BLOCKED：无
+
+## 2. 执行日志
+
+### Step 1
+- 开始时间：2026-03-11
+- 改动前说明：
+  - 本步目标：初始化 specflow 任务并冻结四步方案的目标、范围、验收与风险。
+  - 预计修改文件：`.codex/specflow/ACTIVE_TASK`、任务目录下 `spec.md / plan.md / progress.md / acceptance.md`
+  - 明确不修改的边界：不改任何业务代码，不引入接口或 schema 变更。
+  - 风险点与回滚点：任务范围定义不清会影响后续推进；可直接删除新增 specflow 文件回滚。
+- 改动后结果：
+  - 实际修改文件：
+    - `.codex/specflow/ACTIVE_TASK`
+    - `.codex/specflow/tasks/20260311-desktop-dingtalk-sso/spec.md`
+    - `.codex/specflow/tasks/20260311-desktop-dingtalk-sso/plan.md`
+    - `.codex/specflow/tasks/20260311-desktop-dingtalk-sso/progress.md`
+    - `.codex/specflow/tasks/20260311-desktop-dingtalk-sso/acceptance.md`
+  - 验证命令：无
+  - 验证结果摘要：specflow 任务仓库初始化完成，当前活动任务已切换到本任务。
+  - 与计划差异：无
+  - 遗留风险与下一步：进入 core desktop 钉钉登录事务实现。
+  - 状态：DONE
+
+### Step 2
+- 开始时间：2026-03-11
+- 改动前说明：
+  - 本步目标：在 `soulstore-core` 增加 desktop 钉钉登录事务模型、状态接口和换票逻辑。
+  - 预计修改文件：
+    - `soulstore-core/app/api/auth.py`
+    - `soulstore-core/app/schemas/dingtalk.py`
+    - `soulstore-core/app/services/auth_service.py`
+    - `soulstore-core/app/services/dingtalk_desktop_login_service.py`
+    - `soulstore-core/app/models/dingtalk_desktop_login.py`
+    - `soulstore-core/alembic/**`
+    - `soulstore-core/tests/**`
+  - 明确不修改的边界：不改现有 `/api/v1/auth/dingtalk` 老接口路径，不改钉钉组织配置管理逻辑，不升级依赖。
+  - 风险点与回滚点：登录事务涉及一次性消费、过期与配置快照；若实现不稳，整体回滚新 model/service/api/migration。
+- 改动后结果：
+  - 实际修改文件：
+    - `soulstore-core/app/api/auth.py`
+    - `soulstore-core/app/schemas/dingtalk.py`
+    - `soulstore-core/app/services/auth_service.py`
+    - `soulstore-core/app/services/dingtalk_desktop_login_service.py`
+    - `soulstore-core/app/models/dingtalk_desktop_login.py`
+    - `soulstore-core/alembic/env.py`
+    - `soulstore-core/alembic/versions/023_dingtalk_desktop_logins.py`
+    - `soulstore-core/tests/test_dingtalk_desktop_login.py`
+  - 修改摘要：
+    - 新增 `desktop/start`、`desktop/status`、`desktop/complete`、`desktop/exchange` 四个事务接口。
+    - 新增 `dingtalk_desktop_logins` 表，保存 `poll_token_hash`、配置快照、过期时间、授权与换票状态。
+    - 将钉钉用户认证抽到 `authenticate_dingtalk_user()`，供老 `/auth/dingtalk` 和新 desktop 事务共用。
+  - 验证命令：
+    - `uv run --isolated --with-editable . alembic upgrade head`
+    - `uv run --isolated --with-editable . pytest tests/test_dingtalk_desktop_login.py -q`
+  - 验证结果摘要：
+    - 迁移 `023` 已成功应用到本地数据库。
+    - 新增后端测试 `3 passed`。
+  - 与计划差异：
+    - 为降低编码残留风险，`auth_service.py` 和 desktop 登录 service 做了整文件重写，但仍限定在本步边界内。
+  - 遗留风险与下一步：
+    - 尚未跑完整 backend 全量 pytest，只验证了本次新增 desktop 钉钉事务链路。
+    - 下一步进入 `soul-ui` 桥页接入。
+  - 状态：DONE
+
+### Step 3
+- 开始时间：2026-03-11
+- 改动前说明：
+  - 本步目标：让 `soul-ui` 登录页能在 desktop 回调模式下只做桥接，不在浏览器里落 JWT，并保证提示可见。
+  - 预计修改文件：
+    - `soul-ui/src/api/auth.ts`
+    - `soul-ui/src/types/index.ts`
+    - `soul-ui/src/views/auth/LoginView.vue`
+  - 明确不修改的边界：不重写原有 web 账号密码登录，不改变现有 web 钉钉扫码主路径。
+  - 风险点与回滚点：登录页已有较多分支，desktop 分流容易影响原 web 流程；回滚点为登录页桥接相关改动。
+- 改动后结果：
+  - 实际修改文件：
+    - `soul-ui/src/api/auth.ts`
+    - `soul-ui/src/types/index.ts`
+    - `soul-ui/src/views/auth/LoginView.vue`
+  - 修改摘要：
+    - 新增 `completeDesktopDingtalkLogin()` API。
+    - desktop 回调检测到 `soulstore-desktop:` state 时，只调用 `/api/v1/auth/dingtalk/desktop/complete`，不写入浏览器 token。
+    - 桥接结果提示提升到登录卡片级别，确保回调页即使不加载钉钉 tab 也能显示成功/失败信息。
+  - 验证命令：
+    - `npm run build`
+    - `npm test`
+  - 验证结果摘要：
+    - `npm run build` 通过。
+    - `npm test` 失败，但失败点是现有基线问题：`src/views/public/__tests__/IntroduceView.spec.ts` 因 `file:///favicon.svg` 报 `filename` 类型错误，与本次钉钉桥接改动无关。
+  - 与计划差异：无
+  - 遗留风险与下一步：
+    - `soul-ui` 全量单测基线当前不干净，需后续单独清理。
+    - 下一步接 `soul-desktop` 的事务登录流。
+  - 状态：DONE
+
+### Step 4
+- 开始时间：2026-03-11
+- 改动前说明：
+  - 本步目标：把 `soul-desktop` 从本地直接钉钉换票切换为 `start -> poll -> exchange`，并补充最终验证。
+  - 预计修改文件：
+    - `soul-desktop/src/desktop/views/DesktopLoginView.vue`
+    - `soul-desktop/src/desktop/api/desktop.ts`
+    - `soul-desktop/src/desktop/types.ts`
+    - `soul-desktop/electron/preload.mjs`
+    - `soul-desktop/electron/main.mjs`
+    - `soul-desktop/electron/cloud-manager.mjs`
+  - 明确不修改的边界：不动已有账号密码登录，不改远程工作区/聊天能力。
+  - 风险点与回滚点：主进程、preload、renderer 三段协议要同时对齐；若失败则整体回滚 desktop bridge 与登录页改动。
+- 改动后结果：
+  - 实际修改文件：
+    - `soul-desktop/src/desktop/views/DesktopLoginView.vue`
+    - `soul-desktop/src/desktop/api/desktop.ts`
+    - `soul-desktop/src/desktop/types.ts`
+    - `soul-desktop/electron/preload.mjs`
+    - `soul-desktop/electron/main.mjs`
+    - `soul-desktop/electron/cloud-manager.mjs`
+  - 修改摘要：
+    - 新增 desktop bridge 的 `startDingtalkDesktopLogin / getDingtalkDesktopLoginStatus / exchangeDingtalkDesktopLogin`。
+    - 登录页改为先创建 desktop 登录事务，再轮询状态，授权完成后再换取云端会话。
+    - 保留旧 query callback 兜底，避免已有开发/旧配置流程立即失效。
+  - 验证命令：
+    - `npm run build`
+    - `npm test`
+  - 验证结果摘要：
+    - `soul-desktop` 构建通过。
+    - `soul-desktop` 单测 `43 passed`。
+  - 与计划差异：
+    - 为消除历史编码残留，`DesktopLoginView.vue` 采用整文件重写，但仍只覆盖登录视图本身。
+  - 遗留风险与下一步：
+    - 需要重启 Electron 主进程后，手工扫一次二维码做最终 smoke test。
+  - 状态：DONE

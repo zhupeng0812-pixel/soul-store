@@ -34,6 +34,50 @@ class DingtalkBindRequest(BaseModel):
     org_id: uuid.UUID | None = None
 
 
+class DingtalkDesktopLoginStartRequest(BaseModel):
+    org_id: uuid.UUID | None = None
+    redirect: str | None = "/desktop/workspaces"
+
+
+class DingtalkDesktopLoginStartResponse(BaseModel):
+    login_id: uuid.UUID
+    org_id: uuid.UUID | None = None
+    app_key: str
+    redirect_uri: str
+    state: str
+    poll_token: str
+    redirect: str
+    expires_at: datetime
+
+
+class DingtalkDesktopLoginCompleteRequest(BaseModel):
+    auth_code: str
+    state: str
+
+
+class DingtalkDesktopLoginCompleteResponse(BaseModel):
+    ok: bool = True
+    login_id: uuid.UUID
+    status: str
+    redirect: str
+
+
+class DingtalkDesktopLoginStatusResponse(BaseModel):
+    login_id: uuid.UUID
+    org_id: uuid.UUID | None = None
+    status: str
+    redirect: str
+    expires_at: datetime
+    authorized_at: datetime | None = None
+    exchanged_at: datetime | None = None
+    error_message: str | None = None
+
+
+class DingtalkDesktopLoginExchangeRequest(BaseModel):
+    login_id: uuid.UUID
+    poll_token: str
+
+
 class OrgDingtalkConfigUpsert(BaseModel):
     enabled: bool = False
     app_key: str = ""

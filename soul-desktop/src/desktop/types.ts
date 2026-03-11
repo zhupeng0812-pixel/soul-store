@@ -284,6 +284,29 @@ export interface DesktopDingtalkLoginOption {
   orgName: string
 }
 
+export interface DesktopDingtalkDesktopLoginStart {
+  mode: 'desktop' | 'legacy'
+  loginId: string | null
+  orgId?: string | null
+  appKey: string
+  redirectUri: string
+  state: string | null
+  pollToken: string | null
+  redirect: string
+  expiresAt: string | null
+}
+
+export interface DesktopDingtalkDesktopLoginStatus {
+  loginId: string
+  orgId?: string | null
+  status: string
+  redirect: string
+  expiresAt: string
+  authorizedAt?: string | null
+  exchangedAt?: string | null
+  errorMessage?: string | null
+}
+
 export interface DesktopRemoteWorkspaceSummary {
   workspace: DesktopWorkspace
   bridgeConnected: boolean
@@ -570,6 +593,21 @@ export interface DesktopBridge {
     getSession(): Promise<DesktopCloudSession>
     getDingtalkLoginOptions(serverUrl: string): Promise<{ organizations: DesktopDingtalkLoginOption[] }>
     getDingtalkConfig(serverUrl: string, orgId?: string | null): Promise<DesktopDingtalkConfig>
+    startDingtalkDesktopLogin(payload: {
+      serverUrl: string
+      orgId?: string | null
+      redirect?: string | null
+    }): Promise<DesktopDingtalkDesktopLoginStart>
+    getDingtalkDesktopLoginStatus(payload: {
+      serverUrl: string
+      loginId: string
+      pollToken: string
+    }): Promise<DesktopDingtalkDesktopLoginStatus>
+    exchangeDingtalkDesktopLogin(payload: {
+      serverUrl: string
+      loginId: string
+      pollToken: string
+    }): Promise<DesktopCloudSession>
     requestRemoteInstance(payload: {
       name: string
       reason?: string | null

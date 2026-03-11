@@ -41,6 +41,18 @@ interface DiscoveredInstalledSkill {
   updatedAt: string
 }
 
+interface AutoSyncRetryState {
+  failCount: number
+  nextRetryAt: number
+  lastError: string
+}
+
+interface TargetSkillsSnapshot {
+  catalog: DesktopRemoteInstanceSkillCatalogItem[]
+  installed: DesktopRemoteInstanceSkill[]
+  discovered: DiscoveredInstalledSkill[]
+}
+
 interface InstalledSkillEntry {
   key: string
   kind: 'remote' | 'discovered'
@@ -59,10 +71,14 @@ interface InstalledSkillEntry {
   sourcePaths: string[]
   remoteItem?: DesktopRemoteInstanceSkill
   skill?: DesktopRemoteSkillCatalogItem | null
+  discoveryHint?: string | null
 }
 
 const installedSkillDiscoveryFallbackRoots = ['/app/skills', '/home/node/.openclaw/workspace/skills']
 const installedSkillPollIntervalMs = 60_000
+const autoSyncManagedSkillRoot = '/app/skills'
+const autoSyncBackoffScheduleMs = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000]
+const autoSyncSuppressAfterUninstallMs = 10 * 60_000
 
 const router = useRouter()
 const message = useMessage()
@@ -144,17 +160,86 @@ const savingConfigSkillId = ref<string | null>(null)
 const uninstallingSkill = ref<DesktopRemoteInstanceSkill | null>(null)
 const editingSkill = ref<DesktopRemoteInstanceSkill | null>(null)
 const editingConfig = ref('{}')
+const autoSyncingSkillKeys = ref<string[]>([])
+const autoSyncRetryStates = ref<Record<string, AutoSyncRetryState>>({})
+const autoSyncSuppressedUntil = ref<Record<string, number>>({})
 
 const isLoggedIn = computed(() => Boolean(session.value?.loggedIn))
 const visibleViewOptions = viewOptions.filter(
   (view) => view.key === 'catalog' || view.key === 'installed',
 )
+const autoSyncReconcilingInstanceIds = new Set<string>()
 
 function normalizeInstanceId(value: string | null | undefined) {
   return String(value || '')
     .trim()
     .replace(/^urn:uuid:/i, '')
     .replace(/^\$+/, '')
+}
+
+function normalizeSkillPath(value: string | null | undefined) {
+  return String(value || '').trim().replace(/\/+$/, '')
+}
+
+function buildAutoSyncStateKey(instanceId: string, slug: string) {
+  return `${normalizeInstanceId(instanceId)}|${String(slug || '').trim()}`
+}
+
+function parseAutoSyncStateKey(key: string) {
+  const separatorIndex = String(key).indexOf('|')
+  if (separatorIndex < 0) {
+    return {
+      instanceId: '',
+      slug: '',
+    }
+  }
+  return {
+    instanceId: key.slice(0, separatorIndex),
+    slug: key.slice(separatorIndex + 1),
+  }
+}
+
+function isManagedDiscoveredSkillPath(path: string) {
+  const normalizedPath = normalizeSkillPath(path)
+  return (
+    normalizedPath === autoSyncManagedSkillRoot ||
+    normalizedPath.startsWith(`${autoSyncManagedSkillRoot}/`)
+  )
+}
+
+function updateAutoSyncingSkillKey(key: string, active: boolean) {
+  const next = new Set(autoSyncingSkillKeys.value)
+  if (active) {
+    next.add(key)
+  } else {
+    next.delete(key)
+  }
+  autoSyncingSkillKeys.value = [...next]
+}
+
+function setAutoSyncRetryState(key: string, state: AutoSyncRetryState | null) {
+  const next = { ...autoSyncRetryStates.value }
+  if (state) {
+    next[key] = state
+  } else {
+    delete next[key]
+  }
+  autoSyncRetryStates.value = next
+}
+
+function setAutoSyncSuppressedUntil(key: string, timestamp: number | null) {
+  const next = { ...autoSyncSuppressedUntil.value }
+  if (timestamp && timestamp > Date.now()) {
+    next[key] = timestamp
+  } else {
+    delete next[key]
+  }
+  autoSyncSuppressedUntil.value = next
+}
+
+function getAutoSyncRetryDelayMs(failCount: number) {
+  const index = Math.min(Math.max(failCount - 1, 0), autoSyncBackoffScheduleMs.length - 1)
+  return autoSyncBackoffScheduleMs[index] ?? autoSyncBackoffScheduleMs[autoSyncBackoffScheduleMs.length - 1] ?? 60_000
 }
 
 const workspaceOptions = computed(() =>
@@ -221,6 +306,14 @@ const catalogSkillById = computed(() => {
   return mapping
 })
 
+const instanceCatalogBySkillId = computed(() => {
+  const mapping = new Map<string, DesktopRemoteInstanceSkillCatalogItem>()
+  instanceCatalog.value.forEach((item) => {
+    mapping.set(item.skill.id, item)
+  })
+  return mapping
+})
+
 const catalogSkillBySlug = computed(() => {
   const mapping = new Map<string, DesktopRemoteSkillCatalogItem>()
   catalogSkillById.value.forEach((skill) => {
@@ -240,6 +333,74 @@ const discoveredSkillPathsBySlug = computed(() => {
   })
   return mapping
 })
+
+function resolveDiscoveredEntryState(
+  instanceId: string,
+  slug: string,
+  skill: DesktopRemoteSkillCatalogItem | null,
+  sourcePaths: string[],
+) {
+  const stateKey = buildAutoSyncStateKey(instanceId, slug)
+  const retryState = autoSyncRetryStates.value[stateKey] || null
+  const suppressedUntil = autoSyncSuppressedUntil.value[stateKey] || 0
+  const syncing = autoSyncingSkillKeys.value.includes(stateKey)
+  const managedSource = sourcePaths.some((path) => isManagedDiscoveredSkillPath(path))
+  const catalogEntry = skill ? instanceCatalogBySkillId.value.get(skill.id) || null : null
+
+  if (syncing) {
+    return {
+      installState: '补录中',
+      lastError: null,
+      discoveryHint: '正在根据 /app/skills 中的托管目录补录平台安装记录。',
+    }
+  }
+
+  if (suppressedUntil > Date.now()) {
+    return {
+      installState: '已暂停补录',
+      lastError: null,
+      discoveryHint: '该技能刚被卸载，暂时不会根据本地目录自动补录。',
+    }
+  }
+
+  if (!managedSource) {
+    return {
+      installState: '目录发现',
+      lastError: null,
+      discoveryHint: '仅自动补录 /app/skills 下的平台托管技能目录；其他目录仍需手动通过平台安装。',
+    }
+  }
+
+  if (!skill || !catalogEntry?.latestApprovedRelease) {
+    return {
+      installState: '目录发现',
+      lastError: null,
+      discoveryHint: '已在 /app/skills 发现该技能，但平台目录里还没有可自动补录的 approved release。',
+    }
+  }
+
+  if (catalogEntry.compatible !== true) {
+    return {
+      installState: '待补依赖',
+      lastError: retryState?.lastError || null,
+      discoveryHint: '平台已识别该技能，但当前实例依赖未满足，暂不会自动补录。',
+    }
+  }
+
+  if (retryState && retryState.nextRetryAt > Date.now()) {
+    return {
+      installState: '等待重试',
+      lastError: retryState.lastError,
+      discoveryHint: '自动补录失败，已进入退避等待，后续轮询会自动重试。',
+    }
+  }
+
+  return {
+    installState: '待补录',
+    lastError: retryState?.lastError || null,
+    discoveryHint: '已在 /app/skills 发现该技能，技能中心会自动补录平台安装记录。',
+  }
+}
 
 const installedSkillEntries = computed<InstalledSkillEntry[]>(() => {
   const entries: InstalledSkillEntry[] = []
@@ -280,6 +441,12 @@ const installedSkillEntries = computed<InstalledSkillEntry[]>(() => {
       .map((item) => item.updatedAt)
       .sort()
       .pop() || ''
+    const nextState = resolveDiscoveredEntryState(
+      selectedInstanceId.value,
+      slug,
+      matchedSkill,
+      paths,
+    )
 
     entries.push({
       key: `discovered:${slug}`,
@@ -290,14 +457,15 @@ const installedSkillEntries = computed<InstalledSkillEntry[]>(() => {
       description: matchedSkill?.description || '已从实例目录发现，但云端还没有返回对应的安装记录。',
       category: matchedSkill?.category || '',
       enabled: false,
-      installState: '目录发现',
+      installState: nextState.installState,
       runtimeStatus: null,
       release: null,
       installedAt: latestUpdatedAt,
       lastSyncedAt: null,
-      lastError: null,
+      lastError: nextState.lastError,
       sourcePaths: paths,
       skill: matchedSkill,
+      discoveryHint: nextState.discoveryHint,
     })
   })
 
@@ -504,6 +672,152 @@ function getCatalogAction(entry: CatalogEntry) {
   }
 }
 
+function pruneAutoSyncState(instanceId: string, snapshot: TargetSkillsSnapshot) {
+  const normalizedInstanceId = normalizeInstanceId(instanceId)
+  if (!normalizedInstanceId) return
+
+  const activeDiscoveredSlugs = new Set(snapshot.discovered.map((item) => item.slug))
+  const installedSlugs = new Set<string>()
+  snapshot.installed.forEach((item) => {
+    const slug =
+      item.skill?.slug ||
+      snapshot.catalog.find((catalogItem) => catalogItem.skill.id === item.skillId)?.skill.slug ||
+      ''
+    if (slug) {
+      installedSlugs.add(slug)
+    }
+  })
+
+  Object.keys(autoSyncRetryStates.value).forEach((key) => {
+    const parsed = parseAutoSyncStateKey(key)
+    if (parsed.instanceId !== normalizedInstanceId) return
+    if (!activeDiscoveredSlugs.has(parsed.slug) || installedSlugs.has(parsed.slug)) {
+      setAutoSyncRetryState(key, null)
+    }
+  })
+
+  Object.keys(autoSyncSuppressedUntil.value).forEach((key) => {
+    const parsed = parseAutoSyncStateKey(key)
+    if (parsed.instanceId !== normalizedInstanceId) return
+    if (!activeDiscoveredSlugs.has(parsed.slug) || installedSlugs.has(parsed.slug)) {
+      setAutoSyncSuppressedUntil(key, null)
+    }
+  })
+}
+
+function buildAutoSyncCandidates(instanceId: string, snapshot: TargetSkillsSnapshot) {
+  const normalizedInstanceId = normalizeInstanceId(instanceId)
+  if (!normalizedInstanceId) return []
+
+  const catalogMatchesBySlug = new Map<string, DesktopRemoteInstanceSkillCatalogItem[]>()
+  snapshot.catalog.forEach((item) => {
+    const slug = String(item.skill.slug || '').trim()
+    if (!slug) return
+    const current = catalogMatchesBySlug.get(slug) || []
+    current.push(item)
+    catalogMatchesBySlug.set(slug, current)
+  })
+
+  const installedSkillIds = new Set(snapshot.installed.map((item) => item.skillId))
+  const discoveredBySlug = new Map<string, DiscoveredInstalledSkill[]>()
+  snapshot.discovered.forEach((item) => {
+    const slug = String(item.slug || '').trim()
+    if (!slug) return
+    const current = discoveredBySlug.get(slug) || []
+    current.push(item)
+    discoveredBySlug.set(slug, current)
+  })
+
+  const candidates: Array<{
+    stateKey: string
+    slug: string
+    skillId: string
+    releaseId: string
+  }> = []
+
+  discoveredBySlug.forEach((items, slug) => {
+    const stateKey = buildAutoSyncStateKey(normalizedInstanceId, slug)
+    if (autoSyncingSkillKeys.value.includes(stateKey)) return
+
+    const suppressedUntil = autoSyncSuppressedUntil.value[stateKey] || 0
+    if (suppressedUntil > Date.now()) return
+
+    const retryState = autoSyncRetryStates.value[stateKey]
+    if (retryState && retryState.nextRetryAt > Date.now()) return
+
+    const managedItems = items.filter((item) => isManagedDiscoveredSkillPath(item.path))
+    if (!managedItems.length) return
+
+    const matches = catalogMatchesBySlug.get(slug) || []
+    if (matches.length !== 1) return
+
+    const matched = matches[0]
+    if (!matched) return
+    if (installingSkillId.value === matched.skill.id) return
+    if (installedSkillIds.has(matched.skill.id)) return
+    if (matched.compatible !== true || !matched.latestApprovedRelease?.id) return
+
+    candidates.push({
+      stateKey,
+      slug,
+      skillId: matched.skill.id,
+      releaseId: matched.latestApprovedRelease.id,
+    })
+  })
+
+  return candidates
+}
+
+async function reconcileDiscoveredInstalledSkills(
+  instanceId: string,
+  snapshot: TargetSkillsSnapshot,
+) {
+  const normalizedInstanceId = normalizeInstanceId(instanceId)
+  if (!normalizedInstanceId || !isLoggedIn.value) return
+  if (autoSyncReconcilingInstanceIds.has(normalizedInstanceId)) return
+
+  pruneAutoSyncState(normalizedInstanceId, snapshot)
+  const candidates = buildAutoSyncCandidates(normalizedInstanceId, snapshot)
+  if (!candidates.length) return
+
+  autoSyncReconcilingInstanceIds.add(normalizedInstanceId)
+  let syncedAny = false
+  try {
+    for (const candidate of candidates) {
+      if (normalizeInstanceId(selectedInstanceId.value) !== normalizedInstanceId) {
+        return
+      }
+
+      updateAutoSyncingSkillKey(candidate.stateKey, true)
+      try {
+        await desktopApi.cloud.installSkill(normalizedInstanceId, {
+          skillId: candidate.skillId,
+          releaseId: candidate.releaseId,
+        })
+        setAutoSyncRetryState(candidate.stateKey, null)
+        setAutoSyncSuppressedUntil(candidate.stateKey, null)
+        syncedAny = true
+      } catch (error) {
+        const previous = autoSyncRetryStates.value[candidate.stateKey]
+        const nextFailCount = (previous?.failCount || 0) + 1
+        setAutoSyncRetryState(candidate.stateKey, {
+          failCount: nextFailCount,
+          nextRetryAt: Date.now() + getAutoSyncRetryDelayMs(nextFailCount),
+          lastError: error instanceof Error ? error.message : '自动补录安装记录失败',
+        })
+      } finally {
+        updateAutoSyncingSkillKey(candidate.stateKey, false)
+      }
+    }
+  } finally {
+    autoSyncReconcilingInstanceIds.delete(normalizedInstanceId)
+  }
+
+  if (syncedAny && normalizeInstanceId(selectedInstanceId.value) === normalizedInstanceId) {
+    await loadTargetSkills(normalizedInstanceId, { silent: true })
+  }
+}
+
 async function loadCatalog() {
   genericCatalog.value = await desktopApi.cloud.listSkills()
 }
@@ -578,6 +892,11 @@ async function loadTargetSkills(instanceId: string, options: { silent?: boolean 
     instanceCatalog.value = catalog
     installedSkills.value = installed
     discoveredInstalledSkills.value = discovered
+    await reconcileDiscoveredInstalledSkills(normalized, {
+      catalog,
+      installed,
+      discovered,
+    })
   } finally {
     if (!options.silent) {
       targetLoading.value = false
@@ -604,6 +923,9 @@ async function load() {
       installedSkills.value = []
       discoveredInstalledSkills.value = []
       selectedInstanceId.value = ''
+      autoSyncingSkillKeys.value = []
+      autoSyncRetryStates.value = {}
+      autoSyncSuppressedUntil.value = {}
       return
     }
 
@@ -684,6 +1006,9 @@ async function handleInstall(entry: CatalogEntry) {
       skillId: entry.skill.id,
       releaseId: entry.latestApprovedRelease.id,
     })
+    const stateKey = buildAutoSyncStateKey(selectedInstanceId.value, entry.skill.slug)
+    setAutoSyncRetryState(stateKey, null)
+    setAutoSyncSuppressedUntil(stateKey, null)
     await loadTargetSkills(selectedInstanceId.value)
     message.success(alreadyInstalled ? '技能已升级' : '技能已安装')
   } catch (error) {
@@ -741,7 +1066,14 @@ async function confirmUninstall() {
   if (!uninstallingSkill.value) return
   const target = uninstallingSkill.value
   try {
+    const targetSlug =
+      target.skill?.slug || catalogSkillById.value.get(target.skillId)?.slug || ''
     await desktopApi.cloud.uninstallSkill(selectedInstanceId.value, target.skillId)
+    if (targetSlug) {
+      const stateKey = buildAutoSyncStateKey(selectedInstanceId.value, targetSlug)
+      setAutoSyncRetryState(stateKey, null)
+      setAutoSyncSuppressedUntil(stateKey, Date.now() + autoSyncSuppressAfterUninstallMs)
+    }
     await loadTargetSkills(selectedInstanceId.value)
     message.success('技能已卸载')
     uninstallingSkill.value = null
@@ -1148,7 +1480,7 @@ onBeforeUnmount(() => {
                             v-else
                             class="max-w-[220px] rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
                           >
-                            仅从实例目录发现，等待平台同步安装记录后再开放启停、配置和卸载。
+                            {{ item.discoveryHint || '仅从实例目录发现，当前还没有对应的平台安装记录。' }}
                           </div>
                         </div>
                       </div>

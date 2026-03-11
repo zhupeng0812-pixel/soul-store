@@ -606,6 +606,104 @@ export async function getDingtalkConfig(serverUrl, orgId = null) {
   }
 }
 
+function mapDingtalkDesktopLoginStart(data) {
+  return {
+    mode: 'desktop',
+    loginId: data?.login_id ? String(data.login_id) : null,
+    orgId: data?.org_id || null,
+    appKey: String(data?.app_key || ''),
+    redirectUri: String(data?.redirect_uri || ''),
+    state: data?.state ? String(data.state) : null,
+    pollToken: data?.poll_token ? String(data.poll_token) : null,
+    redirect: String(data?.redirect || '/desktop/workspaces'),
+    expiresAt: data?.expires_at ? String(data.expires_at) : null,
+  }
+}
+
+function mapDingtalkDesktopLoginStatus(data) {
+  return {
+    loginId: String(data?.login_id || ''),
+    orgId: data?.org_id || null,
+    status: String(data?.status || 'pending'),
+    redirect: String(data?.redirect || '/desktop/workspaces'),
+    expiresAt: String(data?.expires_at || ''),
+    authorizedAt: data?.authorized_at || null,
+    exchangedAt: data?.exchanged_at || null,
+    errorMessage: data?.error_message || null,
+  }
+}
+
+export async function startDingtalkDesktopLogin(payload) {
+  const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  const redirect = String(payload?.redirect || '/desktop/workspaces')
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/start'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      org_id: payload?.orgId ?? null,
+      redirect,
+    }),
+  })
+  const data = await readJsonResponse(response)
+  if (response.ok) {
+    return mapDingtalkDesktopLoginStart(data)
+  }
+
+  if (response.status === 404 || response.status === 405) {
+    const config = await getDingtalkConfig(serverUrl, payload?.orgId ?? null)
+    return {
+      mode: 'legacy',
+      loginId: null,
+      orgId: config.orgId || payload?.orgId || null,
+      appKey: config.appKey,
+      redirectUri: config.redirectUri,
+      state: null,
+      pollToken: null,
+      redirect,
+      expiresAt: null,
+    }
+  }
+
+  throw new Error(
+    mapHttpError(
+      response.status,
+      data?.detail || data?.message || formatErrorDetail(data),
+    ),
+  )
+}
+
+export async function getDingtalkDesktopLoginStatus(payload) {
+  const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  const loginId = encodeURIComponent(String(payload?.loginId || ''))
+  const pollToken = encodeURIComponent(String(payload?.pollToken || ''))
+  const data = await fetchPublicJson(
+    serverUrl,
+    `/api/v1/auth/dingtalk/desktop/status?login_id=${loginId}&poll_token=${pollToken}`,
+  )
+  return mapDingtalkDesktopLoginStatus(data)
+}
+
+export async function exchangeDingtalkDesktopLogin(payload) {
+  const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/exchange'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      login_id: payload?.loginId,
+      poll_token: payload?.pollToken,
+    }),
+  })
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, data?.detail))
+  }
+  return finalizeCloudLogin(serverUrl, data)
+}
+
 function mapRemoteInstanceRequest(item) {
   return {
     id: item.id,

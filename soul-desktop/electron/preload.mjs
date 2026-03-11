@@ -82,6 +82,12 @@ contextBridge.exposeInMainWorld('desktop', {
       ipcRenderer.invoke('desktop:cloud:get-dingtalk-login-options', serverUrl),
     getDingtalkConfig: (serverUrl, orgId = null) =>
       ipcRenderer.invoke('desktop:cloud:get-dingtalk-config', serverUrl, orgId),
+    startDingtalkDesktopLogin: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:start-dingtalk-desktop-login', payload),
+    getDingtalkDesktopLoginStatus: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-desktop-login-status', payload),
+    exchangeDingtalkDesktopLogin: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:exchange-dingtalk-desktop-login', payload),
     requestRemoteInstance: (payload) => ipcRenderer.invoke('desktop:cloud:request-instance', payload),
     listRemoteModels: () => ipcRenderer.invoke('desktop:cloud:list-models'),
     listRemoteSouls: (limit = 200) => ipcRenderer.invoke('desktop:cloud:list-souls', limit),

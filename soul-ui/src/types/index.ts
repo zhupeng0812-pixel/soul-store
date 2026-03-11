@@ -21,6 +21,13 @@ export interface DingtalkLoginOptionsResponse {
   organizations: DingtalkLoginOption[]
 }
 
+export interface DingtalkDesktopLoginCompleteResponse {
+  ok: boolean
+  login_id: string
+  status: string
+  redirect: string
+}
+
 export interface TokenResponse {
   access_token: string
   refresh_token: string

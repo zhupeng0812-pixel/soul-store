@@ -181,6 +181,21 @@ export const desktopApi = {
       requireCloudMethod('getDingtalkLoginOptions')(serverUrl),
     getDingtalkConfig: (serverUrl: string, orgId?: string | null) =>
       requireCloudMethod('getDingtalkConfig')(serverUrl, orgId ?? null),
+    startDingtalkDesktopLogin: (payload: {
+      serverUrl: string
+      orgId?: string | null
+      redirect?: string | null
+    }) => requireCloudMethod('startDingtalkDesktopLogin')(toPlainJson(payload)),
+    getDingtalkDesktopLoginStatus: (payload: {
+      serverUrl: string
+      loginId: string
+      pollToken: string
+    }) => requireCloudMethod('getDingtalkDesktopLoginStatus')(toPlainJson(payload)),
+    exchangeDingtalkDesktopLogin: (payload: {
+      serverUrl: string
+      loginId: string
+      pollToken: string
+    }) => requireCloudMethod('exchangeDingtalkDesktopLogin')(toPlainJson(payload)),
     requestRemoteInstance: (payload: {
       name: string
       reason?: string | null

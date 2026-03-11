@@ -56,6 +56,7 @@ import {
   downloadRemoteFile,
   getCloudSession,
   getDingtalkConfig,
+  getDingtalkDesktopLoginStatus,
   getDingtalkLoginOptions,
   deleteRemoteInstanceRequest,
   getRemoteInstanceRequest,
@@ -84,6 +85,7 @@ import {
   retryRemoteInstanceRequest,
   sendRemoteChatMessage,
   setCloudEventBroadcaster,
+  startDingtalkDesktopLogin,
   startRemoteChatStream,
   stopRemoteChatStream,
   uninstallRemoteSkill,
@@ -91,6 +93,7 @@ import {
   uploadRemoteFiles,
   writeRemoteFile,
   deleteRemoteFile,
+  exchangeDingtalkDesktopLogin,
 } from './cloud-manager.mjs'
 import { exportDesktopHandoff } from './handoff-manager.mjs'
 import {
@@ -569,6 +572,15 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:get-dingtalk-config', (_event, serverUrl, orgId) =>
     getDingtalkConfig(serverUrl, orgId),
+  )
+  ipcMain.handle('desktop:cloud:start-dingtalk-desktop-login', (_event, payload) =>
+    startDingtalkDesktopLogin(payload),
+  )
+  ipcMain.handle('desktop:cloud:get-dingtalk-desktop-login-status', (_event, payload) =>
+    getDingtalkDesktopLoginStatus(payload),
+  )
+  ipcMain.handle('desktop:cloud:exchange-dingtalk-desktop-login', (_event, payload) =>
+    exchangeDingtalkDesktopLogin(payload),
   )
   ipcMain.handle('desktop:cloud:request-instance', (_event, payload) => requestRemoteInstance(payload))
   ipcMain.handle('desktop:cloud:list-models', () => listRemoteModels())

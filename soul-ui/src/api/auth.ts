@@ -1,6 +1,7 @@
 import { apiClient, setTokens, clearTokens } from './client'
 import type {
   DingtalkConfig,
+  DingtalkDesktopLoginCompleteResponse,
   DingtalkLoginOptionsResponse,
   LoginRequest,
   TokenResponse,
@@ -31,6 +32,20 @@ export async function getDingtalkConfig(orgId?: string | null): Promise<Dingtalk
   const { data } = await apiClient.get<DingtalkConfig>('/api/v1/auth/dingtalk/config', {
     params: orgId ? { org_id: orgId } : undefined,
   })
+  return data
+}
+
+export async function completeDesktopDingtalkLogin(
+  authCode: string,
+  state: string,
+): Promise<DingtalkDesktopLoginCompleteResponse> {
+  const { data } = await apiClient.post<DingtalkDesktopLoginCompleteResponse>(
+    '/api/v1/auth/dingtalk/desktop/complete',
+    {
+      auth_code: authCode,
+      state,
+    },
+  )
   return data
 }
 
