@@ -68,6 +68,11 @@ rsync -a "$REPO_ROOT/soul-ui/dist/" "$RELEASE_DIR/soul-ui/dist/"
 mkdir -p "$RELEASE_DIR/support"
 cp "$SCRIPT_DIR/serve_spa.py" "$RELEASE_DIR/support/serve_spa.py"
 
+# Nginx 配置模板（可选，部署时手动 include 或 ln -s 到 /etc/nginx/conf.d/）
+if [[ -d "$REPO_ROOT/deploy/nginx" ]]; then
+  rsync -a "$REPO_ROOT/deploy/nginx/" "$RELEASE_DIR/support/nginx/"
+fi
+
 cat > "$RELEASE_DIR/release.txt" <<EOF
 version=$VERSION
 git_sha=$GIT_SHA
