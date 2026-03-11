@@ -11,7 +11,6 @@ type IconName =
   | 'plus'
   | 'refresh'
   | 'handoff'
-  | 'paperclip'
   | 'trash'
   | 'upload'
   | 'sidebar-open'
@@ -72,10 +71,6 @@ const paths = computed(() => {
         'M15 8h4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4',
         'M9 16l-4-4 4-4',
         'M5 12h11',
-      ]
-    case 'paperclip':
-      return [
-        'm21.44 11.05-8.49 8.49a5 5 0 0 1-7.07-7.07l8.49-8.48a3 3 0 1 1 4.24 4.24l-8.48 8.49a1 1 0 0 1-1.42-1.42l8.49-8.48',
       ]
     case 'trash':
       return [

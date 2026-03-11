@@ -93,7 +93,7 @@ watch(sidebarCollapsed, (value) => {
 
       <div
         class="mx-4 flex min-w-0 flex-1 items-center justify-center"
-        style="-webkit-app-region: no-drag"
+        style="-webkit-app-region: drag"
       >
         <div
           v-if="titlebarActions.length"
@@ -108,6 +108,7 @@ watch(sidebarCollapsed, (value) => {
             :strong="action.emphasis === 'primary'"
             :loading="action.loading"
             :disabled="action.disabled"
+            style="-webkit-app-region: no-drag"
             @click="action.onClick"
           >
             {{ action.label }}
