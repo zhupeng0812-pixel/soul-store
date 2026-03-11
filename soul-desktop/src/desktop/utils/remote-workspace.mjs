@@ -37,11 +37,37 @@ export function resolveRemoteSessionId(sessionKey, sessions = []) {
   return sessions.find((item) => item.backendSessionKey === sessionKey)?.sessionId || null
 }
 
-export function isFatalRemoteWorkspaceError(errorLike) {
-  const message = String(errorLike || '')
+export function normalizeDesktopErrorMessage(errorLike) {
+  let message = errorLike instanceof Error ? errorLike.message : String(errorLike || '')
+  const invokePrefix = message.match(/^Error invoking remote method '.*?':\s*(.*)$/s)
+
+  if (invokePrefix?.[1]) {
+    message = invokePrefix[1]
+  }
+
+  while (message.startsWith('Error: ')) {
+    message = message.slice('Error: '.length)
+  }
+
+  return message.trim()
+}
+
+export function isRecoverableRemoteRequestListError(errorLike) {
+  const message = normalizeDesktopErrorMessage(errorLike)
+  const lowerMessage = message.toLowerCase()
+
   return (
-    message.includes('没有权限') ||
-    message.includes('不可见') ||
-    message.includes('不存在')
+    message.includes('\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1') ||
+    message.includes('\u8d44\u6e90\u4e0d\u5b58\u5728') ||
+    lowerMessage.includes('not found')
+  )
+}
+
+export function isFatalRemoteWorkspaceError(errorLike) {
+  const message = normalizeDesktopErrorMessage(errorLike)
+  return (
+    message.includes('\u6ca1\u6709\u6743\u9650') ||
+    message.includes('\u4e0d\u53ef\u89c1') ||
+    message.includes('\u4e0d\u5b58\u5728')
   )
 }

@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NAlert, NButton, NEmpty, NSpin, useMessage } from 'naive-ui'
+import { NAlert, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
-import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstanceRequestModal.vue'
 import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
 import {
+  isRecoverableRemoteRequestListError,
+  normalizeDesktopErrorMessage,
   normalizeRemoteInstanceId,
   shouldDisplayRemoteRequest,
 } from '../utils/remote-workspace.mjs'
@@ -29,7 +30,6 @@ const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
 const remoteRequests = ref<DesktopRemoteInstanceRequest[]>([])
 const remoteErrorMessage = ref('')
 const remoteRequestErrorMessage = ref('')
-const requestModalVisible = ref(false)
 const deletingRemoteRequest = ref<DesktopRemoteInstanceRequest | null>(null)
 const deletingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
 const editingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
@@ -89,22 +89,7 @@ useDesktopTitlebarActions(() => {
     ]
   }
 
-  return [
-    {
-      id: 'request-remote',
-      label: '申请远程实例',
-      emphasis: 'primary',
-      onClick: () => {
-        requestModalVisible.value = true
-      },
-    },
-    {
-      id: 'refresh-remote',
-      label: '刷新远程',
-      loading: remoteLoading.value,
-      onClick: () => refreshRemoteSection(),
-    },
-  ]
+  return []
 })
 
 function getRemoteRequest(entry: DesktopRemoteListEntry) {
@@ -162,7 +147,7 @@ async function loadRemoteWorkspaces() {
     remoteWorkspaces.value = await desktopApi.cloud.listRemoteWorkspaces()
   } catch (error) {
     remoteWorkspaces.value = []
-    remoteErrorMessage.value = error instanceof Error ? error.message : '加载远程工作区失败'
+    remoteErrorMessage.value = normalizeDesktopErrorMessage(error) || '加载远程工作区失败'
   } finally {
     remoteLoading.value = false
   }
@@ -197,7 +182,11 @@ async function loadRemoteRequests() {
       message.error(latestFailed.failureReason || `远程实例创建失败：${latestFailed.name}`)
     }
   } catch (error) {
-    remoteRequestErrorMessage.value = error instanceof Error ? error.message : '加载远程申请记录失败'
+    remoteRequests.value = []
+    const detail = normalizeDesktopErrorMessage(error)
+    remoteRequestErrorMessage.value = isRecoverableRemoteRequestListError(detail)
+      ? ''
+      : detail || '加载远程申请记录失败'
   } finally {
     scheduleRemoteRequestPolling()
   }
@@ -242,7 +231,7 @@ async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
     message.success('远程实例已提交重启')
     await refreshRemoteSection()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '重启远程实例失败')
+    message.error(normalizeDesktopErrorMessage(error) || '重启远程实例失败')
   } finally {
     restartingRemoteWorkspaceId.value = null
   }
@@ -262,21 +251,10 @@ async function removeRemoteWorkspace() {
     deletingRemoteWorkspace.value = null
     await refreshRemoteSection()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '删除远程实例失败')
+    message.error(normalizeDesktopErrorMessage(error) || '删除远程实例失败')
   } finally {
     deletingRemoteWorkspaceId.value = null
   }
-}
-
-function handleRemoteInstanceRequestCreated(request: DesktopRemoteInstanceRequest) {
-  remoteRequests.value = [request, ...remoteRequests.value.filter((item) => item.id !== request.id)].slice(0, 8)
-  if (request.status === 'failed') {
-    message.error(request.failureReason || '远程实例申请失败')
-  } else {
-    message.info('申请已提交，正在为你创建远程实例')
-  }
-  scheduleRemoteRequestPolling()
-  refreshRemoteSection().catch(() => {})
 }
 
 async function retryRemoteRequest(request: DesktopRemoteInstanceRequest) {
@@ -287,7 +265,7 @@ async function retryRemoteRequest(request: DesktopRemoteInstanceRequest) {
     message.info('已重新提交远程实例申请')
     await refreshRemoteSection()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '重新申请远程实例失败')
+    message.error(normalizeDesktopErrorMessage(error) || '重新申请远程实例失败')
   } finally {
     retryingRemoteRequestId.value = null
   }
@@ -309,7 +287,7 @@ async function removeRemoteRequest() {
     deletingRemoteRequest.value = null
     await refreshRemoteSection()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '删除远程实例申请失败')
+    message.error(normalizeDesktopErrorMessage(error) || '删除远程实例申请失败')
   } finally {
     deletingRemoteRequestId.value = null
   }
@@ -329,7 +307,8 @@ onBeforeUnmount(() => {
     <NSpin :show="loading" class="min-h-0 flex flex-1 flex-col">
       <section class="desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-4">
         <div class="shrink-0">
-          <div class="text-xs text-[var(--desktop-soft)]">远程申请和远程实例统一展示在这一个列表里</div>
+          <div class="desktop-section-title">远程工作区</div>
+          <div class="desktop-section-copy mt-0.5">远程申请和远程实例统一展示在这一个列表里</div>
         </div>
 
         <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="shrink-0 rounded-2xl">
@@ -360,11 +339,14 @@ onBeforeUnmount(() => {
                 <DesktopRemoteWorkspaceCard
                   v-else
                   :summary="getRemoteWorkspace(entry)"
+                  show-refresh
+                  :refreshing="remoteLoading"
                   :restarting="restartingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
                   :deleting="deletingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
                   @open="openRemoteWorkspace"
                   @primary="togglePrimaryWorkspace"
                   @edit="editingRemoteWorkspace = $event"
+                  @refresh="refreshRemoteSection"
                   @restart="restartRemoteWorkspace"
                   @delete="deletingRemoteWorkspace = $event"
                 />
@@ -378,10 +360,6 @@ onBeforeUnmount(() => {
       </section>
     </NSpin>
 
-    <DesktopRemoteInstanceRequestModal
-      v-model:show="requestModalVisible"
-      @created="handleRemoteInstanceRequestCreated"
-    />
     <DesktopRemoteWorkspaceEditModal
       :show="!!editingRemoteWorkspace"
       :summary="editingRemoteWorkspace"

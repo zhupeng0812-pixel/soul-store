@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desktop', {
     checkForUpdates: () => ipcRenderer.invoke('desktop:app:check-updates'),
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
+    saveClipboardImage: () => ipcRenderer.invoke('desktop:app:save-clipboard-image'),
     openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
     revealPath: (targetPath) => ipcRenderer.invoke('desktop:app:reveal-path', targetPath),
     exportDiagnostics: () => ipcRenderer.invoke('desktop:app:export-diagnostics'),
@@ -74,8 +75,13 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   cloud: {
     login: (payload) => ipcRenderer.invoke('desktop:cloud:login', payload),
+    loginWithDingtalk: (payload) => ipcRenderer.invoke('desktop:cloud:login-dingtalk', payload),
     logout: () => ipcRenderer.invoke('desktop:cloud:logout'),
     getSession: () => ipcRenderer.invoke('desktop:cloud:get-session'),
+    getDingtalkLoginOptions: (serverUrl) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-login-options', serverUrl),
+    getDingtalkConfig: (serverUrl, orgId = null) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-config', serverUrl, orgId),
     requestRemoteInstance: (payload) => ipcRenderer.invoke('desktop:cloud:request-instance', payload),
     listRemoteModels: () => ipcRenderer.invoke('desktop:cloud:list-models'),
     listRemoteSouls: (limit = 200) => ipcRenderer.invoke('desktop:cloud:list-souls', limit),
@@ -111,8 +117,16 @@ contextBridge.exposeInMainWorld('desktop', {
       return () => ipcRenderer.removeListener('desktop:cloud:event', wrapped)
     },
     listSkills: (params) => ipcRenderer.invoke('desktop:cloud:list-skills', params),
+    listInstanceSkillCatalog: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skill-catalog', instanceId),
     listInstanceSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skills', instanceId),
-    installSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:install-skill', instanceId, skillId),
+    installSkill: (instanceId, payload) =>
+      ipcRenderer.invoke(
+        'desktop:cloud:install-skill',
+        instanceId,
+        payload?.skillId ?? null,
+        payload?.releaseId ?? null,
+        payload?.config ?? null,
+      ),
     updateInstanceSkill: (instanceId, skillId, payload) => ipcRenderer.invoke('desktop:cloud:update-instance-skill', instanceId, skillId, payload),
     uninstallSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:uninstall-instance-skill', instanceId, skillId),
   },

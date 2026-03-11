@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,13 +50,17 @@ import {
 } from './runtime-manager.mjs'
 import {
   cloudLogin,
+  cloudLoginWithDingtalk,
   cloudLogout,
   deleteRemoteChatSession,
   downloadRemoteFile,
   getCloudSession,
+  getDingtalkConfig,
+  getDingtalkLoginOptions,
   deleteRemoteInstanceRequest,
   getRemoteInstanceRequest,
   getRemoteLogSummary,
+  listRemoteInstanceSkillCatalog,
   installRemoteSkill,
   deleteRemoteWorkspace,
   listRemoteInstanceModels,
@@ -463,6 +467,22 @@ function registerHandlers() {
     })
     return result.canceled ? [] : result.filePaths
   })
+  ipcMain.handle('desktop:app:save-clipboard-image', async () => {
+    const image = clipboard.readImage()
+    if (image.isEmpty()) {
+      return null
+    }
+
+    const tempDir = path.join(app.getPath('temp'), 'soul-desktop', 'clipboard-images')
+    await fs.mkdir(tempDir, { recursive: true })
+
+    const targetPath = path.join(
+      tempDir,
+      `clipboard-${Date.now()}-${Math.random().toString(36).slice(2)}.png`,
+    )
+    await fs.writeFile(targetPath, image.toPNG())
+    return targetPath
+  })
   ipcMain.handle('desktop:app:open-path', async (_event, targetPath) => shell.openPath(targetPath))
   ipcMain.handle('desktop:app:reveal-path', async (_event, targetPath) => shell.showItemInFolder(targetPath))
   ipcMain.handle('desktop:app:export-diagnostics', () => exportDiagnostics())
@@ -536,8 +556,15 @@ function registerHandlers() {
   ipcMain.handle('desktop:runtime:test-model', (_event, profileId) => testDesktopModel(profileId))
 
   ipcMain.handle('desktop:cloud:login', (_event, payload) => cloudLogin(payload))
+  ipcMain.handle('desktop:cloud:login-dingtalk', (_event, payload) => cloudLoginWithDingtalk(payload))
   ipcMain.handle('desktop:cloud:logout', () => cloudLogout())
   ipcMain.handle('desktop:cloud:get-session', () => getCloudSession())
+  ipcMain.handle('desktop:cloud:get-dingtalk-login-options', (_event, serverUrl) =>
+    getDingtalkLoginOptions(serverUrl),
+  )
+  ipcMain.handle('desktop:cloud:get-dingtalk-config', (_event, serverUrl, orgId) =>
+    getDingtalkConfig(serverUrl, orgId),
+  )
   ipcMain.handle('desktop:cloud:request-instance', (_event, payload) => requestRemoteInstance(payload))
   ipcMain.handle('desktop:cloud:list-models', () => listRemoteModels())
   ipcMain.handle('desktop:cloud:list-souls', (_event, limit) => listRemoteSouls(limit))
@@ -568,8 +595,11 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:start-chat-stream', (_event, instanceId, sessionKey, channelId) => startRemoteChatStream(instanceId, sessionKey, channelId))
   ipcMain.handle('desktop:cloud:stop-chat-stream', (_event, channelId) => stopRemoteChatStream(channelId))
   ipcMain.handle('desktop:cloud:list-skills', (_event, params) => listRemoteSkills(params))
+  ipcMain.handle('desktop:cloud:list-instance-skill-catalog', (_event, instanceId) => listRemoteInstanceSkillCatalog(instanceId))
   ipcMain.handle('desktop:cloud:list-instance-skills', (_event, instanceId) => listRemoteInstanceSkills(instanceId))
-  ipcMain.handle('desktop:cloud:install-skill', (_event, instanceId, skillId) => installRemoteSkill(instanceId, skillId))
+  ipcMain.handle('desktop:cloud:install-skill', (_event, instanceId, skillId, releaseId, config) =>
+    installRemoteSkill(instanceId, { skillId, releaseId, config }),
+  )
   ipcMain.handle('desktop:cloud:update-instance-skill', (_event, instanceId, skillId, payload) => updateRemoteInstanceSkill(instanceId, skillId, payload))
   ipcMain.handle('desktop:cloud:uninstall-instance-skill', (_event, instanceId, skillId) => uninstallRemoteSkill(instanceId, skillId))
 

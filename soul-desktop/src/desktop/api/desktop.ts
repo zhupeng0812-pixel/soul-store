@@ -20,6 +20,10 @@ function emitSettingsUpdated(settings: DesktopSettings) {
   window.dispatchEvent(new CustomEvent('desktop:settings-updated', { detail: settings }))
 }
 
+function emitWorkspacesUpdated() {
+  window.dispatchEvent(new CustomEvent('desktop:workspaces-updated'))
+}
+
 function requireCloudMethod<K extends keyof DesktopBridge['cloud']>(
   methodName: K,
 ): DesktopBridge['cloud'][K] {
@@ -39,6 +43,7 @@ export const desktopApi = {
     checkForUpdates: () => bridge().app.checkForUpdates(),
     selectDirectory: () => bridge().app.selectDirectory(),
     selectFiles: () => bridge().app.selectFiles(),
+    saveClipboardImage: () => bridge().app.saveClipboardImage(),
     openPath: (targetPath: string) => bridge().app.openPath(targetPath),
     revealPath: (targetPath: string) => bridge().app.revealPath(targetPath),
     exportDiagnostics: () => bridge().app.exportDiagnostics(),
@@ -50,24 +55,47 @@ export const desktopApi = {
     list: () => bridge().workspaces.list(),
     listRecent: (limit = 8) => bridge().workspaces.listRecent(limit),
     get: (workspaceId: string) => bridge().workspaces.get(workspaceId),
-    create: (
+    create: async (
       payload: Partial<DesktopWorkspace> & {
         name: string
         workspaceType: DesktopWorkspace['workspaceType']
       },
-    ) => bridge().workspaces.create(toPlainJson(payload)),
-    update: (workspaceId: string, patch: Partial<DesktopWorkspace>) =>
-      bridge().workspaces.update(workspaceId, toPlainJson(patch)),
-    delete: (workspaceId: string) => bridge().workspaces.delete(workspaceId),
-    touch: (workspaceId: string) => bridge().workspaces.touch(workspaceId),
-    upgradeToLocalShell: (
+    ) => {
+      const workspace = await bridge().workspaces.create(toPlainJson(payload))
+      emitWorkspacesUpdated()
+      return workspace
+    },
+    update: async (workspaceId: string, patch: Partial<DesktopWorkspace>) => {
+      const workspace = await bridge().workspaces.update(workspaceId, toPlainJson(patch))
+      emitWorkspacesUpdated()
+      return workspace
+    },
+    delete: async (workspaceId: string) => {
+      const result = await bridge().workspaces.delete(workspaceId)
+      emitWorkspacesUpdated()
+      return result
+    },
+    touch: async (workspaceId: string) => {
+      const workspace = await bridge().workspaces.touch(workspaceId)
+      emitWorkspacesUpdated()
+      return workspace
+    },
+    upgradeToLocalShell: async (
       workspaceId: string,
       payload: { shellName: string; shellDescription?: string; memoryPolicy?: string },
-    ) => bridge().workspaces.upgradeToLocalShell(workspaceId, toPlainJson(payload)),
-    cloneToLocalTemp: (
+    ) => {
+      const workspace = await bridge().workspaces.upgradeToLocalShell(workspaceId, toPlainJson(payload))
+      emitWorkspacesUpdated()
+      return workspace
+    },
+    cloneToLocalTemp: async (
       workspaceId: string,
       payload: { targetRootPath: string; name: string; shellName?: string | null },
-    ) => bridge().workspaces.cloneToLocalTemp(workspaceId, toPlainJson(payload)),
+    ) => {
+      const workspace = await bridge().workspaces.cloneToLocalTemp(workspaceId, toPlainJson(payload))
+      emitWorkspacesUpdated()
+      return workspace
+    },
   },
   workspaceView: {
     getState: (workspaceId: string) => bridge().workspaceView.getState(workspaceId),
@@ -145,8 +173,14 @@ export const desktopApi = {
   cloud: {
     login: (payload: { serverUrl: string; username: string; password: string }) =>
       bridge().cloud.login(toPlainJson(payload)),
+    loginWithDingtalk: (payload: { serverUrl: string; authCode: string; orgId?: string | null }) =>
+      requireCloudMethod('loginWithDingtalk')(toPlainJson(payload)),
     logout: () => bridge().cloud.logout(),
     getSession: () => bridge().cloud.getSession(),
+    getDingtalkLoginOptions: (serverUrl: string) =>
+      requireCloudMethod('getDingtalkLoginOptions')(serverUrl),
+    getDingtalkConfig: (serverUrl: string, orgId?: string | null) =>
+      requireCloudMethod('getDingtalkConfig')(serverUrl, orgId ?? null),
     requestRemoteInstance: (payload: {
       name: string
       reason?: string | null
@@ -164,8 +198,12 @@ export const desktopApi = {
     deleteRemoteInstanceRequest: (requestId: string) =>
       requireCloudMethod('deleteRemoteInstanceRequest')(requestId),
     listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
-    openRemoteWorkspace: (instanceId: string) => bridge().cloud.openRemoteWorkspace(instanceId),
-    updateRemoteWorkspace: (
+    openRemoteWorkspace: async (instanceId: string) => {
+      const workspace = await bridge().cloud.openRemoteWorkspace(instanceId)
+      emitWorkspacesUpdated()
+      return workspace
+    },
+    updateRemoteWorkspace: async (
       instanceId: string,
       payload: {
         name: string
@@ -173,11 +211,18 @@ export const desktopApi = {
         modelIds: string[]
         defaultModelId?: string | null
       },
-    ) => requireCloudMethod('updateRemoteWorkspace')(instanceId, toPlainJson(payload)),
+    ) => {
+      const summary = await requireCloudMethod('updateRemoteWorkspace')(instanceId, toPlainJson(payload))
+      emitWorkspacesUpdated()
+      return summary
+    },
     restartRemoteWorkspace: (instanceId: string) =>
       requireCloudMethod('restartRemoteWorkspace')(instanceId),
-    deleteRemoteWorkspace: (instanceId: string) =>
-      requireCloudMethod('deleteRemoteWorkspace')(instanceId),
+    deleteRemoteWorkspace: async (instanceId: string) => {
+      const result = await requireCloudMethod('deleteRemoteWorkspace')(instanceId)
+      emitWorkspacesUpdated()
+      return result
+    },
     getRemoteLogSummary: (instanceId: string) => bridge().cloud.getRemoteLogSummary(instanceId),
     listFiles: (instanceId: string, relativePath = '') => bridge().cloud.listFiles(instanceId, relativePath),
     readFile: (instanceId: string, relativePath: string) => bridge().cloud.readFile(instanceId, relativePath),
@@ -215,9 +260,12 @@ export const desktopApi = {
       bridge().cloud.onEvent(listener),
     listSkills: (params?: { q?: string; category?: string; status?: string }) =>
       bridge().cloud.listSkills(params ? toPlainJson(params) : undefined),
+    listInstanceSkillCatalog: (instanceId: string) => bridge().cloud.listInstanceSkillCatalog(instanceId),
     listInstanceSkills: (instanceId: string) => bridge().cloud.listInstanceSkills(instanceId),
-    installSkill: (instanceId: string, skillId: string) =>
-      bridge().cloud.installSkill(instanceId, skillId),
+    installSkill: (
+      instanceId: string,
+      payload: { skillId?: string; releaseId?: string; config?: Record<string, unknown> },
+    ) => bridge().cloud.installSkill(instanceId, toPlainJson(payload)),
     updateInstanceSkill: (
       instanceId: string,
       skillId: string,

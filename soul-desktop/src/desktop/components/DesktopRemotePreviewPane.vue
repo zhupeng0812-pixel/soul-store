@@ -153,8 +153,8 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="downloadFile">下载</NButton>
       </div>
     </div>
-    <div class="flex-1 overflow-auto p-3">
-      <NSpin :show="loading">
+    <div class="flex-1 min-h-0 overflow-hidden px-3 pt-3 pb-2">
+      <NSpin :show="loading" class="h-full">
         <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
         <div v-else-if="current?.kind === 'image'" class="flex h-full items-center justify-center">
           <img
@@ -168,14 +168,17 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         >
           <iframe :src="current.dataUrl" class="h-full w-full" />
         </div>
-        <div v-else-if="isTextLike" class="grid h-full grid-cols-1 gap-3 xl:grid-cols-2">
-          <DesktopCodeEditor
-            :model-value="draft"
-            :file-path="entry?.relativePath || ''"
-            :kind="current?.kind || 'text'"
-            @update:model-value="handleDraftUpdate"
-          />
-          <div class="desktop-panel-muted h-full overflow-auto p-4">
+        <div v-else-if="isTextLike" class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
+          <div class="min-h-0">
+            <DesktopCodeEditor
+              fill-height
+              :model-value="draft"
+              :file-path="entry?.relativePath || ''"
+              :kind="current?.kind || 'text'"
+              @update:model-value="handleDraftUpdate"
+            />
+          </div>
+          <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
             <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
             <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
           </div>
@@ -191,3 +194,22 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
     </div>
   </div>
 </template>
+
+<style scoped>
+:deep(.n-spin-container) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+:deep(.n-spin-content) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+</style>

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   deriveRemoteUploadDir,
   isFatalRemoteWorkspaceError,
+  isRecoverableRemoteRequestListError,
+  normalizeDesktopErrorMessage,
   normalizeRemoteInstanceId,
   resolveRemoteSessionId,
   resolveRemoteSessionKey,
@@ -51,8 +53,62 @@ test('shouldDisplayRemoteRequest hides fulfilled requests and keeps in-progress 
 })
 
 test('isFatalRemoteWorkspaceError identifies permission and not found cases', () => {
-  assert.equal(isFatalRemoteWorkspaceError('你没有权限访问该远程资源'), true)
-  assert.equal(isFatalRemoteWorkspaceError('远程资源不存在或当前账号不可见'), true)
-  assert.equal(isFatalRemoteWorkspaceError('远程实例离线或桥接未连接'), false)
-  assert.equal(isFatalRemoteWorkspaceError('登录已过期，请重新登录'), false)
+  assert.equal(
+    isFatalRemoteWorkspaceError('\u4f60\u6ca1\u6709\u6743\u9650\u8bbf\u95ee\u8be5\u8fdc\u7a0b\u8d44\u6e90'),
+    true,
+  )
+  assert.equal(
+    isFatalRemoteWorkspaceError(
+      '\u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1',
+    ),
+    true,
+  )
+  assert.equal(
+    isFatalRemoteWorkspaceError(
+      "Error invoking remote method 'desktop:cloud:list-workspaces': Error: \u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1",
+    ),
+    true,
+  )
+  assert.equal(
+    isFatalRemoteWorkspaceError('\u8fdc\u7a0b\u5b9e\u4f8b\u79bb\u7ebf\u6216\u6865\u63a5\u672a\u8fde\u63a5'),
+    false,
+  )
+  assert.equal(
+    isFatalRemoteWorkspaceError('\u767b\u5f55\u5df2\u8fc7\u671f\uff0c\u8bf7\u91cd\u65b0\u767b\u5f55'),
+    false,
+  )
+})
+
+test('normalizeDesktopErrorMessage strips Electron invoke wrapper', () => {
+  assert.equal(
+    normalizeDesktopErrorMessage(
+      "Error invoking remote method 'desktop:cloud:list-instance-requests': Error: \u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1",
+    ),
+    '\u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1',
+  )
+  assert.equal(
+    normalizeDesktopErrorMessage(
+      new Error('Error: \u767b\u5f55\u5df2\u8fc7\u671f\uff0c\u8bf7\u91cd\u65b0\u767b\u5f55'),
+    ),
+    '\u767b\u5f55\u5df2\u8fc7\u671f\uff0c\u8bf7\u91cd\u65b0\u767b\u5f55',
+  )
+})
+
+test('isRecoverableRemoteRequestListError treats missing request history as optional', () => {
+  assert.equal(
+    isRecoverableRemoteRequestListError(
+      '\u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1',
+    ),
+    true,
+  )
+  assert.equal(
+    isRecoverableRemoteRequestListError(
+      "Error invoking remote method 'desktop:cloud:list-instance-requests': Error: \u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1",
+    ),
+    true,
+  )
+  assert.equal(
+    isRecoverableRemoteRequestListError('\u4f60\u6ca1\u6709\u6743\u9650\u8bbf\u95ee\u8be5\u8fdc\u7a0b\u8d44\u6e90'),
+    false,
+  )
 })

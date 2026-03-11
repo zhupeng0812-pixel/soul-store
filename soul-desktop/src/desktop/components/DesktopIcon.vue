@@ -5,6 +5,7 @@ type IconName =
   | 'app'
   | 'home'
   | 'workspaces'
+  | 'primary'
   | 'skills'
   | 'cloud'
   | 'settings'
@@ -46,6 +47,12 @@ const paths = computed(() => {
     case 'workspaces':
       return [
         'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z',
+      ]
+    case 'primary':
+      return [
+        'M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2',
+        'M12 10.2l1.3 2.65 2.92.42-2.11 2.06.5 2.9L12 16.85 9.39 18.23l.5-2.9-2.11-2.06 2.92-.42L12 10.2z',
+        'M4 11v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5',
       ]
     case 'skills':
       return [

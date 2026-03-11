@@ -24,6 +24,7 @@ const props = defineProps<{
   filePath: string
   kind: string
   readonly?: boolean
+  fillHeight?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -73,28 +74,52 @@ const options = computed(() => ({
     Tab: 'insertSoftTab',
   },
 }))
+
+const editorHeight = computed(() => (props.fillHeight ? '100%' : 420))
 </script>
 
 <template>
   <Codemirror
+    class="desktop-code-editor"
+    :class="{ 'desktop-code-editor--fill': fillHeight }"
     :value="modelValue"
     :options="options"
-    border
-    :height="420"
-    placeholder="开始编辑文件内容"
+    :height="editorHeight"
+    placeholder="Start editing..."
     @change="(value: string) => emit('update:modelValue', value)"
   />
 </template>
 
 <style scoped>
+:deep(.desktop-code-editor) {
+  height: 420px;
+}
+
+:deep(.desktop-code-editor--fill) {
+  height: 100%;
+  min-height: 0;
+}
+
+:deep(.desktop-code-editor .codemirror-container) {
+  border: none !important;
+  box-shadow: none !important;
+}
+
 :deep(.CodeMirror) {
   min-height: 420px;
+  height: 100%;
   font-size: 13px;
   line-height: 1.7;
   border-radius: 1rem;
-  border: 1px solid rgba(36, 31, 28, 0.08);
   background: #fffdf9;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+:deep(.desktop-code-editor--fill .CodeMirror) {
+  min-height: 0;
+}
+
+:deep(.CodeMirror-scroll) {
+  min-height: inherit;
 }
 
 :deep(.CodeMirror-gutters) {

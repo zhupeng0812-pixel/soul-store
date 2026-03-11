@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -6,7 +6,6 @@ import {
   NButton,
   NEmpty,
   NInput,
-  NSelect,
   NSpin,
   NTag,
   NTooltip,
@@ -1238,6 +1237,42 @@ function resetDropzone() {
   dropzoneActive.value = false
 }
 
+function clipboardIncludesImageData(event: ClipboardEvent) {
+  const items = Array.from(event.clipboardData?.items || [])
+  return items.some((item) => item.kind === 'file' && item.type.toLowerCase().startsWith('image/'))
+}
+
+async function handleComposerPaste(event: ClipboardEvent) {
+  if (!clipboardIncludesImageData(event)) return
+  if (!cloudSession.value?.loggedIn) {
+    event.preventDefault()
+    message.warning('请先登录云端后再粘贴图片')
+    return
+  }
+  if (!props.workspace.remoteInstanceId) {
+    event.preventDefault()
+    message.warning('当前工作区还没有绑定远程实例')
+    return
+  }
+  if (uploading.value) {
+    event.preventDefault()
+    message.warning('文件上传中，请稍后再试')
+    return
+  }
+
+  event.preventDefault()
+  try {
+    const localPath = await desktopApi.app.saveClipboardImage()
+    if (!localPath) {
+      message.warning('剪贴板里没有可上传的图片')
+      return
+    }
+    await uploadLocalPaths([localPath])
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '粘贴图片失败')
+  }
+}
+
 function handleComposerDragEnter(event: DragEvent) {
   if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
   event.preventDefault()
@@ -2236,7 +2271,7 @@ onBeforeUnmount(() => {
               {{ attachment.name }}
             </NTag>
           </div>
-          <div ref="composerFieldRef" class="relative">
+          <div ref="composerFieldRef" class="relative" @paste.capture="handleComposerPaste">
             <div
               v-if="slashOpen"
               class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
@@ -2439,7 +2474,7 @@ onBeforeUnmount(() => {
               v-model:value="composer"
               type="textarea"
               :autosize="{ minRows: 2, maxRows: 5 }"
-              placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件，或直接拖入文件。"
+              placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
               @keydown="handleComposerKeydown"
               @keyup="handleComposerCursorChange"
               @click="handleComposerCursorChange"
@@ -2448,16 +2483,6 @@ onBeforeUnmount(() => {
             />
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-2">
-            <NSelect
-              v-model:value="currentModelFullName"
-              :options="modelOptions"
-              :loading="loadingModels"
-              :disabled="!modelOptions.length"
-              size="small"
-              filterable
-              class="min-w-[220px] flex-1 sm:max-w-[320px] sm:flex-none"
-              placeholder="选择聊天模型"
-            />
             <NButton
               size="small"
               quaternary

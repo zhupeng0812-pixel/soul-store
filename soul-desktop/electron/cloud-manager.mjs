@@ -287,6 +287,48 @@ async function fetchJson(pathname, options = {}) {
   return data
 }
 
+async function fetchPublicJson(serverUrl, pathname, options = {}) {
+  const normalizedServerUrl = normalizeServerUrl(serverUrl)
+  if (!normalizedServerUrl) {
+    throw new Error('璇峰厛杈撳叆 SoulStore 鏈嶅姟鍦板潃')
+  }
+  const response = await fetch(buildUrl(normalizedServerUrl, pathname), options)
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
+  }
+  return data
+}
+
+async function finalizeCloudLogin(serverUrl, tokenData) {
+  await persistCloudSession({
+    serverUrl,
+    accessToken: tokenData.access_token,
+    refreshToken: tokenData.refresh_token,
+    user: null,
+  })
+
+  const me = await fetchJson('/api/v1/auth/me')
+  await persistCloudSession({
+    serverUrl,
+    accessToken: tokenData.access_token,
+    refreshToken: tokenData.refresh_token,
+    user: me,
+  })
+
+  return {
+    loggedIn: true,
+    serverUrl,
+    status: 'connected',
+    user: me,
+  }
+}
+
 function parseEntries(data, parentPath = '') {
   if (!data || typeof data !== 'object') return []
   if (Array.isArray(data.entries)) {
@@ -436,27 +478,27 @@ export async function cloudLogin(payload) {
     throw new Error(mapHttpError(response.status, data?.detail))
   }
 
-  await persistCloudSession({
-    serverUrl,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token,
-    user: null,
-  })
+  return finalizeCloudLogin(serverUrl, data)
+}
 
-  const me = await fetchJson('/api/v1/auth/me')
-  await persistCloudSession({
-    serverUrl,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token,
-    user: me,
+export async function cloudLoginWithDingtalk(payload) {
+  const serverUrl = normalizeServerUrl(payload.serverUrl)
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      auth_code: payload.authCode,
+      org_id: payload.orgId ?? null,
+    }),
   })
-
-  return {
-    loggedIn: true,
-    serverUrl,
-    status: 'connected',
-    user: me,
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, data?.detail))
   }
+
+  return finalizeCloudLogin(serverUrl, data)
 }
 
 export async function cloudLogout() {
@@ -475,6 +517,31 @@ export async function getCloudSession() {
     serverUrl: auth.serverUrl,
     status: auth.accessToken ? 'connected' : 'disconnected',
     user: auth.user,
+  }
+}
+
+export async function getDingtalkLoginOptions(serverUrl) {
+  const data = await fetchPublicJson(serverUrl, '/api/v1/auth/dingtalk/login-options')
+  return {
+    organizations: Array.isArray(data?.organizations)
+      ? data.organizations.map((item) => ({
+          orgId: String(item.org_id || ''),
+          orgName: String(item.org_name || item.org_id || ''),
+        }))
+      : [],
+  }
+}
+
+export async function getDingtalkConfig(serverUrl, orgId = null) {
+  const pathname = orgId
+    ? `/api/v1/auth/dingtalk/config?org_id=${encodeURIComponent(String(orgId))}`
+    : '/api/v1/auth/dingtalk/config'
+  const data = await fetchPublicJson(serverUrl, pathname)
+  return {
+    enabled: Boolean(data?.enabled),
+    orgId: data?.org_id || null,
+    appKey: String(data?.app_key || ''),
+    redirectUri: String(data?.redirect_uri || ''),
   }
 }
 
@@ -1425,6 +1492,58 @@ export async function stopRemoteChatStream(channelId) {
   return { ok: true }
 }
 
+function mapRemoteSkillCatalogItem(item) {
+  return {
+    id: item.id,
+    slug: item.slug,
+    displayName: item.display_name,
+    description: item.description || null,
+    version: item.version,
+    category: item.category,
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    status: item.status,
+    isBuiltin: Boolean(item.is_builtin),
+    installCount: Number(item.install_count || 0),
+    createdAt: item.created_at || '',
+    requiresBins: Array.isArray(item.requires_bins) ? item.requires_bins : [],
+    requiresEnv: Array.isArray(item.requires_env) ? item.requires_env : [],
+    sourceType: item.source_type || 'upload_bundle',
+    visibility: item.visibility || 'private',
+    latestReleaseId: item.latest_release_id ?? null,
+    latestApprovedReleaseId: item.latest_approved_release_id ?? null,
+    latestReleaseStatus: item.latest_release_status ?? null,
+    latestApprovedVersion: item.latest_approved_version ?? null,
+  }
+}
+
+function mapRemoteSkillReleaseSummary(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    version: item.version,
+    releaseStatus: item.release_status,
+  }
+}
+
+function mapRemoteInstanceSkill(item) {
+  return {
+    id: item.id,
+    instanceId: item.instance_id,
+    skillId: item.skill_id,
+    releaseId: item.release_id ?? null,
+    enabled: item.enabled,
+    config: item.config || {},
+    installState: item.install_state ?? undefined,
+    runtimeStatus: item.runtime_status ?? null,
+    lastSyncedAt: item.last_synced_at ?? null,
+    lastError: item.last_error ?? null,
+    installedAt: item.installed_at,
+    updatedAt: item.updated_at ?? undefined,
+    skill: item.skill ? mapRemoteSkillCatalogItem(item.skill) : undefined,
+    release: mapRemoteSkillReleaseSummary(item.release),
+  }
+}
+
 export async function listRemoteSkills(params = {}) {
   const query = new URLSearchParams()
   if (params.q) query.set('q', params.q)
@@ -1432,54 +1551,47 @@ export async function listRemoteSkills(params = {}) {
   if (params.status) query.set('status', params.status)
   const suffix = query.toString() ? `?${query.toString()}` : ''
   const data = await fetchJson(`/api/v1/skills${suffix}`)
-  return data.map((item) => ({
-    id: item.id,
-    slug: item.slug,
-    displayName: item.display_name,
-    description: item.description || null,
-    version: item.version,
-    category: item.category,
-    status: item.status,
-    requiresBins: item.requires_bins || [],
-    requiresEnv: item.requires_env || [],
-  }))
+  return Array.isArray(data) ? data.map((item) => mapRemoteSkillCatalogItem(item)) : []
+}
+
+export async function listRemoteInstanceSkillCatalog(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills/catalog`)
+  return Array.isArray(data)
+    ? data.map((item) => ({
+        skill: mapRemoteSkillCatalogItem(item.skill),
+        latestApprovedRelease: mapRemoteSkillReleaseSummary(item.latest_approved_release),
+        compatible: Boolean(item.compatible),
+        missingBins: Array.isArray(item.missing_bins) ? item.missing_bins : [],
+        missingEnv: Array.isArray(item.missing_env) ? item.missing_env : [],
+        osMismatch: Boolean(item.os_mismatch),
+      }))
+    : []
 }
 
 export async function listRemoteInstanceSkills(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const data = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`)
-  return data.map((item) => ({
-    id: item.id,
-    instanceId: item.instance_id,
-    skillId: item.skill_id,
-    enabled: item.enabled,
-    config: item.config || {},
-    installedAt: item.installed_at,
-    skill: item.skill
-      ? {
-          id: item.skill.id,
-          slug: item.skill.slug,
-          displayName: item.skill.display_name,
-          description: item.skill.description || null,
-          version: item.skill.version,
-          category: item.skill.category,
-          status: item.skill.status,
-          requiresBins: item.skill.requires_bins || [],
-          requiresEnv: item.skill.requires_env || [],
-        }
-      : undefined,
-  }))
+  return Array.isArray(data) ? data.map((item) => mapRemoteInstanceSkill(item)) : []
 }
 
-export async function installRemoteSkill(instanceId, skillId) {
+export async function installRemoteSkill(instanceId, payload) {
   const normalizedInstanceId = requireInstanceId(instanceId)
+  const installPayload =
+    typeof payload === 'string'
+      ? { skillId: payload }
+      : payload && typeof payload === 'object'
+        ? payload
+        : {}
   const result = await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      skill_id: skillId,
+      skill_id: installPayload.skillId,
+      release_id: installPayload.releaseId,
+      config: installPayload.config,
     }),
   })
   const workspace = await ensureWorkspaceForInstance(instanceId)
@@ -1488,17 +1600,10 @@ export async function installRemoteSkill(instanceId, skillId) {
     scope: 'remote',
     actionType: 'remote_skill_install',
     summary: '已安装远程技能',
-    target: skillId,
+    target: installPayload.releaseId || installPayload.skillId || result.skill_id,
     status: 'completed',
   })
-  return {
-    id: result.id,
-    instanceId: result.instance_id,
-    skillId: result.skill_id,
-    enabled: result.enabled,
-    config: result.config || {},
-    installedAt: result.installed_at,
-  }
+  return mapRemoteInstanceSkill(result)
 }
 
 export async function updateRemoteInstanceSkill(instanceId, skillId, payload) {
@@ -1519,14 +1624,7 @@ export async function updateRemoteInstanceSkill(instanceId, skillId, payload) {
     target: skillId,
     status: 'completed',
   })
-  return {
-    id: result.id,
-    instanceId: result.instance_id,
-    skillId: result.skill_id,
-    enabled: result.enabled,
-    config: result.config || {},
-    installedAt: result.installed_at,
-  }
+  return mapRemoteInstanceSkill(result)
 }
 
 export async function uninstallRemoteSkill(instanceId, skillId) {

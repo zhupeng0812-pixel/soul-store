@@ -1,52 +1,403 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NForm, NFormItem, NInput, NSpin, NTag, useMessage } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NForm,
+  NFormItem,
+  NInput,
+  NSelect,
+  NSpin,
+  NTabPane,
+  NTabs,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { desktopApi } from '../api/desktop'
-import type { DesktopCloudSession } from '../types'
+import type {
+  DesktopCloudSession,
+  DesktopDingtalkConfig,
+  DesktopDingtalkLoginOption,
+} from '../types'
+import {
+  buildDingtalkState,
+  isLikelyQrExpiredMessage,
+  parseDingtalkState,
+} from '../utils/dingtalk-auth.mjs'
+
+declare global {
+  interface Window {
+    DTFrameLogin?: (
+      container: { id: string; width: number; height: number },
+      params: Record<string, string>,
+      successCb: (result: { redirectUrl: string; authCode: string; state: string }) => void,
+      errorCb: (errorMsg: string) => void,
+    ) => void
+  }
+}
+
+const DINGTALK_QR_STALE_HINT_MS = 90_000
+const DINGTALK_SDK_SRC = 'https://g.alicdn.com/dingding/h5-dingtalk-login/0.21.0/ddlogin.js'
 
 const router = useRouter()
 const route = useRoute()
 const message = useMessage()
-const defaultServerUrl = ''
 
 const loading = ref(true)
 const submitting = ref(false)
 const loggingOut = ref(false)
 const cloudSession = ref<DesktopCloudSession | null>(null)
+const loginTab = ref('password')
+
+const dingtalkConfig = ref<DesktopDingtalkConfig | null>(null)
+const dingtalkOptions = ref<DesktopDingtalkLoginOption[]>([])
+const selectedDingtalkOrgId = ref<string | null>(null)
+const dingtalkLoading = ref(false)
+const dingtalkDiscoveryLoading = ref(false)
+const dingtalkConfigLoading = ref(false)
+const dingtalkQrExpired = ref(false)
+const dingtalkQrStale = ref(false)
+const dingtalkQrErrorMessage = ref('')
+const dingtalkProcessingCode = ref<string | null>(null)
+const dingtalkConsumedCode = ref<string | null>(null)
+
 const form = reactive({
-  serverUrl: defaultServerUrl,
+  serverUrl: '',
   username: '',
   password: '',
 })
 
-const featureList = [
-  {
-    label: 'Remote Shell',
-    copy: '登录后可直接拉取云端工作区、会话列表与实例状态。',
-  },
-  {
-    label: 'Skills Sync',
-    copy: '为实例安装技能前，先建立统一账号上下文，减少重复配置。',
-  },
-  {
-    label: 'Shared Session',
-    copy: '桌面端沿用与 Web 端一致的服务端登录链路，便于协同切换。',
-  },
-]
+let dingtalkQrStaleTimer: number | null = null
+let dingtalkQrGeneration = 0
+let dingtalkDiscoveryTimer: number | null = null
+let dingtalkDiscoveryToken = 0
+let dingtalkConfigToken = 0
+let ignoreNextOrgWatch = false
+let dingtalkSdkPromise: Promise<void> | null = null
 
-const redirectTarget = computed(() => {
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  return redirect.startsWith('/desktop') ? redirect : '/desktop/workspaces'
-})
+function normalizeRedirect(value: unknown) {
+  return typeof value === 'string' && value.startsWith('/desktop')
+    ? value
+    : '/desktop/workspaces'
+}
 
+const redirectTarget = computed(() => normalizeRedirect(route.query.redirect))
+const requestedOrgId = computed(() =>
+  typeof route.query.org_id === 'string' ? route.query.org_id : null,
+)
+const showDingtalkTabs = computed(
+  () =>
+    Boolean(form.serverUrl.trim()) &&
+    (Boolean(dingtalkConfig.value?.enabled) || dingtalkOptions.value.length > 0),
+)
+const needsOrgSelection = computed(
+  () => dingtalkOptions.value.length > 0 && !selectedDingtalkOrgId.value,
+)
+const dingtalkOrgSelectOptions = computed(() =>
+  dingtalkOptions.value.map((item) => ({ label: item.orgName, value: item.orgId })),
+)
 const primaryActionLabel = computed(() =>
   redirectTarget.value === '/desktop/workspaces' ? '进入工作区' : '继续之前的操作',
 )
-
 const accountName = computed(
   () => cloudSession.value?.user?.display_name || cloudSession.value?.user?.username || '已连接账号',
 )
+
+function clearDingtalkDiscoveryTimer() {
+  if (dingtalkDiscoveryTimer !== null) {
+    window.clearTimeout(dingtalkDiscoveryTimer)
+    dingtalkDiscoveryTimer = null
+  }
+}
+
+function clearDingtalkQrStaleTimer() {
+  if (dingtalkQrStaleTimer !== null) {
+    window.clearTimeout(dingtalkQrStaleTimer)
+    dingtalkQrStaleTimer = null
+  }
+}
+
+function clearDingtalkQrContainer() {
+  const container = document.getElementById('dingtalk-qr-container')
+  if (container) container.innerHTML = ''
+}
+
+function setSelectedDingtalkOrgSilently(orgId: string | null) {
+  ignoreNextOrgWatch = true
+  selectedDingtalkOrgId.value = orgId
+}
+
+function resetDingtalkQrState(clearContainer = false) {
+  clearDingtalkQrStaleTimer()
+  dingtalkQrExpired.value = false
+  dingtalkQrStale.value = false
+  dingtalkQrErrorMessage.value = ''
+  if (clearContainer) clearDingtalkQrContainer()
+}
+
+function resetDingtalkDiscovery() {
+  dingtalkOptions.value = []
+  dingtalkConfig.value = null
+  setSelectedDingtalkOrgSilently(null)
+  if (loginTab.value === 'dingtalk') loginTab.value = 'password'
+  resetDingtalkQrState(true)
+}
+
+function scheduleDingtalkQrStaleHint() {
+  clearDingtalkQrStaleTimer()
+  dingtalkQrStaleTimer = window.setTimeout(() => {
+    dingtalkQrStale.value = true
+  }, DINGTALK_QR_STALE_HINT_MS)
+}
+
+async function ensureDingtalkSdk() {
+  if (typeof window.DTFrameLogin === 'function') return
+  if (dingtalkSdkPromise) return dingtalkSdkPromise
+  dingtalkSdkPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-dingtalk-sdk="true"]')
+    const onLoad = () => {
+      if (typeof window.DTFrameLogin === 'function') {
+        resolve()
+      } else {
+        dingtalkSdkPromise = null
+        reject(new Error('钉钉登录 SDK 未正确加载'))
+      }
+    }
+    const onError = () => {
+      dingtalkSdkPromise = null
+      reject(new Error('钉钉登录 SDK 加载失败'))
+    }
+    if (existing) {
+      existing.addEventListener('load', onLoad, { once: true })
+      existing.addEventListener('error', onError, { once: true })
+      return
+    }
+    const script = document.createElement('script')
+    script.src = DINGTALK_SDK_SRC
+    script.async = true
+    script.dataset.dingtalkSdk = 'true'
+    script.addEventListener('load', onLoad, { once: true })
+    script.addEventListener('error', onError, { once: true })
+    document.head.appendChild(script)
+  })
+  return dingtalkSdkPromise
+}
+
+async function loadSelectedDingtalkConfig(announceErrors = true) {
+  if (!form.serverUrl.trim() || !selectedDingtalkOrgId.value) {
+    dingtalkConfig.value = null
+    return
+  }
+  const currentToken = ++dingtalkConfigToken
+  dingtalkConfigLoading.value = true
+  try {
+    const config = await desktopApi.cloud.getDingtalkConfig(
+      form.serverUrl.trim(),
+      selectedDingtalkOrgId.value,
+    )
+    if (currentToken !== dingtalkConfigToken) return
+    dingtalkConfig.value = config
+  } catch (error) {
+    if (currentToken !== dingtalkConfigToken) return
+    dingtalkConfig.value = null
+    if (announceErrors) {
+      message.error(error instanceof Error ? error.message : '读取钉钉配置失败')
+    }
+  } finally {
+    if (currentToken === dingtalkConfigToken) {
+      dingtalkConfigLoading.value = false
+    }
+  }
+}
+
+async function discoverDingtalk(announceErrors = false) {
+  const serverUrl = form.serverUrl.trim()
+  if (!serverUrl) {
+    resetDingtalkDiscovery()
+    return
+  }
+
+  const currentToken = ++dingtalkDiscoveryToken
+  dingtalkDiscoveryLoading.value = true
+  resetDingtalkQrState(true)
+
+  try {
+    const options = await desktopApi.cloud.getDingtalkLoginOptions(serverUrl)
+    if (currentToken !== dingtalkDiscoveryToken) return
+    dingtalkOptions.value = options.organizations || []
+
+    if (dingtalkOptions.value.length > 0) {
+      const matchedOrg =
+        requestedOrgId.value
+          ? dingtalkOptions.value.find((item) => item.orgId === requestedOrgId.value) || null
+          : null
+      const autoSelected = matchedOrg || (dingtalkOptions.value.length === 1 ? dingtalkOptions.value[0] : null)
+      if (autoSelected) {
+        setSelectedDingtalkOrgSilently(autoSelected.orgId)
+        await loadSelectedDingtalkConfig(false)
+      } else {
+        dingtalkConfig.value = null
+      }
+    } else {
+      setSelectedDingtalkOrgSilently(null)
+      dingtalkConfig.value = await desktopApi.cloud.getDingtalkConfig(serverUrl)
+    }
+
+    if (loginTab.value === 'dingtalk' && showDingtalkTabs.value) {
+      await nextTick()
+      await initDingtalkQr()
+    }
+  } catch (error) {
+    if (currentToken !== dingtalkDiscoveryToken) return
+    resetDingtalkDiscovery()
+    if (announceErrors) {
+      message.error(error instanceof Error ? error.message : '加载钉钉登录配置失败')
+    }
+  } finally {
+    if (currentToken === dingtalkDiscoveryToken) {
+      dingtalkDiscoveryLoading.value = false
+    }
+  }
+}
+
+function scheduleDingtalkDiscovery(announceErrors = false) {
+  clearDingtalkDiscoveryTimer()
+  if (!form.serverUrl.trim()) {
+    resetDingtalkDiscovery()
+    return
+  }
+  dingtalkDiscoveryTimer = window.setTimeout(() => {
+    discoverDingtalk(announceErrors).catch(() => {})
+  }, 350)
+}
+
+async function completeDingtalkLogin(authCode: string, orgId: string | null, redirect: string) {
+  if (!authCode) return false
+  if (dingtalkConsumedCode.value === authCode || dingtalkProcessingCode.value === authCode) {
+    return false
+  }
+  if (!form.serverUrl.trim()) {
+    message.warning('请先填写 SoulStore 服务地址')
+    return false
+  }
+
+  dingtalkProcessingCode.value = authCode
+  dingtalkLoading.value = true
+
+  try {
+    cloudSession.value = await desktopApi.cloud.loginWithDingtalk({
+      serverUrl: form.serverUrl.trim(),
+      authCode,
+      orgId,
+    })
+    dingtalkConsumedCode.value = authCode
+    form.password = ''
+    resetDingtalkQrState(true)
+    message.success('云端登录成功')
+    await router.replace(normalizeRedirect(redirect))
+    return true
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : '钉钉登录失败'
+    message.error(String(msg))
+    return false
+  } finally {
+    if (dingtalkProcessingCode.value === authCode) {
+      dingtalkProcessingCode.value = null
+    }
+    dingtalkLoading.value = false
+  }
+}
+
+async function handleDingtalkCallback() {
+  const authCode =
+    (typeof route.query.authCode === 'string' ? route.query.authCode : null) ||
+    (typeof route.query.code === 'string' ? route.query.code : null)
+  if (!authCode) return false
+
+  const parsedState = parseDingtalkState(route.query.state)
+  const targetOrgId =
+    parsedState?.orgId ||
+    (typeof route.query.org_id === 'string' ? route.query.org_id : null) ||
+    selectedDingtalkOrgId.value
+
+  if (targetOrgId) {
+    setSelectedDingtalkOrgSilently(targetOrgId)
+  }
+
+  return completeDingtalkLogin(
+    authCode,
+    targetOrgId,
+    parsedState?.redirect || redirectTarget.value,
+  )
+}
+
+async function initDingtalkQr() {
+  if (!dingtalkConfig.value?.enabled || needsOrgSelection.value) return
+  if (!dingtalkConfig.value.appKey || !dingtalkConfig.value.redirectUri) {
+    message.error('钉钉登录配置缺少 AppKey 或回调地址')
+    return
+  }
+
+  try {
+    await ensureDingtalkSdk()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '钉钉登录 SDK 加载失败')
+    return
+  }
+
+  clearDingtalkQrContainer()
+  resetDingtalkQrState()
+  scheduleDingtalkQrStaleHint()
+  dingtalkQrGeneration += 1
+  const qrGeneration = dingtalkQrGeneration
+
+  window.DTFrameLogin?.(
+    { id: 'dingtalk-qr-container', width: 300, height: 300 },
+    {
+      redirect_uri: encodeURIComponent(dingtalkConfig.value.redirectUri),
+      client_id: dingtalkConfig.value.appKey,
+      scope: 'openid',
+      response_type: 'code',
+      state: buildDingtalkState({
+        orgId: selectedDingtalkOrgId.value,
+        redirect: redirectTarget.value,
+      }),
+      prompt: 'consent',
+    },
+    async (result) => {
+      if (qrGeneration !== dingtalkQrGeneration) return
+      const parsedState = parseDingtalkState(result.state)
+      await completeDingtalkLogin(
+        result.authCode,
+        parsedState?.orgId || selectedDingtalkOrgId.value,
+        parsedState?.redirect || redirectTarget.value,
+      )
+    },
+    (errorMsg) => {
+      if (qrGeneration !== dingtalkQrGeneration) return
+      clearDingtalkQrStaleTimer()
+      if (isLikelyQrExpiredMessage(errorMsg)) {
+        dingtalkQrExpired.value = true
+        dingtalkQrStale.value = false
+        dingtalkQrErrorMessage.value = ''
+        message.warning('钉钉二维码已失效，请手动刷新')
+        return
+      }
+      dingtalkQrErrorMessage.value = String(errorMsg || '未知错误')
+      message.error(`钉钉登录失败: ${String(errorMsg || '未知错误')}`)
+    },
+  )
+}
+
+async function refreshDingtalkQr() {
+  if (!form.serverUrl.trim()) {
+    message.warning('请先填写 SoulStore 服务地址')
+    return
+  }
+  if (needsOrgSelection.value || dingtalkLoading.value || dingtalkConfigLoading.value) return
+  await initDingtalkQr()
+}
 
 async function load() {
   loading.value = true
@@ -56,8 +407,13 @@ async function load() {
       desktopApi.settings.get(),
     ])
     cloudSession.value = session
-    form.serverUrl = session.serverUrl || settings.account?.serverUrl || defaultServerUrl || form.serverUrl
-    form.username = session.user?.username || form.username
+    form.serverUrl = session.serverUrl || settings.account?.serverUrl || ''
+    form.username = session.user?.username || ''
+
+    const callbackHandled = await handleDingtalkCallback()
+    if (!callbackHandled && !session.loggedIn) {
+      await discoverDingtalk(false)
+    }
   } catch (error) {
     message.error(error instanceof Error ? error.message : '加载云端登录状态失败')
   } finally {
@@ -65,12 +421,11 @@ async function load() {
   }
 }
 
-async function submit() {
+async function submitPasswordLogin() {
   if (!form.serverUrl.trim() || !form.username.trim() || !form.password.trim()) {
     message.warning('请完整填写服务地址、用户名和密码')
     return
   }
-
   submitting.value = true
   try {
     cloudSession.value = await desktopApi.cloud.login({
@@ -80,7 +435,7 @@ async function submit() {
     })
     form.password = ''
     message.success('云端登录成功')
-    router.replace(redirectTarget.value)
+    await router.replace(redirectTarget.value)
   } catch (error) {
     message.error(error instanceof Error ? error.message : '云端登录失败')
   } finally {
@@ -95,6 +450,7 @@ async function logout() {
     cloudSession.value = await desktopApi.cloud.getSession()
     form.password = ''
     message.success('已退出当前云端账号')
+    await discoverDingtalk(false)
   } catch (error) {
     message.error(error instanceof Error ? error.message : '退出登录失败')
   } finally {
@@ -102,16 +458,47 @@ async function logout() {
   }
 }
 
-function continueToTarget() {
-  router.push(redirectTarget.value)
-}
+watch(
+  () => form.serverUrl,
+  (nextValue, previousValue) => {
+    if (nextValue.trim() === previousValue?.trim()) return
+    if (loading.value) return
+    dingtalkConsumedCode.value = null
+    dingtalkProcessingCode.value = null
+    if (!cloudSession.value?.loggedIn) {
+      resetDingtalkDiscovery()
+      scheduleDingtalkDiscovery(false)
+    }
+  },
+)
 
-function openSettings() {
-  router.push('/desktop/settings')
-}
+watch(loginTab, (value) => {
+  if (value === 'dingtalk' && showDingtalkTabs.value) {
+    nextTick(() => initDingtalkQr().catch(() => {}))
+  }
+})
+
+watch(selectedDingtalkOrgId, async () => {
+  if (ignoreNextOrgWatch) {
+    ignoreNextOrgWatch = false
+    return
+  }
+  if (!dingtalkOptions.value.length) return
+  resetDingtalkQrState(true)
+  await loadSelectedDingtalkConfig()
+  if (loginTab.value === 'dingtalk' && showDingtalkTabs.value) {
+    await nextTick()
+    await initDingtalkQr()
+  }
+})
 
 onMounted(() => {
   load().catch(() => {})
+})
+
+onBeforeUnmount(() => {
+  clearDingtalkDiscoveryTimer()
+  clearDingtalkQrStaleTimer()
 })
 </script>
 
@@ -119,73 +506,32 @@ onMounted(() => {
   <div class="desktop-login-page">
     <NSpin :show="loading" class="desktop-login-spin">
       <div class="desktop-login-shell">
-        <section class="desktop-login-copy desktop-panel">
-          <div class="desktop-login-orbit desktop-login-orbit-a" />
-          <div class="desktop-login-orbit desktop-login-orbit-b" />
-
-          <div class="relative z-[1]">
-            <div class="desktop-login-badge">
-              SoulStore Cloud
-            </div>
-            <h1 class="desktop-login-title">
-              在桌面端接入与 Web 一致的云端登录入口。
-            </h1>
-            <p class="desktop-login-summary">
-              登录后即可在 Electron 中访问远端 Shell、实例技能和云端会话。视觉层级延续
-              web 登录页的中心卡片结构，但保持 desktop 当前的玻璃化质感和工作台语义。
-            </p>
-            <div class="desktop-login-server">
-              <span class="desktop-login-server-label">当前目标</span>
-              <span class="desktop-login-server-value">
-                {{ form.serverUrl || '填写你的 SoulStore 服务地址' }}
-              </span>
-            </div>
-          </div>
-
-          <div class="relative z-[1] grid gap-3">
-            <article
-              v-for="feature in featureList"
-              :key="feature.label"
-              class="desktop-login-feature"
-            >
-              <div class="desktop-login-feature-label">{{ feature.label }}</div>
-              <div class="desktop-login-feature-copy">{{ feature.copy }}</div>
-            </article>
-          </div>
-        </section>
-
         <section class="desktop-login-card desktop-panel-strong">
+          <div class="desktop-login-card-inner">
           <div class="desktop-login-card-head">
             <div>
               <div class="desktop-kicker">Cloud Access</div>
-              <div class="mt-2 text-[24px] font-semibold tracking-[-0.04em] text-slate-900">
-                云端登录
-              </div>
-              <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
-                使用与 web 端同一套用户名密码接口，完成桌面端云端会话接入。
+              <div class="desktop-login-card-title">云端登录</div>
+              <div class="desktop-login-card-copy">
+                账号密码与钉钉扫码共用同一套服务端会话收尾逻辑。
               </div>
             </div>
-            <NTag
-              :type="cloudSession?.loggedIn ? 'success' : 'warning'"
-              :bordered="false"
-              size="small"
-            >
-              {{ cloudSession?.loggedIn ? '已连接' : '待登录' }}
-            </NTag>
+            <div class="desktop-login-tag-group">
+              <NTag v-if="showDingtalkTabs" type="success" :bordered="false" size="small">
+                DingTalk Ready
+              </NTag>
+              <NTag :type="cloudSession?.loggedIn ? 'success' : 'warning'" :bordered="false" size="small">
+                {{ cloudSession?.loggedIn ? '已连接' : '待登录' }}
+              </NTag>
+            </div>
           </div>
 
           <template v-if="cloudSession?.loggedIn">
             <div class="desktop-login-status">
-              <div>
-                <div class="text-sm font-semibold text-slate-900">
-                  {{ accountName }}
-                </div>
-                <div class="mt-1 text-xs text-[var(--desktop-muted)]">
-                  {{ cloudSession.user?.type || 'normal' }}
-                  <span v-if="cloudSession.user?.org_id">
-                    · org {{ cloudSession.user.org_id }}
-                  </span>
-                </div>
+              <div class="text-sm font-semibold text-slate-900">{{ accountName }}</div>
+              <div class="mt-1 text-xs text-[var(--desktop-muted)]">
+                {{ cloudSession.user?.type || 'normal' }}
+                <span v-if="cloudSession.user?.org_id"> · org {{ cloudSession.user.org_id }}</span>
               </div>
               <div class="mt-3 break-all text-xs text-[var(--desktop-soft)]">
                 {{ cloudSession.serverUrl }}
@@ -193,60 +539,133 @@ onMounted(() => {
             </div>
 
             <div class="desktop-login-actions">
-              <NButton
-                type="primary"
-                strong
-                class="desktop-elevated-button"
-                @click="continueToTarget"
-              >
+              <NButton type="primary" strong class="desktop-elevated-button" @click="router.push(redirectTarget)">
                 {{ primaryActionLabel }}
               </NButton>
-              <NButton secondary strong @click="openSettings">打开设置</NButton>
+              <NButton secondary strong @click="router.push('/desktop/settings')">打开设置</NButton>
               <NButton tertiary :loading="loggingOut" @click="logout">退出登录</NButton>
             </div>
           </template>
 
-          <NForm v-else label-placement="top" class="desktop-login-form">
-            <NFormItem label="服务地址">
-              <NInput
-                v-model:value="form.serverUrl"
-                placeholder="127.0.0.1:8000 或 https://soul.example.com"
-              />
-            </NFormItem>
-            <NFormItem label="用户名">
-              <NInput
-                v-model:value="form.username"
-                placeholder="输入登录用户名"
-                @keydown.enter.prevent="submit"
-              />
-            </NFormItem>
-            <NFormItem label="密码">
-              <NInput
-                v-model:value="form.password"
-                type="password"
-                show-password-on="click"
-                placeholder="输入登录密码"
-                @keydown.enter.prevent="submit"
-              />
-            </NFormItem>
+          <template v-else>
+            <NForm label-placement="top" class="desktop-login-form">
+              <NFormItem label="服务地址">
+                <NInput
+                  v-model:value="form.serverUrl"
+                  placeholder="127.0.0.1:8000 或 https://soul.example.com"
+                />
+              </NFormItem>
+            </NForm>
 
-            <div class="desktop-login-actions">
-              <NButton
-                type="primary"
-                strong
-                class="desktop-elevated-button"
-                :loading="submitting"
-                @click="submit"
-              >
-                登录云端
-              </NButton>
-              <NButton secondary @click="openSettings">查看设置</NButton>
+            <div v-if="!form.serverUrl.trim()" class="desktop-login-note">
+              填写服务地址后，桌面端会自动探测该服务是否启用了钉钉扫码登录。
             </div>
+
+            <NTabs v-else-if="showDingtalkTabs" v-model:value="loginTab" type="line" animated>
+              <NTabPane name="password" tab="账号密码">
+                <NForm label-placement="top" class="desktop-login-form">
+                  <NFormItem label="用户名">
+                    <NInput
+                      v-model:value="form.username"
+                      placeholder="输入登录用户名"
+                      @keydown.enter.prevent="submitPasswordLogin"
+                    />
+                  </NFormItem>
+                  <NFormItem label="密码">
+                    <NInput
+                      v-model:value="form.password"
+                      type="password"
+                      show-password-on="click"
+                      placeholder="输入登录密码"
+                      @keydown.enter.prevent="submitPasswordLogin"
+                    />
+                  </NFormItem>
+                  <div class="desktop-login-actions">
+                    <NButton type="primary" strong class="desktop-elevated-button" :loading="submitting" @click="submitPasswordLogin">
+                      登录云端
+                    </NButton>
+                    <NButton secondary @click="router.push('/desktop/settings')">查看设置</NButton>
+                  </div>
+                </NForm>
+              </NTabPane>
+
+              <NTabPane name="dingtalk" tab="钉钉扫码">
+                <NSpin :show="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading" description="登录中...">
+                  <div class="desktop-dingtalk-pane">
+                    <div v-if="dingtalkOptions.length > 0" class="desktop-dingtalk-org-select">
+                      <NFormItem label="选择组织">
+                        <NSelect
+                          v-model:value="selectedDingtalkOrgId"
+                          :options="dingtalkOrgSelectOptions"
+                          placeholder="请选择要登录的组织"
+                        />
+                      </NFormItem>
+                    </div>
+
+                    <NAlert v-if="needsOrgSelection" type="info" :show-icon="false">
+                      当前存在多个已启用的组织级钉钉配置，请先选择目标组织。
+                    </NAlert>
+                    <NAlert v-else-if="dingtalkQrExpired" type="warning">
+                      当前钉钉二维码已失效，请点击下方“刷新二维码”重新生成。
+                    </NAlert>
+                    <NAlert v-else-if="dingtalkQrErrorMessage" type="error">
+                      二维码初始化失败：{{ dingtalkQrErrorMessage }}
+                    </NAlert>
+                    <NAlert v-else-if="dingtalkQrStale" type="info">
+                      二维码已显示较久。如果扫码无响应，请手动刷新后再试。
+                    </NAlert>
+
+                    <div id="dingtalk-qr-container" class="desktop-dingtalk-qr-container" />
+                    <p class="desktop-dingtalk-hint">
+                      {{ needsOrgSelection ? '选择组织后会显示对应二维码' : '请使用钉钉 App 扫描二维码登录' }}
+                    </p>
+                    <div class="desktop-dingtalk-actions">
+                      <NButton secondary :disabled="needsOrgSelection" :loading="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading" @click="refreshDingtalkQr">
+                        刷新二维码
+                      </NButton>
+                    </div>
+                  </div>
+                </NSpin>
+              </NTabPane>
+            </NTabs>
+
+            <template v-else>
+              <div class="desktop-login-inline-note">
+                当前服务未检测到钉钉 SSO，继续使用账号密码登录。
+              </div>
+              <NForm label-placement="top" class="desktop-login-form">
+                <NFormItem label="用户名">
+                  <NInput
+                    v-model:value="form.username"
+                    placeholder="输入登录用户名"
+                    @keydown.enter.prevent="submitPasswordLogin"
+                  />
+                </NFormItem>
+                <NFormItem label="密码">
+                  <NInput
+                    v-model:value="form.password"
+                    type="password"
+                    show-password-on="click"
+                    placeholder="输入登录密码"
+                    @keydown.enter.prevent="submitPasswordLogin"
+                  />
+                </NFormItem>
+                <div class="desktop-login-actions">
+                  <NButton type="primary" strong class="desktop-elevated-button" :loading="submitting" @click="submitPasswordLogin">
+                    登录云端
+                  </NButton>
+                  <NButton secondary @click="router.push('/desktop/settings')">查看设置</NButton>
+                </div>
+              </NForm>
+            </template>
 
             <div class="desktop-login-note">
-              支持直接输入 127.0.0.1:8000 这类地址，桌面端会自动补齐协议并在登录成功后回跳。
+              支持直接输入 `127.0.0.1:8000` 这类地址，桌面端会自动补齐协议；钉钉扫码与 web
+              端使用同样的接口：`/api/v1/auth/dingtalk/login-options`、
+              `/api/v1/auth/dingtalk/config`、`/api/v1/auth/dingtalk`。
             </div>
-          </NForm>
+          </template>
+          </div>
         </section>
       </div>
     </NSpin>
@@ -254,197 +673,37 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.desktop-login-page {
-  min-height: 100%;
-  padding: 24px;
-}
-
-.desktop-login-spin,
-.desktop-login-spin :deep(.n-spin-container) {
-  min-height: 100%;
-}
-
-.desktop-login-shell {
-  display: grid;
-  min-height: 100%;
-  grid-template-columns: minmax(0, 1.1fr) minmax(360px, 440px);
-  gap: 24px;
-}
-
-.desktop-login-copy,
+.desktop-login-page { height: 100%; padding: 24px; }
+.desktop-login-spin, .desktop-login-spin :deep(.n-spin-container) { height: 100%; }
+.desktop-login-shell { display: flex; width: 100%; height: 100%; min-height: 0; }
 .desktop-login-card {
-  min-height: 100%;
-}
-
-.desktop-login-copy {
-  position: relative;
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 24px;
-  overflow: hidden;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
   padding: 32px;
-  background:
-    linear-gradient(135deg, rgba(24, 160, 88, 0.12), rgba(59, 130, 246, 0.06)),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.88));
-}
-
-.desktop-login-card {
-  display: flex;
-  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  gap: 24px;
-  padding: 32px;
+  overflow: auto;
 }
-
-.desktop-login-orbit {
-  position: absolute;
-  border-radius: 999px;
-  filter: blur(2px);
-}
-
-.desktop-login-orbit-a {
-  right: -72px;
-  top: -48px;
-  height: 220px;
-  width: 220px;
-  background: radial-gradient(circle, rgba(24, 160, 88, 0.18), transparent 68%);
-}
-
-.desktop-login-orbit-b {
-  bottom: -96px;
-  left: -24px;
-  height: 260px;
-  width: 260px;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.12), transparent 70%);
-}
-
-.desktop-login-badge {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid rgba(24, 160, 88, 0.16);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.74);
-  color: var(--desktop-brand-strong);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  padding: 9px 14px;
-  text-transform: uppercase;
-}
-
-.desktop-login-title {
-  margin: 18px 0 0;
-  max-width: 12ch;
-  font-size: clamp(34px, 5vw, 54px);
-  line-height: 1;
-  letter-spacing: -0.06em;
-  color: #0f172a;
-}
-
-.desktop-login-summary {
-  margin: 18px 0 0;
-  max-width: 620px;
-  color: var(--desktop-muted);
-  font-size: 15px;
-  line-height: 1.9;
-}
-
-.desktop-login-server {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 22px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.7);
-  padding: 12px 16px;
-}
-
-.desktop-login-server-label {
-  color: var(--desktop-soft);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.desktop-login-server-value {
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.desktop-login-feature {
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.72);
-  padding: 16px 18px;
-}
-
-.desktop-login-feature-label {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.desktop-login-feature-copy {
-  margin-top: 8px;
-  color: var(--desktop-muted);
-  font-size: 13px;
-  line-height: 1.8;
-}
-
-.desktop-login-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.desktop-login-status {
-  border: 1px solid rgba(24, 160, 88, 0.14);
-  border-radius: 20px;
-  background: linear-gradient(180deg, rgba(24, 160, 88, 0.08), rgba(255, 255, 255, 0.92));
-  padding: 18px;
-}
-
-.desktop-login-form {
-  display: flex;
-  flex-direction: column;
-}
-
-.desktop-login-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.desktop-login-note {
-  color: var(--desktop-soft);
-  font-size: 12px;
-  line-height: 1.7;
-}
-
+.desktop-login-card-inner { display: flex; width: min(460px, 100%); max-width: 100%; flex-direction: column; gap: 20px; }
+.desktop-login-note, .desktop-login-card-copy { color: var(--desktop-muted); line-height: 1.8; }
+.desktop-login-card-title { color: #0f172a; }
+.desktop-login-card-title { margin-top: 8px; font-size: 24px; font-weight: 600; letter-spacing: -.04em; }
+.desktop-login-card-head, .desktop-login-tag-group, .desktop-login-actions { display: flex; gap: 12px; }
+.desktop-login-card-head { align-items: flex-start; justify-content: space-between; }
+.desktop-login-tag-group, .desktop-login-actions { flex-wrap: wrap; }
+.desktop-login-status { border: 1px solid rgba(24,160,88,.14); border-radius: 20px; background: linear-gradient(180deg, rgba(24,160,88,.08), rgba(255,255,255,.92)); padding: 18px; }
+.desktop-login-form { display: flex; flex-direction: column; }
+.desktop-login-inline-note { border: 1px solid rgba(15,23,42,.08); border-radius: 16px; background: rgba(248,250,252,.8); color: var(--desktop-muted); font-size: 12px; line-height: 1.7; padding: 12px 14px; }
+.desktop-dingtalk-pane { display: flex; flex-direction: column; gap: 10px; }
+.desktop-dingtalk-qr-container { min-height: 320px; display: flex; align-items: center; justify-content: center; border-radius: 20px; border: 1px solid rgba(148,163,184,.16); background: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 14px 32px rgba(15,23,42,.06); }
+.desktop-dingtalk-hint { margin: 0; text-align: center; color: #64748b; font-size: 13px; }
+.desktop-dingtalk-actions { display: flex; justify-content: center; }
 @media (max-width: 960px) {
-  .desktop-login-page {
-    padding: 16px;
-  }
-
-  .desktop-login-shell {
-    grid-template-columns: 1fr;
-  }
-
-  .desktop-login-copy,
-  .desktop-login-card {
-    padding: 24px;
-  }
-
-  .desktop-login-title {
-    max-width: none;
-  }
+  .desktop-login-page { padding: 16px; }
+  .desktop-login-card { padding: 24px; }
+  .desktop-login-card-inner { width: 100%; }
 }
 </style>

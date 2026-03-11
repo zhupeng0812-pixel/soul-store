@@ -247,7 +247,7 @@ onMounted(() => {
     </section>
 
     <section class="desktop-panel-strong shrink-0 overflow-hidden">
-      <div class="flex flex-col gap-6 px-6 py-6 xl:flex-row xl:items-start xl:justify-between">
+      <div class="grid gap-6 px-6 py-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:items-start">
         <div class="min-w-0 flex-1">
           <div class="inline-flex rounded-full bg-[var(--desktop-brand-soft)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-brand-strong)]">
             Soul Desktop
@@ -281,8 +281,11 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="grid w-full max-w-[320px] gap-3">
-          <div class="desktop-panel-muted px-4 py-4">
+        <div
+          class="grid w-full auto-rows-fr gap-3 xl:max-w-[560px]"
+          :class="showResumeActions ? 'sm:grid-cols-2' : 'sm:grid-cols-1'"
+        >
+          <div class="desktop-panel-muted flex h-full flex-col px-4 py-4">
             <div class="desktop-kicker">快速入口</div>
             <div class="mt-3 space-y-2 text-sm text-[var(--desktop-muted)]">
               <button
@@ -309,7 +312,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="showResumeActions" class="desktop-panel-muted px-4 py-4">
+          <div v-if="showResumeActions" class="desktop-panel-muted flex h-full flex-col px-4 py-4">
             <div class="desktop-kicker">最近一次</div>
             <div class="mt-2 text-sm font-semibold text-slate-900">
               返回最近打开的工作区
@@ -317,7 +320,7 @@ onMounted(() => {
             <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
               直接恢复到上次离开的上下文，不需要重新从列表里查找。
             </div>
-            <NButton class="mt-3 w-full" size="small" secondary @click="resumeLastWorkspace">
+            <NButton class="mt-auto w-full pt-3" size="small" secondary @click="resumeLastWorkspace">
               继续工作
             </NButton>
           </div>

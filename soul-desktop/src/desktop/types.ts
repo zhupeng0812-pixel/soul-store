@@ -271,6 +271,18 @@ export interface DesktopCloudSession {
   user: UserInfo | null
 }
 
+export interface DesktopDingtalkConfig {
+  enabled: boolean
+  orgId?: string | null
+  appKey: string
+  redirectUri: string
+}
+
+export interface DesktopDingtalkLoginOption {
+  orgId: string
+  orgName: string
+}
+
 export interface DesktopRemoteWorkspaceSummary {
   workspace: DesktopWorkspace
   bridgeConnected: boolean
@@ -354,19 +366,51 @@ export interface DesktopRemoteSkillCatalogItem {
   description: string | null
   version: string
   category: string
+  tags: string[]
   status: string
+  isBuiltin: boolean
+  installCount: number
+  createdAt: string
   requiresBins: string[]
   requiresEnv: string[]
+  sourceType: string
+  visibility: string
+  latestReleaseId?: string | null
+  latestApprovedReleaseId?: string | null
+  latestReleaseStatus?: string | null
+  latestApprovedVersion?: string | null
+}
+
+export interface DesktopRemoteSkillReleaseSummary {
+  id: string
+  version: string
+  releaseStatus: string
 }
 
 export interface DesktopRemoteInstanceSkill {
   id: string
   instanceId: string
   skillId: string
+  releaseId?: string | null
   enabled: boolean
   config: Record<string, unknown>
+  installState?: string
+  runtimeStatus?: string | null
+  lastSyncedAt?: string | null
+  lastError?: string | null
   installedAt: string
+  updatedAt?: string
   skill?: DesktopRemoteSkillCatalogItem
+  release?: DesktopRemoteSkillReleaseSummary | null
+}
+
+export interface DesktopRemoteInstanceSkillCatalogItem {
+  skill: DesktopRemoteSkillCatalogItem
+  latestApprovedRelease?: DesktopRemoteSkillReleaseSummary | null
+  compatible: boolean
+  missingBins: string[]
+  missingEnv: string[]
+  osMismatch: boolean
 }
 
 export interface DesktopCloudEvent {
@@ -421,6 +465,7 @@ export interface DesktopBridge {
     checkForUpdates(): Promise<DesktopUpdateCheck>
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
+    saveClipboardImage(): Promise<string | null>
     openPath(targetPath: string): Promise<string>
     revealPath(targetPath: string): Promise<void>
     exportDiagnostics(): Promise<string>
@@ -505,8 +550,15 @@ export interface DesktopBridge {
   }
   cloud: {
     login(payload: { serverUrl: string; username: string; password: string }): Promise<DesktopCloudSession>
+    loginWithDingtalk(payload: {
+      serverUrl: string
+      authCode: string
+      orgId?: string | null
+    }): Promise<DesktopCloudSession>
     logout(): Promise<{ ok: true }>
     getSession(): Promise<DesktopCloudSession>
+    getDingtalkLoginOptions(serverUrl: string): Promise<{ organizations: DesktopDingtalkLoginOption[] }>
+    getDingtalkConfig(serverUrl: string, orgId?: string | null): Promise<DesktopDingtalkConfig>
     requestRemoteInstance(payload: {
       name: string
       reason?: string | null
@@ -564,8 +616,12 @@ export interface DesktopBridge {
     stopChatStream(channelId: string): Promise<{ ok: true }>
     onEvent(listener: (event: DesktopCloudEvent) => void): () => void
     listSkills(params?: { q?: string; category?: string; status?: string }): Promise<DesktopRemoteSkillCatalogItem[]>
+    listInstanceSkillCatalog(instanceId: string): Promise<DesktopRemoteInstanceSkillCatalogItem[]>
     listInstanceSkills(instanceId: string): Promise<DesktopRemoteInstanceSkill[]>
-    installSkill(instanceId: string, skillId: string): Promise<DesktopRemoteInstanceSkill>
+    installSkill(
+      instanceId: string,
+      payload: { skillId?: string; releaseId?: string; config?: Record<string, unknown> },
+    ): Promise<DesktopRemoteInstanceSkill>
     updateInstanceSkill(
       instanceId: string,
       skillId: string,

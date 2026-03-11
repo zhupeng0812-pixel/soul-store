@@ -11,7 +11,10 @@ import type {
   DesktopWorkspace,
   DesktopWorkspaceViewState,
 } from '../types'
-import { isFatalRemoteWorkspaceError } from '../utils/remote-workspace.mjs'
+import {
+  isFatalRemoteWorkspaceError,
+  normalizeDesktopErrorMessage,
+} from '../utils/remote-workspace.mjs'
 import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
@@ -136,7 +139,7 @@ async function hydrateRemoteWorkspaceSummary(
   } catch (error) {
     if (requestToken !== loadWorkspaceToken) return
     if (workspace.value?.workspaceId !== targetWorkspace.workspaceId) return
-    const detail = error instanceof Error ? error.message : '远程工作区校验失败'
+    const detail = normalizeDesktopErrorMessage(error) || '远程工作区校验失败'
     if (isFatalRemoteWorkspaceError(detail)) {
       remoteFatalError.value = detail
     } else {
@@ -190,7 +193,7 @@ async function refreshRemoteWorkspace() {
     remoteFatalError.value = matched ? null : '远程资源不存在或当前账号不可见'
     remoteWarning.value = null
   } catch (error) {
-    const detail = error instanceof Error ? error.message : '刷新远程工作区失败'
+    const detail = normalizeDesktopErrorMessage(error) || '刷新远程工作区失败'
     if (isFatalRemoteWorkspaceError(detail)) {
       remoteFatalError.value = detail
     } else {
