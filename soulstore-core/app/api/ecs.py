@@ -261,7 +261,7 @@ async def get_ecs_stats(
     if not force_refresh and cache_key in _stats_cache:
         cached_data, cached_at = _stats_cache[cache_key]
         if now_ts - cached_at < _CACHE_TTL:
-            return EcsResourceStats(**cached_data, from_cache=True)
+            return EcsResourceStats(**{**cached_data, "from_cache": True})
 
     stats = EcsResourceStats(
         ecs_id=ecs_id,
@@ -269,26 +269,57 @@ async def get_ecs_stats(
     )
 
     # 一次 SSH 执行，采集所有指标（CPU/内存/磁盘/负载/运行时间/进程数/网络/Docker）
-    cmd = (
-        "echo '---CPU---' && "
-        "grep 'cpu ' /proc/stat | awk '{idle=$5; total=0; for(i=2;i<=NF;i++) total+=$i; "
-        "print (total-idle)/total*100}' && "
-        "echo '---MEM---' && "
-        "free -m | awk 'NR==2{print $2,$3}' && "
-        "echo '---DISK---' && "
-        "df -BG / | awk 'NR==2{gsub(/G/,\"\",$2); gsub(/G/,\"\",$3); "
-        "gsub(/%/,\"\",$5); print $2,$3,$5}' && "
-        "echo '---LOAD---' && "
-        "cat /proc/loadavg | awk '{print $1,$2,$3}' && "
-        "echo '---UPTIME---' && "
-        "awk '{print int($1)}' /proc/uptime && "
-        "echo '---PROCS---' && "
-        "ls /proc | grep -c '^[0-9]' 2>/dev/null || echo 0 && "
-        "echo '---NET---' && "
-        "awk 'NR>2{rx+=$2; tx+=$10} END{printf \"%.2f %.2f\\n\", rx/1048576, tx/1048576}' /proc/net/dev && "
-        "echo '---DOCKER---' && "
-        "docker ps -q 2>/dev/null | wc -l || echo 0"
-    )
+    # 兼容 Linux（/proc 接口）和 macOS（sysctl/vm_stat/top），通过 uname 分支处理
+    cmd = r"""OS=$(uname)
+echo '---CPU---'
+if [ "$OS" = "Darwin" ]; then
+  top -l 2 -n 0 2>/dev/null | grep 'CPU usage' | tail -1 | awk '{gsub(/%/,""); print 100 - $(NF-1)}' || echo 0
+else
+  grep 'cpu ' /proc/stat 2>/dev/null | awk '{idle=$5; total=0; for(i=2;i<=NF;i++) total+=$i; print (total-idle)/total*100}' || echo 0
+fi
+echo '---MEM---'
+if [ "$OS" = "Darwin" ]; then
+  TOTAL_MB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))
+  PAGE_SIZE=$(vm_stat 2>/dev/null | awk '/page size of/{print $8}')
+  [ -z "$PAGE_SIZE" ] && PAGE_SIZE=4096
+  FREE=$(vm_stat 2>/dev/null | awk '/^Pages free:/{gsub(/\./,"",$NF); print $NF+0}')
+  INACTIVE=$(vm_stat 2>/dev/null | awk '/^Pages inactive:/{gsub(/\./,"",$NF); print $NF+0}')
+  [ -z "$FREE" ] && FREE=0
+  [ -z "$INACTIVE" ] && INACTIVE=0
+  USED_MB=$(( TOTAL_MB - (FREE + INACTIVE) * PAGE_SIZE / 1048576 ))
+  echo "$TOTAL_MB $USED_MB"
+else
+  free -m 2>/dev/null | awk 'NR==2{print $2,$3}' || echo "0 0"
+fi
+echo '---DISK---'
+if [ "$OS" = "Darwin" ]; then
+  df -k / 2>/dev/null | awk 'NR==2{total=$2/1048576; used=$3/1048576; pct=$5; gsub(/%/,"",pct); printf "%.1f %.1f %s\n", total, used, pct}' || echo "0 0 0"
+else
+  df -BG / 2>/dev/null | awk 'NR==2{gsub(/G/,"",$2); gsub(/G/,"",$3); gsub(/%/,"",$5); print $2,$3,$5}' || echo "0 0 0"
+fi
+echo '---LOAD---'
+uptime 2>/dev/null | awk -F'load average[s]?: ' '{gsub(/,/," ",$2); print $2}' | awk '{print $1,$2,$3}' || echo "0 0 0"
+echo '---UPTIME---'
+if [ "$OS" = "Darwin" ]; then
+  BOOT=$(sysctl -n kern.boottime 2>/dev/null | awk '{print $4}' | tr -d ',')
+  [ -n "$BOOT" ] && echo $(( $(date +%s) - BOOT )) || echo 0
+else
+  awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0
+fi
+echo '---PROCS---'
+if [ "$OS" = "Darwin" ]; then
+  ps -ax 2>/dev/null | tail -n +2 | wc -l | tr -d ' ' || echo 0
+else
+  ls /proc 2>/dev/null | grep -c '^[0-9]' || echo 0
+fi
+echo '---NET---'
+if [ "$OS" = "Darwin" ]; then
+  netstat -ib 2>/dev/null | awk '/Link#/ && !/lo/{rx+=$7; tx+=$10} END{printf "%.2f %.2f\n", rx/1048576, tx/1048576}' || echo "0 0"
+else
+  awk 'NR>2{rx+=$2; tx+=$10} END{printf "%.2f %.2f\n", rx/1048576, tx/1048576}' /proc/net/dev 2>/dev/null || echo "0 0"
+fi
+echo '---DOCKER---'
+docker ps -q 2>/dev/null | wc -l | tr -d ' ' || echo 0""".strip()
 
     result = await ssh_svc.execute_command(db, ecs_id, command=cmd, timeout=15)
 
