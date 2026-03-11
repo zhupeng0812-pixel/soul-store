@@ -122,6 +122,7 @@ async def update_openclaw_instance(
     db: AsyncSession,
     instance: OpenClawInstance,
     data: OpenClawInstanceUpdate,
+    owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance:
     if data.name is not None:
         instance.name = data.name
@@ -140,6 +141,8 @@ async def update_openclaw_instance(
         eps = instance.endpoints or {}
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
+    if owner_id is not None:
+        instance.owner_id = owner_id
     await db.flush()
     return instance
 
@@ -148,6 +151,7 @@ async def patch_openclaw_instance(
     db: AsyncSession,
     instance: OpenClawInstance,
     data: OpenClawInstanceUpdate,
+    owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance:
     """部分更新实例字段，支持显式将 soul_id 设为 null（解绑）。"""
     fields_set = data.model_fields_set
@@ -172,6 +176,8 @@ async def patch_openclaw_instance(
         eps = instance.endpoints or {}
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
+    if owner_id is not None:
+        instance.owner_id = owner_id
     await db.flush()
     return instance
 
