@@ -73,7 +73,9 @@
         </div>
       </div>
     </div>
-    <div v-else class="text-center text-gray-400 py-4 text-sm">暂无数据</div>
+    <div v-else class="text-center text-gray-400 py-4 text-sm">
+      {{ loadError || '暂无数据' }}
+    </div>
   </NCard>
 </template>
 
@@ -89,13 +91,15 @@ const props = defineProps<{
 
 const stats = ref<InstanceResourceStats | null>(null)
 const loading = ref(false)
+const loadError = ref('')
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
     stats.value = await getInstanceStats(props.instanceId)
   } catch {
-    // 错误由全局拦截器处理
+    loadError.value = '实例状态加载失败'
   } finally {
     loading.value = false
   }

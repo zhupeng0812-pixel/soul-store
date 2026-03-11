@@ -106,7 +106,7 @@ async def bridge_ws(ws: WebSocket):
     except Exception as e:
         logger.error(f"[bridge-ws] error for {instance_id}: {e}")
     finally:
-        await bridge_pool.unregister(instance_id)
+        await bridge_pool.unregister(instance_id, ws)
         try:
             async with async_session() as db:
                 inst = await db.get(OpenClawInstance, uuid.UUID(instance_id))

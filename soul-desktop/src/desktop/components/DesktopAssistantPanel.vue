@@ -577,7 +577,7 @@ onBeforeUnmount(() => {
 
       <!-- 消息流区域 -->
       <div class="flex min-h-0 flex-1 flex-col">
-        <NScrollbar class="flex-1 px-3 py-3">
+        <div class="desktop-scrollbar flex-1 overflow-y-auto px-3 py-3">
           <div class="space-y-3">
             <NEmpty
               v-if="!sessionMessages.length && !liveAssistantMessage && !loading"
@@ -625,7 +625,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-        </NScrollbar>
+        </div>
 
         <!-- 待确认文件改动 -->
         <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-3 py-2.5">

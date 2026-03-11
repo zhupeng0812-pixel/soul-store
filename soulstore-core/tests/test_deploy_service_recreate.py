@@ -1,0 +1,121 @@
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import deploy_service
+
+
+class _FakeDB:
+    async def flush(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.MonkeyPatch):
+    instance_id = uuid.uuid4()
+    ecs_id = uuid.uuid4()
+    instance = SimpleNamespace(
+        id=instance_id,
+        ecs_id=ecs_id,
+        image=SimpleNamespace(image_ref="ghcr.io/openclaw/openclaw:latest"),
+        soul_id=None,
+        soul_agent_token=None,
+        soul_agent_container_name=None,
+        gateway_token=None,
+        bridge_token="bridge-token",
+        model_provider="anthropic",
+        model_name="anthropic/claude-sonnet-4-20250514",
+        endpoints={},
+        deploy_status=None,
+        docker_compose_hash=None,
+        deployed_at=None,
+        openclaw_config=None,
+        health={},
+    )
+    commands: list[str] = []
+
+    async def fake_create_deploy_log(*args, **kwargs):
+        return SimpleNamespace(id=uuid.uuid4())
+
+    async def fake_finish_deploy_log(*args, **kwargs):
+        return None
+
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+        assert target_ecs_id == ecs_id
+        commands.append(command)
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    async def fake_is_local_ecs(*args, **kwargs):
+        return False
+
+    async def fake_resolve_base_dir(*args, **kwargs):
+        return "/opt/soulstore/instances"
+
+    async def fake_resolve_plugin_dir(*args, **kwargs):
+        return "/opt/soulstore/plugins/soul-bridge"
+
+    async def fake_ensure_openclaw_image_on_ecs(*args, **kwargs):
+        return None
+
+    async def fake_inject_soul_to_workspace(*args, **kwargs):
+        return None
+
+    async def fake_ensure_soul_agent_image_on_ecs(*args, **kwargs):
+        return None
+
+    async def fake_get_instance_models(*args, **kwargs):
+        return []
+
+    async def fake_list_openclaw_instances(*args, **kwargs):
+        return [instance]
+
+    monkeypatch.setattr(deploy_service, "_create_deploy_log", fake_create_deploy_log)
+    monkeypatch.setattr(deploy_service, "_finish_deploy_log", fake_finish_deploy_log)
+    monkeypatch.setattr(deploy_service, "_is_local_ecs", fake_is_local_ecs)
+    monkeypatch.setattr(deploy_service, "_resolve_base_dir", fake_resolve_base_dir)
+    monkeypatch.setattr(deploy_service, "_resolve_plugin_dir", fake_resolve_plugin_dir)
+    monkeypatch.setattr(
+        deploy_service,
+        "_ensure_openclaw_image_on_ecs",
+        fake_ensure_openclaw_image_on_ecs,
+    )
+    monkeypatch.setattr(deploy_service, "_inject_soul_to_workspace", fake_inject_soul_to_workspace)
+    monkeypatch.setattr(
+        deploy_service,
+        "_ensure_soul_agent_image_on_ecs",
+        fake_ensure_soul_agent_image_on_ecs,
+    )
+    monkeypatch.setattr(
+        deploy_service.model_svc,
+        "get_instance_models",
+        fake_get_instance_models,
+    )
+    monkeypatch.setattr(
+        deploy_service.oc_svc,
+        "list_openclaw_instances",
+        fake_list_openclaw_instances,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "generate_openclaw_config",
+        lambda *args, **kwargs: {"ok": True},
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "generate_compose",
+        lambda *args, **kwargs: "services:\n  openclaw-test:\n    image: ghcr.io/openclaw/openclaw:latest\n",
+    )
+    monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+
+    ok = await deploy_service.deploy_instance(
+        _FakeDB(),
+        instance,
+        "ws://127.0.0.1:8000/api/v1/bridge/ws",
+    )
+
+    assert ok is True
+    start_cmd = next(
+        command for command in commands if "docker compose -f" in command and " up -d " in command
+    )
+    assert "--force-recreate --remove-orphans" in start_cmd

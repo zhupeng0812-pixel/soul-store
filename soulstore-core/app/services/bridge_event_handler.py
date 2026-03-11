@@ -27,6 +27,41 @@ def _normalize_session_key(key: str) -> str:
     return key
 
 
+def _extract_assistant_text(payload: dict) -> str:
+    """Extract assistant-facing text from chat.final payloads, including error finals."""
+    message = payload.get("message", {}) or {}
+    content = message.get("content", [])
+    text_parts: list[str] = []
+
+    if isinstance(content, str):
+        stripped = content.strip()
+        if stripped:
+            text_parts.append(stripped)
+    elif isinstance(content, list):
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            text = str(part.get("text") or "").strip()
+            if not text:
+                continue
+            part_type = str(part.get("type") or "").strip().lower()
+            if part_type in ("", "text", "output_text"):
+                text_parts.append(text)
+
+    if text_parts:
+        return "\n".join(text_parts)
+
+    error_message = str(message.get("errorMessage") or payload.get("errorMessage") or "").strip()
+    if error_message:
+        return f"⚠️ Agent failed before reply: {error_message}"
+
+    stop_reason = str(message.get("stopReason") or payload.get("stopReason") or "").strip()
+    if stop_reason and stop_reason.lower() not in ("", "stop"):
+        return f"⚠️ Agent stopped before reply: {stop_reason}"
+
+    return ""
+
+
 async def handle_bridge_frame(instance_id: str, frame: dict) -> None:
     """处理从 bridge-plugin 收到的每一帧。"""
     frame_type = frame.get("type")
@@ -121,12 +156,7 @@ async def _handle_chat_final(instance_id: str, payload: dict) -> None:
     if role != "assistant":
         return
 
-    content_parts = message.get("content", [])
-    text_parts = [
-        p.get("text", "") for p in content_parts
-        if isinstance(p, dict) and p.get("type") == "text"
-    ]
-    text = "\n".join(t for t in text_parts if t)
+    text = _extract_assistant_text(payload)
     if not text:
         return
 
