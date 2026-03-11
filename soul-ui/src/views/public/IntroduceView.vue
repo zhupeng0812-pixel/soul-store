@@ -230,7 +230,7 @@ watch(theme, (value) => {
 
     <header class="introduce-nav">
       <button type="button" class="introduce-brand" @click="scrollToSection('#top')">
-        <span class="introduce-brand__mark">S</span>
+        <img src="/favicon.svg" alt="" class="introduce-brand__mark" width="40" height="40" />
         <span class="introduce-brand__copy">
           <strong>SoulStore</strong>
           <span>项目介绍</span>
@@ -268,7 +268,7 @@ watch(theme, (value) => {
         <div class="hero__signal" aria-hidden="true">
           <span class="hero__signal-ring hero__signal-ring--outer"></span>
           <span class="hero__signal-ring hero__signal-ring--inner"></span>
-          <span class="hero__signal-core">S</span>
+          <img src="/favicon.svg" alt="" class="hero__signal-core" width="117" height="117" />
           <span class="hero__signal-node hero__signal-node--web">Web</span>
           <span class="hero__signal-node hero__signal-node--desktop">Desktop</span>
           <span class="hero__signal-node hero__signal-node--mobile">Mobile</span>
@@ -558,15 +558,14 @@ watch(theme, (value) => {
 }
 
 .introduce-brand__mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 40px;
   height: 40px;
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--intro-primary) 0%, var(--intro-primary-hover) 100%);
-  color: #ffffff;
-  font-weight: 700;
+  background: #ffffff;
+  object-fit: contain;
+  padding: 4px;
+  box-sizing: border-box;
   box-shadow: 0 10px 30px rgba(22, 163, 74, 0.28);
 }
 
@@ -696,18 +695,16 @@ watch(theme, (value) => {
 
 .hero__signal-core {
   inset: 50%;
-  width: 78px;
-  height: 78px;
-  margin-left: -39px;
-  margin-top: -39px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  width: 117px;
+  height: 117px;
+  margin-left: -58.5px;
+  margin-top: -58.5px;
+  display: block;
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--intro-primary) 0%, var(--intro-primary-hover) 100%);
-  color: #ffffff;
-  font-size: 30px;
-  font-weight: 700;
+  background: #ffffff;
+  object-fit: contain;
+  padding: 12px;
+  box-sizing: border-box;
   box-shadow: 0 20px 50px rgba(22, 163, 74, 0.32);
 }
 
@@ -1429,11 +1426,10 @@ watch(theme, (value) => {
   }
 
   .hero__signal-core {
-    width: 68px;
-    height: 68px;
-    margin-left: -34px;
-    margin-top: -34px;
-    font-size: 26px;
+    width: 102px;
+    height: 102px;
+    margin-left: -51px;
+    margin-top: -51px;
   }
 
   .hero__signal-ring--inner {
