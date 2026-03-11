@@ -32,7 +32,7 @@ import {
   resolveRemoteSessionKey,
 } from '../utils/remote-workspace.mjs'
 import {
-  mergeRemoteChatMessages,
+  resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
 } from '../utils/remote-chat.mjs'
 
@@ -128,6 +128,7 @@ const remoteSessions = ref<Array<{
 const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
+const loadedMessageSessionKey = ref('')
 const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
 const liveRemoteReply = ref('')
@@ -535,11 +536,13 @@ async function hydrateFromLocalCache() {
     chatMessages.value = cachedSession
       ? await desktopApi.sessions.listMessages(cachedSession.sessionId)
       : []
+    loadedMessageSessionKey.value = chatMessages.value.length ? nextSessionKey : ''
     if (chatMessages.value.length) {
       scrollToBottom(true)
     }
   } else {
     chatMessages.value = []
+    loadedMessageSessionKey.value = ''
   }
 
   syncSelectedSession()
@@ -1588,6 +1591,7 @@ async function loadRemoteInstanceModels() {
 async function loadRemoteMessages() {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
     chatMessages.value = []
+    loadedMessageSessionKey.value = ''
     syncSelectedSession()
     return
   }
@@ -1600,7 +1604,13 @@ async function loadRemoteMessages() {
   if (props.workspace.remoteInstanceId !== instanceId || currentSessionKey.value !== sessionKey) {
     return
   }
-  chatMessages.value = mergeRemoteChatMessages(messages, chatMessages.value)
+  chatMessages.value = resolveRemoteChatMessagesForSession({
+    incomingSessionKey: sessionKey,
+    loadedSessionKey: loadedMessageSessionKey.value,
+    fetchedMessages: messages,
+    localMessages: chatMessages.value,
+  })
+  loadedMessageSessionKey.value = sessionKey
   localSessions.value = sessions
   syncSelectedSession()
   void startStream(sessionKey).catch(() => {})
@@ -1738,6 +1748,9 @@ function completeRemoteReplyPerf(
 }
 
 function appendOptimisticRemoteMessage(message: DesktopMessage) {
+  if (currentSessionKey.value) {
+    loadedMessageSessionKey.value = currentSessionKey.value
+  }
   const index = chatMessages.value.findIndex((item) => item.messageId === message.messageId)
   if (index >= 0) {
     chatMessages.value.splice(index, 1, {
@@ -1937,6 +1950,7 @@ function startNewSession() {
   remoteReplyPerfTrace = null
   setCurrentSessionKeySilently('')
   chatMessages.value = []
+  loadedMessageSessionKey.value = ''
   liveRemoteReply.value = ''
   activeStreamSessionKey.value = ''
   streamStatus.value = 'idle'
@@ -2218,6 +2232,7 @@ watch(
       if (!sessionKey) {
         finishReplyWait()
         chatMessages.value = []
+        loadedMessageSessionKey.value = ''
         liveRemoteReply.value = ''
         streamStatus.value = 'idle'
         desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
@@ -2234,11 +2249,17 @@ watch(
     if (!sessionKey) {
       finishReplyWait()
       chatMessages.value = []
+      loadedMessageSessionKey.value = ''
       liveRemoteReply.value = ''
       streamStatus.value = 'idle'
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
       return
     }
+    if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
+      chatMessages.value = []
+      loadedMessageSessionKey.value = ''
+    }
+    liveRemoteReply.value = ''
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     streamStatus.value = 'idle'
     loadRemoteMessages().catch(() => {})
@@ -2259,6 +2280,7 @@ watch(
     remoteSessions.value = []
     localSessions.value = []
     chatMessages.value = []
+    loadedMessageSessionKey.value = ''
     currentModelFullName.value = null
     remoteInstanceModels.value = []
     remoteModelError.value = ''

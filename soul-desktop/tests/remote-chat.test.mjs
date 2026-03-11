@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   mergeRemoteChatMessages,
+  resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
 } from '../src/desktop/utils/remote-chat.mjs'
 
@@ -137,5 +138,35 @@ test('mergeRemoteChatMessages drops local synthetic messages once fetched histor
   assert.deepEqual(
     merged.map((item) => item.messageId),
     ['remote-user', 'remote-assistant'],
+  )
+})
+
+test('resolveRemoteChatMessagesForSession replaces stale messages after switching sessions', () => {
+  const resolved = resolveRemoteChatMessagesForSession({
+    incomingSessionKey: 'session-b',
+    loadedSessionKey: 'session-a',
+    fetchedMessages: [
+      {
+        messageId: 'remote-b-1',
+        role: 'user',
+        content: 'session-b',
+        attachments: [],
+        createdAt: '2026-03-11T10:06:00.000Z',
+      },
+    ],
+    localMessages: [
+      {
+        messageId: 'remote-a-1',
+        role: 'user',
+        content: 'session-a',
+        attachments: [],
+        createdAt: '2026-03-11T10:05:00.000Z',
+      },
+    ],
+  })
+
+  assert.deepEqual(
+    resolved.map((item) => item.messageId),
+    ['remote-b-1'],
   )
 })

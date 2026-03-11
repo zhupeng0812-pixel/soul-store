@@ -786,8 +786,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="desktop-page">
-    <section class="desktop-panel flex-1 overflow-hidden p-5">
-      <div class="grid h-full min-h-0 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+    <section class="desktop-panel flex min-h-0 flex-1 overflow-hidden p-5">
+      <div class="grid min-h-0 flex-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div class="desktop-panel-muted skills-overview-shell min-h-0 overflow-hidden px-4 py-4">
           <div class="desktop-scrollbar flex h-full min-h-0 flex-col gap-4 overflow-y-auto pr-1">
             <div class="min-w-0">
@@ -912,7 +912,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="skills-list-body min-h-0 flex-1 overflow-hidden">
+            <div class="desktop-scrollbar skills-list-body min-h-0 flex-1 overflow-auto">
               <NSpin :show="loading || targetLoading" class="skills-list-spin block h-full">
                 <div v-if="!isLoggedIn" class="flex h-full min-h-[360px] items-center justify-center">
                   <div class="desktop-panel-muted max-w-[520px] px-6 py-8 text-center">
@@ -928,7 +928,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div
                   v-else-if="activeView === 'catalog'"
-                  class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pb-4"
+                  class="min-h-full pr-1 pb-4"
                 >
                   <NEmpty
                     v-if="filteredCatalogEntries.length === 0"
@@ -1054,7 +1054,7 @@ onBeforeUnmount(() => {
 
                 <div
                   v-else-if="activeView === 'installed'"
-                  class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pb-4"
+                  class="min-h-full pr-1 pb-4"
                 >
                   <NEmpty
                     v-if="filteredInstalledEntries.length === 0"
@@ -1308,7 +1308,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   flex-direction: column;
 }
 
@@ -1317,7 +1317,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   flex-direction: column;
 }
 

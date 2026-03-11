@@ -1,3 +1,5 @@
+/** @typedef {import('../types').DesktopMessage} DesktopMessage */
+
 export function resolveRemoteSessionKeyAfterRefresh({
   currentSessionKey,
   restoredSessionKey,
@@ -51,6 +53,11 @@ function buildMessageSignature(message) {
   ].join('::')
 }
 
+/**
+ * @param {DesktopMessage[]} [fetchedMessages=[]]
+ * @param {DesktopMessage[]} [localMessages=[]]
+ * @returns {DesktopMessage[]}
+ */
 export function mergeRemoteChatMessages(fetchedMessages = [], localMessages = []) {
   if (!Array.isArray(fetchedMessages) || fetchedMessages.length === 0) {
     return Array.isArray(localMessages) ? [...localMessages] : []
@@ -113,4 +120,25 @@ export function mergeRemoteChatMessages(fetchedMessages = [], localMessages = []
       return leftTimestamp - rightTimestamp
     })
     .map((entry) => entry.message)
+}
+
+/**
+ * @param {{
+ *   incomingSessionKey: string,
+ *   loadedSessionKey: string,
+ *   fetchedMessages?: DesktopMessage[],
+ *   localMessages?: DesktopMessage[],
+ * }} params
+ * @returns {DesktopMessage[]}
+ */
+export function resolveRemoteChatMessagesForSession({
+  incomingSessionKey,
+  loadedSessionKey,
+  fetchedMessages = [],
+  localMessages = [],
+}) {
+  if (!incomingSessionKey || !loadedSessionKey || incomingSessionKey !== loadedSessionKey) {
+    return Array.isArray(fetchedMessages) ? [...fetchedMessages] : []
+  }
+  return mergeRemoteChatMessages(fetchedMessages, localMessages)
 }
