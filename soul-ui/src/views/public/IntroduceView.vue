@@ -47,7 +47,6 @@ const downloadAnchorAction: IntroduceActionLink = {
 }
 
 const primaryAction = computed(() => (isLoggedIn.value ? workspaceAction.value : introduceLoginAction))
-const secondaryAction = computed(() => (isLoggedIn.value ? downloadAnchorAction : introduceSignupAction))
 
 const desktopDownloads = computed(() => prioritizeDownloads(introduceDownloads.desktop.items, preferredDevice.value))
 const mobileDownloads = computed(() => prioritizeDownloads(introduceDownloads.mobile.items, preferredDevice.value))
@@ -318,7 +317,7 @@ watch(theme, (value) => {
 
         <div class="value-board">
           <ul class="value-stream">
-            <li v-for="(card, index) in introduceValueCards" :key="card.title" class="value-stream__item">
+            <li v-for="card in introduceValueCards" :key="card.title" class="value-stream__item">
               <div class="value-stream__content">
                 <strong class="value-stream__title">{{ card.title }}</strong>
                 <p class="value-stream__desc">{{ card.description }}</p>
