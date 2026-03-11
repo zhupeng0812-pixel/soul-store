@@ -9,7 +9,6 @@ import Toast from 'react-native-toast-message';
 import { AuthProvider, useAuth } from './src/contexts/AuthContext';
 import { ThemeProvider, useTheme } from './src/contexts/ThemeContext';
 
-// Screens
 import LoginScreen from './src/screens/LoginScreen';
 import MainTabs from './src/navigation/MainTabs';
 import ChatScreen from './src/screens/ChatScreen';
@@ -18,7 +17,6 @@ import FileViewerScreen from './src/screens/FileViewerScreen';
 
 const Stack = createNativeStackNavigator();
 
-// 根导航组件
 function RootNavigator() {
   const { isLoggedIn, isLoading: authLoading } = useAuth();
   const { theme, isLoading: themeLoading } = useTheme();
@@ -54,18 +52,18 @@ function RootNavigator() {
       ) : (
         <>
           <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen 
-            name="Chat" 
+          <Stack.Screen
+            name="Chat"
             component={ChatScreen}
             options={{ headerShown: false }}
           />
-          <Stack.Screen 
-            name="FileBrowser" 
+          <Stack.Screen
+            name="FileBrowser"
             component={FileBrowserScreen}
             options={{ headerShown: true, title: '文件管理' }}
           />
-          <Stack.Screen 
-            name="FileViewer" 
+          <Stack.Screen
+            name="FileViewer"
             component={FileViewerScreen}
             options={{ headerShown: true, title: '文件详情' }}
           />

@@ -6,16 +6,17 @@ const THEME_STORAGE_KEY = '@soul_theme';
 
 const lightTheme = {
   colors: {
-    primary: '#6366f1',
-    primaryDark: '#4f46e5',
-    secondary: '#8b5cf6',
+    primary: '#16a34a',
+    primaryDark: '#15803d',
+    primarySoft: 'rgba(22, 163, 74, 0.14)',
+    secondary: '#0f766e',
     background: '#ffffff',
-    surface: '#f9fafb',
-    surfaceVariant: '#f3f4f6',
-    text: '#111827',
-    textSecondary: '#6b7280',
-    textTertiary: '#9ca3af',
-    border: '#e5e7eb',
+    surface: '#f3f8f3',
+    surfaceVariant: '#e9f3eb',
+    text: '#0d1b12',
+    textSecondary: '#516456',
+    textTertiary: '#78917c',
+    border: 'rgba(21, 101, 52, 0.14)',
     error: '#ef4444',
     success: '#10b981',
     warning: '#f59e0b',
@@ -46,16 +47,17 @@ const lightTheme = {
 
 const darkTheme = {
   colors: {
-    primary: '#818cf8',
-    primaryDark: '#6366f1',
-    secondary: '#a78bfa',
-    background: '#111827',
-    surface: '#1f2937',
-    surfaceVariant: '#374151',
-    text: '#f9fafb',
-    textSecondary: '#d1d5db',
-    textTertiary: '#9ca3af',
-    border: '#374151',
+    primary: '#31d26d',
+    primaryDark: '#22b35a',
+    primarySoft: 'rgba(49, 210, 109, 0.16)',
+    secondary: '#7cf2ad',
+    background: '#071109',
+    surface: '#0b1810',
+    surfaceVariant: '#132a1a',
+    text: '#ecfff2',
+    textSecondary: '#a5c8af',
+    textTertiary: '#73927c',
+    border: 'rgba(94, 234, 150, 0.14)',
     error: '#f87171',
     success: '#34d399',
     warning: '#fbbf24',
@@ -73,7 +75,6 @@ export function ThemeProvider({ children }) {
   const [themeMode, setThemeMode] = useState('system'); // 'light', 'dark', 'system'
   const [isLoading, setIsLoading] = useState(true);
 
-  // 加载保存的主题设置
   useEffect(() => {
     async function loadTheme() {
       try {
@@ -90,7 +91,6 @@ export function ThemeProvider({ children }) {
     loadTheme();
   }, []);
 
-  // 获取当前主题
   const getCurrentTheme = () => {
     if (themeMode === 'system') {
       return systemColorScheme === 'dark' ? darkTheme : lightTheme;
@@ -98,7 +98,6 @@ export function ThemeProvider({ children }) {
     return themeMode === 'dark' ? darkTheme : lightTheme;
   };
 
-  // 设置主题
   const setTheme = async (mode) => {
     setThemeMode(mode);
     try {
@@ -108,7 +107,7 @@ export function ThemeProvider({ children }) {
     }
   };
 
-  const isDark = themeMode === 'dark' || 
+  const isDark = themeMode === 'dark' ||
     (themeMode === 'system' && systemColorScheme === 'dark');
 
   const theme = getCurrentTheme();

@@ -4,21 +4,18 @@ import { Text, View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 
-// Screens
 import ShellsScreen from '../screens/ShellsScreen';
-import FilesScreen from '../screens/FilesScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 
 const Tab = createBottomTabNavigator();
 
-// Tab 图标组件
 function TabIcon({ icon, label, focused, theme }) {
   return (
     <View style={styles.tabItem}>
       <View style={[
         styles.iconWrap,
         {
-          backgroundColor: focused ? `${theme.colors.primary}18` : 'transparent',
+          backgroundColor: focused ? theme.colors.primarySoft : 'transparent',
           borderColor: focused ? `${theme.colors.primary}32` : 'transparent',
         },
       ]}>
@@ -57,7 +54,7 @@ export default function MainTabs() {
           paddingBottom: Math.max(insets.bottom, 10),
           paddingTop: 10,
           height: 72 + Math.max(insets.bottom - 4, 0),
-          shadowColor: '#0f172a',
+          shadowColor: '#0b2214',
           shadowOffset: { width: 0, height: 12 },
           shadowOpacity: 0.08,
           shadowRadius: 24,
@@ -84,27 +81,13 @@ export default function MainTabs() {
         }}
       />
       <Tab.Screen
-        name="Files"
-        component={FilesScreen}
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <TabIcon
-              icon="🗂️"
-              label="文件"
-              focused={focused}
-              theme={theme}
-            />
-          ),
-        }}
-      />
-      <Tab.Screen
         name="Settings"
         component={SettingsScreen}
         options={{
           tabBarIcon: ({ focused }) => (
             <TabIcon
-              icon="⚙️"
-              label="设置"
+              icon="👤"
+              label="我的"
               focused={focused}
               theme={theme}
             />
