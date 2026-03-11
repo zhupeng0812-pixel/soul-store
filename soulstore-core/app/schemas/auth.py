@@ -30,6 +30,7 @@ class UserInfo(BaseModel):
     org_id: uuid.UUID | None = None
     department_ids: list = []
     role_ids: list = []
+    has_password: bool = True
     dingtalk_bound: bool = False
     dingtalk_sync_status: str | None = None
 

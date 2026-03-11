@@ -364,13 +364,13 @@ onMounted(async () => {
   try {
     const [soulList, instanceList, ecsItems, dashboardStats] = await Promise.all([
       listSouls({ limit: 100 }),
-      listOpenClawInstances(),
+      listOpenClawInstances({ limit: 100 }),
       adminUser.value ? listEcs().catch(() => []) : Promise.resolve([]),
       fetchDashboardStats().catch(() => null),
     ])
 
-    souls.value = soulList.slice(0, 5)
-    allInstances.value = instanceList
+    souls.value = soulList.items.slice(0, 5)
+    allInstances.value = instanceList.items
     ecsList.value = ecsItems
     stats.value = dashboardStats
   } catch {

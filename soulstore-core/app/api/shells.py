@@ -16,6 +16,8 @@ from app.schemas.shell import (
     OpenClawInstanceListResponse,
     OpenClawInstanceResponse,
     OpenClawInstanceUpdate,
+    PaginatedOpenClawInstanceListResponse,
+    PaginatedShellListResponse,
     ShellCreate,
     ShellHeartbeatUpdate,
     ShellListResponse,
@@ -42,13 +44,15 @@ async def _validate_shell_dependencies(
     current_user: User,
     ecs_id: uuid.UUID | None = None,
     soul_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
 ) -> None:
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    effective_org_id = scoped_org_id if scoped_org_id is not None else org_id
     if ecs_id is not None:
         ecs = await ecs_svc.get_ecs(
             db,
             ecs_id,
-            org_id=scoped_org_id,
+            org_id=effective_org_id,
             owner_id=scoped_owner_id,
         )
         if not ecs:
@@ -58,10 +62,32 @@ async def _validate_shell_dependencies(
             db,
             soul_id,
             owner_id=scoped_owner_id,
-            org_id=scoped_org_id,
+            org_id=effective_org_id,
         )
         if not soul:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+
+
+async def _resolve_openclaw_instance_owner_id(
+    db: AsyncSession,
+    current_user: User,
+    soul_id: uuid.UUID | None,
+    org_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    if soul_id is None:
+        return current_user.id
+
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    effective_org_id = scoped_org_id if scoped_org_id is not None else org_id
+    soul = await soul_svc.get_soul(
+        db,
+        soul_id,
+        owner_id=scoped_owner_id,
+        org_id=effective_org_id,
+    )
+    if not soul:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Soul not found")
+    return soul.owner_id or current_user.id
 
 
 async def _resolve_instance_bridge_ws_url(
@@ -114,17 +140,19 @@ async def create_shell(
         current_user,
         ecs_id=body.ecs_id,
         soul_id=body.soul_id,
+        org_id=org_id,
     )
     shell = await svc.create_shell(db, body, org_id=org_id, owner_id=current_user.id)
     await db.refresh(shell)
     return shell
 
 
-@router.get("", response_model=list[ShellListResponse])
+@router.get("", response_model=PaginatedShellListResponse)
 async def list_shells(
     shell_type: str | None = Query(None, description="Filter by shell_type"),
     ecs_id: uuid.UUID | None = Query(None),
-    limit: int = 50,
+    search: str = Query(""),
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("shell:read")),
@@ -136,10 +164,22 @@ async def list_shells(
         owner_id=scoped_owner_id,
         shell_type=shell_type,
         ecs_id=ecs_id,
+        search=search,
         limit=min(limit, 100),
         offset=offset,
     )
-    return shells
+    total = await svc.count_shells(
+        db,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+        shell_type=shell_type,
+        ecs_id=ecs_id,
+        search=search,
+    )
+    return PaginatedShellListResponse(
+        total=total,
+        items=[ShellListResponse.model_validate(shell) for shell in shells],
+    )
 
 
 @router.get("/{shell_id}", response_model=ShellResponse)
@@ -230,27 +270,35 @@ async def create_openclaw_instance(
         current_user,
         ecs_id=body.ecs_id,
         soul_id=body.soul_id,
+        org_id=org_id,
+    )
+    instance_owner_id = await _resolve_openclaw_instance_owner_id(
+        db,
+        current_user,
+        body.soul_id,
+        org_id=org_id,
     )
     body = body.model_copy(update={"org_id": org_id, "image_id": image_id})
     instance = await oc_svc.create_openclaw_instance(
         db,
         body,
         org_id=org_id,
-        owner_id=current_user.id,
+        owner_id=instance_owner_id,
     )
     reloaded = await oc_svc.get_openclaw_instance(
         db,
         instance.id,
         org_id=org_id,
-        owner_id=current_user.id,
+        owner_id=owner_scope(current_user),
     )
     return reloaded or instance
 
 
-@router.get("/openclaw/list", response_model=list[OpenClawInstanceListResponse])
+@router.get("/openclaw/list", response_model=PaginatedOpenClawInstanceListResponse)
 async def list_openclaw_instances(
     ecs_id: uuid.UUID | None = Query(None),
-    limit: int = 50,
+    search: str = Query(""),
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("shell:read")),
@@ -261,10 +309,21 @@ async def list_openclaw_instances(
         org_id=scoped_org_id,
         owner_id=scoped_owner_id,
         ecs_id=ecs_id,
+        search=search,
         limit=min(limit, 100),
         offset=offset,
     )
-    return instances
+    total = await oc_svc.count_openclaw_instances(
+        db,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+        ecs_id=ecs_id,
+        search=search,
+    )
+    return PaginatedOpenClawInstanceListResponse(
+        total=total,
+        items=[OpenClawInstanceListResponse.model_validate(instance) for instance in instances],
+    )
 
 
 @router.get("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)
@@ -303,10 +362,15 @@ async def update_openclaw_instance(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     if body.soul_id is not None:
         await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
+    next_owner_id = (
+        await _resolve_openclaw_instance_owner_id(db, current_user, body.soul_id, org_id=scoped_org_id)
+        if body.soul_id is not None
+        else None
+    )
     if body.image_id is not None:
         image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
         body = body.model_copy(update={"image_id": image_id})
-    instance = await oc_svc.update_openclaw_instance(db, instance, body)
+    instance = await oc_svc.update_openclaw_instance(db, instance, body, owner_id=next_owner_id)
     reloaded = await oc_svc.get_openclaw_instance(
         db,
         instance.id,
@@ -335,10 +399,15 @@ async def patch_openclaw_instance(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     if body.soul_id is not None:
         await _validate_shell_dependencies(db, current_user, soul_id=body.soul_id)
+    next_owner_id = (
+        await _resolve_openclaw_instance_owner_id(db, current_user, body.soul_id, org_id=scoped_org_id)
+        if "soul_id" in body.model_fields_set and body.soul_id is not None
+        else None
+    )
     if "image_id" in body.model_fields_set:
         image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
         body = body.model_copy(update={"image_id": image_id})
-    instance = await oc_svc.patch_openclaw_instance(db, instance, body)
+    instance = await oc_svc.patch_openclaw_instance(db, instance, body, owner_id=next_owner_id)
     await db.commit()
     reloaded = await oc_svc.get_openclaw_instance(
         db,

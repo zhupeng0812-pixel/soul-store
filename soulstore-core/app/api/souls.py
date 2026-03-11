@@ -4,11 +4,12 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.access import org_scope, owner_scope
+from app.auth.access import is_admin, org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import async_session, get_db
 from app.models.user import User
 from app.schemas.soul import (
+    PaginatedSoulListResponse,
     SoulCreate,
     SoulImportRequest,
     SoulListResponse,
@@ -20,6 +21,7 @@ from app.schemas.template import TemplateResponse
 from app.services import soul_service as svc
 from app.services import deploy_service
 from app.services import openclaw_service as oc_svc
+from app.services import user_service as user_svc
 from app.services.bridge_connection_pool import bridge_pool
 
 
@@ -55,22 +57,65 @@ async def _push_soul_sync_background(soul_id: uuid.UUID) -> None:
 router = APIRouter(prefix="/souls", tags=["souls"])
 
 
+async def _resolve_target_owner(
+    db: AsyncSession,
+    current_user: User,
+    requested_owner_id: uuid.UUID | None,
+) -> User:
+    if requested_owner_id is None or requested_owner_id == current_user.id:
+        return current_user
+
+    if not is_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="只有管理员可以为其他用户创建 Soul",
+        )
+
+    target_user = await user_svc.get_user(
+        db,
+        requested_owner_id,
+        org_id=org_scope(current_user),
+    )
+    if not target_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="目标用户不存在",
+        )
+    return target_user
+
+
+async def _ensure_normal_user_can_create_soul(
+    db: AsyncSession,
+    owner: User,
+) -> None:
+    if owner.type != "normal":
+        return
+    soul_count = await svc.count_owner_souls(db, owner.id, owner.org_id)
+    if soul_count >= 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="普通用户暂时只能创建一个 Soul",
+        )
+
+
 @router.post("", response_model=SoulResponse)
 async def create_soul(
     body: SoulCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    soul = await svc.create_soul(db, current_user.id, current_user.org_id, body)
+    target_owner = await _resolve_target_owner(db, current_user, body.owner_id)
+    await _ensure_normal_user_can_create_soul(db, target_owner)
+    soul = await svc.create_soul(db, target_owner.id, target_owner.org_id, body)
     await db.refresh(soul)
     return soul
 
 
-@router.get("", response_model=list[SoulListResponse])
+@router.get("", response_model=PaginatedSoulListResponse)
 async def list_souls(
     search: str = "",
     department_id: uuid.UUID | None = None,
-    limit: int = 50,
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -85,7 +130,17 @@ async def list_souls(
         limit=min(limit, 100),
         offset=offset,
     )
-    return [SoulListResponse(**item) for item in souls]
+    total = await svc.count_soul_summaries(
+        db,
+        owner_id=owner_id,
+        org_id=org_scope(current_user),
+        search=search,
+        department_id=department_id,
+    )
+    return PaginatedSoulListResponse(
+        total=total,
+        items=[SoulListResponse(**item) for item in souls],
+    )
 
 
 @router.post("/import", response_model=SoulResponse)
@@ -94,7 +149,9 @@ async def import_soul(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    soul = await svc.import_soul(db, current_user.id, current_user.org_id, body)
+    target_owner = await _resolve_target_owner(db, current_user, body.owner_id)
+    await _ensure_normal_user_can_create_soul(db, target_owner)
+    soul = await svc.import_soul(db, target_owner.id, target_owner.org_id, body)
     await db.refresh(soul)
     return soul
 

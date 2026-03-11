@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.department import Department
@@ -67,6 +67,18 @@ async def create_soul(
     return soul
 
 
+async def count_owner_souls(
+    db: AsyncSession,
+    owner_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+) -> int:
+    q = select(func.count()).select_from(Soul).where(Soul.owner_id == owner_id)
+    if org_id is not None:
+        q = q.where(Soul.org_id == org_id)
+    result = await db.execute(q)
+    return int(result.scalar_one() or 0)
+
+
 async def get_soul(
     db: AsyncSession,
     soul_id: uuid.UUID,
@@ -108,11 +120,7 @@ async def list_soul_summaries(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    q = (
-        select(Soul, User)
-        .join(User, Soul.owner_id == User.id)
-        .order_by(Soul.updated_at.desc())
-    )
+    q = select(Soul, User).join(User, Soul.owner_id == User.id)
     if owner_id is not None:
         q = q.where(Soul.owner_id == owner_id)
     if org_id is not None:
@@ -128,7 +136,7 @@ async def list_soul_summaries(
                 User.username.ilike(pattern),
             )
         )
-    q = q.limit(limit).offset(offset)
+    q = q.order_by(Soul.updated_at.desc()).limit(limit).offset(offset)
 
     rows = (await db.execute(q)).all()
     users = [user for _, user in rows]
@@ -175,6 +183,33 @@ async def list_soul_summaries(
             }
         )
     return summaries
+
+
+async def count_soul_summaries(
+    db: AsyncSession,
+    owner_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+    search: str = "",
+    department_id: uuid.UUID | None = None,
+) -> int:
+    q = select(Soul.id).join(User, Soul.owner_id == User.id)
+    if owner_id is not None:
+        q = q.where(Soul.owner_id == owner_id)
+    if org_id is not None:
+        q = q.where(Soul.org_id == org_id)
+    if department_id is not None:
+        q = q.where(User.department_ids.contains([str(department_id)]))
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        q = q.where(
+            or_(
+                Soul.name.ilike(pattern),
+                User.display_name.ilike(pattern),
+                User.username.ilike(pattern),
+            )
+        )
+    result = await db.execute(select(func.count()).select_from(q.subquery()))
+    return int(result.scalar_one() or 0)
 
 
 async def update_soul(

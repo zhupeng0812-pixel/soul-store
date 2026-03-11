@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.shell import Shell
@@ -57,6 +57,7 @@ async def list_shells(
     owner_id: uuid.UUID | None = None,
     shell_type: str | None = None,
     ecs_id: uuid.UUID | None = None,
+    search: str = "",
     limit: int = 50,
     offset: int = 0,
 ) -> list[Shell]:
@@ -69,9 +70,34 @@ async def list_shells(
         q = q.where(Shell.shell_type == shell_type)
     if ecs_id is not None:
         q = q.where(Shell.ecs_id == ecs_id)
+    if search.strip():
+        q = q.where(Shell.name.ilike(f"%{search.strip()}%"))
     q = q.limit(limit).offset(offset)
     result = await db.execute(q)
     return list(result.scalars().all())
+
+
+async def count_shells(
+    db: AsyncSession,
+    org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
+    shell_type: str | None = None,
+    ecs_id: uuid.UUID | None = None,
+    search: str = "",
+) -> int:
+    q = select(Shell.id)
+    if org_id is not None:
+        q = q.where((Shell.org_id == org_id) | (Shell.org_id.is_(None)))
+    if owner_id is not None:
+        q = q.where(Shell.owner_id == owner_id)
+    if shell_type is not None:
+        q = q.where(Shell.shell_type == shell_type)
+    if ecs_id is not None:
+        q = q.where(Shell.ecs_id == ecs_id)
+    if search.strip():
+        q = q.where(Shell.name.ilike(f"%{search.strip()}%"))
+    result = await db.execute(select(func.count()).select_from(q.subquery()))
+    return int(result.scalar_one() or 0)
 
 
 async def update_shell(db: AsyncSession, shell: Shell, data: ShellUpdate) -> Shell:

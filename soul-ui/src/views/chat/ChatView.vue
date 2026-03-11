@@ -39,6 +39,7 @@ import { formatDate } from '../../utils/format'
 import { exportChatAsMarkdown, exportChatAsJson, triggerBrowserDownload } from '../../utils/chatExport'
 import { useResponsive } from '../../composables/useResponsive'
 import { useAuthStore } from '../../stores/auth'
+import { isAdmin } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
@@ -118,11 +119,18 @@ let sseCleanup: (() => void) | null = null
 let initialLoaded = false
 
 const breadcrumbItems = computed(() => [
-  { label: '总览', path: '/' },
-  { label: 'OpenClaw 实例', path: '/openclaw' },
-  { label: instance.value?.name ?? '...', path: `/openclaw/${instanceId.value}` },
-  { label: '聊天' },
-])
+  isAdmin(auth.user)
+    ? [
+        { label: '总览', path: '/' },
+        { label: 'OpenClaw 实例', path: '/openclaw' },
+        { label: instance.value?.name ?? '...', path: `/openclaw/${instanceId.value}` },
+        { label: '聊天' },
+      ]
+    : [
+        { label: '聊天', path: '/chat' },
+        { label: instance.value?.name ?? '...' },
+      ],
+].flat())
 
 const showSidebar = computed(() => !isMobile.value && !isTablet.value)
 

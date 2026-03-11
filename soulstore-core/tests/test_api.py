@@ -11,6 +11,33 @@ from httpx import AsyncClient
 BASE = "/api/v1"
 
 
+async def create_and_login_normal_user(
+    client: AsyncClient,
+    admin_headers: dict,
+    username: str,
+    password: str = "normal12345",
+) -> dict:
+    create_resp = await client.post(
+        f"{BASE}/users",
+        headers=admin_headers,
+        json={
+            "username": username,
+            "display_name": username,
+            "password": password,
+            "type": "normal",
+        },
+    )
+    assert create_resp.status_code == 200, create_resp.text
+
+    login_resp = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert login_resp.status_code == 200, login_resp.text
+    token = login_resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
 # ---------- 健康与未认证 ----------
 @pytest.mark.asyncio
 async def test_health(client: AsyncClient):
@@ -51,6 +78,7 @@ async def test_auth_me(client: AsyncClient, auth_headers: dict):
     data = r.json()
     assert data["username"] == "admin"
     assert data["type"] == "superadmin"
+    assert data["has_password"] is True
 
 
 @pytest.mark.asyncio
@@ -290,6 +318,50 @@ async def test_users_crud(client: AsyncClient, auth_headers: dict):
     assert r.status_code == 204
 
 
+@pytest.mark.asyncio
+async def test_change_my_password_requires_old_password_for_existing_password(
+    client: AsyncClient, auth_headers: dict
+):
+    unique = uuid.uuid4().hex[:8]
+    username = f"password_user_{unique}"
+    password = "normal12345"
+    headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=username,
+        password=password,
+    )
+
+    missing_old = await client.put(
+        f"{BASE}/users/me/password",
+        headers=headers,
+        json={"new_password": "newpass12345"},
+    )
+    assert missing_old.status_code == 400
+    assert missing_old.json()["detail"] == "请输入当前密码"
+
+    wrong_old = await client.put(
+        f"{BASE}/users/me/password",
+        headers=headers,
+        json={"old_password": "wrongpass", "new_password": "newpass12345"},
+    )
+    assert wrong_old.status_code == 400
+    assert wrong_old.json()["detail"] == "旧密码错误"
+
+    changed = await client.put(
+        f"{BASE}/users/me/password",
+        headers=headers,
+        json={"old_password": password, "new_password": "newpass12345"},
+    )
+    assert changed.status_code == 204
+
+    relogin = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": username, "password": "newpass12345"},
+    )
+    assert relogin.status_code == 200, relogin.text
+
+
 # ---------- 灵魂 ----------
 @pytest.mark.asyncio
 async def test_souls_import(client: AsyncClient, auth_headers: dict):
@@ -377,6 +449,116 @@ async def test_souls_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.delete(f"{BASE}/souls/{soul_id}", headers=auth_headers)
     assert r.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_normal_user_can_only_create_one_soul(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    normal_headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=f"normal_soul_{unique}",
+    )
+
+    first = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={
+            "name": f"Normal Soul {unique}",
+            "soul": "# SOUL",
+        },
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={
+            "name": f"Another Soul {unique}",
+            "soul": "# SOUL",
+        },
+    )
+    assert second.status_code == 400
+    assert second.json()["detail"] == "普通用户暂时只能创建一个 Soul"
+
+    imported = await client.post(
+        f"{BASE}/souls/import",
+        headers=normal_headers,
+        json={
+            "name": f"Imported Soul {unique}",
+            "soul": "# SOUL\n\nImported.",
+        },
+    )
+    assert imported.status_code == 400
+    assert imported.json()["detail"] == "普通用户暂时只能创建一个 Soul"
+
+
+@pytest.mark.asyncio
+async def test_admin_can_create_soul_for_normal_user(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    normal_headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=f"normal_assigned_soul_{unique}",
+    )
+
+    me = await client.get(f"{BASE}/users/me", headers=normal_headers)
+    assert me.status_code == 200, me.text
+    normal_user_id = me.json()["id"]
+
+    created = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Admin Created Soul {unique}",
+            "owner_id": normal_user_id,
+            "soul": "# SOUL",
+        },
+    )
+    assert created.status_code == 200, created.text
+    created_soul = created.json()
+    assert created_soul["owner_id"] == normal_user_id
+
+    listed = await client.get(f"{BASE}/souls", headers=normal_headers)
+    assert listed.status_code == 200, listed.text
+    assert created_soul["id"] in {item["id"] for item in listed.json()}
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_create_second_soul_for_normal_user(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    normal_headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=f"normal_admin_soul_{unique}",
+    )
+
+    me = await client.get(f"{BASE}/users/me", headers=normal_headers)
+    assert me.status_code == 200, me.text
+    normal_user_id = me.json()["id"]
+
+    first = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Admin Created Soul {unique}",
+            "owner_id": normal_user_id,
+            "soul": "# SOUL",
+        },
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Another Admin Created Soul {unique}",
+            "owner_id": normal_user_id,
+            "soul": "# SOUL",
+        },
+    )
+    assert second.status_code == 400
+    assert second.json()["detail"] == "普通用户暂时只能创建一个 Soul"
 
 
 # ---------- 模板 ----------

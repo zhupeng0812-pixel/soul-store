@@ -3,7 +3,7 @@ import type {
   SoulCreate,
   SoulUpdate,
   SoulResponse,
-  SoulListResponse,
+  PaginatedSoulListResponse,
   SoulVersionResponse,
   TemplateResponse,
 } from '../types'
@@ -13,8 +13,8 @@ export async function listSouls(params?: {
   offset?: number
   search?: string
   department_id?: string
-}): Promise<SoulListResponse[]> {
-  const { data } = await apiClient.get<SoulListResponse[]>('/api/v1/souls', { params })
+}): Promise<PaginatedSoulListResponse> {
+  const { data } = await apiClient.get<PaginatedSoulListResponse>('/api/v1/souls', { params })
   return data
 }
 

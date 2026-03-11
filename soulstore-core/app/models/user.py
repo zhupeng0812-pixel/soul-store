@@ -36,3 +36,7 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     last_login_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    @property
+    def has_password(self) -> bool:
+        return bool(self.password_hash)

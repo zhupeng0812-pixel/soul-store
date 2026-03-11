@@ -3,17 +3,18 @@ import type {
   UserCreate,
   UserUpdate,
   UserResponse,
-  UserListResponse,
+  PaginatedUserListResponse,
   UserResourceOverviewResponse,
 } from '../types'
 
 export async function listUsers(params?: {
   org_id?: string
   department_id?: string
+  search?: string
   limit?: number
   offset?: number
-}): Promise<UserListResponse[]> {
-  const { data } = await apiClient.get<UserListResponse[]>('/api/v1/users', { params })
+}): Promise<PaginatedUserListResponse> {
+  const { data } = await apiClient.get<PaginatedUserListResponse>('/api/v1/users', { params })
   return data
 }
 
@@ -64,6 +65,6 @@ export async function patchMe(body: { display_name?: string; avatar?: string | n
   return data
 }
 
-export async function changeMyPassword(body: { old_password: string; new_password: string }): Promise<void> {
+export async function changeMyPassword(body: { old_password?: string; new_password: string }): Promise<void> {
   await apiClient.put('/api/v1/users/me/password', body)
 }

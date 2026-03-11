@@ -44,7 +44,7 @@ class UserSelfUpdate(BaseModel):
 
 
 class UserPasswordChange(BaseModel):
-    old_password: str
+    old_password: str | None = None
     new_password: str
 
 
@@ -68,6 +68,7 @@ class UserResponse(BaseModel):
     org_id: uuid.UUID | None
     department_ids: list
     role_ids: list
+    has_password: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -87,6 +88,11 @@ class UserListResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class PaginatedUserListResponse(BaseModel):
+    total: int
+    items: list[UserListResponse]
 
 
 class UserResourceSummary(BaseModel):

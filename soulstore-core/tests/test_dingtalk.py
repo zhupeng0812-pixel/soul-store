@@ -171,6 +171,62 @@ class TestDingtalkLogin:
             assert r.status_code == 403
             assert "未绑定" in r.json()["detail"]
 
+    @pytest.mark.anyio
+    async def test_auto_registered_user_can_set_initial_password_without_old_password(
+        self,
+        client: AsyncClient,
+    ):
+        unique = uuid.uuid4().hex[:8]
+        dt_user = {
+            "nick": f"钉钉用户{unique}",
+            "openId": f"dt-open-{unique}",
+            "unionId": f"dt-union-{unique}",
+            "email": f"dt-{unique}@example.com",
+        }
+
+        with (
+            patch("app.services.auth_service.settings") as mock_s,
+            _mock_exchange() as _,
+            _mock_user_info(return_value=dt_user) as _,
+        ):
+            mock_s.dingtalk_app_key = "key"
+            mock_s.dingtalk_app_secret = "secret"
+            mock_s.dingtalk_auto_register = True
+            mock_s.jwt_secret = "dev-secret-change-in-production"
+            mock_s.jwt_algorithm = "HS256"
+            mock_s.jwt_access_token_expire_minutes = 30
+            mock_s.jwt_refresh_token_expire_days = 7
+
+            login_response = await client.post(
+                f"{BASE}/auth/dingtalk",
+                json={"auth_code": f"code-{unique}"},
+            )
+            assert login_response.status_code == 200, login_response.text
+            access_token = login_response.json()["access_token"]
+            headers = {"Authorization": f"Bearer {access_token}"}
+
+            me_response = await client.get(f"{BASE}/auth/me", headers=headers)
+            assert me_response.status_code == 200, me_response.text
+            me = me_response.json()
+            assert me["has_password"] is False
+
+            set_password_response = await client.put(
+                f"{BASE}/users/me/password",
+                headers=headers,
+                json={"new_password": "dtInitPass123"},
+            )
+            assert set_password_response.status_code == 204, set_password_response.text
+
+            me_after_response = await client.get(f"{BASE}/auth/me", headers=headers)
+            assert me_after_response.status_code == 200, me_after_response.text
+            assert me_after_response.json()["has_password"] is True
+
+            password_login_response = await client.post(
+                f"{BASE}/auth/login",
+                json={"username": me["username"], "password": "dtInitPass123"},
+            )
+            assert password_login_response.status_code == 200, password_login_response.text
+
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # 三、绑定 / 解绑

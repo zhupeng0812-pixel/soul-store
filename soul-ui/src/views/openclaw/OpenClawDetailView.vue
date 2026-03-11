@@ -606,7 +606,7 @@ onMounted(async () => {
         listSouls({ limit: 200 }),
         listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
       ])
-      soulList.value = souls
+      soulList.value = souls.items
       imageList.value = images
       ensureCurrentImageOption()
     } catch { /* ignore */ }

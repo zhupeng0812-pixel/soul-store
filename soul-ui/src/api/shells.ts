@@ -1,8 +1,14 @@
 import { apiClient } from './client'
-import type { ShellCreate, ShellResponse, ShellListResponse } from '../types'
+import type { ShellCreate, ShellResponse, PaginatedShellListResponse } from '../types'
 
-export async function listShells(): Promise<ShellListResponse[]> {
-  const { data } = await apiClient.get<ShellListResponse[]>('/api/v1/shells')
+export async function listShells(params?: {
+  shell_type?: string
+  ecs_id?: string
+  search?: string
+  limit?: number
+  offset?: number
+}): Promise<PaginatedShellListResponse> {
+  const { data } = await apiClient.get<PaginatedShellListResponse>('/api/v1/shells', { params })
   return data
 }
 

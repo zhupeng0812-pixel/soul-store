@@ -5,7 +5,7 @@ import type {
   OpenClawInstanceCreate,
   OpenClawInstanceUpdate,
   OpenClawInstanceResponse,
-  OpenClawInstanceListResponse,
+  PaginatedOpenClawInstanceListResponse,
   DeployLogResponse,
   OpenClawJsonConfigMode,
   OpenClawJsonConfigResponse,
@@ -13,8 +13,11 @@ import type {
 
 export async function listOpenClawInstances(params?: {
   ecs_id?: string
-}): Promise<OpenClawInstanceListResponse[]> {
-  const { data } = await apiClient.get<OpenClawInstanceListResponse[]>(
+  search?: string
+  limit?: number
+  offset?: number
+}): Promise<PaginatedOpenClawInstanceListResponse> {
+  const { data } = await apiClient.get<PaginatedOpenClawInstanceListResponse>(
     '/api/v1/shells/openclaw/list',
     { params },
   )

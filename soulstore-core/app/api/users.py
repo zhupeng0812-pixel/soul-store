@@ -8,6 +8,7 @@ from app.db.database import get_db
 from app.models.user import User
 from app.auth.password import verify_password
 from app.schemas.user import (
+    PaginatedUserListResponse,
     UserCreate,
     UserListResponse,
     UserResourceOverviewResponse,
@@ -55,12 +56,18 @@ async def change_my_password(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """修改当前用户密码（需验证旧密码）。"""
-    if not verify_password(body.old_password, current_user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="旧密码错误",
-        )
+    """修改当前用户密码；无密码用户可直接完成首次设置。"""
+    if current_user.has_password:
+        if not body.old_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="请输入当前密码",
+            )
+        if not verify_password(body.old_password, current_user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="旧密码错误",
+            )
     await svc.set_password(db, current_user, body.new_password)
     await db.commit()
     return None
@@ -91,21 +98,25 @@ async def create_user(
     return user
 
 
-@router.get("", response_model=list[UserListResponse])
+@router.get("", response_model=PaginatedUserListResponse)
 async def list_users(
     org_id: uuid.UUID | None = None,
     department_id: uuid.UUID | None = None,
-    limit: int = 50,
+    search: str | None = None,
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin_user("user:read")),
 ):
     filter_org = current_user.org_id if current_user.type != "superadmin" else org_id
-    users = await svc.list_users(
+    users, total = await svc.list_users(
         db, org_id=filter_org, department_id=department_id,
-        limit=min(limit, 100), offset=offset,
+        search=search, limit=min(limit, 100), offset=offset,
     )
-    return users
+    return PaginatedUserListResponse(
+        total=total,
+        items=[UserListResponse.model_validate(u) for u in users],
+    )
 
 
 @router.get("/{user_id}", response_model=UserResponse)

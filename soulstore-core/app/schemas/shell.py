@@ -74,6 +74,11 @@ class ShellListResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class PaginatedShellListResponse(BaseModel):
+    total: int
+    items: list[ShellListResponse]
+
+
 # ── OpenClaw 专属 ──────────────────────────────────────────────
 
 
@@ -137,6 +142,11 @@ class OpenClawInstanceListResponse(ShellListResponse):
     model_name: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class PaginatedOpenClawInstanceListResponse(BaseModel):
+    total: int
+    items: list[OpenClawInstanceListResponse]
 
 
 class OpenClawFeishuChannelConfig(BaseModel):

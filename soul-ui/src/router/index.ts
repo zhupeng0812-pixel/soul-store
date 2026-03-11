@@ -5,10 +5,16 @@ import { getDefaultHomePath, isAdmin } from '../utils/permission'
 
 const routes = [
   {
+    path: '/introduce',
+    name: 'Introduce',
+    component: () => import('../views/public/IntroduceView.vue'),
+    meta: { public: true, title: 'SoulStore 介绍' },
+  },
+  {
     path: '/login',
     name: 'Login',
     component: () => import('../views/auth/LoginView.vue'),
-    meta: { public: true },
+    meta: { public: true, redirectIfAuth: true },
   },
   {
     path: '/',
@@ -34,7 +40,7 @@ const routes = [
       { path: 'openclaw/create', name: 'OpenClawCreate', component: () => import('../views/openclaw/OpenClawCreateView.vue'), meta: { title: '创建 OpenClaw 实例', adminOnly: true } },
       { path: 'openclaw/images', name: 'OpenClawImages', component: () => import('../views/settings/OpenClawImageListView.vue'), meta: { title: 'OpenClaw 镜像管理', adminOnly: true } },
       { path: 'openclaw/:id', name: 'OpenClawDetail', component: () => import('../views/openclaw/OpenClawDetailView.vue'), meta: { title: 'OpenClaw 详情' } },
-      { path: 'chat', name: 'ChatSelect', component: () => import('../views/chat/ChatSelectView.vue'), meta: { title: '选择实例' } },
+      { path: 'chat', name: 'ChatSelect', component: () => import('../views/chat/ChatSelectView.vue'), meta: { title: '聊天' } },
       { path: 'chat/:instanceId', name: 'Chat', component: () => import('../views/chat/ChatView.vue'), meta: { title: '聊天' } },
       { path: 'settings/users', name: 'UserList', component: () => import('../views/settings/UserListView.vue'), meta: { title: '用户管理', adminOnly: true } },
       { path: 'settings/orgs', name: 'OrgSettings', component: () => import('../views/settings/OrgSettingsView.vue'), meta: { title: '组织与部门', adminOnly: true } },
@@ -82,6 +88,7 @@ async function resolveCurrentUser() {
 router.beforeEach(async (to) => {
   const hasToken = !!getRefreshToken()
   if (to.meta.public) {
+    if (!to.meta.redirectIfAuth) return true
     if (!hasToken) return true
     const user = await resolveCurrentUser()
     if (!user) return true
@@ -100,6 +107,14 @@ router.beforeEach(async (to) => {
 
   const homePath = getDefaultHomePath(user)
   if (to.path === '/' && !isAdmin(user)) {
+    return { path: homePath, replace: true }
+  }
+
+  if (!isAdmin(user) && to.path === '/profile') {
+    return { path: '/me', replace: true }
+  }
+
+  if (!isAdmin(user) && to.path.startsWith('/skills')) {
     return { path: homePath, replace: true }
   }
 

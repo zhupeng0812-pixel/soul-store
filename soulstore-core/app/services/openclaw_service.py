@@ -3,7 +3,7 @@
 import secrets
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -97,6 +97,7 @@ async def list_openclaw_instances(
     org_id: uuid.UUID | None = None,
     owner_id: uuid.UUID | None = None,
     ecs_id: uuid.UUID | None = None,
+    search: str = "",
     limit: int = 50,
     offset: int = 0,
 ) -> list[OpenClawInstance]:
@@ -113,15 +114,40 @@ async def list_openclaw_instances(
         q = q.where(OpenClawInstance.owner_id == owner_id)
     if ecs_id is not None:
         q = q.where(OpenClawInstance.ecs_id == ecs_id)
+    if search.strip():
+        q = q.where(OpenClawInstance.name.ilike(f"%{search.strip()}%"))
     q = q.limit(limit).offset(offset)
     result = await db.execute(q)
     return list(result.scalars().all())
+
+
+async def count_openclaw_instances(
+    db: AsyncSession,
+    org_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
+    ecs_id: uuid.UUID | None = None,
+    search: str = "",
+) -> int:
+    q = select(OpenClawInstance.id)
+    if org_id is not None:
+        q = q.where(
+            (OpenClawInstance.org_id == org_id) | (OpenClawInstance.org_id.is_(None))
+        )
+    if owner_id is not None:
+        q = q.where(OpenClawInstance.owner_id == owner_id)
+    if ecs_id is not None:
+        q = q.where(OpenClawInstance.ecs_id == ecs_id)
+    if search.strip():
+        q = q.where(OpenClawInstance.name.ilike(f"%{search.strip()}%"))
+    result = await db.execute(select(func.count()).select_from(q.subquery()))
+    return int(result.scalar_one() or 0)
 
 
 async def update_openclaw_instance(
     db: AsyncSession,
     instance: OpenClawInstance,
     data: OpenClawInstanceUpdate,
+    owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance:
     if data.name is not None:
         instance.name = data.name
@@ -140,6 +166,8 @@ async def update_openclaw_instance(
         eps = instance.endpoints or {}
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
+    if owner_id is not None:
+        instance.owner_id = owner_id
     await db.flush()
     return instance
 
@@ -148,6 +176,7 @@ async def patch_openclaw_instance(
     db: AsyncSession,
     instance: OpenClawInstance,
     data: OpenClawInstanceUpdate,
+    owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance:
     """部分更新实例字段，支持显式将 soul_id 设为 null（解绑）。"""
     fields_set = data.model_fields_set
@@ -172,6 +201,8 @@ async def patch_openclaw_instance(
         eps = instance.endpoints or {}
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
+    if owner_id is not None:
+        instance.owner_id = owner_id
     await db.flush()
     return instance
 

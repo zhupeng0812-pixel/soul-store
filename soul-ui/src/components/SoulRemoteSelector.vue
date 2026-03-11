@@ -40,6 +40,7 @@ const selectedSoul = ref<SoulListResponse | null>(null)
 const page = ref(1)
 const pageSize = 20
 const lastFetchSize = ref(0)
+const totalCount = ref(0)
 const initialLabel = ref(props.initialName || '')
 
 const isAdmin = computed(() => {
@@ -102,8 +103,9 @@ async function loadSouls(reset = true) {
       search: search.value.trim() || undefined,
       department_id: selectedDepartmentId.value || undefined,
     })
-    items.value = data
-    lastFetchSize.value = data.length
+    items.value = data.items
+    totalCount.value = data.total
+    lastFetchSize.value = data.items.length
   } catch {
     message.error('灵魂列表加载失败')
   } finally {
@@ -132,7 +134,7 @@ function clearSelection() {
 }
 
 async function nextPage() {
-  if (lastFetchSize.value < pageSize) return
+  if (page.value * pageSize >= totalCount.value) return
   page.value += 1
   await loadSouls(false)
 }
@@ -225,7 +227,7 @@ onMounted(() => {
         <span class="text-xs text-slate-400">第 {{ page }} 页，单页 {{ pageSize }} 条</span>
         <NSpace>
           <NButton :disabled="page <= 1" @click="prevPage">上一页</NButton>
-          <NButton :disabled="lastFetchSize < pageSize" @click="nextPage">下一页</NButton>
+          <NButton :disabled="page * pageSize >= totalCount" @click="nextPage">下一页</NButton>
         </NSpace>
       </div>
     </div>

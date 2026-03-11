@@ -246,6 +246,203 @@ async def test_resource_ownership_and_scope_are_enforced(
 
 
 @pytest.mark.asyncio
+async def test_admin_provisioned_instance_is_visible_to_soul_owner(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    normal_user = context["normal_user"]
+    admin_headers = context["admin_headers"]
+    normal_headers = context["normal_headers"]
+    org = context["org"]
+
+    own_soul_response = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={"name": f"User Soul {uuid.uuid4().hex[:6]}", "soul": "normal soul"},
+    )
+    assert own_soul_response.status_code == 200, own_soul_response.text
+    own_soul = own_soul_response.json()
+    assert own_soul["owner_id"] == normal_user["id"]
+    assert own_soul["org_id"] == org["id"]
+
+    ecs_response = await client.post(
+        f"{BASE}/ecs",
+        headers=admin_headers,
+        json={
+            "name": f"Provisioning ECS {uuid.uuid4().hex[:6]}",
+            "provider": "aliyun",
+            "region": "cn-hangzhou",
+            "ssh": {
+                "host": "127.0.0.1",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "secret",
+            },
+        },
+    )
+    assert ecs_response.status_code == 200, ecs_response.text
+    ecs = ecs_response.json()
+
+    instance_response = await client.post(
+        f"{BASE}/shells/openclaw",
+        headers=admin_headers,
+        json={
+            "name": f"Provisioned Instance {uuid.uuid4().hex[:6]}",
+            "ecs_id": ecs["id"],
+            "soul_id": own_soul["id"],
+        },
+    )
+    assert instance_response.status_code == 201, instance_response.text
+    instance = instance_response.json()
+    assert instance["owner_id"] == normal_user["id"]
+    assert instance["org_id"] == org["id"]
+    assert instance["soul_id"] == own_soul["id"]
+
+    list_instances_response = await client.get(
+        f"{BASE}/shells/openclaw/list",
+        headers=normal_headers,
+    )
+    assert list_instances_response.status_code == 200, list_instances_response.text
+    assert instance["id"] in {item["id"] for item in list_instances_response.json()}
+
+    get_instance_response = await client.get(
+        f"{BASE}/shells/openclaw/{instance['id']}",
+        headers=normal_headers,
+    )
+    assert get_instance_response.status_code == 200, get_instance_response.text
+    assert get_instance_response.json()["owner_id"] == normal_user["id"]
+
+    my_resources_response = await client.get(
+        f"{BASE}/users/me/resource-overview",
+        headers=normal_headers,
+    )
+    assert my_resources_response.status_code == 200, my_resources_response.text
+    openclaw_group = next(
+        group for group in my_resources_response.json()["groups"] if group["group_type"] == "openclaw_instances"
+    )
+    assert {item["id"] for item in openclaw_group["items"]} == {instance["id"]}
+
+    chat_sessions_response = await client.get(
+        f"{BASE}/chat/sessions",
+        headers=normal_headers,
+        params={"instance_id": instance["id"]},
+    )
+    assert chat_sessions_response.status_code == 200
+    assert chat_sessions_response.json() == []
+
+
+@pytest.mark.asyncio
+async def test_admin_can_create_soul_for_normal_user(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    normal_user = context["normal_user"]
+    admin_headers = context["admin_headers"]
+    normal_headers = context["normal_headers"]
+    org = context["org"]
+
+    soul_response = await client.post(
+        f"{BASE}/souls",
+        headers=admin_headers,
+        json={
+            "name": f"Admin Assigned Soul {uuid.uuid4().hex[:6]}",
+            "owner_id": normal_user["id"],
+            "soul": "assigned by admin",
+        },
+    )
+    assert soul_response.status_code == 200, soul_response.text
+    soul = soul_response.json()
+    assert soul["owner_id"] == normal_user["id"]
+    assert soul["org_id"] == org["id"]
+
+    list_souls_response = await client.get(f"{BASE}/souls", headers=normal_headers)
+    assert list_souls_response.status_code == 200, list_souls_response.text
+    assert soul["id"] in {item["id"] for item in list_souls_response.json()}
+
+    get_soul_response = await client.get(f"{BASE}/souls/{soul['id']}", headers=normal_headers)
+    assert get_soul_response.status_code == 200, get_soul_response.text
+    assert get_soul_response.json()["owner_id"] == normal_user["id"]
+
+
+@pytest.mark.asyncio
+async def test_admin_rebinding_soul_transfers_instance_visibility(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    context = await _bootstrap_org_users(client, auth_headers)
+    admin_user = context["admin_user"]
+    normal_user = context["normal_user"]
+    admin_headers = context["admin_headers"]
+    normal_headers = context["normal_headers"]
+
+    own_soul_response = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={"name": f"Rebind Soul {uuid.uuid4().hex[:6]}", "soul": "normal soul"},
+    )
+    assert own_soul_response.status_code == 200, own_soul_response.text
+    own_soul = own_soul_response.json()
+
+    ecs_response = await client.post(
+        f"{BASE}/ecs",
+        headers=admin_headers,
+        json={
+            "name": f"Rebind ECS {uuid.uuid4().hex[:6]}",
+            "provider": "aliyun",
+            "region": "cn-hangzhou",
+            "ssh": {
+                "host": "127.0.0.1",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "secret",
+            },
+        },
+    )
+    assert ecs_response.status_code == 200, ecs_response.text
+    ecs = ecs_response.json()
+
+    instance_response = await client.post(
+        f"{BASE}/shells/openclaw",
+        headers=admin_headers,
+        json={
+            "name": f"Unbound Instance {uuid.uuid4().hex[:6]}",
+            "ecs_id": ecs["id"],
+        },
+    )
+    assert instance_response.status_code == 201, instance_response.text
+    instance = instance_response.json()
+    assert instance["owner_id"] == admin_user["id"]
+
+    patch_response = await client.patch(
+        f"{BASE}/shells/openclaw/{instance['id']}",
+        headers=admin_headers,
+        json={"soul_id": own_soul["id"]},
+    )
+    assert patch_response.status_code == 200, patch_response.text
+    updated = patch_response.json()
+    assert updated["owner_id"] == normal_user["id"]
+    assert updated["soul_id"] == own_soul["id"]
+
+    list_instances_response = await client.get(
+        f"{BASE}/shells/openclaw/list",
+        headers=normal_headers,
+    )
+    assert list_instances_response.status_code == 200, list_instances_response.text
+    assert updated["id"] in {item["id"] for item in list_instances_response.json()}
+
+    get_instance_response = await client.get(
+        f"{BASE}/shells/openclaw/{updated['id']}",
+        headers=normal_headers,
+    )
+    assert get_instance_response.status_code == 200, get_instance_response.text
+    assert get_instance_response.json()["owner_id"] == normal_user["id"]
+
+
+@pytest.mark.asyncio
 async def test_admin_api_key_permissions_are_enforced(
     client: AsyncClient,
     auth_headers: dict[str, str],

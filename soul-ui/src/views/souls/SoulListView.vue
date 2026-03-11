@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, h, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -18,7 +18,7 @@ import { listSouls, deleteSoul } from '../../api/souls'
 import { useAuthStore } from '../../stores/auth'
 import type { SoulListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
-import { canManageOpenClaw } from '../../utils/permission'
+import { canManageOpenClaw, isNormalUser } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
@@ -26,20 +26,36 @@ const message = useMessage()
 const dialog = useDialog()
 const auth = useAuthStore()
 const list = ref<SoulListResponse[]>([])
+const totalSouls = ref(0)
 const loading = ref(true)
 const search = ref('')
+const currentPage = ref(1)
+const pageSize = ref(20)
 const showDeployModal = ref(false)
 const deploySoul = ref<SoulListResponse | null>(null)
 const deployShellType = ref<'openclaw'>('openclaw')
 const canDeployShell = computed(() => canManageOpenClaw(auth.user))
+const canCreateSoul = computed(() => !isNormalUser(auth.user) || totalSouls.value === 0)
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '灵魂列表' }]
-
-const filteredList = computed(() => {
-  let data = list.value.filter((s) => !search.value || s.name.toLowerCase().includes(search.value.toLowerCase()))
-  data = [...data].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-  return data
-})
+const pagination = computed(() => ({
+  page: currentPage.value,
+  pageSize: pageSize.value,
+  itemCount: totalSouls.value,
+  showSizePicker: true,
+  pageSizes: [20, 50, 100],
+  prefix: (info: {
+    startIndex: number
+    endIndex: number
+    page: number
+    pageSize: number
+    pageCount: number
+    itemCount?: number
+  }) => `共 ${info.itemCount ?? totalSouls.value} 条`,
+  onChange: handlePageChange,
+  onUpdatePageSize: handlePageSizeChange,
+}))
 
 const columns: DataTableColumns<SoulListResponse> = [
   {
@@ -94,10 +110,45 @@ const columns: DataTableColumns<SoulListResponse> = [
 async function load() {
   loading.value = true
   try {
-    list.value = await listSouls({ limit: 100, offset: 0 })
+    const offset = (currentPage.value - 1) * pageSize.value
+    const keyword = search.value.trim()
+    const response = await listSouls({
+      limit: pageSize.value,
+      offset,
+      search: keyword || undefined,
+    })
+    const maxPage = Math.max(1, Math.ceil(response.total / pageSize.value))
+    if (currentPage.value > maxPage) {
+      currentPage.value = maxPage
+      await load()
+      return
+    }
+    list.value = response.items
+    totalSouls.value = response.total
   } finally {
     loading.value = false
   }
+}
+
+function handlePageChange(page: number) {
+  if (page === currentPage.value) return
+  currentPage.value = page
+  load()
+}
+
+function handlePageSizeChange(size: number) {
+  if (size === pageSize.value && currentPage.value === 1) return
+  pageSize.value = size
+  currentPage.value = 1
+  load()
+}
+
+function handleSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    currentPage.value = 1
+    load()
+  }, 300)
 }
 
 function openDeployModal(soul: SoulListResponse) {
@@ -139,6 +190,10 @@ function handleDelete(id: string, name: string) {
   })
 }
 
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
 onMounted(load)
 </script>
 
@@ -152,14 +207,17 @@ onMounted(load)
           placeholder="搜索名称"
           clearable
           style="max-width: 240px"
+          @update:value="handleSearchInput"
         />
       </div>
-      <NButton type="primary" @click="router.push('/souls/create')">新增</NButton>
+      <NButton v-if="canCreateSoul" type="primary" @click="router.push('/souls/create')">新增</NButton>
     </div>
     <NSpin :show="loading">
       <NDataTable
         :columns="columns"
-        :data="filteredList"
+        :data="list"
+        :pagination="pagination"
+        remote
         :row-key="(r) => r.id"
       />
     </NSpin>

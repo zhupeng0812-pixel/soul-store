@@ -1,9 +1,12 @@
 import uuid
 from datetime import datetime
+
 from pydantic import BaseModel
+
 
 class SoulCreate(BaseModel):
     name: str
+    owner_id: uuid.UUID | None = None
     template_id: uuid.UUID | None = None
     soul: str = ""
     identity: str = ""
@@ -61,9 +64,16 @@ class SoulListResponse(BaseModel):
 
     model_config = {"from_attributes": True}
 
+
+class PaginatedSoulListResponse(BaseModel):
+    total: int
+    items: list[SoulListResponse]
+
+
 class SoulImportRequest(BaseModel):
     """导入灵魂，与 SoulCreate 结构一致（兼容 OpenClaw/Nanobot 导出 JSON）"""
     name: str
+    owner_id: uuid.UUID | None = None
     template_id: uuid.UUID | None = None
     soul: str = ""
     identity: str = ""

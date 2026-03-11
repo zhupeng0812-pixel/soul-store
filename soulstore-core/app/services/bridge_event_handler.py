@@ -27,6 +27,21 @@ def _normalize_session_key(key: str) -> str:
     return key
 
 
+def _extract_error_message(payload: dict) -> str | None:
+    """Best-effort extraction of Gateway error text from chat / agent payloads."""
+    data = payload.get("data") or {}
+    for candidate in (
+        payload.get("errorMessage"),
+        payload.get("error"),
+        data.get("errorMessage"),
+        data.get("error"),
+        data.get("message"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return None
+
+
 async def handle_bridge_frame(instance_id: str, frame: dict) -> None:
     """处理从 bridge-plugin 收到的每一帧。"""
     frame_type = frame.get("type")
@@ -89,12 +104,27 @@ async def _handle_event(instance_id: str, frame: dict) -> None:
                 "sessionKey": session_key,
             })
 
+    elif event_name == "chat" and payload.get("state") == "error":
+        session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+        error_message = _extract_error_message(payload) or "OpenClaw run failed"
+        run_id = payload.get("runId")
+        logger.warning(
+            f"[event-handler] chat.error for {instance_id} run={run_id}: {error_message}"
+        )
+        await sse_manager.publish(instance_id, session_key, "chat.error", {
+            "message": error_message,
+            "sessionKey": session_key,
+            "runId": run_id,
+        })
+
     elif event_name == "agent":
         stream = payload.get("stream", "")
         if stream == "lifecycle":
             phase = (payload.get("data") or {}).get("phase")
             if phase == "end":
                 await _handle_agent_run_end(instance_id, payload)
+            elif phase == "error":
+                await _handle_agent_run_error(instance_id, payload)
 
     # Legacy event names for backward compatibility
     elif event_name == "agent.message":
@@ -149,12 +179,30 @@ async def _handle_chat_final(instance_id: str, payload: dict) -> None:
 
 async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
     """Handle OpenClaw agent lifecycle phase=end — save agent run record."""
+    await _finalize_agent_run(instance_id, payload, success=True, reason="bridge_end_without_usage")
+
+
+async def _handle_agent_run_error(instance_id: str, payload: dict) -> None:
+    """Handle OpenClaw agent lifecycle phase=error — release reservation and record failure."""
+    await _finalize_agent_run(instance_id, payload, success=False, reason="bridge_error_without_usage")
+
+
+async def _finalize_agent_run(
+    instance_id: str,
+    payload: dict,
+    *,
+    success: bool,
+    reason: str,
+) -> None:
+    """Persist agent run completion/error and settle quota reservations."""
     session_key = _normalize_session_key(payload.get("sessionKey", "default"))
     run_id = payload.get("runId")
     data = payload.get("data") or {}
+    phase = data.get("phase")
 
     logger.info(
-        f"[event-handler] agent.run.end for {instance_id} run={run_id}"
+        f"[event-handler] agent.run.{phase or ('end' if success else 'error')} "
+        f"for {instance_id} run={run_id}"
     )
 
     async with async_session() as db:
@@ -166,8 +214,8 @@ async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
             model=data.get("model"),
             provider=data.get("provider"),
             assistant_text=None,
-            success=not data.get("isError", False),
-            stop_reason=data.get("stopReason"),
+            success=success and not data.get("isError", False),
+            stop_reason=data.get("stopReason") or ("error" if not success else None),
             duration_ms=data.get("durationMs"),
             usage_json=data.get("usage"),
         )
@@ -215,7 +263,7 @@ async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
                 instance_id=uuid.UUID(instance_id),
                 session_key=session_key,
                 run_id=run_id,
-                reason="bridge_end_without_usage",
+                reason=reason,
             )
         await db.commit()
 
