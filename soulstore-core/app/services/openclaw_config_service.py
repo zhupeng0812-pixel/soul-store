@@ -29,7 +29,7 @@ def _clean_string_list(items: Any) -> list[str]:
 
 
 def _ensure_settings(instance: OpenClawInstance) -> tuple[dict[str, Any], dict[str, Any]]:
-    provision = _copy_mapping(instance.provision)
+    provision = _copy_mapping(getattr(instance, "provision", None))
     settings = _copy_mapping(provision.get(OPENCLAW_SETTINGS_KEY))
     return provision, settings
 

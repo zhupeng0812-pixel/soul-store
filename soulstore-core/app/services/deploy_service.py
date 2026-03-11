@@ -14,7 +14,7 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import select
@@ -31,7 +31,7 @@ from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
 from app.utils.crypto import decrypt_credential, encrypt_credential
-from app.utils.model_names import derive_openclaw_model_ref
+from app.utils.model_names import derive_instance_runtime_model_refs, derive_openclaw_model_ref
 
 MAX_LOG_SIZE = 65536  # 64KB
 
@@ -115,6 +115,24 @@ def _bridge_url_requires_external_access(url: str) -> bool:
         return (urlparse(url).hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
     except Exception:
         return False
+
+
+def _normalize_bridge_ws_url_for_local_ecs(bridge_ws_url: str) -> str:
+    """Rewrite loopback bridge URLs to host.docker.internal for local Docker ECS."""
+    try:
+        parsed = urlparse(bridge_ws_url)
+    except Exception:
+        return bridge_ws_url
+
+    hostname = (parsed.hostname or "").lower()
+    if hostname not in {"localhost", "127.0.0.1", "::1"}:
+        return bridge_ws_url
+
+    host = "host.docker.internal"
+    if parsed.port is not None:
+        host = f"{host}:{parsed.port}"
+
+    return urlunparse(parsed._replace(netloc=host))
 
 
 def _provider_api_override(provider, provider_key: str) -> str | None:
@@ -628,15 +646,15 @@ def generate_openclaw_config(
     if instance_models:
         # New multi-provider multi-model format
         providers_map: dict[str, dict] = {}
-        provider_keys: dict[uuid.UUID, str] = {}
         default_full_name: str | None = None
 
-        for im in instance_models:
+        for runtime_ref in derive_instance_runtime_model_refs(instance_models):
+            im = runtime_ref.binding
             model = im.model
             if not model or not model.provider:
                 continue
             provider = model.provider
-            provider_id = provider.id
+            provider_name = runtime_ref.provider_alias
 
             # API Key priority: instance_level > provider_level
             if im.api_key_encrypted:
@@ -646,20 +664,6 @@ def generate_openclaw_config(
             else:
                 api_key = ""
 
-            model_ref = derive_openclaw_model_ref(
-                provider.name,
-                model.model_id,
-                provider_is_builtin=getattr(provider, "is_builtin", None),
-            )
-            provider_name = provider_keys.get(provider_id, "")
-            if not provider_name:
-                preferred_provider_name = model_ref.provider_key
-                provider_name = preferred_provider_name
-                suffix = 2
-                while provider_name in providers_map:
-                    provider_name = f"{preferred_provider_name}-{suffix}"
-                    suffix += 1
-                provider_keys[provider_id] = provider_name
             if provider_name not in providers_map:
                 p_cfg: dict = {}
                 if api_key:
@@ -672,7 +676,7 @@ def generate_openclaw_config(
                 p_cfg["models"] = []
                 providers_map[provider_name] = p_cfg
 
-            model_entry: dict = {"id": model_ref.model_id}
+            model_entry: dict = {"id": runtime_ref.model_id}
             if model.display_name:
                 model_entry["name"] = model.display_name
             if model.reasoning:
@@ -697,7 +701,7 @@ def generate_openclaw_config(
             providers_map[provider_name]["models"].append(model_entry)
 
             if im.is_default:
-                default_full_name = f"{provider_name}/{model_ref.model_id}"
+                default_full_name = runtime_ref.full_name
 
         config["models"]["providers"] = providers_map
         if default_full_name:
@@ -1019,6 +1023,8 @@ async def deploy_instance(
         actual_bridge_url = app_settings.bridge_ws_url_public
     else:
         actual_bridge_url = core_bridge_ws_url
+        if is_local:
+            actual_bridge_url = _normalize_bridge_ws_url_for_local_ecs(actual_bridge_url)
 
     logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
 
@@ -1072,7 +1078,7 @@ async def deploy_instance(
     ):
         core_url = _derive_core_url(app_settings.bridge_ws_url_public)
     else:
-        core_url = _derive_core_url(app_settings.bridge_ws_url)
+        core_url = _derive_core_url(actual_bridge_url)
 
     # 1. Generate configs — structure-first, then optional hand-maintained override
     _, _, _, openclaw_config = await resolve_effective_openclaw_config(db, instance, actual_bridge_url)

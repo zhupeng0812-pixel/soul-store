@@ -30,7 +30,7 @@ from app.services import openclaw_service as oc_svc
 from app.services import session_registry
 from app.services import sse_manager
 from app.services.bridge_connection_pool import bridge_pool
-from app.utils.model_names import build_model_full_name
+from app.utils.model_names import derive_instance_runtime_model_refs
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -88,11 +88,7 @@ async def send_message(
 
     if body.model:
         instance_models = await model_svc.get_instance_models(db, instance.id)
-        allowed_models = {
-            build_model_full_name(record.model.provider.name, record.model.model_id)
-            for record in instance_models
-            if record.model and record.model.provider
-        }
+        allowed_models = {ref.full_name for ref in derive_instance_runtime_model_refs(instance_models)}
         if allowed_models and body.model not in allowed_models:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

@@ -5,7 +5,11 @@ from uuid import uuid4
 from app.api import model_providers, models, playground
 from app.services.deploy_service import generate_compose, generate_openclaw_config
 from app.utils.crypto import encrypt_credential
-from app.utils.model_names import build_model_full_name, derive_openclaw_model_ref
+from app.utils.model_names import (
+    build_model_full_name,
+    derive_instance_runtime_model_refs,
+    derive_openclaw_model_ref,
+)
 
 
 def test_build_model_full_name_avoids_duplicate_provider_prefix():
@@ -198,6 +202,38 @@ def test_generate_openclaw_config_exports_builtin_provider_api_keys_to_env():
 
     assert config["agents"]["defaults"]["model"]["primary"] == "anthropic/claude-sonnet-4-20250514"
     assert config["env"] == {"ANTHROPIC_API_KEY": "anthropic-secret"}
+
+
+def test_instance_runtime_model_refs_keep_builtin_and_custom_google_distinct():
+    builtin_provider = SimpleNamespace(
+        id=uuid4(),
+        name="google",
+        is_builtin=True,
+    )
+    custom_provider = SimpleNamespace(
+        id=uuid4(),
+        name="google/gemini-3-flash-preview",
+        is_builtin=False,
+    )
+    builtin_model = SimpleNamespace(
+        provider=builtin_provider,
+        model_id="gemini-3-flash-preview",
+    )
+    custom_model = SimpleNamespace(
+        provider=custom_provider,
+        model_id="google/gemini-3-flash-preview",
+    )
+    bindings = [
+        SimpleNamespace(id=uuid4(), model=builtin_model),
+        SimpleNamespace(id=uuid4(), model=custom_model),
+    ]
+
+    refs = derive_instance_runtime_model_refs(bindings)
+
+    assert [ref.full_name for ref in refs] == [
+        "google/gemini-3-flash-preview",
+        "google-2/gemini-3-flash-preview",
+    ]
 
 
 def test_generate_compose_includes_openclaw_config_env_vars():

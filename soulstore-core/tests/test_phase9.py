@@ -9,6 +9,8 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
+from app.utils.model_names import build_model_full_name
+
 
 # ─────────────────────────────────────────────────────────────────────
 #  Model Provider CRUD
@@ -597,9 +599,10 @@ class TestDataQuality:
         r = await client_with_auth.get("/api/v1/models")
         for m in r.json():
             assert "/" in m["full_name"]
-            provider_name, model_id = m["full_name"].split("/", 1)
-            assert provider_name == m["provider"]["name"]
-            assert model_id == m["model_id"]
+            assert m["full_name"] == build_model_full_name(
+                m["provider"]["name"],
+                m["model_id"],
+            )
 
     async def test_provider_model_count(self, client_with_auth: AsyncClient):
         """供应商的 model_count 与实际模型数一致"""

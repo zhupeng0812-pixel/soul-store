@@ -8,6 +8,7 @@ from app.api.dashboard import router as dashboard_router
 from app.api.health_monitor import router as health_monitor_router
 from app.api.model_providers import router as model_providers_router
 from app.api.models import router as models_router
+from app.api.openclaw_instance_requests import router as openclaw_instance_requests_router
 from app.api.playground import router as playground_router
 from app.api.system_prompts import router as system_prompts_router
 from app.api.skills import router as skills_router
@@ -45,6 +46,7 @@ api.include_router(bridge_router)
 api.include_router(chat_router)
 api.include_router(openclaw_files_router)
 api.include_router(openclaw_images_router)
+api.include_router(openclaw_instance_requests_router)
 api.include_router(dashboard_router)
 api.include_router(skills_router)
 api.include_router(token_usage_router)
