@@ -1,12 +1,15 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { desktopApi } from '../desktop/api/desktop'
 import DesktopLayout from '../desktop/components/DesktopLayout.vue'
+
+const defaultDesktopRoute = '/desktop/home'
 
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     {
       path: '/',
-      redirect: '/desktop/home',
+      redirect: defaultDesktopRoute,
     },
     {
       path: '/desktop',
@@ -14,7 +17,17 @@ const router = createRouter({
       children: [
         {
           path: '',
-          redirect: '/desktop/home',
+          redirect: defaultDesktopRoute,
+        },
+        {
+          path: 'login',
+          name: 'DesktopLogin',
+          component: () => import('../desktop/views/DesktopLoginView.vue'),
+          meta: {
+            title: '云端登录',
+            hideSidebar: true,
+            fullBleed: true,
+          },
         },
         {
           path: 'home',
@@ -30,9 +43,46 @@ const router = createRouter({
         },
         {
           path: 'workspaces/:workspaceId',
-          name: 'DesktopWorkspace',
           component: () => import('../desktop/views/DesktopWorkspaceView.vue'),
-          meta: { title: '工作区详情' },
+          meta: { title: '工作区', contentOverflowHidden: true },
+          children: [
+            {
+              path: '',
+              name: 'DesktopWorkspace',
+              component: () => import('../desktop/views/DesktopWorkspaceCollaborateView.vue'),
+              meta: { title: '工作区协作' },
+            },
+            {
+              path: 'files',
+              name: 'DesktopWorkspaceFiles',
+              component: () => import('../desktop/views/DesktopWorkspaceFilesView.vue'),
+              meta: { title: '工作区文件' },
+            },
+            {
+              path: 'runtime',
+              name: 'DesktopWorkspaceRuntime',
+              component: () => import('../desktop/views/DesktopWorkspaceRuntimeView.vue'),
+              meta: { title: '工作区运行时' },
+              async beforeEnter(to) {
+                const workspaceId = String(to.params.workspaceId || '')
+                if (!workspaceId) {
+                  return { name: 'DesktopWorkspaces' }
+                }
+                try {
+                  const workspace = await desktopApi.workspaces.get(workspaceId)
+                  if (workspace?.workspaceType === 'remote_shell') {
+                    return {
+                      name: 'DesktopWorkspace',
+                      params: { workspaceId },
+                    }
+                  }
+                } catch {
+                  return true
+                }
+                return true
+              },
+            },
+          ],
         },
         {
           path: 'skills',

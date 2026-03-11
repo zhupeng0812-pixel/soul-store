@@ -61,10 +61,26 @@ function normalizeWorkspace(input = {}) {
     materialRoot: input.materialRoot || 'materials',
     outputRoot: input.outputRoot || 'outputs',
     favorite: Boolean(input.favorite),
+    primary: Boolean(input.primary),
     lastOpenedAt: input.lastOpenedAt || timestamp,
     createdAt: input.createdAt || timestamp,
     updatedAt: timestamp,
   }
+}
+
+function normalizePrimaryWorkspaces(workspaces) {
+  let primaryClaimed = false
+  return workspaces.map((workspace) => {
+    if (!workspace.primary) return workspace
+    if (!primaryClaimed) {
+      primaryClaimed = true
+      return workspace
+    }
+    return {
+      ...workspace,
+      primary: false,
+    }
+  })
 }
 
 function normalizeWorkspaceViewState(input = {}) {
@@ -75,6 +91,7 @@ function normalizeWorkspaceViewState(input = {}) {
     openTabs: asArray(input.openTabs).map(String),
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
+    preferredRemoteModel: input.preferredRemoteModel || null,
     updatedAt: input.updatedAt || nowIso(),
   }
 }
@@ -123,7 +140,9 @@ export function mergeState(parsed = {}) {
   return {
     ...defaults,
     ...parsed,
-    workspaces: asArray(parsed.workspaces).map((item) => normalizeWorkspace(item)),
+    workspaces: normalizePrimaryWorkspaces(
+      asArray(parsed.workspaces).map((item) => normalizeWorkspace(item)),
+    ),
     workspaceStates: asArray(parsed.workspaceStates)
       .filter((item) => item && item.workspaceId)
       .map((item) => normalizeWorkspaceViewState(item)),

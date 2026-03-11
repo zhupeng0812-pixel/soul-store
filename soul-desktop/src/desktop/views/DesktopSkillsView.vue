@@ -1,22 +1,5 @@
 <template>
   <div class="desktop-page">
-    <!-- 页头 -->
-    <div class="desktop-panel-strong shrink-0 px-5 py-4">
-      <div class="flex items-start justify-between gap-4">
-        <div>
-          <div class="desktop-kicker">Skills</div>
-          <div class="mt-1 desktop-section-title">技能中心</div>
-          <div class="desktop-section-copy mt-1.5 max-w-lg">
-            技能中心已预留在产品架构中。本轮冻结导航位置与页面容器，确保后续技能能力接入时无需重排产品结构。
-          </div>
-        </div>
-        <div class="shrink-0 rounded-2xl bg-[var(--desktop-brand-soft)] px-3 py-2 text-center">
-          <div class="text-[11px] uppercase tracking-[0.2em] text-[var(--desktop-soft)]">Coming</div>
-          <div class="mt-0.5 text-sm font-semibold text-[var(--desktop-brand)]">Sprint D</div>
-        </div>
-      </div>
-    </div>
-
     <!-- 规划路线 -->
     <div class="grid gap-3 sm:grid-cols-2">
       <div class="desktop-panel-strong p-5">

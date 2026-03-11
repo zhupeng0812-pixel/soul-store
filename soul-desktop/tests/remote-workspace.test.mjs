@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 import {
   deriveRemoteUploadDir,
   isFatalRemoteWorkspaceError,
+  normalizeRemoteInstanceId,
   resolveRemoteSessionId,
   resolveRemoteSessionKey,
+  shouldDisplayRemoteRequest,
 } from '../src/desktop/utils/remote-workspace.mjs'
 
 test('deriveRemoteUploadDir prefers selected directory and falls back to parent directory', () => {
@@ -29,6 +31,23 @@ test('remote session helpers map between local session ids and backend session k
   assert.equal(resolveRemoteSessionId('remote-a', sessions), 'local-1')
   assert.equal(resolveRemoteSessionKey('missing', sessions), '')
   assert.equal(resolveRemoteSessionId('missing', sessions), null)
+})
+
+test('normalizeRemoteInstanceId strips transport prefixes used in remote payloads', () => {
+  assert.equal(normalizeRemoteInstanceId('urn:uuid:abc-123'), 'abc-123')
+  assert.equal(normalizeRemoteInstanceId('$abc-123'), 'abc-123')
+  assert.equal(normalizeRemoteInstanceId('  urn:uuid:$abc-123  '), 'abc-123')
+  assert.equal(normalizeRemoteInstanceId(null), '')
+})
+
+test('shouldDisplayRemoteRequest hides fulfilled requests and keeps in-progress or failed ones', () => {
+  assert.equal(shouldDisplayRemoteRequest('pending_review'), true)
+  assert.equal(shouldDisplayRemoteRequest('approved'), true)
+  assert.equal(shouldDisplayRemoteRequest('provisioning'), true)
+  assert.equal(shouldDisplayRemoteRequest('failed'), true)
+  assert.equal(shouldDisplayRemoteRequest('rejected'), true)
+  assert.equal(shouldDisplayRemoteRequest('cancelled'), true)
+  assert.equal(shouldDisplayRemoteRequest('fulfilled'), false)
 })
 
 test('isFatalRemoteWorkspaceError identifies permission and not found cases', () => {

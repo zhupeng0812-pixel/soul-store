@@ -2,6 +2,7 @@ import type {
   DesktopBridge,
   DesktopSettings,
   DesktopWorkspace,
+  DesktopWorkspaceViewState,
 } from '../types'
 
 function bridge(): DesktopBridge {
@@ -13,6 +14,20 @@ function bridge(): DesktopBridge {
 
 function toPlainJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
+}
+
+function emitSettingsUpdated(settings: DesktopSettings) {
+  window.dispatchEvent(new CustomEvent('desktop:settings-updated', { detail: settings }))
+}
+
+function requireCloudMethod<K extends keyof DesktopBridge['cloud']>(
+  methodName: K,
+): DesktopBridge['cloud'][K] {
+  const method = bridge().cloud[methodName]
+  if (typeof method !== 'function') {
+    throw new Error('桌面应用桥接已更新，请完全关闭并重新打开 desktop 后再试')
+  }
+  return method
 }
 
 export const desktopApi = {
@@ -56,7 +71,7 @@ export const desktopApi = {
   },
   workspaceView: {
     getState: (workspaceId: string) => bridge().workspaceView.getState(workspaceId),
-    updateState: (workspaceId: string, patch: Record<string, unknown>) =>
+    updateState: (workspaceId: string, patch: Partial<DesktopWorkspaceViewState>) =>
       bridge().workspaceView.updateState(workspaceId, toPlainJson(patch)),
   },
   sessions: {
@@ -82,7 +97,11 @@ export const desktopApi = {
   },
   settings: {
     get: () => bridge().settings.get(),
-    set: (patch: Partial<DesktopSettings>) => bridge().settings.set(toPlainJson(patch)),
+    set: async (patch: Partial<DesktopSettings>) => {
+      const nextSettings = await bridge().settings.set(toPlainJson(patch))
+      emitSettingsUpdated(nextSettings)
+      return nextSettings
+    },
     getSecret: (key: string) => bridge().settings.getSecret(key),
     setSecret: (key: string, value: string | null) =>
       bridge().settings.setSecret(key, value),
@@ -128,8 +147,37 @@ export const desktopApi = {
       bridge().cloud.login(toPlainJson(payload)),
     logout: () => bridge().cloud.logout(),
     getSession: () => bridge().cloud.getSession(),
+    requestRemoteInstance: (payload: {
+      name: string
+      reason?: string | null
+      soulId?: string | null
+      models?: string[]
+      defaultModelId?: string | null
+    }) =>
+      bridge().cloud.requestRemoteInstance(toPlainJson(payload)),
+    listRemoteModels: () => requireCloudMethod('listRemoteModels')(),
+    listRemoteSouls: (limit = 200) => requireCloudMethod('listRemoteSouls')(limit),
+    listRemoteInstanceRequests: (limit = 10) => bridge().cloud.listRemoteInstanceRequests(limit),
+    getRemoteInstanceRequest: (requestId: string) => bridge().cloud.getRemoteInstanceRequest(requestId),
+    retryRemoteInstanceRequest: (requestId: string) =>
+      requireCloudMethod('retryRemoteInstanceRequest')(requestId),
+    deleteRemoteInstanceRequest: (requestId: string) =>
+      requireCloudMethod('deleteRemoteInstanceRequest')(requestId),
     listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
     openRemoteWorkspace: (instanceId: string) => bridge().cloud.openRemoteWorkspace(instanceId),
+    updateRemoteWorkspace: (
+      instanceId: string,
+      payload: {
+        name: string
+        soulId?: string | null
+        modelIds: string[]
+        defaultModelId?: string | null
+      },
+    ) => requireCloudMethod('updateRemoteWorkspace')(instanceId, toPlainJson(payload)),
+    restartRemoteWorkspace: (instanceId: string) =>
+      requireCloudMethod('restartRemoteWorkspace')(instanceId),
+    deleteRemoteWorkspace: (instanceId: string) =>
+      requireCloudMethod('deleteRemoteWorkspace')(instanceId),
     getRemoteLogSummary: (instanceId: string) => bridge().cloud.getRemoteLogSummary(instanceId),
     listFiles: (instanceId: string, relativePath = '') => bridge().cloud.listFiles(instanceId, relativePath),
     readFile: (instanceId: string, relativePath: string) => bridge().cloud.readFile(instanceId, relativePath),
@@ -139,12 +187,15 @@ export const desktopApi = {
     deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),
     uploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) => bridge().cloud.uploadFiles(instanceId, localPaths, targetDir),
     downloadFile: (instanceId: string, relativePath: string, targetDir: string) => bridge().cloud.downloadFile(instanceId, relativePath, targetDir),
+    listRemoteInstanceModels: (instanceId: string) =>
+      requireCloudMethod('listRemoteInstanceModels')(instanceId),
     listChatSessions: (instanceId: string) => bridge().cloud.listChatSessions(instanceId),
     listChatMessages: (instanceId: string, sessionKey: string) => bridge().cloud.listChatMessages(instanceId, sessionKey),
     sendChatMessage: (payload: {
       instanceId: string
       sessionKey?: string
       message: string
+      model?: string | null
       attachments?: Array<{
         path: string
         name: string
