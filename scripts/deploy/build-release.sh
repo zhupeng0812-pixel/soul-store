@@ -19,7 +19,8 @@ load_env_file "$UI_ENV_FILE"
 
 [[ ! -e "$RELEASE_DIR" ]] || die "release 已存在: $RELEASE_DIR"
 
-UI_API_BASE_URL="${VITE_API_BASE_URL:-http://127.0.0.1:8000}"
+# Use ${VAR-default} (no colon) so explicitly empty VITE_API_BASE_URL= is honored
+UI_API_BASE_URL="${VITE_API_BASE_URL-http://127.0.0.1:8000}"
 GIT_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
 log "构建 soul-ui dist (VITE_API_BASE_URL=$UI_API_BASE_URL)"
