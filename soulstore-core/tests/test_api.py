@@ -448,6 +448,74 @@ async def test_normal_user_can_only_create_one_soul(client: AsyncClient, auth_he
     assert imported.json()["detail"] == "普通用户暂时只能创建一个 Soul"
 
 
+@pytest.mark.asyncio
+async def test_admin_can_create_soul_for_normal_user(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    normal_headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=f"normal_assigned_soul_{unique}",
+    )
+
+    me = await client.get(f"{BASE}/users/me", headers=normal_headers)
+    assert me.status_code == 200, me.text
+    normal_user_id = me.json()["id"]
+
+    created = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Admin Created Soul {unique}",
+            "owner_id": normal_user_id,
+            "soul": "# SOUL",
+        },
+    )
+    assert created.status_code == 200, created.text
+    created_soul = created.json()
+    assert created_soul["owner_id"] == normal_user_id
+
+    listed = await client.get(f"{BASE}/souls", headers=normal_headers)
+    assert listed.status_code == 200, listed.text
+    assert created_soul["id"] in {item["id"] for item in listed.json()}
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_create_second_soul_for_normal_user(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    normal_headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=f"normal_admin_soul_{unique}",
+    )
+
+    me = await client.get(f"{BASE}/users/me", headers=normal_headers)
+    assert me.status_code == 200, me.text
+    normal_user_id = me.json()["id"]
+
+    first = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Admin Created Soul {unique}",
+            "owner_id": normal_user_id,
+            "soul": "# SOUL",
+        },
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        f"{BASE}/souls",
+        headers=auth_headers,
+        json={
+            "name": f"Another Admin Created Soul {unique}",
+            "owner_id": normal_user_id,
+            "soul": "# SOUL",
+        },
+    )
+    assert second.status_code == 400
+    assert second.json()["detail"] == "普通用户暂时只能创建一个 Soul"
+
+
 # ---------- 模板 ----------
 @pytest.mark.asyncio
 async def test_templates_crud(client: AsyncClient, auth_headers: dict):

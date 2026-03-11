@@ -47,6 +47,7 @@ export interface UserInfo {
 // Soul
 export interface SoulCreate {
   name: string
+  owner_id?: string | null
   template_id?: string | null
   soul?: string
   identity?: string

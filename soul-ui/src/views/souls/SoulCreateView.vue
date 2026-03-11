@@ -3,24 +3,28 @@ import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NForm, NFormItem, NInput, NButton, NCard, NSelect, NSpace,
-  NGrid, NGi, NTag, NEmpty, NSpin, useMessage,
+  NGrid, NGi, NTag, NEmpty, NSpin, NAlert, useMessage,
 } from 'naive-ui'
 import { listTemplates } from '../../api/templates'
 import { createSoul, listSouls } from '../../api/souls'
-import type { TemplateListResponse } from '../../types'
+import { listUsers } from '../../api/users'
+import type { TemplateListResponse, UserListResponse } from '../../types'
 import type { SoulCreate } from '../../types'
 import { useAuthStore } from '../../stores/auth'
-import { isNormalUser } from '../../utils/permission'
+import { isAdmin, isNormalUser } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
 const auth = useAuthStore()
 const templates = ref<TemplateListResponse[]>([])
+const users = ref<UserListResponse[]>([])
 const initializing = ref(true)
 const loading = ref(false)
+const submitError = ref('')
 const form = ref<SoulCreate & { template_id?: string | null }>({
   name: '',
+  owner_id: null,
   template_id: null,
   soul: '',
   identity: '',
@@ -39,9 +43,16 @@ const breadcrumbItems = [
 ]
 
 const templateOptions = ref<Array<{ label: string; value: string }>>([])
+const userOptions = ref<Array<{ label: string; value: string }>>([])
+const canAssignOwner = computed(() => isAdmin(auth.user))
+const cancelPath = computed(() => (isNormalUser(auth.user) ? '/me' : '/souls'))
 
 const selectedTemplate = computed(() =>
   templates.value.find((t) => t.id === form.value.template_id),
+)
+
+const selectedOwner = computed(() =>
+  users.value.find((user) => user.id === form.value.owner_id) ?? null,
 )
 
 const groupedTemplates = computed(() => {
@@ -55,6 +66,7 @@ const groupedTemplates = computed(() => {
 })
 
 onMounted(async () => {
+  form.value.owner_id = auth.user?.id ?? null
   try {
     if (isNormalUser(auth.user)) {
       const existingSouls = await listSouls({ limit: 2, offset: 0 })
@@ -65,13 +77,27 @@ onMounted(async () => {
       }
     }
 
-    templates.value = await listTemplates({ limit: 100 })
+    const tasks: [Promise<TemplateListResponse[]>, Promise<UserListResponse[] | null>] = [
+      listTemplates({ limit: 100 }),
+      canAssignOwner.value ? listUsers({ limit: 100 }) : Promise.resolve(null),
+    ]
+    const [templateList, userList] = await Promise.all(tasks)
+    templates.value = templateList
+    users.value = userList ?? []
     templateOptions.value = [
       { label: '（空白创建）', value: '' },
       ...templates.value.map((t) => ({ label: `${t.icon || ''} ${t.name}`, value: t.id })),
     ]
+    userOptions.value = users.value.map((user) => ({
+      label: `${user.display_name || user.username} (${user.username})`,
+      value: user.id,
+    }))
+    if (canAssignOwner.value && form.value.owner_id && !users.value.some((user) => user.id === form.value.owner_id)) {
+      form.value.owner_id = users.value[0]?.id ?? form.value.owner_id
+    }
   } catch {
     templateOptions.value = [{ label: '（空白创建）', value: '' }]
+    userOptions.value = []
   } finally {
     initializing.value = false
   }
@@ -85,23 +111,33 @@ function selectTemplate(id: string | null) {
   if (!form.value.name) form.value.name = tpl.name
 }
 
+function getCreateErrorMessage(error: unknown): string {
+  const err = error as { response?: { data?: { detail?: string } }; message?: string }
+  return err.response?.data?.detail ?? err.message ?? '创建失败'
+}
+
 function onSubmit() {
   if (!form.value.name.trim()) {
     message.warning('请输入灵魂名称')
     return
   }
   loading.value = true
+  submitError.value = ''
   const body: SoulCreate = {
     ...form.value,
     name: form.value.name,
+    owner_id: form.value.owner_id || undefined,
     template_id: form.value.template_id && form.value.template_id !== '' ? form.value.template_id : undefined,
   }
   createSoul(body)
     .then((s) => {
+      submitError.value = ''
       message.success('创建成功')
       router.push(`/souls/${s.id}`)
     })
-    .catch((e) => message.error((e as Error).message || '创建失败'))
+    .catch((e) => {
+      submitError.value = getCreateErrorMessage(e)
+    })
     .finally(() => (loading.value = false))
 }
 </script>
@@ -152,6 +188,22 @@ function onSubmit() {
           <NFormItem label="灵魂名称" required>
             <NInput v-model:value="form.name" placeholder="请输入名称" />
           </NFormItem>
+          <NFormItem v-if="canAssignOwner" label="归属用户">
+            <NSelect
+              v-model:value="form.owner_id"
+              :options="userOptions"
+              placeholder="选择要创建给哪个用户"
+              filterable
+            />
+          </NFormItem>
+          <NFormItem v-if="canAssignOwner && selectedOwner" label="当前归属">
+            <NTag>
+              {{ selectedOwner.display_name || selectedOwner.username }}
+              <template v-if="selectedOwner.display_name && selectedOwner.display_name !== selectedOwner.username">
+                ({{ selectedOwner.username }})
+              </template>
+            </NTag>
+          </NFormItem>
           <NFormItem v-if="selectedTemplate" label="基于模板">
             <NSpace align="center" :size="8">
               <NTag>{{ selectedTemplate.icon }} {{ selectedTemplate.name }}</NTag>
@@ -166,10 +218,13 @@ function onSubmit() {
               clearable
             />
           </NFormItem>
+          <NAlert v-if="submitError" type="error" class="mb-4">
+            {{ submitError }}
+          </NAlert>
           <NFormItem>
             <NSpace>
               <NButton type="primary" :loading="loading" @click="onSubmit">创建</NButton>
-              <NButton @click="router.push('/me')">取消</NButton>
+              <NButton @click="router.push(cancelPath)">取消</NButton>
             </NSpace>
           </NFormItem>
         </NForm>
