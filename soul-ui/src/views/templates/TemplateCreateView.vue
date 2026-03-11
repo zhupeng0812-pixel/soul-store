@@ -59,7 +59,7 @@ const soulOptions = computed(() =>
 async function loadSoulList() {
   soulListLoading.value = true
   try {
-    soulList.value = await listSouls({ limit: 200, offset: 0 })
+    soulList.value = (await listSouls({ limit: 200, offset: 0 })).items
   } finally {
     soulListLoading.value = false
   }

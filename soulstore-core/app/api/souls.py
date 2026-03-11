@@ -9,6 +9,7 @@ from app.auth.deps import get_current_user
 from app.db.database import async_session, get_db
 from app.models.user import User
 from app.schemas.soul import (
+    PaginatedSoulListResponse,
     SoulCreate,
     SoulImportRequest,
     SoulListResponse,
@@ -110,11 +111,11 @@ async def create_soul(
     return soul
 
 
-@router.get("", response_model=list[SoulListResponse])
+@router.get("", response_model=PaginatedSoulListResponse)
 async def list_souls(
     search: str = "",
     department_id: uuid.UUID | None = None,
-    limit: int = 50,
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -129,7 +130,17 @@ async def list_souls(
         limit=min(limit, 100),
         offset=offset,
     )
-    return [SoulListResponse(**item) for item in souls]
+    total = await svc.count_soul_summaries(
+        db,
+        owner_id=owner_id,
+        org_id=org_scope(current_user),
+        search=search,
+        department_id=department_id,
+    )
+    return PaginatedSoulListResponse(
+        total=total,
+        items=[SoulListResponse(**item) for item in souls],
+    )
 
 
 @router.post("/import", response_model=SoulResponse)

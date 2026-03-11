@@ -48,12 +48,12 @@ const filteredOffline = computed(() =>
 onMounted(async () => {
   try {
     const [instancesResult, overviewResult] = await Promise.allSettled([
-      listOpenClawInstances(),
+      listOpenClawInstances({ limit: 100 }),
       isNormalUser(auth.user) ? getMyResourceOverview() : Promise.resolve(null),
     ])
 
     if (instancesResult.status === 'fulfilled') {
-      instances.value = instancesResult.value
+      instances.value = instancesResult.value.items
     } else {
       message.error('加载实例列表失败')
     }

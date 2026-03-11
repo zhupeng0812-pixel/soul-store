@@ -16,6 +16,8 @@ from app.schemas.shell import (
     OpenClawInstanceListResponse,
     OpenClawInstanceResponse,
     OpenClawInstanceUpdate,
+    PaginatedOpenClawInstanceListResponse,
+    PaginatedShellListResponse,
     ShellCreate,
     ShellHeartbeatUpdate,
     ShellListResponse,
@@ -145,11 +147,12 @@ async def create_shell(
     return shell
 
 
-@router.get("", response_model=list[ShellListResponse])
+@router.get("", response_model=PaginatedShellListResponse)
 async def list_shells(
     shell_type: str | None = Query(None, description="Filter by shell_type"),
     ecs_id: uuid.UUID | None = Query(None),
-    limit: int = 50,
+    search: str = Query(""),
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("shell:read")),
@@ -161,10 +164,22 @@ async def list_shells(
         owner_id=scoped_owner_id,
         shell_type=shell_type,
         ecs_id=ecs_id,
+        search=search,
         limit=min(limit, 100),
         offset=offset,
     )
-    return shells
+    total = await svc.count_shells(
+        db,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+        shell_type=shell_type,
+        ecs_id=ecs_id,
+        search=search,
+    )
+    return PaginatedShellListResponse(
+        total=total,
+        items=[ShellListResponse.model_validate(shell) for shell in shells],
+    )
 
 
 @router.get("/{shell_id}", response_model=ShellResponse)
@@ -279,10 +294,11 @@ async def create_openclaw_instance(
     return reloaded or instance
 
 
-@router.get("/openclaw/list", response_model=list[OpenClawInstanceListResponse])
+@router.get("/openclaw/list", response_model=PaginatedOpenClawInstanceListResponse)
 async def list_openclaw_instances(
     ecs_id: uuid.UUID | None = Query(None),
-    limit: int = 50,
+    search: str = Query(""),
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("shell:read")),
@@ -293,10 +309,21 @@ async def list_openclaw_instances(
         org_id=scoped_org_id,
         owner_id=scoped_owner_id,
         ecs_id=ecs_id,
+        search=search,
         limit=min(limit, 100),
         offset=offset,
     )
-    return instances
+    total = await oc_svc.count_openclaw_instances(
+        db,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+        ecs_id=ecs_id,
+        search=search,
+    )
+    return PaginatedOpenClawInstanceListResponse(
+        total=total,
+        items=[OpenClawInstanceListResponse.model_validate(instance) for instance in instances],
+    )
 
 
 @router.get("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)

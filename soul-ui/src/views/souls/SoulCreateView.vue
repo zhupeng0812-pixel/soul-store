@@ -174,7 +174,7 @@ onMounted(async () => {
   try {
     if (isNormalUser(auth.user)) {
       const existingSouls = await listSouls({ limit: 2, offset: 0 })
-      if (existingSouls.length > 0) {
+      if (existingSouls.items.length > 0) {
         message.warning('普通用户暂时只能创建一个 Soul，请在个人中心继续编辑已有 Soul')
         await router.replace('/me')
         return

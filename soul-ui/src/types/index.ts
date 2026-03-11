@@ -40,6 +40,7 @@ export interface UserInfo {
   org_id: string | null
   department_ids: string[]
   role_ids: string[]
+  has_password?: boolean
   dingtalk_bound?: boolean
   dingtalk_sync_status?: string | null
 }
@@ -104,6 +105,11 @@ export interface SoulListResponse {
   org_id: string | null
   created_at: string
   updated_at: string
+}
+
+export interface PaginatedSoulListResponse {
+  total: number
+  items: SoulListResponse[]
 }
 
 export interface SoulVersionResponse {
@@ -237,6 +243,11 @@ export interface ShellListResponse {
   updated_at: string
 }
 
+export interface PaginatedShellListResponse {
+  total: number
+  items: ShellListResponse[]
+}
+
 // User
 export interface UserCreate {
   username: string
@@ -273,6 +284,7 @@ export interface UserResponse {
   org_id: string | null
   department_ids: string[]
   role_ids: string[]
+  has_password: boolean
   last_login_at: string | null
   created_at: string
   updated_at: string
@@ -549,6 +561,11 @@ export interface OpenClawInstanceListResponse {
   bridge_connected: boolean
   model_provider: string | null
   model_name: string | null
+}
+
+export interface PaginatedOpenClawInstanceListResponse {
+  total: number
+  items: OpenClawInstanceListResponse[]
 }
 
 export type OpenClawJsonConfigMode = 'generated' | 'manual'
