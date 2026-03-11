@@ -87,17 +87,29 @@ async def list_users(
     db: AsyncSession,
     org_id: uuid.UUID | None = None,
     department_id: uuid.UUID | None = None,
+    search: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[User]:
-    q = select(User).order_by(User.created_at.desc())
+) -> tuple[list[User], int]:
+    q = select(User)
     if org_id is not None:
         q = q.where(User.org_id == org_id)
     if department_id is not None:
         q = q.where(User.department_ids.contains([str(department_id)]))
-    q = q.limit(limit).offset(offset)
+    if search:
+        pattern = f"%{search}%"
+        q = q.where(
+            User.username.ilike(pattern) | User.display_name.ilike(pattern)
+        )
+
+    from sqlalchemy import func
+
+    count_q = select(func.count()).select_from(q.subquery())
+    total = (await db.execute(count_q)).scalar() or 0
+
+    q = q.order_by(User.created_at.desc()).limit(limit).offset(offset)
     result = await db.execute(q)
-    return list(result.scalars().all())
+    return list(result.scalars().all()), total
 
 
 async def get_user_resource_overview(

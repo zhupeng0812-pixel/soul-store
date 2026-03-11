@@ -8,6 +8,7 @@ from app.db.database import get_db
 from app.models.user import User
 from app.auth.password import verify_password
 from app.schemas.user import (
+    PaginatedUserListResponse,
     UserCreate,
     UserListResponse,
     UserResourceOverviewResponse,
@@ -91,21 +92,25 @@ async def create_user(
     return user
 
 
-@router.get("", response_model=list[UserListResponse])
+@router.get("", response_model=PaginatedUserListResponse)
 async def list_users(
     org_id: uuid.UUID | None = None,
     department_id: uuid.UUID | None = None,
-    limit: int = 50,
+    search: str | None = None,
+    limit: int = 20,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin_user("user:read")),
 ):
     filter_org = current_user.org_id if current_user.type != "superadmin" else org_id
-    users = await svc.list_users(
+    users, total = await svc.list_users(
         db, org_id=filter_org, department_id=department_id,
-        limit=min(limit, 100), offset=offset,
+        search=search, limit=min(limit, 100), offset=offset,
     )
-    return users
+    return PaginatedUserListResponse(
+        total=total,
+        items=[UserListResponse.model_validate(u) for u in users],
+    )
 
 
 @router.get("/{user_id}", response_model=UserResponse)

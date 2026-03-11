@@ -79,7 +79,7 @@ onMounted(async () => {
 
     const tasks: [Promise<TemplateListResponse[]>, Promise<UserListResponse[] | null>] = [
       listTemplates({ limit: 100 }),
-      canAssignOwner.value ? listUsers({ limit: 100 }) : Promise.resolve(null),
+      canAssignOwner.value ? listUsers({ limit: 100 }).then((response) => response.items) : Promise.resolve(null),
     ]
     const [templateList, userList] = await Promise.all(tasks)
     templates.value = templateList

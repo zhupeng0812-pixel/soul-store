@@ -290,6 +290,11 @@ export interface UserListResponse {
   created_at: string
 }
 
+export interface PaginatedUserListResponse {
+  total: number
+  items: UserListResponse[]
+}
+
 export type UserResourceType = 'soul' | 'shell' | 'openclaw' | 'template' | 'skill'
 export type UserResourceGroupType =
   | 'souls'

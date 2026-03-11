@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, h, computed, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, h, computed, watch } from 'vue'
 import {
   NDataTable,
   NButton,
@@ -39,11 +39,14 @@ const message = useMessage()
 const dialog = useDialog()
 const auth = useAuthStore()
 const list = ref<UserListResponse[]>([])
+const totalUsers = ref(0)
 const orgs = ref<OrgListResponse[]>([])
 const roles = ref<RoleListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
 const filterOrgId = ref<string | null>(null)
+const currentPage = ref(1)
+const pageSize = ref(20)
 const showCreate = ref(false)
 const showResourceOverview = ref(false)
 const createLoading = ref(false)
@@ -85,17 +88,25 @@ const breadcrumbItems = [
 ]
 
 const isSuperadmin = computed(() => auth.user?.type === 'superadmin')
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
-const filteredList = computed(() => {
-  let rows = list.value.filter(
-    (u) =>
-      !search.value ||
-      u.username.toLowerCase().includes(search.value.toLowerCase()) ||
-      (u.display_name && u.display_name.toLowerCase().includes(search.value.toLowerCase()))
-  )
-  if (filterOrgId.value) rows = rows.filter((u) => u.org_id === filterOrgId.value)
-  return rows
-})
+const pagination = computed(() => ({
+  page: currentPage.value,
+  pageSize: pageSize.value,
+  itemCount: totalUsers.value,
+  showSizePicker: true,
+  pageSizes: [20, 50, 100],
+  prefix: (info: {
+    startIndex: number
+    endIndex: number
+    page: number
+    pageSize: number
+    pageCount: number
+    itemCount?: number
+  }) => `共 ${info.itemCount ?? totalUsers.value} 条`,
+  onChange: handlePageChange,
+  onUpdatePageSize: handlePageSizeChange,
+}))
 
 const orgOptions = computed(() =>
   orgs.value.map((o) => ({ label: o.name, value: o.id }))
@@ -229,13 +240,29 @@ function handleDelete(id: string, name: string) {
 async function load() {
   loading.value = true
   try {
-    const [userList, orgList, roleList, quotaList] = await Promise.all([
-      listUsers({ limit: 100, org_id: filterOrgId.value || undefined }),
+    const offset = (currentPage.value - 1) * pageSize.value
+    const keyword = search.value.trim()
+    const [paginated, orgList, roleList, quotaList] = await Promise.all([
+      listUsers({
+        limit: pageSize.value,
+        offset,
+        org_id: filterOrgId.value || undefined,
+        search: keyword || undefined,
+      }),
       listOrgs(),
       listRoles(),
       listUserQuotas().catch(() => [] as UserQuotaListItem[]),
     ])
-    list.value = userList
+
+    const maxPage = Math.max(1, Math.ceil(paginated.total / pageSize.value))
+    if (currentPage.value > maxPage) {
+      currentPage.value = maxPage
+      await load()
+      return
+    }
+
+    list.value = paginated.items
+    totalUsers.value = paginated.total
     orgs.value = orgList
     roles.value = roleList
     quotaMap.value = Object.fromEntries(quotaList.map((item) => [item.user_id, item]))
@@ -243,6 +270,32 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function handlePageChange(page: number) {
+  if (page === currentPage.value) return
+  currentPage.value = page
+  load()
+}
+
+function handlePageSizeChange(size: number) {
+  if (size === pageSize.value && currentPage.value === 1) return
+  pageSize.value = size
+  currentPage.value = 1
+  load()
+}
+
+function handleFilterChange() {
+  currentPage.value = 1
+  load()
+}
+
+function handleSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    currentPage.value = 1
+    load()
+  }, 300)
 }
 
 function fillEditForm(user: Pick<UserResponse, 'display_name' | 'org_id' | 'department_ids' | 'role_ids' | 'type' | 'status'>) {
@@ -398,6 +451,10 @@ function onShowCreate(v: boolean) {
   }
 }
 
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
 onMounted(load)
 </script>
 
@@ -411,6 +468,7 @@ onMounted(load)
           placeholder="搜索用户名或显示名"
           clearable
           style="width: 200px"
+          @update:value="handleSearchInput"
         />
         <NSelect
           v-model:value="filterOrgId"
@@ -418,7 +476,7 @@ onMounted(load)
           clearable
           placeholder="按组织筛选"
           style="width: 160px"
-          @update:value="load"
+          @update:value="handleFilterChange"
         />
       </div>
       <NButton type="primary" @click="showCreate = true">新增用户</NButton>
@@ -427,7 +485,9 @@ onMounted(load)
       <div class="overflow-x-auto">
         <NDataTable
           :columns="columns"
-          :data="filteredList"
+          :data="list"
+          :pagination="pagination"
+          remote
           :row-key="(r) => r.id"
           size="small"
           :scroll-x="userTableScrollX"

@@ -89,6 +89,11 @@ class UserListResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class PaginatedUserListResponse(BaseModel):
+    total: int
+    items: list[UserListResponse]
+
+
 class UserResourceSummary(BaseModel):
     id: uuid.UUID
     resource_type: UserResourceTypeLiteral
