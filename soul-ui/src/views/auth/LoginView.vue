@@ -58,7 +58,6 @@ let dingtalkQrGeneration = 0
 
 const hasOrgScopedDingtalk = computed(() => dingtalkOptions.value.length > 0)
 const dingtalkEnabled = computed(() => hasOrgScopedDingtalk.value || Boolean(dingtalkConfig.value?.enabled))
-const availableOrgCountLabel = computed(() => `${dingtalkOptions.value.length} 个组织可用`)
 const dingtalkOrgSelectOptions = computed(() =>
   dingtalkOptions.value.map((item) => ({ label: item.org_name, value: item.org_id })),
 )
