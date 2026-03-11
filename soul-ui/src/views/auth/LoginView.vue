@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSelect, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { useAuthStore } from '../../stores/auth'
+import { ensureAccessToken } from '../../api/client'
 import { getDingtalkConfig, getDingtalkLoginOptions } from '../../api/auth'
 import type { DingtalkConfig, DingtalkLoginOption } from '../../types'
 
@@ -38,6 +39,18 @@ const dingtalkQrStale = ref(false)
 const dingtalkQrErrorMessage = ref('')
 const dingtalkProcessingCode = ref<string | null>(null)
 const dingtalkConsumedCode = ref<string | null>(null)
+
+const CONSUMED_CODE_KEY = 'soul_dingtalk_consumed_code'
+
+function isAuthCodeConsumed(code: string): boolean {
+  if (dingtalkConsumedCode.value === code || dingtalkProcessingCode.value === code) return true
+  try { return sessionStorage.getItem(CONSUMED_CODE_KEY) === code } catch { return false }
+}
+
+function markAuthCodeConsumed(code: string) {
+  dingtalkConsumedCode.value = code
+  try { sessionStorage.setItem(CONSUMED_CODE_KEY, code) } catch { /* ignore */ }
+}
 
 const DINGTALK_QR_STALE_HINT_MS = 90_000
 let dingtalkQrStaleTimer: number | null = null
@@ -118,6 +131,27 @@ async function handleDingtalkCallback() {
   if (!authCode) return false
 
   const parsedState = parseDingtalkState(route.query.state)
+  const redirect = parsedState?.redirect || '/'
+
+  // Strip authCode from URL immediately to prevent re-processing on reload
+  if (route.query.authCode || route.query.code || route.query.state) {
+    const cleanQuery: Record<string, string> = {}
+    if (typeof route.query.redirect === 'string') cleanQuery.redirect = route.query.redirect
+    if (typeof route.query.org_id === 'string') cleanQuery.org_id = route.query.org_id
+    await router.replace({ path: route.path, query: Object.keys(cleanQuery).length ? cleanQuery : undefined })
+  }
+
+  // If already authenticated (e.g., callback succeeded but page reloaded), just redirect
+  if (await ensureAccessToken()) {
+    await router.replace(redirect)
+    return true
+  }
+
+  // If this authCode was already consumed (tracked via sessionStorage), skip
+  if (isAuthCodeConsumed(authCode)) {
+    return false
+  }
+
   const targetOrgId =
     parsedState?.orgId ||
     (typeof route.query.org_id === 'string' ? route.query.org_id : null) ||
@@ -128,7 +162,7 @@ async function handleDingtalkCallback() {
   }
 
   dingtalkLoading.value = true
-  return completeDingtalkLogin(authCode, targetOrgId, parsedState?.redirect || '/')
+  return completeDingtalkLogin(authCode, targetOrgId, redirect)
 }
 
 onMounted(async () => {
@@ -258,7 +292,7 @@ function initDingtalkQR() {
 
 async function completeDingtalkLogin(authCode: string, orgId: string | null, redirect: string) {
   if (!authCode) return false
-  if (dingtalkConsumedCode.value === authCode || dingtalkProcessingCode.value === authCode) {
+  if (isAuthCodeConsumed(authCode) || dingtalkProcessingCode.value === authCode) {
     return false
   }
 
@@ -266,7 +300,7 @@ async function completeDingtalkLogin(authCode: string, orgId: string | null, red
   dingtalkLoading.value = true
   try {
     await auth.loginWithDingtalk(authCode, orgId)
-    dingtalkConsumedCode.value = authCode
+    markAuthCodeConsumed(authCode)
     resetDingtalkQrState()
     message.success('登录成功')
     await router.replace(redirect)
@@ -274,7 +308,14 @@ async function completeDingtalkLogin(authCode: string, orgId: string | null, red
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
     const msg = err.response?.data?.detail ?? '钉钉登录失败'
-    if (typeof msg === 'string' && msg.includes('invalidParameter.authCode.notFound') && dingtalkConsumedCode.value === authCode) {
+    // authCode already consumed (e.g., by the DTFrameLogin callback before page reload) — silent
+    if (typeof msg === 'string' && msg.includes('invalidParameter.authCode.notFound')) {
+      markAuthCodeConsumed(authCode)
+      // If tokens exist from the prior successful attempt, redirect silently
+      if (await ensureAccessToken()) {
+        await router.replace(redirect)
+        return true
+      }
       return false
     }
     message.error(String(msg))
@@ -282,7 +323,7 @@ async function completeDingtalkLogin(authCode: string, orgId: string | null, red
     if (typeof route.query.redirect === 'string') fallbackQuery.redirect = route.query.redirect
     if (orgId) fallbackQuery.org_id = orgId
     if (route.path !== '/login' || Object.keys(route.query).length > 0) {
-      await router.replace({ path: '/login', query: fallbackQuery })
+      await router.replace({ path: '/login', query: Object.keys(fallbackQuery).length ? fallbackQuery : undefined })
     }
     return false
   } finally {
@@ -321,37 +362,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="login-shell">
     <div class="login-grid">
-      <section class="login-panel">
-        <div class="login-panel__badge">SoulStore Enterprise Access</div>
-        <h1 class="login-panel__title">统一账号登录与组织级钉钉接入</h1>
-        <p class="login-panel__desc">
-          新版登录页支持按组织选择钉钉应用配置。管理员完成组织配置和通讯录同步后，员工可直接扫码进入对应组织。
-        </p>
-        <div class="login-panel__actions">
-          <NButton class="login-panel__primary-action" type="primary" secondary size="large" @click="goIntroduce">
-            先看 SoulStore 项目介绍
-          </NButton>
-          <p class="login-panel__actions-note">
-            第一次使用时，先了解平台定位、核心价值和客户端下载入口，再决定登录或申请开通。
-          </p>
-        </div>
-
-        <div class="login-panel__cards">
-          <div class="login-panel__card">
-            <div class="login-panel__card-label">登录方式</div>
-            <div class="login-panel__card-value">{{ dingtalkEnabled ? '账号密码 + 钉钉扫码' : '账号密码' }}</div>
-            <div class="login-panel__card-desc">兼容本地账号，也支持组织级 SSO。</div>
-          </div>
-          <div class="login-panel__card">
-            <div class="login-panel__card-label">钉钉组织</div>
-            <div class="login-panel__card-value">{{ hasOrgScopedDingtalk ? availableOrgCountLabel : '暂未开放' }}</div>
-            <div class="login-panel__card-desc">
-              {{ hasOrgScopedDingtalk ? '先选择组织，再初始化对应的扫码登录入口。' : '当前环境未发现启用中的组织级钉钉配置。' }}
-            </div>
-          </div>
-        </div>
-      </section>
-
       <NCard class="login-card" title="SoulStore 登录">
         <template #header-extra>
           <NTag v-if="dingtalkEnabled" size="small" type="success" :bordered="false">DingTalk Ready</NTag>
@@ -503,105 +513,10 @@ onBeforeUnmount(() => {
 
 .login-grid {
   width: 100%;
-  max-width: 1120px;
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(360px, 420px);
-  gap: 24px;
-  align-items: stretch;
-}
-
-.login-panel {
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 28px;
-  padding: 32px;
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
-}
-
-.login-panel__badge {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 9999px;
-  padding: 6px 12px;
-  background: rgba(14, 165, 233, 0.12);
-  color: #0369a1;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.login-panel__title {
-  margin-top: 18px;
-  font-size: 34px;
-  line-height: 1.15;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.login-panel__desc {
-  margin-top: 16px;
-  max-width: 54ch;
-  font-size: 15px;
-  line-height: 1.8;
-  color: #475569;
-}
-
-.login-panel__actions {
-  margin-top: 18px;
+  max-width: 420px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.login-panel__primary-action {
-  min-width: 240px;
-}
-
-.login-panel__actions-note {
-  margin: 0;
-  max-width: 44ch;
-  color: #64748b;
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.login-panel__cards {
-  margin-top: 28px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.login-panel__card {
-  border-radius: 22px;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 252, 0.88));
-  padding: 18px;
-}
-
-.login-panel__card-label {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #64748b;
-}
-
-.login-panel__card-value {
-  margin-top: 10px;
-  font-size: 22px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.login-panel__card-desc {
-  margin-top: 10px;
-  font-size: 14px;
-  line-height: 1.7;
-  color: #475569;
+  align-items: center;
 }
 
 .login-card {
@@ -677,27 +592,9 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
-@media (max-width: 980px) {
-  .login-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .login-panel {
-    padding: 24px;
-  }
-}
-
 @media (max-width: 640px) {
   .login-shell {
     padding: 16px;
-  }
-
-  .login-panel__title {
-    font-size: 28px;
-  }
-
-  .login-panel__cards {
-    grid-template-columns: 1fr;
   }
 
   .login-card__footer {
