@@ -200,6 +200,10 @@ async function onSubmit() {
   }
 }
 
+function goIntroduce() {
+  router.push('/introduce')
+}
+
 function initDingtalkQR() {
   if (!dingtalkConfig.value?.enabled) return
   if (typeof window.DTFrameLogin !== 'function') {
@@ -323,6 +327,14 @@ onBeforeUnmount(() => {
         <p class="login-panel__desc">
           新版登录页支持按组织选择钉钉应用配置。管理员完成组织配置和通讯录同步后，员工可直接扫码进入对应组织。
         </p>
+        <div class="login-panel__actions">
+          <NButton class="login-panel__primary-action" type="primary" secondary size="large" @click="goIntroduce">
+            先看 SoulStore 项目介绍
+          </NButton>
+          <p class="login-panel__actions-note">
+            第一次使用时，先了解平台定位、核心价值和客户端下载入口，再决定登录或申请开通。
+          </p>
+        </div>
 
         <div class="login-panel__cards">
           <div class="login-panel__card">
@@ -461,6 +473,16 @@ onBeforeUnmount(() => {
             </NFormItem>
           </NForm>
         </template>
+
+        <div class="login-card__footer">
+          <div class="login-card__footer-copy">
+            <div class="login-card__footer-label">第一次使用 SoulStore？</div>
+            <div class="login-card__footer-desc">先看项目介绍，再决定登录或申请开通。</div>
+          </div>
+          <NButton quaternary type="primary" class="login-card__footer-action" @click="goIntroduce">
+            查看项目介绍
+          </NButton>
+        </div>
       </NCard>
     </div>
   </div>
@@ -526,6 +548,26 @@ onBeforeUnmount(() => {
   color: #475569;
 }
 
+.login-panel__actions {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.login-panel__primary-action {
+  min-width: 240px;
+}
+
+.login-panel__actions-note {
+  margin: 0;
+  max-width: 44ch;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
 .login-panel__cards {
   margin-top: 28px;
   display: grid;
@@ -571,6 +613,34 @@ onBeforeUnmount(() => {
   box-shadow:
     0 28px 80px rgba(15, 23, 42, 0.12),
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.login-card__footer {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  padding-top: 18px;
+}
+
+.login-card__footer-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.login-card__footer-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.login-card__footer-desc {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #64748b;
 }
 
 .dingtalk-pane {
@@ -628,6 +698,11 @@ onBeforeUnmount(() => {
 
   .login-panel__cards {
     grid-template-columns: 1fr;
+  }
+
+  .login-card__footer {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 </style>

@@ -59,6 +59,8 @@
 - LLM Token 用量治理总结：`docs/summary/sec-008-token-governance-summary-20260309.md`
 - 用户行为统计计划（post-1.0.x）：`docs/plans/sec/sec-007-user-behavior-analytics-plan-v1.md`
 - 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
+- Soul UI Introduce 落地页需求：`docs/requirements/soul-ui/soul-ui-002-introduce-landing-page-requirement.md`
+- Soul UI Introduce 落地页计划：`docs/plans/soul-ui/soul-ui-002-introduce-landing-page-plan-v1.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
 - 桌面端 Alpha Baseline 总结：`docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md`
 - 桌面端 Rebaseline 执行计划：`docs/plans/desktop/desktop-001-soul-desktop-rebaseline-plan-v1.md`

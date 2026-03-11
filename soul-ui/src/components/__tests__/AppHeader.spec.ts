@@ -7,7 +7,7 @@ import { clearPageBreadcrumbs, setPageBreadcrumbs } from '../layout/pageHeader'
 
 vi.mock('../../stores/auth', () => ({
   useAuthStore: () => ({
-    user: null,
+    user: { type: 'admin' },
     displayName: '测试用户',
     logout: vi.fn(),
   }),

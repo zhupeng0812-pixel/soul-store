@@ -5,10 +5,16 @@ import { getDefaultHomePath, isAdmin } from '../utils/permission'
 
 const routes = [
   {
+    path: '/introduce',
+    name: 'Introduce',
+    component: () => import('../views/public/IntroduceView.vue'),
+    meta: { public: true, title: 'SoulStore 介绍' },
+  },
+  {
     path: '/login',
     name: 'Login',
     component: () => import('../views/auth/LoginView.vue'),
-    meta: { public: true },
+    meta: { public: true, redirectIfAuth: true },
   },
   {
     path: '/',
@@ -82,6 +88,7 @@ async function resolveCurrentUser() {
 router.beforeEach(async (to) => {
   const hasToken = !!getRefreshToken()
   if (to.meta.public) {
+    if (!to.meta.redirectIfAuth) return true
     if (!hasToken) return true
     const user = await resolveCurrentUser()
     if (!user) return true
