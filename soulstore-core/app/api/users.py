@@ -56,12 +56,18 @@ async def change_my_password(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """修改当前用户密码（需验证旧密码）。"""
-    if not verify_password(body.old_password, current_user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="旧密码错误",
-        )
+    """修改当前用户密码；无密码用户可直接完成首次设置。"""
+    if current_user.has_password:
+        if not body.old_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="请输入当前密码",
+            )
+        if not verify_password(body.old_password, current_user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="旧密码错误",
+            )
     await svc.set_password(db, current_user, body.new_password)
     await db.commit()
     return None

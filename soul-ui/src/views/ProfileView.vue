@@ -49,6 +49,8 @@ const pwForm = ref({
 const pwError = ref('')
 
 const breadcrumbItems = [{ label: '个人中心', path: '/me' }, { label: '个人设置' }]
+const hasPassword = computed(() => profileData.value?.has_password ?? auth.user?.has_password ?? true)
+const passwordActionLabel = computed(() => (hasPassword.value ? '修改密码' : '设置密码'))
 
 const orgName = computed(() => {
   if (!auth.user?.org_id) return '—'
@@ -132,6 +134,10 @@ async function handleEditSubmit() {
 
 async function handleChangePassword() {
   pwError.value = ''
+  if (hasPassword.value && !pwForm.value.old_password) {
+    pwError.value = '请输入当前密码'
+    return
+  }
   if (pwForm.value.new_password.length < 8) {
     pwError.value = '新密码至少需要 8 位'
     return
@@ -143,15 +149,23 @@ async function handleChangePassword() {
   pwLoading.value = true
   try {
     await changeMyPassword({
-      old_password: pwForm.value.old_password,
+      old_password: hasPassword.value ? pwForm.value.old_password : undefined,
       new_password: pwForm.value.new_password,
     })
+    await auth.loadUser()
+    profileData.value = await getMe()
     message.success('密码已修改')
     showPassword.value = false
     pwForm.value = { old_password: '', new_password: '', confirm_password: '' }
   } catch (e: unknown) {
     const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-    pwError.value = detail === '旧密码错误' ? '旧密码不正确' : (detail ?? '修改失败')
+    if (detail === '旧密码错误') {
+      pwError.value = '旧密码不正确'
+    } else if (detail === '请输入当前密码') {
+      pwError.value = '请输入当前密码'
+    } else {
+      pwError.value = detail ?? '修改失败'
+    }
   } finally {
     pwLoading.value = false
   }
@@ -209,12 +223,15 @@ function formatPeriod(start?: string | null, end?: string | null): string {
 
     <NCard title="安全设置">
       <NButton size="small" @click="showPassword = !showPassword">
-        {{ showPassword ? '收起' : '修改密码' }}
+        {{ showPassword ? '收起' : passwordActionLabel }}
       </NButton>
       <div v-if="showPassword" class="mt-4 max-w-sm">
         <NAlert v-if="pwError" type="error" class="mb-3">{{ pwError }}</NAlert>
+        <NAlert v-if="!hasPassword" type="info" class="mb-3">
+          当前账号还未设置密码。完成后，你也可以使用账号密码登录。
+        </NAlert>
         <NForm label-placement="top">
-          <NFormItem label="旧密码">
+          <NFormItem v-if="hasPassword" label="当前密码">
             <NInput
               v-model:value="pwForm.old_password"
               type="password"
@@ -222,7 +239,7 @@ function formatPeriod(start?: string | null, end?: string | null): string {
               placeholder="当前密码"
             />
           </NFormItem>
-          <NDivider />
+          <NDivider v-if="hasPassword" />
           <NFormItem label="新密码">
             <NInput
               v-model:value="pwForm.new_password"
@@ -240,7 +257,7 @@ function formatPeriod(start?: string | null, end?: string | null): string {
             />
           </NFormItem>
           <NFormItem>
-            <NButton type="primary" :loading="pwLoading" @click="handleChangePassword">确认修改</NButton>
+            <NButton type="primary" :loading="pwLoading" @click="handleChangePassword">{{ passwordActionLabel }}</NButton>
           </NFormItem>
         </NForm>
       </div>

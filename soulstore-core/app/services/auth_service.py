@@ -196,6 +196,7 @@ def user_to_info(user: User) -> UserInfo:
         org_id=user.org_id,
         department_ids=user.department_ids or [],
         role_ids=user.role_ids or [],
+        has_password=user.has_password,
         dingtalk_bound=bool((user.external_ids or {}).get("dingtalk_union_id")),
         dingtalk_sync_status=(user.external_ids or {}).get("dingtalk_sync_status"),
     )

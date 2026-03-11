@@ -78,6 +78,7 @@ async def test_auth_me(client: AsyncClient, auth_headers: dict):
     data = r.json()
     assert data["username"] == "admin"
     assert data["type"] == "superadmin"
+    assert data["has_password"] is True
 
 
 @pytest.mark.asyncio
@@ -315,6 +316,50 @@ async def test_users_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.delete(f"{BASE}/users/{user_id}", headers=auth_headers)
     assert r.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_change_my_password_requires_old_password_for_existing_password(
+    client: AsyncClient, auth_headers: dict
+):
+    unique = uuid.uuid4().hex[:8]
+    username = f"password_user_{unique}"
+    password = "normal12345"
+    headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=username,
+        password=password,
+    )
+
+    missing_old = await client.put(
+        f"{BASE}/users/me/password",
+        headers=headers,
+        json={"new_password": "newpass12345"},
+    )
+    assert missing_old.status_code == 400
+    assert missing_old.json()["detail"] == "请输入当前密码"
+
+    wrong_old = await client.put(
+        f"{BASE}/users/me/password",
+        headers=headers,
+        json={"old_password": "wrongpass", "new_password": "newpass12345"},
+    )
+    assert wrong_old.status_code == 400
+    assert wrong_old.json()["detail"] == "旧密码错误"
+
+    changed = await client.put(
+        f"{BASE}/users/me/password",
+        headers=headers,
+        json={"old_password": password, "new_password": "newpass12345"},
+    )
+    assert changed.status_code == 204
+
+    relogin = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": username, "password": "newpass12345"},
+    )
+    assert relogin.status_code == 200, relogin.text
 
 
 # ---------- 灵魂 ----------

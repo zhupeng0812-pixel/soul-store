@@ -63,6 +63,8 @@ const recentSouls = computed(() =>
 )
 const limitedNormalUser = computed(() => (profile.value?.type ?? auth.user?.type) === 'normal')
 const canCreateSoul = computed(() => !limitedNormalUser.value || soulItems.value.length === 0)
+const hasPassword = computed(() => profile.value?.has_password ?? auth.user?.has_password ?? true)
+const passwordActionLabel = computed(() => (hasPassword.value ? '修改密码' : '设置密码'))
 
 const displayName = computed(() => profile.value?.display_name || profile.value?.username || '用户')
 
@@ -120,7 +122,7 @@ async function load() {
 async function handleChangePassword() {
   passwordError.value = ''
 
-  if (!passwordForm.value.old_password) {
+  if (hasPassword.value && !passwordForm.value.old_password) {
     passwordError.value = '请输入当前密码'
     return
   }
@@ -136,15 +138,23 @@ async function handleChangePassword() {
   passwordLoading.value = true
   try {
     await changeMyPassword({
-      old_password: passwordForm.value.old_password,
+      old_password: hasPassword.value ? passwordForm.value.old_password : undefined,
       new_password: passwordForm.value.new_password,
     })
+    await auth.loadUser()
+    profile.value = await getMe()
     message.success('密码已修改')
     showPasswordModal.value = false
     resetPasswordForm()
   } catch (e: unknown) {
     const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-    passwordError.value = detail === '旧密码错误' ? '旧密码不正确' : (detail ?? '修改失败')
+    if (detail === '旧密码错误') {
+      passwordError.value = '旧密码不正确'
+    } else if (detail === '请输入当前密码') {
+      passwordError.value = '请输入当前密码'
+    } else {
+      passwordError.value = detail ?? '修改失败'
+    }
   } finally {
     passwordLoading.value = false
   }
@@ -211,7 +221,7 @@ onMounted(() => {
               </NDescriptions>
 
               <div class="flex flex-wrap gap-3">
-                <NButton type="primary" @click="handlePasswordModalUpdate(true)">修改密码</NButton>
+                <NButton type="primary" @click="handlePasswordModalUpdate(true)">{{ passwordActionLabel }}</NButton>
               </div>
             </div>
           </NCard>
@@ -330,7 +340,7 @@ onMounted(() => {
     <NModal
       :show="showPasswordModal"
       preset="card"
-      title="修改密码"
+      :title="passwordActionLabel"
       style="width: 420px"
       :mask-closable="false"
       @update:show="handlePasswordModalUpdate"
@@ -340,7 +350,11 @@ onMounted(() => {
           {{ passwordError }}
         </div>
 
-        <NFormItem label="当前密码">
+        <NAlert v-if="!hasPassword" type="info" class="mb-3">
+          当前账号还未设置密码。完成后，你也可以使用账号密码登录。
+        </NAlert>
+
+        <NFormItem v-if="hasPassword" label="当前密码">
           <NInput
             v-model:value="passwordForm.old_password"
             type="password"
@@ -367,7 +381,7 @@ onMounted(() => {
 
         <div class="flex justify-end gap-3">
           <NButton @click="handlePasswordModalUpdate(false)">取消</NButton>
-          <NButton type="primary" :loading="passwordLoading" @click="handleChangePassword">确认修改</NButton>
+          <NButton type="primary" :loading="passwordLoading" @click="handleChangePassword">{{ passwordActionLabel }}</NButton>
         </div>
       </NForm>
     </NModal>

@@ -65,6 +65,6 @@ export async function patchMe(body: { display_name?: string; avatar?: string | n
   return data
 }
 
-export async function changeMyPassword(body: { old_password: string; new_password: string }): Promise<void> {
+export async function changeMyPassword(body: { old_password?: string; new_password: string }): Promise<void> {
   await apiClient.put('/api/v1/users/me/password', body)
 }
