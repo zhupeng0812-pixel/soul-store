@@ -47,3 +47,4 @@ openclaw-local/data/
 *.swp
 *.swo
 *~
+soul-desktop/.logs/*
