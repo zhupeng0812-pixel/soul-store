@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NForm, NFormItem, NInput, NButton, NCard, NSelect, NSpace,
@@ -18,7 +18,6 @@ const router = useRouter()
 const message = useMessage()
 const auth = useAuthStore()
 const templates = ref<TemplateListResponse[]>([])
-const users = ref<UserListResponse[]>([])
 const initializing = ref(true)
 const loading = ref(false)
 const submitError = ref('')
@@ -36,6 +35,12 @@ const form = ref<SoulCreate & { template_id?: string | null }>({
   memory: '',
 })
 
+type SelectableOwner = {
+  id: string
+  username: string
+  display_name: string
+}
+
 const breadcrumbItems = [
   { label: '总览', path: '/' },
   { label: '灵魂列表', path: '/souls' },
@@ -43,17 +48,52 @@ const breadcrumbItems = [
 ]
 
 const templateOptions = ref<Array<{ label: string; value: string }>>([])
-const userOptions = ref<Array<{ label: string; value: string }>>([])
+const ownerSearchResults = ref<SelectableOwner[]>([])
+const knownOwners = ref<Record<string, SelectableOwner>>({})
+const ownerSearchLoading = ref(false)
 const canAssignOwner = computed(() => isAdmin(auth.user))
 const cancelPath = computed(() => (isNormalUser(auth.user) ? '/me' : '/souls'))
+const ownerSearchPageSize = 20
+let ownerSearchTimer: ReturnType<typeof setTimeout> | null = null
+let ownerSearchRequestId = 0
 
 const selectedTemplate = computed(() =>
   templates.value.find((t) => t.id === form.value.template_id),
 )
 
-const selectedOwner = computed(() =>
-  users.value.find((user) => user.id === form.value.owner_id) ?? null,
-)
+const selectedOwner = computed(() => {
+  const ownerId = form.value.owner_id
+  if (!ownerId) return null
+  const known = knownOwners.value[ownerId]
+  if (known) return known
+  if (auth.user?.id === ownerId) {
+    return {
+      id: auth.user.id,
+      username: auth.user.username,
+      display_name: auth.user.display_name || auth.user.username,
+    }
+  }
+  return null
+})
+
+const userOptions = computed(() => {
+  const options = ownerSearchResults.value.map((user) => ({
+    label: formatOwnerLabel(user),
+    value: user.id,
+  }))
+
+  if (!selectedOwner.value || options.some((option) => option.value === selectedOwner.value?.id)) {
+    return options
+  }
+
+  return [
+    {
+      label: formatOwnerLabel(selectedOwner.value),
+      value: selectedOwner.value.id,
+    },
+    ...options,
+  ]
+})
 
 const groupedTemplates = computed(() => {
   const groups: Record<string, TemplateListResponse[]> = {}
@@ -64,6 +104,70 @@ const groupedTemplates = computed(() => {
   })
   return groups
 })
+
+function normalizeOwner(user: Pick<UserListResponse, 'id' | 'username' | 'display_name'>): SelectableOwner {
+  return {
+    id: user.id,
+    username: user.username,
+    display_name: user.display_name || user.username,
+  }
+}
+
+function rememberOwners(users: Array<Pick<UserListResponse, 'id' | 'username' | 'display_name'>>) {
+  if (!users.length) return
+  const next = { ...knownOwners.value }
+  users.forEach((user) => {
+    next[user.id] = normalizeOwner(user)
+  })
+  knownOwners.value = next
+}
+
+function formatOwnerLabel(user: SelectableOwner) {
+  return user.display_name === user.username
+    ? user.username
+    : `${user.display_name} (${user.username})`
+}
+
+async function searchAssignableUsers(keyword: string) {
+  const requestId = ++ownerSearchRequestId
+  const query = keyword.trim()
+  if (!query) {
+    ownerSearchLoading.value = false
+    ownerSearchResults.value = []
+    return
+  }
+
+  ownerSearchLoading.value = true
+  try {
+    const response = await listUsers({
+      limit: ownerSearchPageSize,
+      offset: 0,
+      search: query,
+    })
+    if (requestId !== ownerSearchRequestId) return
+    rememberOwners(response.items)
+    ownerSearchResults.value = response.items.map((user) => normalizeOwner(user))
+  } catch {
+    if (requestId !== ownerSearchRequestId) return
+    ownerSearchResults.value = []
+  } finally {
+    if (requestId === ownerSearchRequestId) ownerSearchLoading.value = false
+  }
+}
+
+function handleOwnerSearch(value: string) {
+  if (ownerSearchTimer) clearTimeout(ownerSearchTimer)
+  const keyword = value.trim()
+  if (!keyword) {
+    ownerSearchRequestId += 1
+    ownerSearchLoading.value = false
+    ownerSearchResults.value = []
+    return
+  }
+  ownerSearchTimer = setTimeout(() => {
+    void searchAssignableUsers(keyword)
+  }, 250)
+}
 
 onMounted(async () => {
   form.value.owner_id = auth.user?.id ?? null
@@ -77,30 +181,31 @@ onMounted(async () => {
       }
     }
 
-    const tasks: [Promise<TemplateListResponse[]>, Promise<UserListResponse[] | null>] = [
-      listTemplates({ limit: 100 }),
-      canAssignOwner.value ? listUsers({ limit: 100 }).then((response) => response.items) : Promise.resolve(null),
-    ]
-    const [templateList, userList] = await Promise.all(tasks)
+    const templateList = await listTemplates({ limit: 100 })
     templates.value = templateList
-    users.value = userList ?? []
     templateOptions.value = [
       { label: '（空白创建）', value: '' },
       ...templates.value.map((t) => ({ label: `${t.icon || ''} ${t.name}`, value: t.id })),
     ]
-    userOptions.value = users.value.map((user) => ({
-      label: `${user.display_name || user.username} (${user.username})`,
-      value: user.id,
-    }))
-    if (canAssignOwner.value && form.value.owner_id && !users.value.some((user) => user.id === form.value.owner_id)) {
-      form.value.owner_id = users.value[0]?.id ?? form.value.owner_id
+    if (canAssignOwner.value && auth.user) {
+      rememberOwners([
+        {
+          id: auth.user.id,
+          username: auth.user.username,
+          display_name: auth.user.display_name || auth.user.username,
+        },
+      ])
     }
   } catch {
     templateOptions.value = [{ label: '（空白创建）', value: '' }]
-    userOptions.value = []
   } finally {
     initializing.value = false
   }
+})
+
+onBeforeUnmount(() => {
+  if (ownerSearchTimer) clearTimeout(ownerSearchTimer)
+  ownerSearchRequestId += 1
 })
 
 function selectTemplate(id: string | null) {
@@ -192,8 +297,12 @@ function onSubmit() {
             <NSelect
               v-model:value="form.owner_id"
               :options="userOptions"
-              placeholder="选择要创建给哪个用户"
+              placeholder="输入用户名或显示名搜索用户"
               filterable
+              remote
+              clearable
+              :loading="ownerSearchLoading"
+              @search="handleOwnerSearch"
             />
           </NFormItem>
           <NFormItem v-if="canAssignOwner && selectedOwner" label="当前归属">
