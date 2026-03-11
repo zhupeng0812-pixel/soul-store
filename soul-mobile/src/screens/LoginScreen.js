@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
+  Image,
   TextInput,
   TouchableOpacity,
   StyleSheet,
@@ -80,11 +81,13 @@ export default function LoginScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.logoContainer}>
-          <View style={styles.logo}>
-            <Text style={styles.logoText}>🌀</Text>
-          </View>
+          <Image
+            source={require('../../assets/icon.png')}
+            style={styles.logo}
+            resizeMode="cover"
+          />
           <Text style={styles.appName}>SoulStore</Text>
-          <Text style={styles.appSubtitle}>AI 灵魂管理平台</Text>
+          <Text style={styles.appSubtitle}>让灵魂、技能与工作区真正连起来</Text>
         </View>
 
         <View style={styles.formCard}>
@@ -152,18 +155,13 @@ const createStyles = (theme) => StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: theme.borderRadius.xl,
-    backgroundColor: theme.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
     marginBottom: theme.spacing.md,
     shadowColor: theme.colors.primary,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.3,
     shadowRadius: 16,
     elevation: 6,
-  },
-  logoText: {
-    fontSize: 40,
+    overflow: 'hidden',
   },
   appName: {
     ...theme.typography.h2,

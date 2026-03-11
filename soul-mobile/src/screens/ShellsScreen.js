@@ -141,6 +141,22 @@ export default function ShellsScreen() {
 
   return (
     <View style={styles.container}>
+      <View style={[styles.header, { paddingTop: insets.top + theme.spacing.md }]}>
+        <View>
+          <Text style={styles.headerTitle}>聊天</Text>
+          <Text style={styles.headerSubtitle}>
+            {shells.length} 个实例
+          </Text>
+        </View>
+        <TouchableOpacity 
+          style={styles.settingsButton}
+          onPress={() => navigation.navigate('Settings')}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.settingsIcon}>⚙️</Text>
+        </TouchableOpacity>
+      </View>
+
       <FlatList
         data={shells}
         keyExtractor={(item) => item.id}
@@ -154,7 +170,7 @@ export default function ShellsScreen() {
         contentContainerStyle={[
           styles.listContent,
           {
-            paddingTop: insets.top + theme.spacing.md,
+            paddingTop: theme.spacing.md,
             paddingBottom: theme.spacing.xl * 2,
           },
         ]}
@@ -165,14 +181,6 @@ export default function ShellsScreen() {
             colors={[theme.colors.primary]}
             tintColor={theme.colors.primary}
           />
-        }
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.headerTitle}>聊天</Text>
-            <Text style={styles.headerSubtitle}>
-              {shells.length} 个实例
-            </Text>
-          </View>
         }
         ListEmptyComponent={
           <View style={styles.emptyCard}>
@@ -209,8 +217,13 @@ const createStyles = (theme) => StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
   },
   header: {
-    marginBottom: theme.spacing.lg,
-    paddingHorizontal: theme.spacing.xs,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    paddingBottom: theme.spacing.md,
+    backgroundColor: theme.colors.surface,
+    zIndex: 10,
   },
   headerTitle: {
     ...theme.typography.h1,
@@ -220,6 +233,15 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.bodySmall,
     color: theme.colors.textSecondary,
     marginTop: theme.spacing.xs,
+  },
+  settingsButton: {
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
+  settingsIcon: {
+    fontSize: 24,
   },
   emptyCard: {
     alignItems: 'center',

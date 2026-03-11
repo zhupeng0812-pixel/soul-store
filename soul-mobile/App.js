@@ -10,12 +10,19 @@ import { AuthProvider, useAuth } from './src/contexts/AuthContext';
 import { ThemeProvider, useTheme } from './src/contexts/ThemeContext';
 
 import LoginScreen from './src/screens/LoginScreen';
-import MainTabs from './src/navigation/MainTabs';
+import ShellsScreen from './src/screens/ShellsScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
 import ChatScreen from './src/screens/ChatScreen';
 import FileBrowserScreen from './src/screens/FileBrowserScreen';
 import FileViewerScreen from './src/screens/FileViewerScreen';
 
 const Stack = createNativeStackNavigator();
+
+// Web: set body background to prevent white flash during navigation
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  document.documentElement.style.backgroundColor = '#f3f8f3';
+  document.body.style.backgroundColor = '#f3f8f3';
+}
 
 function RootNavigator() {
   const { isLoggedIn, isLoading: authLoading } = useAuth();
@@ -36,9 +43,11 @@ function RootNavigator() {
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
-        animation: Platform.OS === 'android' ? 'slide_from_right' : 'default',
+        animation: Platform.OS === 'web' ? 'none'
+          : Platform.OS === 'android' ? 'slide_from_right' : 'default',
+        ...(Platform.OS === 'web' ? { detachPreviousScreen: false } : {}),
         contentStyle: {
-          backgroundColor: theme.colors.background,
+          backgroundColor: theme.colors.surface,
         },
         headerStyle: {
           backgroundColor: theme.colors.surface,
@@ -51,7 +60,12 @@ function RootNavigator() {
         <Stack.Screen name="Login" component={LoginScreen} />
       ) : (
         <>
-          <Stack.Screen name="Main" component={MainTabs} />
+          <Stack.Screen name="Main" component={ShellsScreen} />
+          <Stack.Screen
+            name="Settings"
+            component={SettingsScreen}
+            options={{ headerShown: true, title: '设置' }}
+          />
           <Stack.Screen
             name="Chat"
             component={ChatScreen}
@@ -80,7 +94,7 @@ function AppShell() {
     colors: {
       ...(isDark ? DarkTheme.colors : DefaultTheme.colors),
       primary: theme.colors.primary,
-      background: theme.colors.background,
+      background: theme.colors.surface,
       card: theme.colors.surface,
       text: theme.colors.text,
       border: theme.colors.border,

@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   View,
   Text,
+  Image,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
@@ -129,11 +130,11 @@ export default function SettingsScreen() {
     >
       {/* Profile Card */}
       <View style={styles.profileCard}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>
-            {user?.display_name?.[0] || user?.username?.[0] || '?'}
-          </Text>
-        </View>
+        <Image
+          source={require('../../assets/icon.png')}
+          style={styles.avatar}
+          resizeMode="cover"
+        />
         <Text style={styles.profileName}>
           {user?.display_name || user?.username || '未登录'}
         </Text>
@@ -203,20 +204,13 @@ const createStyles = (theme) => StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.primary,
     marginBottom: theme.spacing.md,
     shadowColor: theme.colors.primary,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.25,
     shadowRadius: 12,
     elevation: 4,
-  },
-  avatarText: {
-    color: '#fff',
-    fontSize: 28,
-    fontWeight: '700',
+    overflow: 'hidden',
   },
   profileName: {
     ...theme.typography.h3,

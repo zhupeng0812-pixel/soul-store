@@ -503,6 +503,7 @@ export default function ChatScreen() {
   const [pendingAttachments, setPendingAttachments] = useState([]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [imagePreview, setImagePreview] = useState(null);
+  const [isAttachmentMenuVisible, setIsAttachmentMenuVisible] = useState(false);
   const [composerHeight, setComposerHeight] = useState(88);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const [isMessageListLoading, setIsMessageListLoading] = useState(true);
@@ -1764,38 +1765,32 @@ export default function ChatScreen() {
         setComposerHeight(event.nativeEvent.layout.height);
       }}
     >
-      <View style={styles.composerToolbar}>
-        <PillButton
-          icon="🖼️"
-          label="图片"
-          onPress={handlePickImages}
-          disabled={isUploadingAttachment || isStreaming}
-          theme={theme}
-          size="sm"
-        />
-        <PillButton
-          icon="📎"
-          label="文件"
-          onPress={handlePickDocuments}
-          disabled={isUploadingAttachment || isStreaming}
-          theme={theme}
-          size="sm"
-        />
-        <PillButton
-          icon="📋"
-          label="粘贴"
-          onPress={handlePasteImage}
-          disabled={isUploadingAttachment || isStreaming}
-          theme={theme}
-          size="sm"
-        />
-        {isUploadingAttachment ? (
-          <View style={styles.toolStatus}>
-            <ActivityIndicator size="small" color={theme.colors.primary} />
-            <Text style={styles.toolStatusText}>上传中...</Text>
-          </View>
-        ) : null}
-      </View>
+      {isAttachmentMenuVisible ? (
+        <View style={styles.composerToolbar}>
+          <PillButton
+            icon="🖼️"
+            label="图片"
+            onPress={() => { handlePickImages(); setIsAttachmentMenuVisible(false); }}
+            disabled={isUploadingAttachment || isStreaming}
+            theme={theme}
+            size="sm"
+          />
+          <PillButton
+            icon="📎"
+            label="文件"
+            onPress={() => { handlePickDocuments(); setIsAttachmentMenuVisible(false); }}
+            disabled={isUploadingAttachment || isStreaming}
+            theme={theme}
+            size="sm"
+          />
+          {isUploadingAttachment ? (
+            <View style={styles.toolStatus}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <Text style={styles.toolStatusText}>上传中...</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {pendingAttachments.length > 0 ? (
         <ScrollView
           horizontal
@@ -1806,6 +1801,12 @@ export default function ChatScreen() {
         </ScrollView>
       ) : null}
       <View style={styles.inputContainer}>
+        <TouchableOpacity 
+          style={styles.attachButton} 
+          onPress={() => setIsAttachmentMenuVisible(!isAttachmentMenuVisible)}
+        >
+          <Text style={styles.attachButtonText}>+</Text>
+        </TouchableOpacity>
         <TextInput
           style={styles.input}
           value={inputText}
@@ -2123,16 +2124,21 @@ export default function ChatScreen() {
             icon="‹"
             onPress={handleGoBack}
             theme={theme}
+            variant="ghost"
             style={styles.headerNavButton}
             iconStyle={styles.headerNavIcon}
           />
-          <View style={styles.headerMain}>
-            <View style={styles.headerChatBadge}>
-              <Text style={styles.headerChatIcon}>💬</Text>
-            </View>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {shellName || '当前会话'}
-            </Text>
+          <View style={styles.headerCenter}>
+            <TouchableOpacity 
+              style={styles.headerTitleWrap} 
+              onPress={openSessionDrawer}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {currentSessionTitle || shellName || '新会话'}
+              </Text>
+              <Text style={styles.headerTitleArrow}>▾</Text>
+            </TouchableOpacity>
             {shell && (
               <StatusBadge
                 label={headerStatus.text}
@@ -2144,13 +2150,15 @@ export default function ChatScreen() {
             )}
           </View>
           <View style={styles.headerActions}>
-            <IconButton icon="🗂️" onPress={openSessionDrawer} theme={theme} />
-            <IconButton icon="📁" onPress={openFilesDrawer} theme={theme} />
+            <IconButton 
+              icon="📁" 
+              onPress={openFilesDrawer} 
+              theme={theme} 
+              variant="ghost" 
+              style={styles.headerActionButton} 
+            />
           </View>
         </View>
-        <Text style={styles.headerSessionText} numberOfLines={1}>
-          {currentSessionTitle}
-        </Text>
       </View>
 
       {/* 消息列表 */}
@@ -2224,7 +2232,7 @@ export default function ChatScreen() {
 const createStyles = (theme) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.background,
+    backgroundColor: theme.colors.surface,
   },
   header: {
     backgroundColor: theme.colors.surface,
@@ -2239,7 +2247,9 @@ const createStyles = (theme) => StyleSheet.create({
     justifyContent: 'space-between',
   },
   headerNavButton: {
-    marginRight: theme.spacing.xs,
+    width: 32,
+    alignItems: 'flex-start',
+    borderWidth: 0,
   },
   headerNavIcon: {
     fontSize: 28,
@@ -2247,23 +2257,18 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.text,
     marginTop: -2,
   },
-  headerMain: {
+  headerCenter: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    minWidth: 0,
-  },
-  headerChatBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
     justifyContent: 'center',
-    marginRight: theme.spacing.sm,
-    backgroundColor: theme.colors.surfaceVariant,
+    minWidth: 0,
+    paddingHorizontal: theme.spacing.sm,
   },
-  headerChatIcon: {
-    fontSize: 16,
+  headerTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
   },
   headerTitle: {
     ...theme.typography.body,
@@ -2271,24 +2276,29 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.text,
     flexShrink: 1,
   },
+  headerTitleArrow: {
+    fontSize: 16,
+    color: theme.colors.textSecondary,
+    marginLeft: 4,
+  },
   headerStatusBadge: {
-    maxWidth: '48%',
     marginLeft: theme.spacing.sm,
+    flexShrink: 0,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
   },
   headerStatusText: {
     ...theme.typography.caption,
     flexShrink: 1,
   },
   headerActions: {
+    width: 32,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.xs,
+    justifyContent: 'flex-end',
   },
-  headerSessionText: {
-    ...theme.typography.caption,
-    color: theme.colors.textSecondary,
-    marginTop: theme.spacing.sm,
-    marginLeft: 48,
+  headerActionButton: {
+    borderWidth: 0,
   },
   messagesList: {
     flex: 1,
@@ -2322,9 +2332,7 @@ const createStyles = (theme) => StyleSheet.create({
     marginTop: theme.spacing.xs,
   },
   inputShell: {
-    backgroundColor: theme.colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
+    backgroundColor: 'transparent',
     paddingHorizontal: theme.spacing.md,
     paddingTop: theme.spacing.sm,
   },
@@ -2409,31 +2417,45 @@ const createStyles = (theme) => StyleSheet.create({
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xs,
+    paddingVertical: theme.spacing.xs,
     backgroundColor: theme.colors.background,
-    borderRadius: theme.borderRadius.xl,
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
+  attachButton: {
+    width: 36,
+    height: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: Platform.OS === 'ios' ? 2 : 0,
+  },
+  attachButtonText: {
+    fontSize: 24,
+    color: theme.colors.textSecondary,
+    marginTop: -2,
+  },
   input: {
     flex: 1,
-    minHeight: 44,
-    maxHeight: 140,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm,
+    minHeight: 36,
+    maxHeight: 100,
+    paddingHorizontal: theme.spacing.xs,
+    paddingTop: Platform.OS === 'ios' ? 10 : 8,
+    paddingBottom: Platform.OS === 'ios' ? 10 : 8,
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.text,
     backgroundColor: 'transparent',
   },
   sendButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: theme.colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: theme.spacing.sm,
+    marginLeft: theme.spacing.xs,
+    marginBottom: Platform.OS === 'ios' ? 2 : 0,
   },
   sendButtonDisabled: {
     backgroundColor: theme.colors.border,
@@ -2788,7 +2810,7 @@ const createBubbleStyles = (theme) => StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
   },
   avatar: {
     width: 36,
@@ -2837,20 +2859,16 @@ const createBubbleStyles = (theme) => StyleSheet.create({
   },
   card: {
     alignSelf: 'stretch',
-    borderRadius: theme.borderRadius.lg,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.md,
-    borderWidth: 1,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.sm,
     flexShrink: 1,
     overflow: 'hidden',
   },
   assistantCard: {
     backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
   },
   userCard: {
     backgroundColor: `${theme.colors.primary}14`,
-    borderColor: `${theme.colors.primary}2e`,
   },
   messageText: {
     color: theme.colors.text,
