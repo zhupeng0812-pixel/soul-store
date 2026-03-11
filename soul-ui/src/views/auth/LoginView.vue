@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSelect, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { useAuthStore } from '../../stores/auth'
@@ -33,6 +33,15 @@ const dingtalkOptions = ref<DingtalkLoginOption[]>([])
 const selectedDingtalkOrgId = ref<string | null>(null)
 const dingtalkLoading = ref(false)
 const dingtalkConfigLoading = ref(false)
+const dingtalkQrExpired = ref(false)
+const dingtalkQrStale = ref(false)
+const dingtalkQrErrorMessage = ref('')
+const dingtalkProcessingCode = ref<string | null>(null)
+const dingtalkConsumedCode = ref<string | null>(null)
+
+const DINGTALK_QR_STALE_HINT_MS = 90_000
+let dingtalkQrStaleTimer: number | null = null
+let dingtalkQrGeneration = 0
 
 const hasOrgScopedDingtalk = computed(() => dingtalkOptions.value.length > 0)
 const dingtalkEnabled = computed(() => hasOrgScopedDingtalk.value || Boolean(dingtalkConfig.value?.enabled))
@@ -42,10 +51,101 @@ const dingtalkOrgSelectOptions = computed(() =>
 )
 const needsOrgSelection = computed(() => hasOrgScopedDingtalk.value && !selectedDingtalkOrgId.value)
 
+function encodeStateSegment(value: string) {
+  return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+function decodeStateSegment(value: string) {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4 || 4)) % 4)
+  return atob(padded)
+}
+
+function buildDingtalkState() {
+  const payload = {
+    orgId: selectedDingtalkOrgId.value,
+    redirect: typeof route.query.redirect === 'string' ? route.query.redirect : '/',
+  }
+  return `soulstore:${encodeStateSegment(JSON.stringify(payload))}`
+}
+
+function parseDingtalkState(raw: unknown): { orgId: string | null; redirect: string } | null {
+  if (typeof raw !== 'string' || !raw.startsWith('soulstore:')) return null
+  try {
+    const decoded = JSON.parse(decodeStateSegment(raw.slice('soulstore:'.length))) as {
+      orgId?: string | null
+      redirect?: string
+    }
+    return {
+      orgId: decoded.orgId || null,
+      redirect: decoded.redirect || '/',
+    }
+  } catch {
+    return null
+  }
+}
+
+function clearDingtalkQrStaleTimer() {
+  if (dingtalkQrStaleTimer !== null) {
+    window.clearTimeout(dingtalkQrStaleTimer)
+    dingtalkQrStaleTimer = null
+  }
+}
+
+function resetDingtalkQrState() {
+  clearDingtalkQrStaleTimer()
+  dingtalkQrExpired.value = false
+  dingtalkQrStale.value = false
+  dingtalkQrErrorMessage.value = ''
+}
+
+function scheduleDingtalkQrStaleHint() {
+  clearDingtalkQrStaleTimer()
+  dingtalkQrStaleTimer = window.setTimeout(() => {
+    dingtalkQrStale.value = true
+  }, DINGTALK_QR_STALE_HINT_MS)
+}
+
+function isLikelyQrExpiredMessage(messageText: string) {
+  const normalized = String(messageText || '').toLowerCase()
+  return /失效|expired|expire|timeout|timed out|refresh/.test(normalized)
+}
+
+async function handleDingtalkCallback() {
+  const authCode =
+    (typeof route.query.authCode === 'string' ? route.query.authCode : null) ||
+    (typeof route.query.code === 'string' ? route.query.code : null)
+  if (!authCode) return false
+
+  const parsedState = parseDingtalkState(route.query.state)
+  const targetOrgId =
+    parsedState?.orgId ||
+    (typeof route.query.org_id === 'string' ? route.query.org_id : null) ||
+    selectedDingtalkOrgId.value
+
+  if (targetOrgId) {
+    selectedDingtalkOrgId.value = targetOrgId
+  }
+
+  dingtalkLoading.value = true
+  return completeDingtalkLogin(authCode, targetOrgId, parsedState?.redirect || '/')
+}
+
 onMounted(async () => {
   try {
+    const callbackHandled = await handleDingtalkCallback()
+    if (callbackHandled) return
+
     const options = await getDingtalkLoginOptions()
     dingtalkOptions.value = options.organizations || []
+    if (typeof route.query.org_id === 'string') {
+      const matchedOrg = dingtalkOptions.value.find((item) => item.org_id === route.query.org_id)
+      if (matchedOrg) {
+        selectedDingtalkOrgId.value = matchedOrg.org_id
+        await loadSelectedDingtalkConfig()
+        return
+      }
+    }
     if (dingtalkOptions.value.length === 1) {
       const [firstOrg] = dingtalkOptions.value
       if (firstOrg) {
@@ -112,6 +212,10 @@ function initDingtalkQR() {
 
   const container = document.getElementById('dingtalk-qr-container')
   if (container) container.innerHTML = ''
+  resetDingtalkQrState()
+  scheduleDingtalkQrStaleHint()
+  dingtalkQrGeneration += 1
+  const qrGeneration = dingtalkQrGeneration
 
   window.DTFrameLogin(
     { id: 'dingtalk-qr-container', width: 300, height: 300 },
@@ -120,28 +224,74 @@ function initDingtalkQR() {
       client_id: dingtalkConfig.value.app_key,
       scope: 'openid',
       response_type: 'code',
-      state: 'soulstore',
+      state: buildDingtalkState(),
       prompt: 'consent',
     },
     async (loginResult) => {
+      if (qrGeneration !== dingtalkQrGeneration) return
       dingtalkLoading.value = true
-      try {
-        await auth.loginWithDingtalk(loginResult.authCode, selectedDingtalkOrgId.value)
-        message.success('登录成功')
-        const redirect = (route.query.redirect as string) || '/'
-        router.replace(redirect)
-      } catch (e: unknown) {
-        const err = e as { response?: { data?: { detail?: string } } }
-        const msg = err.response?.data?.detail ?? '钉钉登录失败'
-        message.error(String(msg))
-      } finally {
-        dingtalkLoading.value = false
-      }
+      const parsedState = parseDingtalkState(loginResult.state)
+      const targetOrgId = parsedState?.orgId || selectedDingtalkOrgId.value
+      const redirect = parsedState?.redirect || ((route.query.redirect as string) || '/')
+      await completeDingtalkLogin(loginResult.authCode, targetOrgId, redirect)
     },
     (errorMsg) => {
+      if (qrGeneration !== dingtalkQrGeneration) return
+      clearDingtalkQrStaleTimer()
+      if (isLikelyQrExpiredMessage(errorMsg)) {
+        dingtalkQrExpired.value = true
+        dingtalkQrStale.value = false
+        dingtalkQrErrorMessage.value = ''
+        message.warning('钉钉二维码已失效，请手动刷新')
+        return
+      }
+      dingtalkQrExpired.value = false
+      dingtalkQrErrorMessage.value = String(errorMsg || '未知错误')
       message.error('钉钉登录失败: ' + errorMsg)
     },
   )
+}
+
+async function completeDingtalkLogin(authCode: string, orgId: string | null, redirect: string) {
+  if (!authCode) return false
+  if (dingtalkConsumedCode.value === authCode || dingtalkProcessingCode.value === authCode) {
+    return false
+  }
+
+  dingtalkProcessingCode.value = authCode
+  dingtalkLoading.value = true
+  try {
+    await auth.loginWithDingtalk(authCode, orgId)
+    dingtalkConsumedCode.value = authCode
+    resetDingtalkQrState()
+    message.success('登录成功')
+    await router.replace(redirect)
+    return true
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } } }
+    const msg = err.response?.data?.detail ?? '钉钉登录失败'
+    if (typeof msg === 'string' && msg.includes('invalidParameter.authCode.notFound') && dingtalkConsumedCode.value === authCode) {
+      return false
+    }
+    message.error(String(msg))
+    const fallbackQuery: Record<string, string> = {}
+    if (typeof route.query.redirect === 'string') fallbackQuery.redirect = route.query.redirect
+    if (orgId) fallbackQuery.org_id = orgId
+    if (route.path !== '/login' || Object.keys(route.query).length > 0) {
+      await router.replace({ path: '/login', query: fallbackQuery })
+    }
+    return false
+  } finally {
+    if (dingtalkProcessingCode.value === authCode) {
+      dingtalkProcessingCode.value = null
+    }
+    dingtalkLoading.value = false
+  }
+}
+
+function refreshDingtalkQr() {
+  if (needsOrgSelection.value || dingtalkLoading.value || dingtalkConfigLoading.value) return
+  initDingtalkQR()
 }
 
 watch(loginTab, (val) => {
@@ -157,6 +307,10 @@ watch(selectedDingtalkOrgId, async () => {
     await nextTick()
     initDingtalkQR()
   }
+})
+
+onBeforeUnmount(() => {
+  clearDingtalkQrStaleTimer()
 })
 </script>
 
@@ -242,10 +396,41 @@ watch(selectedDingtalkOrgId, async () => {
                 >
                   当前存在多个已启用的组织级钉钉配置，请先选择要登录的组织，再初始化扫码登录。
                 </NAlert>
+                <NAlert
+                  v-else-if="dingtalkQrExpired"
+                  type="warning"
+                  class="mb-4"
+                >
+                  当前钉钉二维码已失效，请点击下方“刷新二维码”重新生成。
+                </NAlert>
+                <NAlert
+                  v-else-if="dingtalkQrErrorMessage"
+                  type="error"
+                  class="mb-4"
+                >
+                  二维码初始化失败：{{ dingtalkQrErrorMessage }}
+                </NAlert>
+                <NAlert
+                  v-else-if="dingtalkQrStale"
+                  type="info"
+                  class="mb-4"
+                >
+                  二维码已显示较久。如果扫码无响应，请手动刷新后再试。
+                </NAlert>
                 <div id="dingtalk-qr-container" class="dingtalk-qr-container" />
                 <p class="dingtalk-hint">
                   {{ needsOrgSelection ? '选择组织后会显示对应的扫码二维码' : '请使用钉钉 App 扫描二维码登录' }}
                 </p>
+                <div class="dingtalk-actions">
+                  <NButton
+                    secondary
+                    :disabled="needsOrgSelection"
+                    :loading="dingtalkLoading || dingtalkConfigLoading"
+                    @click="refreshDingtalkQr"
+                  >
+                    刷新二维码
+                  </NButton>
+                </div>
               </div>
             </NSpin>
           </NTabPane>
@@ -379,8 +564,13 @@ watch(selectedDingtalkOrgId, async () => {
 
 .login-card {
   align-self: center;
+  border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 28px;
-  box-shadow: 0 28px 80px rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(12px);
+  box-shadow:
+    0 28px 80px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .dingtalk-pane {
@@ -399,13 +589,22 @@ watch(selectedDingtalkOrgId, async () => {
   align-items: center;
   justify-content: center;
   border-radius: 20px;
-  background: linear-gradient(180deg, #f8fafc, #eef6ff);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 14px 32px rgba(15, 23, 42, 0.06);
 }
 
 .dingtalk-hint {
   text-align: center;
   color: #64748b;
   font-size: 13px;
+}
+
+.dingtalk-actions {
+  display: flex;
+  justify-content: center;
 }
 
 @media (max-width: 980px) {
