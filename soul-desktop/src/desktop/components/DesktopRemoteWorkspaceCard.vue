@@ -47,23 +47,43 @@ const updatedAtLabel = computed(() =>
         </div>
       </div>
 
-      <NTooltip v-if="showRefresh" trigger="hover">
-        <template #trigger>
-          <NButton
-            quaternary
-            circle
-            size="small"
-            :loading="refreshing"
-            aria-label="刷新远程"
-            @click="emit('refresh', summary)"
-          >
-            <template #icon>
-              <DesktopIcon name="refresh" :size="14" />
-            </template>
-          </NButton>
-        </template>
-        刷新远程
-      </NTooltip>
+      <div class="flex items-center gap-1">
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              quaternary
+              circle
+              size="small"
+              :type="summary.workspace.primary ? 'primary' : 'default'"
+              :aria-label="summary.workspace.primary ? '取消主工作区' : '设为主工作区'"
+              @click="emit('primary', summary.workspace)"
+            >
+              <template #icon>
+                <DesktopIcon name="primary" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          {{ summary.workspace.primary ? '取消主工作区' : '设为主工作区' }}
+        </NTooltip>
+
+        <NTooltip v-if="showRefresh" trigger="hover">
+          <template #trigger>
+            <NButton
+              quaternary
+              circle
+              size="small"
+              :loading="refreshing"
+              aria-label="刷新远程"
+              @click="emit('refresh', summary)"
+            >
+              <template #icon>
+                <DesktopIcon name="refresh" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          刷新远程
+        </NTooltip>
+      </div>
     </div>
 
     <div class="mt-4 grid gap-y-2 text-[13px] leading-6 text-[var(--desktop-muted)]">
@@ -87,9 +107,6 @@ const updatedAtLabel = computed(() =>
     <div class="mt-4 flex flex-wrap gap-2">
       <NButton type="primary" strong class="desktop-elevated-button" @click="emit('open', summary)">
         打开
-      </NButton>
-      <NButton tertiary @click="emit('primary', summary.workspace)">
-        {{ summary.workspace.primary ? '取消主工作区' : '设为主工作区' }}
       </NButton>
       <NButton tertiary @click="emit('edit', summary)">
         修改

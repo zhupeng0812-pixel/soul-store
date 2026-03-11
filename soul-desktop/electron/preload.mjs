@@ -103,6 +103,7 @@ contextBridge.exposeInMainWorld('desktop', {
     deleteFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:delete-file', instanceId, relativePath),
     uploadFiles: (instanceId, localPaths, targetDir) => ipcRenderer.invoke('desktop:cloud:upload-files', instanceId, localPaths, targetDir),
     downloadFile: (instanceId, relativePath, targetDir) => ipcRenderer.invoke('desktop:cloud:download-file', instanceId, relativePath, targetDir),
+    openOfficeDocument: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:open-office-document', instanceId, relativePath),
     listRemoteInstanceModels: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-models', instanceId),
     listChatSessions: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-chat-sessions', instanceId),
     listChatMessages: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:list-chat-messages', instanceId, sessionKey),

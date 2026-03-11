@@ -18,6 +18,9 @@ type IconName =
   | 'sidebar-open'
   | 'sidebar-close'
   | 'minus'
+  | 'fit-screen'
+  | 'rotate-left'
+  | 'rotate-right'
   | 'maximize'
   | 'close'
 
@@ -112,6 +115,31 @@ const paths = computed(() => {
       ]
     case 'minus':
       return ['M5 12h14']
+    case 'fit-screen':
+      return [
+        'M9 9V4.5',
+        'M9 9H4.5',
+        'M9 9 3.75 3.75',
+        'M9 15v4.5',
+        'M9 15H4.5',
+        'M9 15l-5.25 5.25',
+        'M15 9h4.5',
+        'M15 9V4.5',
+        'M15 9l5.25-5.25',
+        'M15 15h4.5',
+        'M15 15v4.5',
+        'M15 15 20.25 20.25',
+      ]
+    case 'rotate-left':
+      return [
+        'M3 4v6h6',
+        'M3.51 15A9 9 0 1 0 6 7.5L3 10',
+      ]
+    case 'rotate-right':
+      return [
+        'M21 4v6h-6',
+        'M20.49 15A9 9 0 1 1 18 7.5L21 10',
+      ]
     case 'maximize':
       return ['M5 5h14v14H5z']
     case 'close':

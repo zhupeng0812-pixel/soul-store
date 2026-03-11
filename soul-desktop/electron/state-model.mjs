@@ -8,6 +8,11 @@ function asArray(value) {
   return Array.isArray(value) ? value : []
 }
 
+function asOptionalNumber(value) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
 function migrateLegacyModelProfiles(profiles) {
   const providers = []
   const models = []
@@ -92,6 +97,7 @@ function normalizeWorkspaceViewState(input = {}) {
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
     preferredRemoteModel: input.preferredRemoteModel || null,
+    collaborateSidebarWidth: asOptionalNumber(input.collaborateSidebarWidth),
     updatedAt: input.updatedAt || nowIso(),
   }
 }

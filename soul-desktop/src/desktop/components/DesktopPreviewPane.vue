@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { NButton, NEmpty, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NModal, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { Marked } from 'marked'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopEditorTab, DesktopFileContent, DesktopFileEntry, DesktopWorkspaceViewState } from '../types'
@@ -16,6 +16,7 @@ import {
 } from '../utils/editor-tabs.mjs'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopImageViewer from './DesktopImageViewer.vue'
 
 const props = defineProps<{
   adapter: DesktopFileAdapter
@@ -36,6 +37,7 @@ const current = ref<DesktopFileContent | null>(null)
 const saving = ref(false)
 const confirmingClose = ref(false)
 const closingTabPath = ref<string | null>(null)
+const pdfViewerVisible = ref(false)
 const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
 
@@ -49,6 +51,8 @@ const isTextLike = computed(() => {
   const kind = current.value?.kind
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
+
+const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
 
 const markdownHtml = computed(() => {
   if (current.value?.kind !== 'markdown') return ''
@@ -222,6 +226,7 @@ watch(
         <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
+        <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
         <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton>
         <NButton v-if="current" size="small" tertiary @click="revealExternally">显示位置</NButton>
@@ -248,11 +253,11 @@ watch(
     <div class="flex-1 min-h-0 overflow-auto p-3">
       <NSpin :show="loading" class="h-full">
         <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
-        <div v-else-if="current?.kind === 'image'" class="flex h-full items-center justify-center">
-          <img :src="current.dataUrl" class="max-h-[70vh] rounded-2xl border border-[var(--desktop-border)] object-contain" />
+        <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
+          <DesktopImageViewer :src="current.dataUrl" :alt="activeTab?.title || '图片预览'" />
         </div>
-        <div v-else-if="current?.kind === 'pdf'" class="h-[72vh] overflow-hidden rounded-2xl border border-[var(--desktop-border)]">
-          <iframe :src="current.dataUrl" class="h-full w-full" />
+        <div v-else-if="current?.kind === 'pdf' && current.dataUrl" class="h-full min-h-0 overflow-hidden rounded-2xl border border-[var(--desktop-border)] bg-white">
+          <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
         </div>
         <div v-else-if="isTextLike" class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
           <div class="min-h-0">
@@ -283,11 +288,61 @@ watch(
       danger
       @confirm="confirmCloseTab"
     />
+    <NModal
+      :show="pdfViewerVisible"
+      preset="card"
+      :style="{ width: 'calc(100vw - 32px)', maxWidth: '1440px' }"
+      :bordered="false"
+      :mask-closable="true"
+      @update:show="(value) => { if (!value) pdfViewerVisible = false }"
+    >
+      <template #header>
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="truncate text-sm font-semibold text-[var(--desktop-text)]">
+            {{ activeTab?.title || 'PDF 阅读器' }}
+          </span>
+          <NTag size="small" :bordered="false" type="info">PDF</NTag>
+        </div>
+      </template>
+      <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
+        <span class="truncate">{{ activeTab?.filePath || '' }}</span>
+        <div class="flex gap-2">
+          <NButton size="small" secondary @click="openExternally">外部打开</NButton>
+          <NButton size="small" @click="pdfViewerVisible = false">关闭</NButton>
+        </div>
+      </div>
+      <div class="desktop-pdf-modal-shell">
+        <iframe v-if="current?.dataUrl" :src="current.dataUrl" class="desktop-pdf-modal-frame" title="PDF 阅读器" />
+        <NEmpty v-else description="当前 PDF 暂时不可预览" />
+      </div>
+    </NModal>
   </div>
 </template>
 
 <style scoped>
 :deep(.n-tabs-tab) {
   border-radius: 12px 12px 0 0;
+}
+
+.desktop-pdf-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.desktop-pdf-modal-shell {
+  min-height: min(82vh, 960px);
+  overflow: hidden;
+  border: 1px solid var(--desktop-border);
+  border-radius: 20px;
+  background: white;
+}
+
+.desktop-pdf-modal-frame {
+  display: block;
+  width: 100%;
+  height: min(82vh, 960px);
+  border: 0;
 }
 </style>

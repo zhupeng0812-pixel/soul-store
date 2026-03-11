@@ -27,6 +27,7 @@ test('mergeState normalizes workspace view state and new settings', () => {
       selectedFile: 'materials/brief.md',
       openTabs: ['materials/brief.md'],
       activeTab: 'materials/brief.md',
+      collaborateSidebarWidth: 236,
     }],
     settings: {
       workspace: {
@@ -39,6 +40,7 @@ test('mergeState normalizes workspace view state and new settings', () => {
   assert.equal(merged.workspaces[0].primary, true)
   assert.equal(merged.workspaceStates[0].workspaceId, 'ws-1')
   assert.equal(merged.workspaceStates[0].selectedFile, 'materials/brief.md')
+  assert.equal(merged.workspaceStates[0].collaborateSidebarWidth, 236)
   assert.equal(merged.settings.workspace.confirmBeforeDiscardingChanges, false)
   assert.equal(merged.settings.workspace.reopenLastWorkspaceOnLaunch, true)
   assert.deepEqual(merged.settings.modelProviders, [])
@@ -110,17 +112,20 @@ test('updateWorkspaceViewStateInMemory creates and updates persisted workspace v
     expandedKeys: ['materials'],
     openTabs: ['outputs/result.md'],
     activeTab: 'outputs/result.md',
+    collaborateSidebarWidth: 208,
   })
 
   assert.equal(created.workspaceId, 'ws-1')
   assert.equal(created.selectedFile, 'outputs/result.md')
   assert.deepEqual(created.expandedKeys, ['materials'])
   assert.deepEqual(created.openTabs, ['outputs/result.md'])
+  assert.equal(created.collaborateSidebarWidth, 208)
 
   const updated = updateWorkspaceViewStateInMemory(state, 'ws-1', {
     selectedFile: 'materials/brief.md',
   })
   assert.equal(updated.selectedFile, 'materials/brief.md')
+  assert.equal(updated.collaborateSidebarWidth, 208)
   assert.equal(state.workspaceStates.length, 1)
 })
 

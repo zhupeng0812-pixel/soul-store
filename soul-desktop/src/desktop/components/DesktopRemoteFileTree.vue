@@ -81,21 +81,6 @@ function findNode(nodes: FileTreeNode[], key: string): FileTreeNode | null {
   return null
 }
 
-function removeNode(nodes: FileTreeNode[], key: string): boolean {
-  for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index]
-    if (!node) continue
-    if (node.key === key) {
-      nodes.splice(index, 1)
-      return true
-    }
-    if (node.children?.length && removeNode(node.children as FileTreeNode[], key)) {
-      return true
-    }
-  }
-  return false
-}
-
 function getParentPath(path: string) {
   if (!path.includes('/')) return ''
   return path.slice(0, path.lastIndexOf('/'))
@@ -104,6 +89,10 @@ function getParentPath(path: string) {
 function getCurrentNode() {
   const currentKey = selectedKeys.value[0]
   return currentKey ? findNode(treeData.value, currentKey) : null
+}
+
+function getActiveSelectionPath() {
+  return selectedKeys.value[0] || props.selectedPath || null
 }
 
 function resolveTargetDirectory(node: FileTreeNode | null) {
@@ -177,7 +166,7 @@ async function restoreSelection(targetPath: string | null) {
   emit('selected', null)
 }
 
-async function loadRoot() {
+async function loadRoot(selectionPath: string | null = props.selectedPath || null) {
   if (!props.instanceId) {
     treeData.value = []
     errorMessage.value = ''
@@ -204,13 +193,16 @@ async function loadRoot() {
     treeData.value = entriesToNodes(entries)
     loadedKeys.value = new Set([''])
     expandedKeys.value = deriveInitialExpandedKeys(entries, expandedKeys.value)
-    for (const key of expandedKeys.value) {
+    const keysToLoad = [...expandedKeys.value].sort(
+      (left, right) => left.split('/').length - right.split('/').length,
+    )
+    for (const key of keysToLoad) {
       const node = findNode(treeData.value, key)
       if (node) {
         await loadChildren(node)
       }
     }
-    await restoreSelection(props.selectedPath || null)
+    await restoreSelection(selectionPath)
   } catch (error) {
     treeData.value = []
     errorMessage.value = error instanceof Error ? error.message : '加载远程文件树失败'
@@ -219,19 +211,12 @@ async function loadRoot() {
   }
 }
 
-async function refreshDirectory(dirPath = '') {
-  if (!dirPath) {
-    loadedKeys.value = new Set()
-    await loadRoot()
-    return
-  }
-  const node = findNode(treeData.value, dirPath)
-  if (node) {
-    loadedKeys.value.delete(dirPath)
-    node.children = []
-    treeData.value = [...treeData.value]
-    await loadChildren(node)
-  }
+async function refreshDirectory(
+  _dirPath = '',
+  selectionPath: string | null = getActiveSelectionPath(),
+) {
+  loadedKeys.value = new Set()
+  await loadRoot(selectionPath)
 }
 
 function onExpand(keys: Array<string | number>) {
@@ -267,23 +252,30 @@ function closeContextMenu() {
   contextMenuLabel.value = '/'
 }
 
-function openContextMenu(event: MouseEvent, node: FileTreeNode | null = null) {
-  if (props.bridgeConnected === false) return
-  const targetElement = event.target as HTMLElement | null
-  if (targetElement?.closest('input, textarea, button')) return
-  event.preventDefault()
-  event.stopPropagation()
-  const normalizedNode = node || getCurrentNode()
-  contextMenuNode.value = normalizedNode
-  contextMenuLabel.value = resolveTargetDirectory(normalizedNode) || '/'
-  contextMenuX.value = Math.min(event.clientX, window.innerWidth - 220)
-  contextMenuY.value = Math.min(event.clientY, window.innerHeight - 260)
+function showContextMenu(clientX: number, clientY: number, node: FileTreeNode | null) {
+  contextMenuNode.value = node
+  contextMenuLabel.value = resolveTargetDirectory(node) || '/'
+  contextMenuX.value = Math.min(clientX, window.innerWidth - 220)
+  contextMenuY.value = Math.min(clientY, window.innerHeight - 260)
   contextMenuVisible.value = true
 }
 
+function openBlankContextMenu(event: MouseEvent) {
+  if (props.bridgeConnected === false) return
+  const targetElement = event.target as HTMLElement | null
+  if (targetElement?.closest('input, textarea, button')) return
+  if (targetElement?.closest('.n-tree-node')) return
+  event.preventDefault()
+  event.stopPropagation()
+  showContextMenu(event.clientX, event.clientY, null)
+}
+
 async function openNodeContextMenu(event: MouseEvent, node: FileTreeNode) {
+  if (props.bridgeConnected === false) return
+  event.preventDefault()
+  event.stopPropagation()
   await selectNode(node)
-  openContextMenu(event, node)
+  showContextMenu(event.clientX, event.clientY, node)
 }
 
 function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
@@ -342,14 +334,11 @@ async function commitRename(node: FileTreeNode) {
 
 async function handleDelete(node: FileTreeNode) {
   closeContextMenu()
+  const parentPath = getParentPath(node.relativePath)
+  const nextSelectionPath = selectedKeys.value[0] === node.key ? null : getActiveSelectionPath()
   try {
     await desktopApi.cloud.deleteFile(props.instanceId, node.relativePath)
-    removeNode(treeData.value, node.key)
-    treeData.value = [...treeData.value]
-    if (selectedKeys.value[0] === node.key) {
-      selectedKeys.value = []
-      emit('selected', null)
-    }
+    await refreshDirectory(parentPath, nextSelectionPath)
     emit('changed')
     message.success('远程文件已删除')
   } catch (error) {
@@ -410,10 +399,11 @@ async function triggerUpload(node: FileTreeNode | null = getCurrentNode()) {
   const localPaths = await desktopApi.app.selectFiles()
   if (!localPaths.length) return
   const targetDir = resolveTargetDirectory(node)
+  const preservedSelectionPath = getActiveSelectionPath()
   uploading.value = true
   try {
     const result = await desktopApi.cloud.uploadFiles(props.instanceId, localPaths, targetDir)
-    await refreshDirectory(targetDir)
+    await refreshDirectory(targetDir, preservedSelectionPath)
     emit('changed')
     message.success(`已上传 ${result.uploaded.length} 个文件`)
   } catch (error) {
@@ -680,7 +670,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="desktop-panel-strong flex h-full min-h-0 flex-col" @contextmenu="openContextMenu($event)">
+  <div class="desktop-panel-strong flex h-full min-h-0 flex-col" @contextmenu="openBlankContextMenu($event)">
     <div class="border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>

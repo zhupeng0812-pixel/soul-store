@@ -172,6 +172,7 @@ export interface DesktopWorkspaceViewState {
   activeTab: string | null
   lastSessionId: string | null
   preferredRemoteModel: string | null
+  collaborateSidebarWidth?: number | null
   updatedAt: string
 }
 
@@ -421,6 +422,16 @@ export interface DesktopCloudEvent {
   payload: Record<string, unknown>
 }
 
+export interface DesktopRemoteOfficeSyncSession {
+  ok: true
+  channelId: string
+  instanceId: string
+  relativePath: string
+  localPath: string
+  executablePath: string
+  reused: boolean
+}
+
 export interface DesktopHandoffExportResult {
   outputDir: string
   summaryPath: string
@@ -594,6 +605,7 @@ export interface DesktopBridge {
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
     uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
     downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
+    openOfficeDocument(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeSyncSession>
     listRemoteInstanceModels(instanceId: string): Promise<DesktopRemoteInstanceModelBinding[]>
     listChatSessions(instanceId: string): Promise<Array<{
       sessionKey: string

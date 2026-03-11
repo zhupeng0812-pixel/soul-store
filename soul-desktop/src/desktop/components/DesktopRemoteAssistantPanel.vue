@@ -6,6 +6,7 @@ import {
   NButton,
   NEmpty,
   NInput,
+  NModal,
   NSpin,
   NTag,
   NTooltip,
@@ -15,18 +16,25 @@ import { Marked } from 'marked'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
+  DesktopFileContent,
   DesktopRemoteInstanceModelBinding,
   DesktopMessage,
   DesktopSession,
   DesktopWorkspace,
 } from '../types'
+import { useDesktopWorkspaceContext } from '../workspace/context'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopIcon from './DesktopIcon.vue'
 import {
   deriveRemoteUploadDir,
   resolveRemoteSessionId,
   resolveRemoteSessionKey,
 } from '../utils/remote-workspace.mjs'
+import {
+  mergeRemoteChatMessages,
+  resolveRemoteSessionKeyAfterRefresh,
+} from '../utils/remote-chat.mjs'
 
 const props = defineProps<{
   workspace: DesktopWorkspace
@@ -93,6 +101,8 @@ interface ComposerAttachment {
   mimeType?: string | null
 }
 
+type AttachmentPreviewKind = 'image' | 'pdf'
+
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
   (e: 'model-changed', modelFullName: string | null): void
@@ -100,9 +110,13 @@ const emit = defineEmits<{
   (e: 'open-file', relativePath: string): void
 }>()
 
+const context = useDesktopWorkspaceContext()
 const router = useRouter()
 const message = useMessage()
 const marked = new Marked()
+const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 220
+const MIN_COLLABORATE_SIDEBAR_WIDTH = 168
+const MIN_COLLABORATE_MAIN_WIDTH = 560
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
 const remoteSessions = ref<Array<{
   sessionKey: string
@@ -151,6 +165,9 @@ const editingSessionTitle = ref('')
 const messageViewportRef = ref<HTMLElement | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
 const composerFieldRef = ref<HTMLElement | null>(null)
+const collaborateSplitRef = ref<HTMLElement | null>(null)
+const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
+const resizingCollaborateSidebar = ref(false)
 const mentionListRef = ref<HTMLElement | null>(null)
 const hashListRef = ref<HTMLElement | null>(null)
 const remoteModelError = ref('')
@@ -183,8 +200,24 @@ const slashHighlightedIndex = ref(0)
 const slashSuggestions = ref<SlashSuggestionOption[]>([])
 const dropzoneActive = ref(false)
 const pendingAttachments = ref<ComposerAttachment[]>([])
+const attachmentPreview = ref<{
+  visible: boolean
+  loading: boolean
+  error: string
+  attachment: ComposerAttachment | null
+  content: DesktopFileContent | null
+  kind: AttachmentPreviewKind | null
+}>({
+  visible: false,
+  loading: false,
+  error: '',
+  attachment: null,
+  content: null,
+  kind: null,
+})
 const streamChannelId = crypto.randomUUID()
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
+const PDF_ATTACHMENT_EXTENSIONS = new Set(['.pdf'])
 const IMAGE_ATTACHMENT_MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -235,6 +268,36 @@ const currentModelSupportsImageInput = computed(() => {
     return true
   }
   return inputModalities.some((modality) => String(modality).trim().toLowerCase() === 'image')
+})
+
+const currentModelIndicator = computed(() => {
+  const model = currentModelBinding.value
+  if (model) {
+    const provider = model.providerDisplayName?.trim()
+    return {
+      label: model.displayName,
+      title: provider ? `${model.displayName} · ${provider}` : model.fullName,
+    }
+  }
+  if (loadingModels.value) {
+    return {
+      label: '加载模型中',
+      title: '正在加载当前远程实例可用模型',
+    }
+  }
+  if (!cloudSession.value?.loggedIn) {
+    return null
+  }
+  if (remoteModelError.value || !modelOptions.value.length) {
+    return {
+      label: '服务端默认',
+      title: remoteModelError.value || '当前实例未绑定模型，将回退到服务端默认模型',
+    }
+  }
+  return {
+    label: '未选择模型',
+    title: '当前会话还未选择模型',
+  }
 })
 
 /* const attachmentUploadTitle = computed(() => {
@@ -351,6 +414,90 @@ const slashCommandNotice = computed(() => {
   }
   return 'Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。'
 })
+
+function clampCollaborateSidebarWidth(nextWidth: number) {
+  const fallbackWidth = Number.isFinite(nextWidth)
+    ? nextWidth
+    : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
+  const containerWidth = collaborateSplitRef.value?.clientWidth || 0
+  const maxWidth = containerWidth
+    ? Math.max(MIN_COLLABORATE_SIDEBAR_WIDTH, containerWidth - MIN_COLLABORATE_MAIN_WIDTH)
+    : fallbackWidth
+  return Math.round(
+    Math.min(Math.max(fallbackWidth, MIN_COLLABORATE_SIDEBAR_WIDTH), maxWidth),
+  )
+}
+
+function syncCollaborateSidebarWidth(width: number | null | undefined) {
+  const nextWidth =
+    typeof width === 'number' && Number.isFinite(width)
+      ? width
+      : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(nextWidth)
+}
+
+function setResizeCursor(active: boolean) {
+  if (active) {
+    document.body.style.userSelect = 'none'
+    document.documentElement.style.cursor = 'col-resize'
+    return
+  }
+  document.body.style.removeProperty('user-select')
+  document.documentElement.style.removeProperty('cursor')
+}
+
+function persistCollaborateSidebarWidth() {
+  context.persistWorkspaceState({
+    collaborateSidebarWidth: collaborateSidebarWidth.value,
+  })
+}
+
+function updateCollaborateSidebarWidth(clientX: number) {
+  const bounds = collaborateSplitRef.value?.getBoundingClientRect()
+  if (!bounds) return
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(clientX - bounds.left)
+}
+
+function startCollaborateResize(event: PointerEvent) {
+  if (event.button !== 0) return
+  resizingCollaborateSidebar.value = true
+  updateCollaborateSidebarWidth(event.clientX)
+  setResizeCursor(true)
+  event.preventDefault()
+}
+
+function finishCollaborateResize() {
+  if (!resizingCollaborateSidebar.value) return
+  resizingCollaborateSidebar.value = false
+  setResizeCursor(false)
+  persistCollaborateSidebarWidth()
+}
+
+function handleCollaborateResizeMove(event: PointerEvent) {
+  if (!resizingCollaborateSidebar.value) return
+  updateCollaborateSidebarWidth(event.clientX)
+}
+
+function resetCollaborateSidebarWidth() {
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
+    DEFAULT_COLLABORATE_SIDEBAR_WIDTH,
+  )
+  persistCollaborateSidebarWidth()
+}
+
+function nudgeCollaborateSidebarWidth(offset: number) {
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
+    collaborateSidebarWidth.value + offset,
+  )
+  persistCollaborateSidebarWidth()
+}
+
+function handleCollaborateViewportResize() {
+  if (resizingCollaborateSidebar.value) return
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
+    collaborateSidebarWidth.value,
+  )
+}
 
 function toCachedRemoteSession(session: DesktopSession) {
   return {
@@ -1125,6 +1272,29 @@ function inferAttachmentMimeTypeFromPath(targetPath: string) {
   return IMAGE_ATTACHMENT_MIME_TYPES[getPathExtension(targetPath)] || null
 }
 
+function inferAttachmentPreviewKind(attachment: Pick<ComposerAttachment, 'type' | 'path' | 'mimeType'>) {
+  const extension = getPathExtension(attachment.path)
+  const mimeType = String(attachment.mimeType || '').toLowerCase()
+  if (
+    attachment.type === 'image' ||
+    IMAGE_ATTACHMENT_EXTENSIONS.has(extension) ||
+    mimeType.startsWith('image/')
+  ) {
+    return 'image' satisfies AttachmentPreviewKind
+  }
+  if (PDF_ATTACHMENT_EXTENSIONS.has(extension) || mimeType.includes('pdf')) {
+    return 'pdf' satisfies AttachmentPreviewKind
+  }
+  return null
+}
+
+function getAttachmentActionLabel(attachment: Pick<ComposerAttachment, 'type' | 'path' | 'mimeType'>) {
+  const kind = inferAttachmentPreviewKind(attachment)
+  if (kind === 'image') return '点击预览图片'
+  if (kind === 'pdf') return '点击打开 PDF 阅读器'
+  return '点击下载附件'
+}
+
 /* function summarizeImageFileNames(names: string[]) {
   if (!names.length) return ''
   if (names.length <= 2) {
@@ -1341,6 +1511,18 @@ async function resolveMentionAttachments(text: string) {
   return attachments
 }
 
+function shouldPreserveCurrentSessionOnRefresh(remoteSessionKeys: string[]) {
+  if (!currentSessionKey.value || remoteSessionKeys.includes(currentSessionKey.value)) {
+    return false
+  }
+  return (
+    sending.value ||
+    awaitingRemoteReply.value ||
+    Boolean(liveRemoteReply.value) ||
+    chatMessages.value.length > 0
+  )
+}
+
 async function loadRemoteSessions() {
   remoteSessions.value = await desktopApi.cloud.listChatSessions(
     props.workspace.remoteInstanceId || '',
@@ -1350,13 +1532,15 @@ async function loadRemoteSessions() {
   )
 
   const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, localSessions.value)
-  const currentExists = remoteSessions.value.some((item) => item.sessionKey === currentSessionKey.value)
-  if (!currentExists) {
-    setCurrentSessionKeySilently(
-      (restoredKey && remoteSessions.value.some((item) => item.sessionKey === restoredKey)
-        ? restoredKey
-        : remoteSessions.value[0]?.sessionKey) || '',
-    )
+  const remoteSessionKeys = remoteSessions.value.map((item) => item.sessionKey)
+  const nextSessionKey = resolveRemoteSessionKeyAfterRefresh({
+    currentSessionKey: currentSessionKey.value,
+    restoredSessionKey: restoredKey,
+    remoteSessionKeys,
+    preserveMissingCurrentSession: shouldPreserveCurrentSessionOnRefresh(remoteSessionKeys),
+  })
+  if (nextSessionKey !== currentSessionKey.value) {
+    setCurrentSessionKeySilently(nextSessionKey)
   }
   syncSelectedSession()
 }
@@ -1416,7 +1600,7 @@ async function loadRemoteMessages() {
   if (props.workspace.remoteInstanceId !== instanceId || currentSessionKey.value !== sessionKey) {
     return
   }
-  chatMessages.value = messages
+  chatMessages.value = mergeRemoteChatMessages(messages, chatMessages.value)
   localSessions.value = sessions
   syncSelectedSession()
   void startStream(sessionKey).catch(() => {})
@@ -1782,6 +1966,73 @@ async function downloadAttachment(attachment: {
   message.success(`已下载到 ${result.savedTo}`)
 }
 
+function closeAttachmentPreview() {
+  attachmentPreview.value = {
+    visible: false,
+    loading: false,
+    error: '',
+    attachment: null,
+    content: null,
+    kind: null,
+  }
+}
+
+async function openAttachmentPreview(attachment: ComposerAttachment) {
+  if (!props.workspace.remoteInstanceId) return
+  const previewKind = inferAttachmentPreviewKind(attachment)
+  if (!previewKind) {
+    await downloadAttachment(attachment)
+    return
+  }
+
+  attachmentPreview.value = {
+    visible: true,
+    loading: true,
+    error: '',
+    attachment,
+    content: null,
+    kind: previewKind,
+  }
+
+  try {
+    const content = await desktopApi.cloud.readFile(props.workspace.remoteInstanceId, attachment.path)
+    const resolvedKind = content.kind === 'image' || content.kind === 'pdf' ? content.kind : previewKind
+    if (!content.dataUrl || (resolvedKind !== 'image' && resolvedKind !== 'pdf')) {
+      attachmentPreview.value = {
+        ...attachmentPreview.value,
+        loading: false,
+        content: null,
+        kind: previewKind,
+        error: '该附件暂不支持应用内预览，请直接下载查看。',
+      }
+      return
+    }
+    attachmentPreview.value = {
+      ...attachmentPreview.value,
+      loading: false,
+      error: '',
+      content,
+      kind: resolvedKind,
+    }
+  } catch (error) {
+    attachmentPreview.value = {
+      ...attachmentPreview.value,
+      loading: false,
+      content: null,
+      error: error instanceof Error ? error.message : '打开附件预览失败',
+    }
+  }
+}
+
+async function handleAttachmentClick(attachment: ComposerAttachment) {
+  const previewKind = inferAttachmentPreviewKind(attachment)
+  if (previewKind) {
+    await openAttachmentPreview(attachment)
+    return
+  }
+  await downloadAttachment(attachment)
+}
+
 function removeAttachment(targetPath: string) {
   pendingAttachments.value = pendingAttachments.value.filter((item) => item.path !== targetPath)
 }
@@ -2031,8 +2282,23 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => context.workspaceState.value?.collaborateSidebarWidth,
+  (width) => {
+    if (resizingCollaborateSidebar.value) return
+    syncCollaborateSidebarWidth(width)
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   unsubscribeCloud = desktopApi.cloud.onEvent(handleCloudEvent)
+  window.addEventListener('pointermove', handleCollaborateResizeMove)
+  window.addEventListener('pointerup', finishCollaborateResize)
+  window.addEventListener('pointercancel', finishCollaborateResize)
+  window.addEventListener('blur', finishCollaborateResize)
+  window.addEventListener('resize', handleCollaborateViewportResize)
+  syncCollaborateSidebarWidth(context.workspaceState.value?.collaborateSidebarWidth)
 })
 
 onBeforeUnmount(() => {
@@ -2042,6 +2308,12 @@ onBeforeUnmount(() => {
   mentionDirectoryCache.clear()
   closeHashSuggestions()
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+  window.removeEventListener('pointermove', handleCollaborateResizeMove)
+  window.removeEventListener('pointerup', finishCollaborateResize)
+  window.removeEventListener('pointercancel', finishCollaborateResize)
+  window.removeEventListener('blur', finishCollaborateResize)
+  window.removeEventListener('resize', handleCollaborateViewportResize)
+  setResizeCursor(false)
 })
 </script>
 
@@ -2091,8 +2363,14 @@ onBeforeUnmount(() => {
       </div>
     </NAlert>
 
-    <div class="flex min-h-0 flex-1 overflow-hidden">
-      <div class="flex w-[220px] shrink-0 flex-col border-r border-[var(--desktop-border)] bg-[rgba(246,241,234,0.65)]">
+    <div
+      ref="collaborateSplitRef"
+      class="flex min-h-0 flex-1 overflow-hidden"
+    >
+      <div
+        class="flex shrink-0 flex-col bg-[rgba(246,241,234,0.65)]"
+        :style="{ width: `${collaborateSidebarWidth}px` }"
+      >
         <div class="flex items-center justify-between px-3 py-3">
           <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
         </div>
@@ -2184,6 +2462,27 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <div
+        class="group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
+        :class="resizingCollaborateSidebar ? 'bg-[rgba(36,31,28,0.04)]' : ''"
+        role="separator"
+        aria-orientation="vertical"
+        tabindex="0"
+        @pointerdown="startCollaborateResize"
+        @dblclick="resetCollaborateSidebarWidth"
+        @keydown.left.prevent="nudgeCollaborateSidebarWidth(-16)"
+        @keydown.right.prevent="nudgeCollaborateSidebarWidth(16)"
+      >
+        <div
+          class="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 rounded-full transition"
+          :class="
+            resizingCollaborateSidebar
+              ? 'bg-[rgba(36,31,28,0.4)]'
+              : 'bg-[var(--desktop-border)] group-hover:bg-[rgba(36,31,28,0.32)]'
+          "
+        />
+      </div>
+
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div ref="messageViewportRef" class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4">
           <NSpin :show="loading">
@@ -2220,10 +2519,22 @@ onBeforeUnmount(() => {
                     :key="`${item.messageId}:${attachment.path}`"
                     type="button"
                     class="rounded-xl border border-current/10 px-3 py-2 text-left text-xs opacity-90 transition hover:opacity-100"
-                    @click="downloadAttachment(attachment)"
+                    @click="void handleAttachmentClick(attachment)"
                   >
-                    <div class="font-medium">{{ attachment.name }}</div>
-                    <div class="mt-1 opacity-70">{{ attachment.path }}</div>
+                    <div class="flex items-center justify-between gap-3">
+                      <div class="min-w-0 flex-1">
+                        <div class="truncate font-medium">{{ attachment.name }}</div>
+                        <div class="mt-1 truncate opacity-70">{{ attachment.path }}</div>
+                      </div>
+                      <NTag
+                        size="small"
+                        :bordered="false"
+                        :type="inferAttachmentPreviewKind(attachment) ? 'info' : 'default'"
+                      >
+                        {{ inferAttachmentPreviewKind(attachment) === 'pdf' ? 'PDF' : inferAttachmentPreviewKind(attachment) === 'image' ? '图片' : '文件' }}
+                      </NTag>
+                    </div>
+                    <div class="mt-2 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
                   </button>
                 </div>
                 <div class="mt-2 text-xs opacity-60">{{ formatTime(item.createdAt) }}</div>
@@ -2496,6 +2807,21 @@ onBeforeUnmount(() => {
                 <DesktopIcon name="paperclip" :size="15" />
               </template>
             </NButton>
+            <NTooltip v-if="currentModelIndicator" trigger="hover">
+              <template #trigger>
+                <div
+                  class="flex min-w-0 max-w-[280px] items-center gap-2 rounded-full border border-[var(--desktop-border)] bg-[var(--desktop-panel)] px-2.5 py-1 text-xs text-[var(--desktop-soft)]"
+                >
+                  <span class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.16em]">
+                    模型
+                  </span>
+                  <span class="truncate text-[var(--desktop-text)]">
+                    {{ currentModelIndicator.label }}
+                  </span>
+                </div>
+              </template>
+              {{ currentModelIndicator.title }}
+            </NTooltip>
             <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
               {{ composerStatusText }}
             </div>
@@ -2532,5 +2858,94 @@ onBeforeUnmount(() => {
       danger
       @confirm="confirmDeleteSession"
     />
+
+    <NModal
+      :show="attachmentPreview.visible"
+      preset="card"
+      :style="{ width: 'min(1120px, calc(100vw - 48px))' }"
+      :mask-closable="true"
+      :bordered="false"
+      @update:show="(value) => { if (!value) closeAttachmentPreview() }"
+    >
+      <template #header>
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="truncate text-sm font-semibold text-[var(--desktop-text)]">
+            {{ attachmentPreview.attachment?.name || '附件预览' }}
+          </span>
+          <NTag v-if="attachmentPreview.kind" size="small" :bordered="false" type="info">
+            {{ attachmentPreview.kind === 'pdf' ? 'PDF 阅读器' : '图片预览' }}
+          </NTag>
+        </div>
+      </template>
+
+      <div class="desktop-collab-preview-shell">
+        <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
+          <span class="truncate">{{ attachmentPreview.attachment?.path || '' }}</span>
+          <NButton
+            v-if="attachmentPreview.attachment"
+            size="small"
+            secondary
+            @click="void downloadAttachment(attachmentPreview.attachment)"
+          >
+            下载
+          </NButton>
+        </div>
+
+        <NSpin :show="attachmentPreview.loading" class="desktop-collab-preview-spin">
+          <div
+            v-if="attachmentPreview.error"
+            class="desktop-panel-muted flex min-h-[420px] items-center justify-center rounded-[24px] border-dashed px-6 text-center text-sm text-[var(--desktop-muted)]"
+          >
+            {{ attachmentPreview.error }}
+          </div>
+          <div
+            v-else-if="attachmentPreview.kind === 'image' && attachmentPreview.content?.dataUrl"
+            class="min-h-[420px] h-[72vh]"
+          >
+            <DesktopImageViewer
+              :src="attachmentPreview.content.dataUrl"
+              :alt="attachmentPreview.attachment?.name || '附件图片'"
+            />
+          </div>
+          <div
+            v-else-if="attachmentPreview.kind === 'pdf' && attachmentPreview.content?.dataUrl"
+            class="overflow-hidden rounded-[24px] border border-[var(--desktop-border)] bg-white"
+          >
+            <iframe
+              :src="attachmentPreview.content.dataUrl"
+              class="desktop-collab-preview-frame"
+              title="PDF 阅读器"
+            />
+          </div>
+          <div
+            v-else
+            class="desktop-panel-muted flex min-h-[420px] items-center justify-center rounded-[24px] border-dashed px-6 text-center text-sm text-[var(--desktop-muted)]"
+          >
+            该附件暂不支持应用内预览，请直接下载查看。
+          </div>
+        </NSpin>
+      </div>
+    </NModal>
   </div>
 </template>
+
+<style scoped>
+.desktop-collab-preview-shell {
+  min-height: 0;
+}
+
+:deep(.desktop-collab-preview-spin > .n-spin-container) {
+  min-height: 420px;
+}
+
+:deep(.desktop-collab-preview-spin > .n-spin-container > .n-spin-content) {
+  min-height: 420px;
+}
+
+.desktop-collab-preview-frame {
+  display: block;
+  width: 100%;
+  height: min(72vh, 860px);
+  border: 0;
+}
+</style>

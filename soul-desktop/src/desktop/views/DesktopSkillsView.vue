@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -33,6 +33,39 @@ interface CatalogEntry {
   missingEnv: string[]
   osMismatch: boolean
 }
+
+interface DiscoveredInstalledSkill {
+  slug: string
+  path: string
+  sourceRoot: string
+  updatedAt: string
+}
+
+interface InstalledSkillEntry {
+  key: string
+  kind: 'remote' | 'discovered'
+  skillId: string
+  slug: string
+  displayName: string
+  description: string
+  category: string
+  enabled: boolean
+  installState?: string
+  runtimeStatus?: string | null
+  release?: DesktopRemoteSkillReleaseSummary | null
+  installedAt: string
+  lastSyncedAt?: string | null
+  lastError?: string | null
+  sourcePaths: string[]
+  remoteItem?: DesktopRemoteInstanceSkill
+  skill?: DesktopRemoteSkillCatalogItem | null
+}
+
+const installedSkillDiscoveryRoots = [
+  '/app/skills',
+  '/home/node/.openclaw/workspace/skills',
+] as const
+const installedSkillPollIntervalMs = 60_000
 
 const router = useRouter()
 const message = useMessage()
@@ -103,6 +136,7 @@ const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
 const genericCatalog = ref<DesktopRemoteSkillCatalogItem[]>([])
 const instanceCatalog = ref<DesktopRemoteInstanceSkillCatalogItem[]>([])
 const installedSkills = ref<DesktopRemoteInstanceSkill[]>([])
+const discoveredInstalledSkills = ref<DiscoveredInstalledSkill[]>([])
 const activeView = ref<SkillsCenterView>('catalog')
 const selectedInstanceId = ref('')
 const searchQuery = ref('')
@@ -179,6 +213,103 @@ const installedBySkillId = computed(() => {
   return mapping
 })
 
+const catalogSkillById = computed(() => {
+  const mapping = new Map<string, DesktopRemoteSkillCatalogItem>()
+  genericCatalog.value.forEach((skill) => {
+    mapping.set(skill.id, skill)
+  })
+  instanceCatalog.value.forEach((item) => {
+    mapping.set(item.skill.id, item.skill)
+  })
+  return mapping
+})
+
+const catalogSkillBySlug = computed(() => {
+  const mapping = new Map<string, DesktopRemoteSkillCatalogItem>()
+  catalogSkillById.value.forEach((skill) => {
+    if (skill.slug) {
+      mapping.set(skill.slug, skill)
+    }
+  })
+  return mapping
+})
+
+const discoveredSkillPathsBySlug = computed(() => {
+  const mapping = new Map<string, string[]>()
+  discoveredInstalledSkills.value.forEach((item) => {
+    const current = mapping.get(item.slug) || []
+    current.push(item.path)
+    mapping.set(item.slug, current)
+  })
+  return mapping
+})
+
+const installedSkillEntries = computed<InstalledSkillEntry[]>(() => {
+  const entries: InstalledSkillEntry[] = []
+  const remoteSlugs = new Set<string>()
+
+  installedSkills.value.forEach((item) => {
+    const resolvedSkill = item.skill ?? catalogSkillById.value.get(item.skillId) ?? null
+    const slug = resolvedSkill?.slug || ''
+    if (slug) {
+      remoteSlugs.add(slug)
+    }
+    entries.push({
+      key: item.id,
+      kind: 'remote',
+      skillId: item.skillId,
+      slug,
+      displayName: resolvedSkill?.displayName ?? item.skillId,
+      description: resolvedSkill?.description || '暂无描述',
+      category: resolvedSkill?.category || '',
+      enabled: item.enabled,
+      installState: item.installState,
+      runtimeStatus: item.runtimeStatus,
+      release: item.release ?? null,
+      installedAt: item.installedAt,
+      lastSyncedAt: item.lastSyncedAt,
+      lastError: item.lastError,
+      sourcePaths: slug ? discoveredSkillPathsBySlug.value.get(slug) || [] : [],
+      remoteItem: item,
+      skill: resolvedSkill,
+    })
+  })
+
+  discoveredSkillPathsBySlug.value.forEach((paths, slug) => {
+    if (remoteSlugs.has(slug)) return
+    const matchedSkill = catalogSkillBySlug.value.get(slug) ?? null
+    const latestUpdatedAt = discoveredInstalledSkills.value
+      .filter((item) => item.slug === slug)
+      .map((item) => item.updatedAt)
+      .sort()
+      .pop() || ''
+
+    entries.push({
+      key: `discovered:${slug}`,
+      kind: 'discovered',
+      skillId: matchedSkill?.id ?? slug,
+      slug,
+      displayName: matchedSkill?.displayName ?? slug,
+      description: matchedSkill?.description || '已从实例目录发现，但云端还没有返回对应的安装记录。',
+      category: matchedSkill?.category || '',
+      enabled: false,
+      installState: '目录发现',
+      runtimeStatus: null,
+      release: null,
+      installedAt: latestUpdatedAt,
+      lastSyncedAt: null,
+      lastError: null,
+      sourcePaths: paths,
+      skill: matchedSkill,
+    })
+  })
+
+  return entries.sort((left, right) => {
+    if (left.kind !== right.kind) return left.kind === 'remote' ? -1 : 1
+    return String(right.installedAt || '').localeCompare(String(left.installedAt || ''))
+  })
+})
+
 const filteredCatalogEntries = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
   return catalogEntries.value.filter((entry) => {
@@ -197,16 +328,18 @@ const filteredCatalogEntries = computed(() => {
   })
 })
 
-const filteredInstalledSkills = computed(() => {
+const filteredInstalledEntries = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
-  return installedSkills.value.filter((item) => {
-    const category = item.skill?.category || ''
+  return installedSkillEntries.value.filter((item) => {
+    const category = item.category || ''
     if (selectedCategory.value && category !== selectedCategory.value) return false
     if (!query) return true
     const haystack = [
-      item.skill?.displayName || item.skillId,
-      item.skill?.slug || '',
-      item.skill?.description || '',
+      item.displayName,
+      item.slug,
+      item.skillId,
+      item.description,
+      ...item.sourcePaths,
     ]
       .join(' ')
       .toLowerCase()
@@ -222,8 +355,10 @@ const blockedCatalogCount = computed(() =>
   catalogEntries.value.filter((entry) => entry.compatible === false).length,
 )
 
+const installedSkillCount = computed(() => installedSkillEntries.value.length)
+
 const enabledInstalledCount = computed(() =>
-  installedSkills.value.filter((item) => item.enabled).length,
+  installedSkillEntries.value.filter((item) => item.kind === 'remote' && item.enabled).length,
 )
 
 const catalogEmptyDescription = computed(() => {
@@ -239,7 +374,7 @@ const catalogEmptyDescription = computed(() => {
 
 const installedEmptyDescription = computed(() => {
   if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看已安装技能'
-  if (!filteredInstalledSkills.value.length && (searchQuery.value || selectedCategory.value)) {
+  if (!filteredInstalledEntries.value.length && (searchQuery.value || selectedCategory.value)) {
     return '没有匹配当前筛选条件的已安装技能'
   }
   return '当前实例还没有安装任何技能'
@@ -260,10 +395,12 @@ const currentViewDescription = computed(() => {
 })
 
 const currentViewCount = computed(() => {
-  if (activeView.value === 'installed') return filteredInstalledSkills.value.length
+  if (activeView.value === 'installed') return filteredInstalledEntries.value.length
   if (activeView.value === 'catalog') return filteredCatalogEntries.value.length
   return 0
 })
+
+let installedSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
 
 function readStoredTargetId() {
   try {
@@ -374,23 +511,60 @@ async function loadCatalog() {
   genericCatalog.value = await desktopApi.cloud.listSkills()
 }
 
-async function loadTargetSkills(instanceId: string) {
+async function discoverInstalledSkills(instanceId: string) {
+  const normalizedInstanceId = normalizeInstanceId(instanceId)
+  if (!normalizedInstanceId) return []
+
+  const discoveredGroups = await Promise.all(
+    installedSkillDiscoveryRoots.map(async (root) => {
+      try {
+        const entries = await desktopApi.cloud.listFiles(normalizedInstanceId, root)
+        return entries
+          .filter((entry) => entry.isDir)
+          .map((entry) => ({
+            slug: entry.name,
+            path: entry.relativePath || `${root.replace(/\/+$/, '')}/${entry.name}`,
+            sourceRoot: root,
+            updatedAt: entry.updatedAt,
+          }))
+      } catch {
+        return []
+      }
+    }),
+  )
+
+  const deduped = new Map<string, DiscoveredInstalledSkill>()
+  discoveredGroups.flat().forEach((item) => {
+    deduped.set(`${item.slug}:${item.path}`, item)
+  })
+  return [...deduped.values()]
+}
+
+async function loadTargetSkills(instanceId: string, options: { silent?: boolean } = {}) {
   const normalized = normalizeInstanceId(instanceId)
   if (!normalized) {
     instanceCatalog.value = []
     installedSkills.value = []
+    discoveredInstalledSkills.value = []
     return
   }
-  targetLoading.value = true
+  if (!options.silent) {
+    targetLoading.value = true
+  }
   try {
-    const [catalog, installed] = await Promise.all([
+    const [catalog, installed, discovered] = await Promise.all([
       desktopApi.cloud.listInstanceSkillCatalog(normalized),
       desktopApi.cloud.listInstanceSkills(normalized),
+      discoverInstalledSkills(normalized),
     ])
+    if (normalizeInstanceId(selectedInstanceId.value) !== normalized) return
     instanceCatalog.value = catalog
     installedSkills.value = installed
+    discoveredInstalledSkills.value = discovered
   } finally {
-    targetLoading.value = false
+    if (!options.silent) {
+      targetLoading.value = false
+    }
   }
 }
 
@@ -411,6 +585,7 @@ async function load() {
       genericCatalog.value = []
       instanceCatalog.value = []
       installedSkills.value = []
+      discoveredInstalledSkills.value = []
       selectedInstanceId.value = ''
       return
     }
@@ -428,6 +603,7 @@ async function load() {
     } else {
       instanceCatalog.value = []
       installedSkills.value = []
+      discoveredInstalledSkills.value = []
     }
   } catch (error) {
     message.error(error instanceof Error ? error.message : '加载技能中心失败')
@@ -453,6 +629,33 @@ async function refreshSkills() {
   } finally {
     loading.value = false
   }
+}
+
+async function refreshInstalledDiscovery() {
+  if (!selectedWorkspaceSummary.value) return
+  try {
+    await loadTargetSkills(selectedInstanceId.value)
+    message.success('已刷新实例目录中的技能发现结果')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '刷新安装发现失败')
+  }
+}
+
+function stopInstalledSkillPolling() {
+  if (installedSkillPollTimer !== null) {
+    window.clearInterval(installedSkillPollTimer)
+    installedSkillPollTimer = null
+  }
+}
+
+function startInstalledSkillPolling() {
+  stopInstalledSkillPolling()
+  const normalizedInstanceId = normalizeInstanceId(selectedInstanceId.value)
+  if (!isLoggedIn.value || !normalizedInstanceId) return
+  installedSkillPollTimer = window.setInterval(() => {
+    if (loading.value || targetLoading.value) return
+    void loadTargetSkills(normalizedInstanceId).catch(() => {})
+  }, installedSkillPollIntervalMs)
 }
 
 async function handleInstall(entry: CatalogEntry) {
@@ -541,8 +744,26 @@ watch(selectedInstanceId, async (value, oldValue) => {
   }
 })
 
+watch(
+  () => activeView.value,
+  (view, previousView) => {
+    if (view !== 'installed' || view === previousView) return
+    const normalized = normalizeInstanceId(selectedInstanceId.value)
+    if (!ready.value || !isLoggedIn.value || !normalized) return
+    void loadTargetSkills(normalized, { silent: true }).catch(() => {})
+  },
+)
+
+watch([isLoggedIn, selectedInstanceId], () => {
+  startInstalledSkillPolling()
+})
+
 onMounted(() => {
   void load()
+})
+
+onBeforeUnmount(() => {
+  stopInstalledSkillPolling()
 })
 </script>
 
@@ -618,7 +839,7 @@ onMounted(() => {
                 </div>
                 <div class="skills-side-stat">
                   <div class="skills-side-stat-label">Installed</div>
-                  <div class="skills-side-stat-value">{{ installedSkills.length }}</div>
+                  <div class="skills-side-stat-value">{{ installedSkillCount }}</div>
                   <div class="skills-side-stat-copy">{{ enabledInstalledCount }} 个已启用</div>
                 </div>
               </div>
@@ -648,6 +869,16 @@ onMounted(() => {
                 <div class="flex flex-wrap items-center justify-end gap-2 text-xs text-[var(--desktop-soft)]">
                   <span v-if="activeView === 'catalog' || activeView === 'installed'">{{ currentViewCount }} 条</span>
                   <span v-if="selectedWorkspaceSummary">实例 {{ selectedWorkspaceSummary.workspace.name }}</span>
+                  <NButton
+                    v-if="activeView === 'installed'"
+                    size="small"
+                    secondary
+                    :loading="targetLoading"
+                    :disabled="!selectedWorkspaceSummary"
+                    @click="refreshInstalledDiscovery"
+                  >
+                    刷新安装发现
+                  </NButton>
                 </div>
                 <div
                   v-if="activeView === 'catalog' || activeView === 'installed'"
@@ -809,27 +1040,33 @@ onMounted(() => {
                   class="desktop-scrollbar min-h-0 h-full overflow-y-auto overflow-x-hidden pr-1"
                 >
                   <NEmpty
-                    v-if="filteredInstalledSkills.length === 0"
+                    v-if="filteredInstalledEntries.length === 0"
                     class="mt-14"
                     :description="installedEmptyDescription"
                   />
                   <div v-else class="flex flex-col gap-3">
                     <article
-                      v-for="item in filteredInstalledSkills"
-                      :key="item.id"
+                      v-for="item in filteredInstalledEntries"
+                      :key="item.key"
                       class="skills-card"
                     >
                       <div class="flex flex-wrap items-start justify-between gap-4">
                         <div class="min-w-0 flex-1">
                           <div class="flex flex-wrap items-center gap-2">
                             <div class="truncate text-[15px] font-semibold text-slate-900">
-                              {{ item.skill?.displayName ?? item.skillId }}
+                              {{ item.displayName }}
                             </div>
-                            <NTag size="small" :type="item.enabled ? 'success' : 'default'">
-                              {{ item.enabled ? '启用中' : '已停用' }}
+                            <NTag
+                              size="small"
+                              :type="item.kind === 'remote' ? (item.enabled ? 'success' : 'default') : 'warning'"
+                            >
+                              {{ item.kind === 'remote' ? (item.enabled ? '启用中' : '已停用') : '目录发现' }}
                             </NTag>
                             <NTag v-if="item.installState" size="small" :bordered="false">
                               {{ item.installState }}
+                            </NTag>
+                            <NTag v-if="item.category" size="small" :bordered="false">
+                              {{ categoryLabel[item.category] ?? item.category }}
                             </NTag>
                             <NTag
                               v-if="item.runtimeStatus"
@@ -841,7 +1078,7 @@ onMounted(() => {
                           </div>
 
                           <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
-                            {{ item.skill?.description || '暂无描述' }}
+                            {{ item.description }}
                           </div>
 
                           <div class="mt-3 flex flex-wrap gap-2 text-xs text-[var(--desktop-soft)]">
@@ -851,32 +1088,50 @@ onMounted(() => {
                             <span v-if="item.lastSyncedAt">最近同步 {{ formatDateTime(item.lastSyncedAt) }}</span>
                           </div>
 
-                          <div v-if="item.lastError" class="mt-3 rounded-2xl bg-rose-50 px-3 py-3 text-xs leading-6 text-rose-900">
+                          <div
+                            v-if="item.sourcePaths.length"
+                            class="mt-3 rounded-2xl bg-slate-50 px-3 py-3 text-xs leading-6 text-[var(--desktop-muted)]"
+                          >
+                            发现目录：{{ item.sourcePaths.join('、') }}
+                          </div>
+
+                          <div
+                            v-if="item.lastError"
+                            class="mt-3 rounded-2xl bg-rose-50 px-3 py-3 text-xs leading-6 text-rose-900"
+                          >
                             {{ item.lastError }}
                           </div>
                         </div>
 
                         <div class="flex min-w-[220px] flex-col items-end gap-3">
-                          <div class="flex items-center gap-2">
-                            <span class="text-xs text-[var(--desktop-muted)]">启用</span>
-                            <NSwitch
-                              :value="item.enabled"
-                              size="small"
-                              :loading="togglingSkillId === item.id"
-                              @update:value="handleToggleEnabled(item)"
-                            />
-                          </div>
-                          <div class="flex flex-wrap justify-end gap-2">
-                            <NButton size="small" secondary @click="openConfigModal(item)">配置</NButton>
-                            <NButton
-                              size="small"
-                              type="error"
-                              ghost
-                              :disabled="item.skill?.isBuiltin"
-                              @click="uninstallingSkill = item"
-                            >
-                              卸载
-                            </NButton>
+                          <template v-if="item.remoteItem">
+                            <div class="flex items-center gap-2">
+                              <span class="text-xs text-[var(--desktop-muted)]">启用</span>
+                              <NSwitch
+                                :value="item.enabled"
+                                size="small"
+                                :loading="togglingSkillId === item.remoteItem.id"
+                                @update:value="handleToggleEnabled(item.remoteItem)"
+                              />
+                            </div>
+                            <div class="flex flex-wrap justify-end gap-2">
+                              <NButton size="small" secondary @click="openConfigModal(item.remoteItem)">配置</NButton>
+                              <NButton
+                                size="small"
+                                type="error"
+                                ghost
+                                :disabled="item.skill?.isBuiltin"
+                                @click="uninstallingSkill = item.remoteItem"
+                              >
+                                卸载
+                              </NButton>
+                            </div>
+                          </template>
+                          <div
+                            v-else
+                            class="max-w-[220px] rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
+                          >
+                            仅从实例目录发现，等待平台同步安装记录后再开放启停、配置和卸载。
                           </div>
                         </div>
                       </div>

@@ -29,6 +29,7 @@ import type {
 } from '../types'
 import { buildModelOptions, getFirstAvailableModelId, resolveModelConfig } from '../utils/model-catalog'
 import { deriveRunState } from '../utils/runtime-state.mjs'
+import { useDesktopWorkspaceContext } from '../workspace/context'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 
 const props = defineProps<{
@@ -43,7 +44,11 @@ const emit = defineEmits<{
   (e: 'openFile', relativePath: string): void
 }>()
 
+const context = useDesktopWorkspaceContext()
 const message = useMessage()
+const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 148
+const MIN_COLLABORATE_SIDEBAR_WIDTH = 120
+const MIN_COLLABORATE_MAIN_WIDTH = 560
 const settings = ref<DesktopSettings | null>(null)
 const sessions = ref<DesktopSession[]>([])
 const sessionMessages = ref<DesktopMessage[]>([])
@@ -70,6 +75,9 @@ const renameSessionVisible = ref(false)
 const renameSessionTitle = ref('')
 const deleteSessionVisible = ref(false)
 const liveAssistantMessage = ref('')
+const collaborateSplitRef = ref<HTMLElement | null>(null)
+const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
+const resizingCollaborateSidebar = ref(false)
 const pendingTool = ref<{
   runId: string
   toolCallId: string
@@ -137,6 +145,90 @@ function formatEventLabel(event: DesktopRuntimeEvent) {
   const title = String(event.payload.title || '')
   const detail = String(event.payload.detail || event.payload.summary || '')
   return [title || event.type, detail].filter(Boolean).join(' · ')
+}
+
+function clampCollaborateSidebarWidth(nextWidth: number) {
+  const fallbackWidth = Number.isFinite(nextWidth)
+    ? nextWidth
+    : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
+  const containerWidth = collaborateSplitRef.value?.clientWidth || 0
+  const maxWidth = containerWidth
+    ? Math.max(MIN_COLLABORATE_SIDEBAR_WIDTH, containerWidth - MIN_COLLABORATE_MAIN_WIDTH)
+    : fallbackWidth
+  return Math.round(
+    Math.min(Math.max(fallbackWidth, MIN_COLLABORATE_SIDEBAR_WIDTH), maxWidth),
+  )
+}
+
+function syncCollaborateSidebarWidth(width: number | null | undefined) {
+  const nextWidth =
+    typeof width === 'number' && Number.isFinite(width)
+      ? width
+      : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(nextWidth)
+}
+
+function setResizeCursor(active: boolean) {
+  if (active) {
+    document.body.style.userSelect = 'none'
+    document.documentElement.style.cursor = 'col-resize'
+    return
+  }
+  document.body.style.removeProperty('user-select')
+  document.documentElement.style.removeProperty('cursor')
+}
+
+function persistCollaborateSidebarWidth() {
+  context.persistWorkspaceState({
+    collaborateSidebarWidth: collaborateSidebarWidth.value,
+  })
+}
+
+function updateCollaborateSidebarWidth(clientX: number) {
+  const bounds = collaborateSplitRef.value?.getBoundingClientRect()
+  if (!bounds) return
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(clientX - bounds.left)
+}
+
+function startCollaborateResize(event: PointerEvent) {
+  if (event.button !== 0) return
+  resizingCollaborateSidebar.value = true
+  updateCollaborateSidebarWidth(event.clientX)
+  setResizeCursor(true)
+  event.preventDefault()
+}
+
+function finishCollaborateResize() {
+  if (!resizingCollaborateSidebar.value) return
+  resizingCollaborateSidebar.value = false
+  setResizeCursor(false)
+  persistCollaborateSidebarWidth()
+}
+
+function handleCollaborateResizeMove(event: PointerEvent) {
+  if (!resizingCollaborateSidebar.value) return
+  updateCollaborateSidebarWidth(event.clientX)
+}
+
+function resetCollaborateSidebarWidth() {
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
+    DEFAULT_COLLABORATE_SIDEBAR_WIDTH,
+  )
+  persistCollaborateSidebarWidth()
+}
+
+function nudgeCollaborateSidebarWidth(offset: number) {
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
+    collaborateSidebarWidth.value + offset,
+  )
+  persistCollaborateSidebarWidth()
+}
+
+function handleCollaborateViewportResize() {
+  if (resizingCollaborateSidebar.value) return
+  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
+    collaborateSidebarWidth.value,
+  )
 }
 
 function patchCurrentRun(patch: Partial<DesktopRun>) {
@@ -435,19 +527,46 @@ watch(
   },
 )
 
+watch(
+  () => context.workspaceState.value?.collaborateSidebarWidth,
+  (width) => {
+    if (resizingCollaborateSidebar.value) return
+    syncCollaborateSidebarWidth(width)
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   unsubscribeRuntime = desktopApi.runtime.onEvent(handleRuntimeEvent)
+  window.addEventListener('pointermove', handleCollaborateResizeMove)
+  window.addEventListener('pointerup', finishCollaborateResize)
+  window.addEventListener('pointercancel', finishCollaborateResize)
+  window.addEventListener('blur', finishCollaborateResize)
+  window.addEventListener('resize', handleCollaborateViewportResize)
+  syncCollaborateSidebarWidth(context.workspaceState.value?.collaborateSidebarWidth)
 })
 
 onBeforeUnmount(() => {
   unsubscribeRuntime?.()
+  window.removeEventListener('pointermove', handleCollaborateResizeMove)
+  window.removeEventListener('pointerup', finishCollaborateResize)
+  window.removeEventListener('pointercancel', finishCollaborateResize)
+  window.removeEventListener('blur', finishCollaborateResize)
+  window.removeEventListener('resize', handleCollaborateViewportResize)
+  setResizeCursor(false)
 })
 </script>
 
 <template>
-  <div class="desktop-panel-strong flex h-full min-h-0 overflow-hidden">
+  <div
+    ref="collaborateSplitRef"
+    class="desktop-panel-strong flex h-full min-h-0 overflow-hidden"
+  >
     <!-- 左侧会话列表 -->
-    <div class="flex w-[148px] shrink-0 flex-col border-r border-[var(--desktop-border)] bg-[#f5f0e9]/80">
+    <div
+      class="flex shrink-0 flex-col bg-[#f5f0e9]/80"
+      :style="{ width: `${collaborateSidebarWidth}px` }"
+    >
       <div class="border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex items-center gap-1.5">
           <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Sessions</span>
@@ -484,6 +603,27 @@ onBeforeUnmount(() => {
           <NEmpty v-if="!filteredSessions.length" description="还没有会话" />
         </div>
       </NScrollbar>
+    </div>
+
+    <div
+      class="group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
+      :class="resizingCollaborateSidebar ? 'bg-[#1d2630]/[0.04]' : ''"
+      role="separator"
+      aria-orientation="vertical"
+      tabindex="0"
+      @pointerdown="startCollaborateResize"
+      @dblclick="resetCollaborateSidebarWidth"
+      @keydown.left.prevent="nudgeCollaborateSidebarWidth(-16)"
+      @keydown.right.prevent="nudgeCollaborateSidebarWidth(16)"
+    >
+      <div
+        class="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 rounded-full transition"
+        :class="
+          resizingCollaborateSidebar
+            ? 'bg-[#1d2630]/45'
+            : 'bg-[var(--desktop-border)] group-hover:bg-[#1d2630]/35'
+        "
+      />
     </div>
 
     <!-- 右侧：会话详情 + 消息流 -->

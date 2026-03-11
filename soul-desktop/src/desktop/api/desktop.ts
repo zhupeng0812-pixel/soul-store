@@ -232,6 +232,8 @@ export const desktopApi = {
     deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),
     uploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) => bridge().cloud.uploadFiles(instanceId, localPaths, targetDir),
     downloadFile: (instanceId: string, relativePath: string, targetDir: string) => bridge().cloud.downloadFile(instanceId, relativePath, targetDir),
+    openOfficeDocument: (instanceId: string, relativePath: string) =>
+      requireCloudMethod('openOfficeDocument')(instanceId, relativePath),
     listRemoteInstanceModels: (instanceId: string) =>
       requireCloudMethod('listRemoteInstanceModels')(instanceId),
     listChatSessions: (instanceId: string) => bridge().cloud.listChatSessions(instanceId),

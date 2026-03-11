@@ -93,6 +93,11 @@ import {
   deleteRemoteFile,
 } from './cloud-manager.mjs'
 import { exportDesktopHandoff } from './handoff-manager.mjs'
+import {
+  disposeOfficeSyncSessions,
+  openRemoteOfficeDocument,
+  setOfficeSyncEventBroadcaster,
+} from './office-sync-manager.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -586,6 +591,9 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:upload-files', (_event, instanceId, localPaths, targetDir) => uploadRemoteFiles(instanceId, localPaths, targetDir))
   ipcMain.handle('desktop:cloud:download-file', (_event, instanceId, relativePath, targetDir) => downloadRemoteFile(instanceId, relativePath, targetDir))
+  ipcMain.handle('desktop:cloud:open-office-document', (_event, instanceId, relativePath) =>
+    openRemoteOfficeDocument(instanceId, relativePath),
+  )
   ipcMain.handle('desktop:cloud:list-instance-models', (_event, instanceId) => listRemoteInstanceModels(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-sessions', (_event, instanceId) => listRemoteChatSessions(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-messages', (_event, instanceId, sessionKey) => listRemoteChatMessages(instanceId, sessionKey))
@@ -628,6 +636,9 @@ if (gotSingleInstanceLock) {
     setCloudEventBroadcaster((event) => {
       mainWindow?.webContents.send('desktop:cloud:event', event)
     })
+    setOfficeSyncEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:cloud:event', event)
+    })
     createMainWindow()
 
     app.on('activate', () => {
@@ -642,6 +653,7 @@ if (gotSingleInstanceLock) {
 
 app.on('before-quit', () => {
   markAppExitClean().catch(() => {})
+  disposeOfficeSyncSessions().catch(() => {})
 })
 
 app.on('window-all-closed', () => {

@@ -110,7 +110,9 @@ function updateSelectedEntry(entry: DesktopFileEntry | null) {
   selectedEntry.value = entry
   if (entry && !entry.isDir) {
     updateSelectedFile(entry.relativePath)
+    return
   }
+  updateSelectedFile(null)
 }
 
 async function hydrateRemoteWorkspaceSummary(

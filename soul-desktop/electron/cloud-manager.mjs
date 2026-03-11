@@ -14,6 +14,12 @@ import {
   upsertRemoteWorkspace,
   writeState,
 } from './state.mjs'
+import { normalizeRemoteRootEntry } from '../src/desktop/utils/remote-files.mjs'
+import {
+  describeRemoteWorkspaceSessionMismatch,
+  findRemoteWorkspaceForSession,
+  unwrapRemoteCollectionItems,
+} from '../src/desktop/utils/remote-workspace.mjs'
 
 const ACCESS_KEY = 'desktop_cloud_access_token'
 const REFRESH_KEY = 'desktop_cloud_refresh_token'
@@ -340,15 +346,7 @@ function parseEntries(data, parentPath = '') {
     }))
   }
   if (Array.isArray(data.paths)) {
-    return data.paths.map((entry) => {
-      const value = typeof entry === 'string' ? entry : entry?.path || entry?.name || ''
-      return {
-        name: value.split('/').filter(Boolean).pop() || value,
-        path: value,
-        isDir: true,
-        size: 0,
-      }
-    })
+    return data.paths.map((entry) => normalizeRemoteRootEntry(entry))
   }
   if (Array.isArray(data)) {
     return data.map((entry) => ({
@@ -386,6 +384,28 @@ function guessPreviewKind(name) {
   return 'binary'
 }
 
+function inferBinaryPreviewMimeType(name, kind, contentType = '') {
+  const normalizedContentType = String(contentType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+  if (kind === 'pdf') {
+    if (normalizedContentType.includes('application/pdf')) return normalizedContentType
+    return 'application/pdf'
+  }
+  if (normalizedContentType.startsWith('image/')) {
+    return normalizedContentType
+  }
+
+  const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  if (lower.endsWith('.gif')) return 'image/gif'
+  if (lower.endsWith('.svg')) return 'image/svg+xml'
+  return normalizedContentType || 'application/octet-stream'
+}
+
 function encodePath(targetPath) {
   return String(targetPath || '')
     .split('/')
@@ -411,6 +431,47 @@ async function ensureWorkspaceForInstance(instanceId) {
   )
   if (!found) throw new Error('远程实例不存在或不可见')
   return found.workspace
+}
+
+async function ensureWorkspaceForCurrentCloudSession(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const auth = await getCloudAuthContext()
+  const sessionScope = {
+    serverOrigin: normalizeServerUrl(auth.serverUrl || ''),
+    accountId: String(auth.user?.id || '').trim(),
+  }
+  const state = await readState()
+  const cachedWorkspace = findRemoteWorkspaceForSession(
+    state.workspaces,
+    normalizedInstanceId,
+    sessionScope,
+  )
+  if (cachedWorkspace) {
+    return cachedWorkspace
+  }
+
+  const cachedCandidates = state.workspaces.filter(
+    (item) =>
+      item.workspaceType === 'remote_shell' &&
+      normalizeInstanceId(item.remoteInstanceId) === normalizedInstanceId,
+  )
+  const list = await listRemoteWorkspaces()
+  const found = list.find(
+    (item) => normalizeInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId,
+  )
+  if (found) {
+    return found.workspace
+  }
+
+  const mismatchedWorkspace =
+    cachedCandidates.find((item) =>
+      Boolean(describeRemoteWorkspaceSessionMismatch(item, sessionScope)),
+    ) || null
+  if (mismatchedWorkspace) {
+    throw new Error(describeRemoteWorkspaceSessionMismatch(mismatchedWorkspace, sessionScope))
+  }
+
+  throw new Error('远程实例不存在或当前账号不可见')
 }
 
 async function syncRemoteSessionsToState(workspaceId, payloads) {
@@ -758,7 +819,7 @@ export async function deleteRemoteInstanceRequest(requestId) {
 export async function listRemoteWorkspaces() {
   const auth = await getCloudAuthContext()
   if (!auth.serverUrl) return []
-  const items = await fetchJson('/api/v1/shells/openclaw/list')
+  const items = unwrapRemoteCollectionItems(await fetchJson('/api/v1/shells/openclaw/list'))
   const summaries = await Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, auth)))
   await pruneMissingRemoteWorkspaces(summaries, auth)
   return summaries
@@ -880,27 +941,27 @@ export async function readRemoteFile(instanceId, relativePath) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
-  if (contentType.includes('application/pdf')) {
+  const previewKind = guessPreviewKind(relativePath)
+  const resolvedBinaryKind = contentType.includes('application/pdf')
+    ? 'pdf'
+    : contentType.startsWith('image/') || previewKind === 'image'
+      ? 'image'
+      : previewKind === 'pdf'
+        ? 'pdf'
+        : null
+
+  if (resolvedBinaryKind) {
     const buffer = Buffer.from(await response.arrayBuffer())
     return {
-      kind: 'pdf',
+      kind: resolvedBinaryKind,
       size: buffer.length,
-      mimeType: contentType,
-      dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
-    }
-  }
-  if (contentType.startsWith('image/')) {
-    const buffer = Buffer.from(await response.arrayBuffer())
-    return {
-      kind: 'image',
-      size: buffer.length,
-      mimeType: contentType,
-      dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
+      mimeType: inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType),
+      dataUrl: `data:${inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)};base64,${buffer.toString('base64')}`,
     }
   }
   const text = await response.text()
   return {
-    kind: guessPreviewKind(relativePath),
+    kind: previewKind,
     size: text.length,
     content: text,
   }
@@ -922,7 +983,7 @@ export async function writeRemoteFile(instanceId, relativePath, content) {
   if (!response.ok) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
-  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
   await upsertActionRecord({
     workspaceId: workspace.workspaceId,
     scope: 'remote',
@@ -982,7 +1043,7 @@ export async function deleteRemoteFile(instanceId, relativePath) {
   if (!response.ok) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
-  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
   await upsertActionRecord({
     workspaceId: workspace.workspaceId,
     scope: 'remote',
@@ -1051,7 +1112,7 @@ export async function listRemoteInstanceModels(instanceId) {
 
 export async function listRemoteChatSessions(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
-  const workspace = await ensureWorkspaceForInstance(normalizedInstanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(normalizedInstanceId)
   const data = await fetchJson(
     `/api/v1/chat/sessions?instance_id=${encodeURIComponent(normalizedInstanceId)}`,
   )
@@ -1081,7 +1142,7 @@ export async function listRemoteChatMessages(instanceId, sessionKey) {
     instanceId: normalizedInstanceId,
     sessionKey,
   })
-  const workspace = await ensureWorkspaceForInstance(normalizedInstanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(normalizedInstanceId)
   const state = await readState()
   const sessionRecord = state.sessions.find(
     (item) =>
@@ -1134,6 +1195,7 @@ export async function listRemoteChatMessages(instanceId, sessionKey) {
 
 export async function sendRemoteChatMessage(payload) {
   const normalizedInstanceId = requireInstanceId(payload.instanceId)
+  await ensureWorkspaceForCurrentCloudSession(normalizedInstanceId)
   const perfId = createRemoteChatPerfId()
   const perfStartedAt = Date.now()
   logRemoteChatMainPerf('send.invoke', {
@@ -1204,6 +1266,7 @@ export async function deleteRemoteChatSession(instanceId, sessionKey) {
 
 export async function startRemoteChatStream(instanceId, sessionKey, channelId, attempt = 0) {
   const normalizedInstanceId = requireInstanceId(instanceId)
+  await ensureWorkspaceForCurrentCloudSession(normalizedInstanceId)
   stoppedRemoteChatStreams.delete(channelId)
   clearRemoteChatStreamReconnect(channelId)
   const auth = await getCloudAuthContext()
@@ -1594,7 +1657,7 @@ export async function installRemoteSkill(instanceId, payload) {
       config: installPayload.config,
     }),
   })
-  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
   await upsertActionRecord({
     workspaceId: workspace.workspaceId,
     scope: 'remote',
@@ -1615,7 +1678,7 @@ export async function updateRemoteInstanceSkill(instanceId, skillId, payload) {
     },
     body: JSON.stringify(payload),
   })
-  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
   await upsertActionRecord({
     workspaceId: workspace.workspaceId,
     scope: 'remote',
@@ -1632,7 +1695,7 @@ export async function uninstallRemoteSkill(instanceId, skillId) {
   await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills/${skillId}`, {
     method: 'DELETE',
   })
-  const workspace = await ensureWorkspaceForInstance(instanceId)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
   await upsertActionRecord({
     workspaceId: workspace.workspaceId,
     scope: 'remote',

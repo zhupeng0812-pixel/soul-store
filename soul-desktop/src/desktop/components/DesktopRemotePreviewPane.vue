@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Marked } from 'marked'
-import { NButton, NEmpty, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NModal, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
+import DesktopImageViewer from './DesktopImageViewer.vue'
 import type { DesktopFileContent, DesktopFileEntry } from '../types'
 
 const props = defineProps<{
@@ -13,6 +14,13 @@ const props = defineProps<{
   bridgeConnected?: boolean
   refreshingFiles?: boolean
   uploadingFiles?: boolean
+  officeSyncState?: {
+    phase: string
+    localPath?: string
+    syncedAt?: string | null
+    error?: string
+  } | null
+  onOpenOfficeDocument?: () => void
   onRefreshFiles?: () => void
   onCreateDirectory?: () => void
   onUploadFiles?: () => void
@@ -27,12 +35,18 @@ const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
 const draft = ref('')
 const saving = ref(false)
+const pdfViewerVisible = ref(false)
 const marked = new Marked()
 
 const isTextLike = computed(() => {
   const kind = current.value?.kind
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
+
+const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
+const isOfficeDocumentSelected = computed(() =>
+  /\.(doc|docx)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
+)
 
 const markdownHtml = computed(() => {
   if (current.value?.kind !== 'markdown') return ''
@@ -47,6 +61,12 @@ async function loadFile() {
   if (!props.entry || props.entry.isDir) {
     current.value = null
     draft.value = ''
+    return
+  }
+  if (isOfficeDocumentSelected.value) {
+    current.value = null
+    draft.value = ''
+    loading.value = false
     return
   }
   loading.value = true
@@ -149,6 +169,15 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           </template>
           上传文件
         </NTooltip>
+        <NButton
+          v-if="isOfficeDocumentSelected"
+          size="small"
+          tertiary
+          @click="onOpenOfficeDocument?.()"
+        >
+          ONLYOFFICE
+        </NButton>
+        <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
         <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="downloadFile">下载</NButton>
       </div>
@@ -156,17 +185,43 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
     <div class="flex-1 min-h-0 overflow-hidden px-3 pt-3 pb-2">
       <NSpin :show="loading" class="h-full">
         <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
-        <div v-else-if="current?.kind === 'image'" class="flex h-full items-center justify-center">
-          <img
-            :src="current.dataUrl"
-            class="max-h-[70vh] rounded-2xl border border-[var(--desktop-border)] object-contain"
-          />
+        <div
+          v-else-if="isOfficeDocumentSelected"
+          class="desktop-panel-muted flex h-full flex-col justify-center gap-4 border-dashed px-6"
+        >
+          <div>
+            <div class="text-base font-semibold text-[var(--desktop-text)]">
+              已在 ONLYOFFICE 中打开
+            </div>
+            <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
+              当前文档使用本地副本编辑，保存后会自动回传到远程工作区。
+            </div>
+          </div>
+          <div class="rounded-2xl bg-white/80 px-4 py-3 text-xs leading-6 text-[var(--desktop-muted)]">
+            <div>状态：{{ props.officeSyncState?.phase || 'opening' }}</div>
+            <div v-if="props.officeSyncState?.syncedAt">
+              最近同步：{{ props.officeSyncState?.syncedAt }}
+            </div>
+            <div v-if="props.officeSyncState?.localPath" class="break-all">
+              本地副本：{{ props.officeSyncState?.localPath }}
+            </div>
+            <div v-if="props.officeSyncState?.error" class="text-rose-600">
+              同步失败：{{ props.officeSyncState?.error }}
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <NButton type="primary" @click="onOpenOfficeDocument?.()">重新打开</NButton>
+            <NButton secondary @click="downloadFile">下载副本</NButton>
+          </div>
+        </div>
+        <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
+          <DesktopImageViewer :src="current.dataUrl" :alt="entry?.name || '图片预览'" />
         </div>
         <div
-          v-else-if="current?.kind === 'pdf'"
-          class="h-[72vh] overflow-hidden rounded-2xl border border-[var(--desktop-border)]"
+          v-else-if="current?.kind === 'pdf' && current.dataUrl"
+          class="h-full min-h-0 overflow-hidden rounded-2xl border border-[var(--desktop-border)] bg-white"
         >
-          <iframe :src="current.dataUrl" class="h-full w-full" />
+          <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
         </div>
         <div v-else-if="isTextLike" class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
           <div class="min-h-0">
@@ -192,6 +247,35 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         </div>
       </NSpin>
     </div>
+
+    <NModal
+      :show="pdfViewerVisible"
+      preset="card"
+      :style="{ width: 'calc(100vw - 32px)', maxWidth: '1440px' }"
+      :bordered="false"
+      :mask-closable="true"
+      @update:show="(value) => { if (!value) pdfViewerVisible = false }"
+    >
+      <template #header>
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="truncate text-sm font-semibold text-[var(--desktop-text)]">
+            {{ entry?.name || 'PDF 阅读器' }}
+          </span>
+          <NTag size="small" :bordered="false" type="info">PDF</NTag>
+        </div>
+      </template>
+      <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
+        <span class="truncate">{{ entry?.relativePath || '' }}</span>
+        <div class="flex gap-2">
+          <NButton size="small" secondary @click="downloadFile">下载</NButton>
+          <NButton size="small" @click="pdfViewerVisible = false">关闭</NButton>
+        </div>
+      </div>
+      <div class="desktop-pdf-modal-shell">
+        <iframe v-if="current?.dataUrl" :src="current.dataUrl" class="desktop-pdf-modal-frame" title="PDF 阅读器" />
+        <NEmpty v-else description="当前 PDF 暂时不可预览" />
+      </div>
+    </NModal>
   </div>
 </template>
 
@@ -211,5 +295,27 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
   min-width: 0;
   overflow: hidden;
   flex-direction: column;
+}
+
+.desktop-pdf-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.desktop-pdf-modal-shell {
+  min-height: min(82vh, 960px);
+  overflow: hidden;
+  border: 1px solid var(--desktop-border);
+  border-radius: 20px;
+  background: white;
+}
+
+.desktop-pdf-modal-frame {
+  display: block;
+  width: 100%;
+  height: min(82vh, 960px);
+  border: 0;
 }
 </style>
