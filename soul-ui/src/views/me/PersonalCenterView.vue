@@ -9,15 +9,18 @@ import {
   NDescriptions,
   NDescriptionsItem,
   NEmpty,
-  NSpace,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
   NSpin,
   NTag,
   useMessage,
 } from 'naive-ui'
 import { resolveAvatarUrl } from '../../api/client'
 import { getMyQuotaSummary, type UserQuotaSummary } from '../../api/monitoring'
-import { getMe, getMyResourceOverview } from '../../api/users'
-import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import { changeMyPassword, getMe, getMyResourceOverview } from '../../api/users'
+import { useAuthStore } from '../../stores/auth'
 import type {
   UserResourceGroupType,
   UserResourceOverviewResponse,
@@ -28,122 +31,127 @@ import { formatDate } from '../../utils/format'
 
 const router = useRouter()
 const message = useMessage()
+const auth = useAuthStore()
 
 const loading = ref(false)
 const profile = ref<UserResponse | null>(null)
 const overview = ref<UserResourceOverviewResponse | null>(null)
 const quotaSummary = ref<UserQuotaSummary | null>(null)
 
-const breadcrumbItems = [{ label: '个人中心' }]
+const showPasswordModal = ref(false)
+const passwordLoading = ref(false)
+const passwordError = ref('')
+const passwordForm = ref({
+  old_password: '',
+  new_password: '',
+  confirm_password: '',
+})
 
 function getGroup(groupType: UserResourceGroupType) {
   return overview.value?.groups.find((group) => group.group_type === groupType) ?? null
 }
 
 const soulItems = computed(() => getGroup('souls')?.items ?? [])
-const instanceItems = computed(() => getGroup('openclaw_instances')?.items ?? [])
-const templateItems = computed(() => getGroup('templates')?.items ?? [])
-const skillItems = computed(() => getGroup('skills')?.items ?? [])
-const onlineInstanceCount = computed(() =>
-  instanceItems.value.filter(
-    (item) => item.status === 'online' || getBooleanExtra(item, 'bridge_connected'),
-  ).length,
+const recentSouls = computed(() =>
+  [...soulItems.value]
+    .sort(
+      (a, b) =>
+        new Date(b.updated_at || b.created_at).getTime()
+        - new Date(a.updated_at || a.created_at).getTime(),
+    )
+    .slice(0, 6),
 )
+const limitedNormalUser = computed(() => (profile.value?.type ?? auth.user?.type) === 'normal')
+const canCreateSoul = computed(() => !limitedNormalUser.value || soulItems.value.length === 0)
 
-const summaryCards = computed(() => [
-  {
-    label: '我的 Souls',
-    count: soulItems.value.length,
-    hint: soulItems.value.length > 0 ? '继续维护人格与配置' : '先创建第一个 Soul',
-    actionText: soulItems.value.length > 0 ? '查看列表' : '创建 Soul',
-    actionPath: soulItems.value.length > 0 ? '/souls' : '/souls/create',
-  },
-  {
-    label: '我的实例',
-    count: instanceItems.value.length,
-    hint: instanceItems.value.length > 0 ? `${onlineInstanceCount.value} 个可聊天实例` : '由管理员协助开通',
-    actionText: '查看实例',
-    actionPath: '/openclaw',
-  },
-  {
-    label: '我的模板',
-    count: templateItems.value.length,
-    hint: templateItems.value.length > 0 ? '管理复用模板' : '还没有自建模板',
-    actionText: '查看模板',
-    actionPath: '/templates',
-  },
-  {
-    label: '我的 Skills',
-    count: skillItems.value.length,
-    hint: skillItems.value.length > 0 ? '继续维护技能资产' : '还没有上传 Skill',
-    actionText: '查看技能',
-    actionPath: '/skills',
-  },
-])
+const displayName = computed(() => profile.value?.display_name || profile.value?.username || '用户')
 
-const onboardingAlert = computed(() => {
-  if (!soulItems.value.length) {
-    return {
-      type: 'warning' as const,
-      title: '先创建你的第一个 Soul',
-      description: '当前阶段普通用户的第一步是先完成 Soul 配置。创建完成后，管理员才能基于它为你开通 OpenClaw 实例。',
-    }
+function resetPasswordForm() {
+  passwordError.value = ''
+  passwordForm.value = {
+    old_password: '',
+    new_password: '',
+    confirm_password: '',
   }
-  if (!instanceItems.value.length) {
-    return {
-      type: 'info' as const,
-      title: '等待管理员开通实例',
-      description: '你已经具备可交付的 Soul。当前 ECS 资源池仍由管理员维护，OpenClaw 实例需要由管理员协助创建和部署。',
-    }
-  }
-  if (!onlineInstanceCount.value) {
-    return {
-      type: 'warning' as const,
-      title: '实例已交付，等待可用',
-      description: '你已经拥有实例，但当前没有在线实例可聊天。请联系管理员检查部署状态或分配可用实例。',
-    }
-  }
-  return {
-    type: 'success' as const,
-    title: '可以开始聊天了',
-    description: '至少有一个实例已在线。你可以直接进入聊天，也可以继续维护 Soul、模板和技能资产。',
-  }
-})
-
-const recentSouls = computed(() => soulItems.value.slice(0, 4))
-const recentInstances = computed(() => instanceItems.value.slice(0, 4))
-
-function getBooleanExtra(item: UserResourceSummary, key: string): boolean {
-  return item.extra[key] === true
 }
 
-function getStringExtra(item: UserResourceSummary, key: string): string | null {
-  const value = item.extra[key]
-  return typeof value === 'string' && value.trim() ? value : null
+function handlePasswordModalUpdate(show: boolean) {
+  showPasswordModal.value = show
+  if (!show) resetPasswordForm()
 }
 
-function instanceTagType(status: string | null | undefined) {
-  if (status === 'online') return 'success' as const
-  if (status === 'failed') return 'error' as const
-  if (status === 'needs_redeploy' || status === 'deploying' || status === 'configuring') return 'warning' as const
-  if (status === 'deployed' || status === 'connecting') return 'info' as const
-  return 'default' as const
+function soulVisibilityLabel(status: string | null | undefined) {
+  return status === 'public' ? '公开' : '私有'
 }
 
-function instanceStatusLabel(status: string | null | undefined) {
-  const labels: Record<string, string> = {
-    pending: '未部署',
-    configuring: '配置中',
-    deploying: '部署中',
-    deployed: '已部署',
-    connecting: '连接中',
-    online: '在线',
-    needs_redeploy: '待重部署',
-    failed: '失败',
-    stopped: '已停止',
+function soulVisibilityType(status: string | null | undefined) {
+  return status === 'public' ? 'success' as const : 'default' as const
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const [meResult, overviewResult, quotaResult] = await Promise.allSettled([
+      getMe(),
+      getMyResourceOverview(),
+      getMyQuotaSummary(),
+    ])
+
+    profile.value = meResult.status === 'fulfilled'
+      ? meResult.value
+      : (overviewResult.status === 'fulfilled' ? overviewResult.value.user : null)
+    overview.value = overviewResult.status === 'fulfilled' ? overviewResult.value : null
+    quotaSummary.value = quotaResult.status === 'fulfilled' ? quotaResult.value : null
+
+    if (meResult.status === 'rejected' && overviewResult.status === 'rejected') {
+      message.error('个人中心数据加载失败')
+    } else if (overviewResult.status === 'rejected' && quotaResult.status === 'rejected') {
+      message.error('个人中心部分数据加载失败')
+    } else if (overviewResult.status === 'rejected') {
+      message.error('我的 Souls 加载失败')
+    } else if (quotaResult.status === 'rejected') {
+      message.error('Token 配额加载失败')
+    }
+  } finally {
+    loading.value = false
   }
-  if (!status) return '未知'
-  return labels[status] || status
+}
+
+async function handleChangePassword() {
+  passwordError.value = ''
+
+  if (!passwordForm.value.old_password) {
+    passwordError.value = '请输入当前密码'
+    return
+  }
+  if (passwordForm.value.new_password.length < 8) {
+    passwordError.value = '新密码至少需要 8 位'
+    return
+  }
+  if (passwordForm.value.new_password !== passwordForm.value.confirm_password) {
+    passwordError.value = '两次输入的密码不一致'
+    return
+  }
+
+  passwordLoading.value = true
+  try {
+    await changeMyPassword({
+      old_password: passwordForm.value.old_password,
+      new_password: passwordForm.value.new_password,
+    })
+    message.success('密码已修改')
+    showPasswordModal.value = false
+    resetPasswordForm()
+  } catch (e: unknown) {
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    passwordError.value = detail === '旧密码错误' ? '旧密码不正确' : (detail ?? '修改失败')
+  } finally {
+    passwordLoading.value = false
+  }
+}
+
+function openSoulDetail(item: UserResourceSummary) {
+  router.push(`/souls/${item.id}`)
 }
 
 function formatNumber(value: number | null | undefined): string {
@@ -159,220 +167,209 @@ function formatPeriod(start?: string | null, end?: string | null): string {
   return `${start.slice(0, 10)} ~ ${end.slice(0, 10)}`
 }
 
-async function load() {
-  loading.value = true
-  try {
-    const [meResult, overviewResult, quotaResult] = await Promise.allSettled([
-      getMe(),
-      getMyResourceOverview(),
-      getMyQuotaSummary(),
-    ])
-
-    overview.value = overviewResult.status === 'fulfilled' ? overviewResult.value : null
-    profile.value = meResult.status === 'fulfilled'
-      ? meResult.value
-      : (overviewResult.status === 'fulfilled' ? overviewResult.value.user : null)
-    quotaSummary.value = quotaResult.status === 'fulfilled' ? quotaResult.value : null
-
-    if (overviewResult.status === 'rejected') {
-      message.error('个人中心数据加载失败')
-    }
-  } finally {
-    loading.value = false
-  }
-}
-
 onMounted(() => {
   void load()
 })
 </script>
 
 <template>
-  <div class="space-y-4">
-    <BreadcrumbNav :items="breadcrumbItems" />
-
+  <div class="space-y-6">
     <NSpin :show="loading">
-      <div class="space-y-4">
-        <NCard title="账号概览">
-          <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div class="flex items-start gap-4">
-              <NAvatar
-                round
-                :size="72"
-                :src="resolveAvatarUrl(profile?.avatar)"
-              >
-                <template v-if="!resolveAvatarUrl(profile?.avatar)">
-                  {{ (profile?.display_name || profile?.username || '?').slice(0, 1) }}
-                </template>
-              </NAvatar>
-              <NDescriptions :column="1" label-placement="left">
+      <div class="space-y-6">
+        <div class="grid gap-6 xl:grid-cols-[minmax(0,400px),minmax(0,1fr)]">
+        <div class="space-y-6">
+          <NCard title="账号概览" size="large">
+            <div class="space-y-5">
+              <div class="flex items-start gap-4">
+                <NAvatar
+                  round
+                  :size="72"
+                  :src="resolveAvatarUrl(profile?.avatar)"
+                >
+                  <template v-if="!resolveAvatarUrl(profile?.avatar)">
+                    {{ displayName.slice(0, 1) }}
+                  </template>
+                </NAvatar>
+
+                <div class="min-w-0 space-y-2">
+                  <div>
+                    <div class="text-xl font-semibold text-slate-900">{{ displayName }}</div>
+                    <div class="text-sm text-slate-500">@{{ profile?.username || 'unknown' }}</div>
+                  </div>
+                  <NTag size="small" type="warning">
+                    {{ profile?.type || 'normal' }}
+                  </NTag>
+                </div>
+              </div>
+
+              <NDescriptions :column="1" label-placement="left" size="small">
                 <NDescriptionsItem label="显示名">{{ profile?.display_name || '—' }}</NDescriptionsItem>
                 <NDescriptionsItem label="用户名">{{ profile?.username || '—' }}</NDescriptionsItem>
                 <NDescriptionsItem label="邮箱">{{ profile?.email || '—' }}</NDescriptionsItem>
                 <NDescriptionsItem label="手机号">{{ profile?.phone || '—' }}</NDescriptionsItem>
-                <NDescriptionsItem label="角色">{{ profile?.type || '—' }}</NDescriptionsItem>
+                <NDescriptionsItem label="用户类型">{{ profile?.type || '—' }}</NDescriptionsItem>
               </NDescriptions>
-            </div>
-            <NSpace>
-              <NButton @click="router.push('/profile')">个人设置</NButton>
-              <NButton @click="router.push('/settings/apikeys')">API Key</NButton>
-              <NButton type="primary" @click="router.push('/souls/create')">创建 Soul</NButton>
-            </NSpace>
-          </div>
-        </NCard>
 
-        <NAlert :type="onboardingAlert.type" :title="onboardingAlert.title">
-          {{ onboardingAlert.description }}
-        </NAlert>
-
-        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <NCard
-            v-for="card in summaryCards"
-            :key="card.label"
-            size="small"
-          >
-            <div class="space-y-3">
-              <div class="flex items-center justify-between">
-                <div class="text-sm text-gray-500">{{ card.label }}</div>
-                <div class="text-2xl font-semibold text-gray-900">{{ card.count }}</div>
+              <div class="flex flex-wrap gap-3">
+                <NButton type="primary" @click="handlePasswordModalUpdate(true)">修改密码</NButton>
               </div>
-              <div class="text-sm text-gray-500">{{ card.hint }}</div>
-              <NButton text type="primary" @click="router.push(card.actionPath)">
-                {{ card.actionText }}
-              </NButton>
             </div>
           </NCard>
         </div>
 
-        <div class="grid gap-4 xl:grid-cols-[1.4fr,1fr]">
-          <NCard title="我的实例">
-            <template #header-extra>
-              <NButton text type="primary" @click="router.push('/openclaw')">查看全部</NButton>
-            </template>
-
-            <div v-if="recentInstances.length" class="space-y-3">
-              <div
-                v-for="item in recentInstances"
-                :key="item.id"
-                class="rounded-lg border border-gray-200 p-4"
-              >
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                  <div class="space-y-2">
-                    <div class="flex items-center gap-2">
-                      <span class="font-medium text-gray-900">{{ item.name }}</span>
-                      <NTag size="small" :type="instanceTagType(item.status)">
-                        {{ instanceStatusLabel(item.status) }}
-                      </NTag>
-                      <NTag
-                        size="small"
-                        :type="getBooleanExtra(item, 'bridge_connected') ? 'success' : 'default'"
-                      >
-                        {{ getBooleanExtra(item, 'bridge_connected') ? 'Bridge 在线' : 'Bridge 离线' }}
-                      </NTag>
-                    </div>
-                    <div class="text-sm text-gray-500">{{ item.subtitle || '未配置镜像与模型' }}</div>
-                    <div class="text-xs text-gray-400">
-                      Soul：{{ getStringExtra(item, 'soul_id') || '未绑定' }} · 更新时间：{{ formatDate(item.updated_at || item.created_at) }}
-                    </div>
-                  </div>
-                  <NSpace>
-                    <NButton size="small" @click="router.push(`/openclaw/${item.id}`)">详情</NButton>
-                    <NButton
-                      size="small"
-                      type="primary"
-                      :disabled="!getBooleanExtra(item, 'bridge_connected') && item.status !== 'online'"
-                      @click="router.push(`/chat/${item.id}`)"
-                    >
-                      聊天
-                    </NButton>
-                  </NSpace>
-                </div>
-              </div>
-            </div>
-            <NEmpty v-else description="还没有分配给你的 OpenClaw 实例">
-              <template #extra>
-                <div class="text-sm text-gray-500">
-                  先创建 Soul，然后联系管理员协助开通实例。
-                </div>
-              </template>
-            </NEmpty>
-          </NCard>
-
-          <NCard title="Token 配额">
-            <div v-if="quotaSummary" class="space-y-3">
-              <div class="grid gap-3 sm:grid-cols-2">
-                <div class="rounded-lg bg-gray-50 p-3">
-                  <div class="text-xs text-gray-500">已使用</div>
-                  <div class="mt-1 text-xl font-semibold">{{ formatNumber(quotaSummary.used_tokens) }}</div>
-                </div>
-                <div class="rounded-lg bg-gray-50 p-3">
-                  <div class="text-xs text-gray-500">剩余</div>
-                  <div class="mt-1 text-xl font-semibold">
-                    {{ quotaSummary.is_unlimited ? '不限额' : formatNumber(quotaSummary.remaining_tokens) }}
-                  </div>
-                </div>
-              </div>
-              <div class="text-sm text-gray-500">
-                统计周期：{{ formatPeriod(quotaSummary.period_start, quotaSummary.period_end) }}
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <NTag v-if="quotaSummary.warning_reached && !quotaSummary.hard_limit_reached" type="warning">
-                  已达到预警阈值
-                </NTag>
-                <NTag v-if="quotaSummary.hard_limit_reached" type="error">
-                  已达到硬限制
-                </NTag>
-                <NTag v-if="quotaSummary.active" type="success">
-                  配额生效中
-                </NTag>
-                <NTag v-else type="default">
-                  配额未启用
-                </NTag>
-              </div>
-              <NButton text type="primary" @click="router.push('/profile')">查看配额详情</NButton>
-            </div>
-            <NEmpty v-else description="暂未读取到配额信息" />
-          </NCard>
-        </div>
-
-        <NCard title="我的 Souls">
+        <NCard title="我的 Souls" size="large">
           <template #header-extra>
-            <NSpace>
-              <NButton text type="primary" @click="router.push('/souls')">查看全部</NButton>
-              <NButton size="small" type="primary" @click="router.push('/souls/create')">创建 Soul</NButton>
-            </NSpace>
+            <NButton
+              v-if="canCreateSoul"
+              size="small"
+              type="primary"
+              @click="router.push('/souls/create')"
+            >
+              创建 Soul
+            </NButton>
           </template>
 
           <div v-if="recentSouls.length" class="space-y-3">
+            <NAlert v-if="limitedNormalUser" type="info">
+              普通用户当前只开放 1 个 Soul，可继续编辑现有 Soul。
+            </NAlert>
             <div
               v-for="item in recentSouls"
               :key="item.id"
-              class="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-gray-200 p-4"
+              class="rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
             >
-              <div class="space-y-2">
-                <div class="flex items-center gap-2">
-                  <span class="font-medium text-gray-900">{{ item.name }}</span>
-                  <NTag size="small" :type="item.status === 'public' ? 'success' : 'default'">
-                    {{ item.status === 'public' ? '公开' : '私有' }}
-                  </NTag>
+              <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div class="min-w-0 space-y-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="text-base font-medium text-slate-900">{{ item.name }}</div>
+                    <NTag size="small" :type="soulVisibilityType(item.status)">
+                      {{ soulVisibilityLabel(item.status) }}
+                    </NTag>
+                  </div>
+                  <div class="text-sm text-slate-600">
+                    {{ item.subtitle || '继续完善这个 Soul 的设定与人格内容。' }}
+                  </div>
+                  <div class="text-xs text-slate-400">
+                    最近更新：{{ formatDate(item.updated_at || item.created_at) }}
+                  </div>
                 </div>
-                <div class="text-sm text-gray-500">{{ item.subtitle || '未命名版本' }}</div>
-                <div class="text-xs text-gray-400">
-                  更新时间：{{ formatDate(item.updated_at || item.created_at) }}
+
+                <div class="flex gap-3">
+                  <NButton @click="openSoulDetail(item)">查看详情</NButton>
                 </div>
               </div>
-              <NSpace>
-                <NButton size="small" @click="router.push(`/souls/${item.id}`)">查看</NButton>
-              </NSpace>
             </div>
           </div>
+
           <NEmpty v-else description="还没有 Soul">
             <template #extra>
-              <NButton type="primary" @click="router.push('/souls/create')">现在创建</NButton>
+              <div class="space-y-3 text-center">
+                <div class="text-sm text-slate-500">
+                  先创建第一个 Soul，后续管理员会基于它协助开通聊天实例。
+                </div>
+                <NButton type="primary" @click="router.push('/souls/create')">现在创建</NButton>
+              </div>
             </template>
           </NEmpty>
         </NCard>
+        </div>
+
+        <NCard title="Token 配额" size="large">
+          <div v-if="quotaSummary" class="space-y-4">
+            <NAlert
+              v-if="quotaSummary.warning_reached && !quotaSummary.hard_limit_reached"
+              type="warning"
+            >
+              当前 Token 用量已达到预算预警阈值。
+            </NAlert>
+            <NAlert
+              v-if="quotaSummary.hard_limit_reached"
+              type="error"
+            >
+              当前 Token 配额已耗尽，新的请求可能会被阻断。
+            </NAlert>
+
+            <NDescriptions :column="1" label-placement="left" size="small">
+              <NDescriptionsItem label="预算">
+                {{ quotaSummary.is_unlimited ? '未设置 / 不限额' : formatNumber(quotaSummary.monthly_budget_tokens) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem label="已用">
+                {{ formatNumber(quotaSummary.used_tokens) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem label="预留中">
+                {{ formatNumber(quotaSummary.reserved_tokens) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem label="剩余">
+                {{ quotaSummary.is_unlimited ? '—' : formatNumber(quotaSummary.remaining_tokens) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem label="周期">
+                {{ formatPeriod(quotaSummary.period_start, quotaSummary.period_end) }}
+              </NDescriptionsItem>
+            </NDescriptions>
+
+            <div class="flex flex-wrap gap-2">
+              <NTag v-if="quotaSummary.warning_reached && !quotaSummary.hard_limit_reached" type="warning">
+                已达到预警阈值
+              </NTag>
+              <NTag v-if="quotaSummary.hard_limit_reached" type="error">
+                已达到硬限制
+              </NTag>
+              <NTag v-if="quotaSummary.active" type="success">
+                配额生效中
+              </NTag>
+              <NTag v-else type="default">
+                配额未启用
+              </NTag>
+            </div>
+          </div>
+          <NEmpty v-else description="暂未读取到 Token 配额信息" />
+        </NCard>
       </div>
     </NSpin>
+
+    <NModal
+      :show="showPasswordModal"
+      preset="card"
+      title="修改密码"
+      style="width: 420px"
+      :mask-closable="false"
+      @update:show="handlePasswordModalUpdate"
+    >
+      <NForm label-placement="top">
+        <div v-if="passwordError" class="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+          {{ passwordError }}
+        </div>
+
+        <NFormItem label="当前密码">
+          <NInput
+            v-model:value="passwordForm.old_password"
+            type="password"
+            show-password-on="click"
+            placeholder="请输入当前密码"
+          />
+        </NFormItem>
+        <NFormItem label="新密码">
+          <NInput
+            v-model:value="passwordForm.new_password"
+            type="password"
+            show-password-on="click"
+            placeholder="至少 8 位"
+          />
+        </NFormItem>
+        <NFormItem label="确认新密码">
+          <NInput
+            v-model:value="passwordForm.confirm_password"
+            type="password"
+            show-password-on="click"
+            placeholder="再次输入新密码"
+          />
+        </NFormItem>
+
+        <div class="flex justify-end gap-3">
+          <NButton @click="handlePasswordModalUpdate(false)">取消</NButton>
+          <NButton type="primary" :loading="passwordLoading" @click="handleChangePassword">确认修改</NButton>
+        </div>
+      </NForm>
+    </NModal>
   </div>
 </template>

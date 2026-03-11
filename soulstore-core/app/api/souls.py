@@ -55,12 +55,27 @@ async def _push_soul_sync_background(soul_id: uuid.UUID) -> None:
 router = APIRouter(prefix="/souls", tags=["souls"])
 
 
+async def _ensure_normal_user_can_create_soul(
+    db: AsyncSession,
+    current_user: User,
+) -> None:
+    if current_user.type != "normal":
+        return
+    soul_count = await svc.count_owner_souls(db, current_user.id, current_user.org_id)
+    if soul_count >= 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="普通用户暂时只能创建一个 Soul",
+        )
+
+
 @router.post("", response_model=SoulResponse)
 async def create_soul(
     body: SoulCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _ensure_normal_user_can_create_soul(db, current_user)
     soul = await svc.create_soul(db, current_user.id, current_user.org_id, body)
     await db.refresh(soul)
     return soul
@@ -94,6 +109,7 @@ async def import_soul(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _ensure_normal_user_can_create_soul(db, current_user)
     soul = await svc.import_soul(db, current_user.id, current_user.org_id, body)
     await db.refresh(soul)
     return soul

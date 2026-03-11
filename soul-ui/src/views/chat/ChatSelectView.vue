@@ -3,9 +3,10 @@ import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NCard, NButton, NEmpty, NSpin, NTag, NSpace, NInput, useMessage } from 'naive-ui'
 import { listOpenClawInstances } from '../../api/openclaw'
+import { getMyResourceOverview } from '../../api/users'
 import { useAuthStore } from '../../stores/auth'
 import type { OpenClawInstanceListResponse } from '../../types'
-import { canManageOpenClaw } from '../../utils/permission'
+import { canManageOpenClaw, isAdmin, isNormalUser } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
@@ -15,8 +16,14 @@ const instances = ref<OpenClawInstanceListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
 const canManageInstance = computed(() => canManageOpenClaw(auth.user))
+const adminUser = computed(() => isAdmin(auth.user))
+const hasSoul = ref(false)
 
-const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '聊天' }]
+const breadcrumbItems = computed(() =>
+  adminUser.value
+    ? [{ label: '总览', path: '/' }, { label: '聊天' }]
+    : [{ label: '聊天' }],
+)
 
 const onlineInstances = computed(() =>
   instances.value.filter((i) => i.bridge_connected),
@@ -40,9 +47,21 @@ const filteredOffline = computed(() =>
 
 onMounted(async () => {
   try {
-    instances.value = await listOpenClawInstances()
-  } catch {
-    message.error('加载实例列表失败')
+    const [instancesResult, overviewResult] = await Promise.allSettled([
+      listOpenClawInstances(),
+      isNormalUser(auth.user) ? getMyResourceOverview() : Promise.resolve(null),
+    ])
+
+    if (instancesResult.status === 'fulfilled') {
+      instances.value = instancesResult.value
+    } else {
+      message.error('加载实例列表失败')
+    }
+
+    if (overviewResult.status === 'fulfilled' && overviewResult.value) {
+      const soulGroup = overviewResult.value.groups.find((group) => group.group_type === 'souls')
+      hasSoul.value = (soulGroup?.count ?? 0) > 0
+    }
   } finally {
     loading.value = false
   }
@@ -71,8 +90,13 @@ onMounted(async () => {
           <NButton v-if="canManageInstance" type="primary" @click="router.push('/openclaw/create')">
             创建实例
           </NButton>
-          <div v-else class="text-sm text-gray-500">
-            当前实例由管理员开通，请联系管理员分配可用实例。
+          <div v-else class="space-y-3 text-center">
+            <div class="text-sm text-gray-500">
+              {{ hasSoul ? '你已经创建了 Soul，请等待管理员为你创建实例。' : '当前还没有可用实例。请先去个人中心创建灵魂，再等待管理员为你创建实例。' }}
+            </div>
+            <NButton type="primary" @click="router.push('/me')">
+              进入个人中心
+            </NButton>
           </div>
         </template>
       </NEmpty>
@@ -122,6 +146,7 @@ onMounted(async () => {
             <div class="mt-2 flex items-center justify-between">
               <span class="text-sm text-gray-500">{{ inst.model_name || '未配置模型' }}</span>
               <NButton
+                v-if="canManageInstance"
                 size="tiny"
                 @click.stop="router.push(`/openclaw/${inst.id}`)"
               >

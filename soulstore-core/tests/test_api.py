@@ -11,6 +11,33 @@ from httpx import AsyncClient
 BASE = "/api/v1"
 
 
+async def create_and_login_normal_user(
+    client: AsyncClient,
+    admin_headers: dict,
+    username: str,
+    password: str = "normal12345",
+) -> dict:
+    create_resp = await client.post(
+        f"{BASE}/users",
+        headers=admin_headers,
+        json={
+            "username": username,
+            "display_name": username,
+            "password": password,
+            "type": "normal",
+        },
+    )
+    assert create_resp.status_code == 200, create_resp.text
+
+    login_resp = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert login_resp.status_code == 200, login_resp.text
+    token = login_resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
 # ---------- 健康与未认证 ----------
 @pytest.mark.asyncio
 async def test_health(client: AsyncClient):
@@ -377,6 +404,48 @@ async def test_souls_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.delete(f"{BASE}/souls/{soul_id}", headers=auth_headers)
     assert r.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_normal_user_can_only_create_one_soul(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    normal_headers = await create_and_login_normal_user(
+        client,
+        auth_headers,
+        username=f"normal_soul_{unique}",
+    )
+
+    first = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={
+            "name": f"Normal Soul {unique}",
+            "soul": "# SOUL",
+        },
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={
+            "name": f"Another Soul {unique}",
+            "soul": "# SOUL",
+        },
+    )
+    assert second.status_code == 400
+    assert second.json()["detail"] == "普通用户暂时只能创建一个 Soul"
+
+    imported = await client.post(
+        f"{BASE}/souls/import",
+        headers=normal_headers,
+        json={
+            "name": f"Imported Soul {unique}",
+            "soul": "# SOUL\n\nImported.",
+        },
+    )
+    assert imported.status_code == 400
+    assert imported.json()["detail"] == "普通用户暂时只能创建一个 Soul"
 
 
 # ---------- 模板 ----------

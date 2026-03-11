@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.department import Department
@@ -65,6 +65,18 @@ async def create_soul(
     db.add(ver)
     await db.flush()
     return soul
+
+
+async def count_owner_souls(
+    db: AsyncSession,
+    owner_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+) -> int:
+    q = select(func.count()).select_from(Soul).where(Soul.owner_id == owner_id)
+    if org_id is not None:
+        q = q.where(Soul.org_id == org_id)
+    result = await db.execute(q)
+    return int(result.scalar_one() or 0)
 
 
 async def get_soul(

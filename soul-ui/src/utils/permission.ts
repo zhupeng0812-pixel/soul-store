@@ -6,6 +6,10 @@ export function isAdmin(user: UserInfo | null): boolean {
   return ['superadmin', 'admin'].includes(user.type)
 }
 
+export function isNormalUser(user: UserInfo | null): boolean {
+  return user?.type === 'normal'
+}
+
 /** 是否为超级管理员 */
 export function isSuperAdmin(user: UserInfo | null): boolean {
   return user?.type === 'superadmin'
@@ -52,7 +56,7 @@ export function canAccessGraph(user: UserInfo | null): boolean {
 }
 
 export function getDefaultHomePath(user: UserInfo | null): string {
-  return isAdmin(user) ? '/' : '/me'
+  return isAdmin(user) ? '/' : '/chat'
 }
 
 /** Soul 可见性检查（public 对所有已登录用户可见，private 仅 admin 或所有者） */

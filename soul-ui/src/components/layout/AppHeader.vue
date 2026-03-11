@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NAvatar, NBreadcrumb, NBreadcrumbItem, NButton, NDropdown } from 'naive-ui'
 import { useAuthStore } from '../../stores/auth'
 import { resolveAvatarUrl } from '../../api/client'
+import { isAdmin } from '../../utils/permission'
 import { usePageBreadcrumbs, type BreadcrumbItem } from './pageHeader'
 
 const route = useRoute()
@@ -21,7 +22,19 @@ const dynamicTitleRouteNames = new Set([
   'Chat',
 ])
 
-function buildFallbackBreadcrumbs(path: string, title: string): BreadcrumbItem[] {
+function buildFallbackBreadcrumbs(path: string, title: string, adminUser: boolean): BreadcrumbItem[] {
+  if (!adminUser) {
+    if (path === '/' || path === '/chat') return [{ label: '聊天' }]
+    if (path.startsWith('/chat/')) return [{ label: '聊天' }]
+    if (path === '/me' || path === '/profile') return [{ label: '个人中心' }]
+    if (path.startsWith('/souls')) {
+      if (path === '/souls/create') return [{ label: '个人中心', path: '/me' }, { label: '创建 Soul' }]
+      return [{ label: '个人中心', path: '/me' }, { label: title }]
+    }
+    if (path.startsWith('/templates')) return [{ label: '个人中心', path: '/me' }, { label: title }]
+    return [{ label: title }]
+  }
+
   if (path === '/') return [{ label: '总览' }]
 
   if (path.startsWith('/souls')) {
@@ -86,7 +99,7 @@ const routeTitle = computed(() => (route.meta.title as string) ?? 'SoulStore')
 
 const breadcrumbs = computed(() => {
   if (pageBreadcrumbs.value.length > 0) return pageBreadcrumbs.value
-  return buildFallbackBreadcrumbs(route.path, routeTitle.value)
+  return buildFallbackBreadcrumbs(route.path, routeTitle.value, isAdmin(auth.user))
 })
 
 const visibleBreadcrumbs = computed(() => {
@@ -102,17 +115,30 @@ const pageTitle = computed(() => {
   return routeTitle.value || dynamicTitle || 'SoulStore'
 })
 
-const options = [
-  { label: '个人设置', key: 'profile' },
-  { label: 'API Key', key: 'apikeys' },
-  { type: 'divider' as const },
-  { label: '退出登录', key: 'logout' },
-]
+const showBackToChat = computed(() => !isAdmin(auth.user) && route.path === '/me')
+
+const options = computed(() => {
+  if (isAdmin(auth.user)) {
+    return [
+      { label: '个人设置', key: 'profile' },
+      { label: 'API Key', key: 'apikeys' },
+      { type: 'divider' as const },
+      { label: '退出登录', key: 'logout' },
+    ]
+  }
+  return [
+    { label: '个人中心', key: 'me' },
+    { type: 'divider' as const },
+    { label: '退出登录', key: 'logout' },
+  ]
+})
 
 function handleSelect(key: string) {
   if (key === 'logout') {
     auth.logout()
     router.push('/login')
+  } else if (key === 'me') {
+    router.push('/me')
   } else if (key === 'apikeys') {
     router.push('/settings/apikeys')
   } else if (key === 'profile') {
@@ -138,7 +164,12 @@ function go(path: string | undefined) {
           {{ item.label }}
         </NBreadcrumbItem>
       </NBreadcrumb>
-      <h1 v-else class="truncate text-xl font-semibold text-gray-800">{{ pageTitle }}</h1>
+      <div v-else class="flex items-center gap-3">
+        <h1 class="truncate text-xl font-semibold text-gray-800">{{ pageTitle }}</h1>
+        <NButton v-if="showBackToChat" secondary size="small" @click="router.push('/chat')">
+          返回聊天
+        </NButton>
+      </div>
     </div>
     <div class="flex items-center gap-3">
       <NDropdown :options="options" trigger="click" @select="handleSelect">

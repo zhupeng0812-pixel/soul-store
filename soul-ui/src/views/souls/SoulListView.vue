@@ -18,7 +18,7 @@ import { listSouls, deleteSoul } from '../../api/souls'
 import { useAuthStore } from '../../stores/auth'
 import type { SoulListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
-import { canManageOpenClaw } from '../../utils/permission'
+import { canManageOpenClaw, isNormalUser } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
@@ -32,6 +32,7 @@ const showDeployModal = ref(false)
 const deploySoul = ref<SoulListResponse | null>(null)
 const deployShellType = ref<'openclaw'>('openclaw')
 const canDeployShell = computed(() => canManageOpenClaw(auth.user))
+const canCreateSoul = computed(() => !isNormalUser(auth.user) || list.value.length === 0)
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '灵魂列表' }]
 
@@ -154,7 +155,7 @@ onMounted(load)
           style="max-width: 240px"
         />
       </div>
-      <NButton type="primary" @click="router.push('/souls/create')">新增</NButton>
+      <NButton v-if="canCreateSoul" type="primary" @click="router.push('/souls/create')">新增</NButton>
     </div>
     <NSpin :show="loading">
       <NDataTable

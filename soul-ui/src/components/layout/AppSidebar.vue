@@ -20,6 +20,7 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 const { isNarrowScreen } = useResponsive()
+const adminUser = computed(() => isAdmin(auth.user))
 
 // 响应式折叠状态
 const collapsed = ref(isNarrowScreen.value)
@@ -99,12 +100,7 @@ const menuOptions = computed(() => {
     icon?: () => unknown
     children?: Array<{ label: string; key: string; path: string; icon?: () => unknown }>
   }> = []
-  // 1. 首页 / 个人中心
-  if (isAdmin(auth.user)) {
-    items.push({ label: '总览', key: 'dashboard', path: '/', icon: renderIcon('dashboard') })
-  } else {
-    items.push({ label: '个人中心', key: 'me', path: '/me', icon: renderIcon('me') })
-  }
+  items.push({ label: '总览', key: 'dashboard', path: '/', icon: renderIcon('dashboard') })
 
   // 2. 聊天
   if (canAccessShells(auth.user)) {
@@ -236,6 +232,7 @@ const menuOptions = computed(() => {
 const keyToPath: Record<string, string> = {
   dashboard: '/',
   me: '/me',
+  skills: '/skills',
   'souls-list': '/souls',
   'souls-create': '/souls/create',
   'templates-list': '/templates',
@@ -264,7 +261,7 @@ const keyToPath: Record<string, string> = {
 const activeKey = computed(() => {
   const path = route.path
   if (path === '/') return 'dashboard'
-  if (path === '/me') return 'me'
+  if (path === '/me') return 'dashboard'
   if (path === '/profile') return 'profile'
   // 灵魂与模板
   if (path.startsWith('/souls/create')) return 'souls-create'
@@ -291,7 +288,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/settings/orgs')) return 'orgs'
   if (path.startsWith('/settings/roles')) return 'roles'
   if (path.startsWith('/settings/apikeys')) return 'apikeys'
-  return isAdmin(auth.user) ? 'dashboard' : 'me'
+  return 'dashboard'
 })
 
 function handleUpdateValue(key: string) {
@@ -302,6 +299,7 @@ function handleUpdateValue(key: string) {
 
 <template>
   <aside
+    v-if="adminUser"
     class="sidebar flex h-full shrink-0 flex-col overflow-hidden border-r border-gray-200 bg-white transition-[width] duration-200"
     :class="collapsed ? 'w-[64px]' : 'w-56'"
   >
