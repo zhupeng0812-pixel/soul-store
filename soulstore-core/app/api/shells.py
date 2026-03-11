@@ -105,7 +105,7 @@ async def _resolve_openclaw_image_id(
 async def create_shell(
     body: ShellCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:create")),
 ):
     scoped_org_id = org_scope(current_user)
     org_id = body.org_id if scoped_org_id is None else scoped_org_id
@@ -127,7 +127,7 @@ async def list_shells(
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:read")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     shells = await svc.list_shells(
@@ -146,7 +146,7 @@ async def list_shells(
 async def get_shell(
     shell_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:read")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
@@ -160,7 +160,7 @@ async def update_shell(
     shell_id: uuid.UUID,
     body: ShellUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
@@ -193,7 +193,7 @@ async def shell_heartbeat(
 async def delete_shell(
     shell_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:delete")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     shell = await svc.get_shell(db, shell_id, org_id=scoped_org_id, owner_id=scoped_owner_id)
@@ -220,7 +220,7 @@ async def delete_shell(
 async def create_openclaw_instance(
     body: OpenClawInstanceCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:create")),
 ):
     scoped_org_id = org_scope(current_user)
     org_id = body.org_id if scoped_org_id is None else scoped_org_id
@@ -253,7 +253,7 @@ async def list_openclaw_instances(
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:read")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instances = await oc_svc.list_openclaw_instances(
@@ -271,7 +271,7 @@ async def list_openclaw_instances(
 async def get_openclaw_instance(
     shell_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:read")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instance = await oc_svc.get_openclaw_instance(
@@ -290,7 +290,7 @@ async def update_openclaw_instance(
     shell_id: uuid.UUID,
     body: OpenClawInstanceUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instance = await oc_svc.get_openclaw_instance(
@@ -321,7 +321,7 @@ async def patch_openclaw_instance(
     shell_id: uuid.UUID,
     body: OpenClawInstanceUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     """部分更新 OpenClaw 实例（name / soul_id 等），soul_id 可设为 null 解绑。"""
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
@@ -353,7 +353,7 @@ async def patch_openclaw_instance(
 async def get_openclaw_channel_settings(
     shell_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instance = await oc_svc.get_openclaw_instance(
@@ -372,7 +372,7 @@ async def update_openclaw_channel_settings(
     shell_id: uuid.UUID,
     body: OpenClawChannelSettingsUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instance = await oc_svc.get_openclaw_instance(
@@ -411,7 +411,7 @@ async def update_openclaw_channel_settings(
 async def get_openclaw_json_config(
     shell_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instance = await oc_svc.get_openclaw_instance(
@@ -442,7 +442,7 @@ async def update_openclaw_json_config(
     shell_id: uuid.UUID,
     body: OpenClawJsonConfigUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:update")),
 ):
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
     instance = await oc_svc.get_openclaw_instance(
@@ -589,7 +589,7 @@ async def get_openclaw_instance_logs(
     shell_id: uuid.UUID,
     lines: int = Query(100, le=1000),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:logs")),
 ):
     """获取 OpenClaw 实例容器日志。"""
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
@@ -611,7 +611,7 @@ async def get_deploy_logs(
     shell_id: uuid.UUID,
     limit: int = Query(10, le=50),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("shell:logs")),
 ):
     """获取部署历史记录（最近 N 条）。"""
     scoped_org_id, scoped_owner_id = _resource_scopes(current_user)

@@ -27,6 +27,11 @@ export async function getUserResourceOverview(id: string): Promise<UserResourceO
   return data
 }
 
+export async function getMyResourceOverview(): Promise<UserResourceOverviewResponse> {
+  const { data } = await apiClient.get<UserResourceOverviewResponse>('/api/v1/users/me/resource-overview')
+  return data
+}
+
 export async function createUser(body: UserCreate): Promise<UserResponse> {
   const { data } = await apiClient.post<UserResponse>('/api/v1/users', body)
   return data

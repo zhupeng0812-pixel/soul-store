@@ -84,9 +84,6 @@ MEMBER_PERMISSIONS = [
     "template:update",
     "template:delete",
     "shell:read",
-    "shell:create",
-    "shell:update",
-    "shell:delete",
     "model:read",
 ]
 

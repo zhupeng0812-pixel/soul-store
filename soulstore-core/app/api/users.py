@@ -66,6 +66,16 @@ async def change_my_password(
     return None
 
 
+@router.get("/me/resource-overview", response_model=UserResourceOverviewResponse)
+async def get_my_resource_overview(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """获取当前登录用户自己的资源概览。"""
+    groups = await svc.get_user_resource_overview(db, current_user)
+    return {"user": current_user, "groups": groups}
+
+
 # ── 管理员 CRUD ──────────────────────────────────────────────────
 
 

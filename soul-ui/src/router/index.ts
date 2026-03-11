@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getRefreshToken } from '../api/client'
+import { ensureAccessToken, getRefreshToken } from '../api/client'
 import AppLayout from '../components/layout/AppLayout.vue'
+import { getDefaultHomePath, isAdmin } from '../utils/permission'
 
 const routes = [
   {
@@ -15,6 +16,7 @@ const routes = [
     meta: { requiresAuth: true },
     children: [
       { path: '', name: 'Dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '总览' } },
+      { path: 'me', name: 'PersonalCenter', component: () => import('../views/me/PersonalCenterView.vue'), meta: { title: '个人中心' } },
       { path: 'souls', name: 'SoulList', component: () => import('../views/souls/SoulListView.vue'), meta: { title: '灵魂列表' } },
       { path: 'souls/create', name: 'SoulCreate', component: () => import('../views/souls/SoulCreateView.vue'), meta: { title: '创建灵魂' } },
       { path: 'souls/:id', name: 'SoulDetail', component: () => import('../views/souls/SoulDetailView.vue'), meta: { title: '灵魂详情' } },
@@ -29,7 +31,7 @@ const routes = [
       { path: 'ecs/:id', name: 'EcsDetail', component: () => import('../views/ecs/EcsDetailView.vue'), meta: { title: 'ECS 详情', adminOnly: true } },
       { path: 'ecs/:id/edit', name: 'EcsEdit', component: () => import('../views/ecs/EcsEditView.vue'), meta: { title: '编辑 ECS', adminOnly: true } },
       { path: 'openclaw', name: 'OpenClawList', component: () => import('../views/openclaw/OpenClawListView.vue'), meta: { title: 'OpenClaw 实例' } },
-      { path: 'openclaw/create', name: 'OpenClawCreate', component: () => import('../views/openclaw/OpenClawCreateView.vue'), meta: { title: '创建 OpenClaw 实例' } },
+      { path: 'openclaw/create', name: 'OpenClawCreate', component: () => import('../views/openclaw/OpenClawCreateView.vue'), meta: { title: '创建 OpenClaw 实例', adminOnly: true } },
       { path: 'openclaw/images', name: 'OpenClawImages', component: () => import('../views/settings/OpenClawImageListView.vue'), meta: { title: 'OpenClaw 镜像管理', adminOnly: true } },
       { path: 'openclaw/:id', name: 'OpenClawDetail', component: () => import('../views/openclaw/OpenClawDetailView.vue'), meta: { title: 'OpenClaw 详情' } },
       { path: 'chat', name: 'ChatSelect', component: () => import('../views/chat/ChatSelectView.vue'), meta: { title: '选择实例' } },
@@ -60,24 +62,49 @@ const router = createRouter({
   routes,
 })
 
+async function resolveCurrentUser() {
+  const { useAuthStore } = await import('../stores/auth')
+  const auth = useAuthStore()
+  if (auth.user) return auth.user
+  const ok = await ensureAccessToken()
+  if (!ok) {
+    auth.logout()
+    return null
+  }
+  try {
+    return await auth.loadUser()
+  } catch {
+    auth.logout()
+    return null
+  }
+}
+
 router.beforeEach(async (to) => {
   const hasToken = !!getRefreshToken()
-  if (to.meta.public && hasToken) {
-    return { path: '/', replace: true }
+  if (to.meta.public) {
+    if (!hasToken) return true
+    const user = await resolveCurrentUser()
+    if (!user) return true
+    return { path: getDefaultHomePath(user), replace: true }
   }
   if (to.meta.requiresAuth && !hasToken) {
     return { path: '/login', query: { redirect: to.fullPath }, replace: true }
   }
-  // admin-only 路由：已登录但非 admin 时跳转首页
-  if (to.meta.adminOnly && hasToken) {
-    // 延迟导入避免循环依赖
-    const { useAuthStore } = await import('../stores/auth')
-    const auth = useAuthStore()
-    const user = auth.user
-    const adminTypes: string[] = ['superadmin', 'admin']
-    if (!user || !adminTypes.includes(user.type)) {
-      return { path: '/', replace: true }
-    }
+
+  if (!hasToken) return true
+
+  const user = await resolveCurrentUser()
+  if (!user) {
+    return { path: '/login', query: { redirect: to.fullPath }, replace: true }
+  }
+
+  const homePath = getDefaultHomePath(user)
+  if (to.path === '/' && !isAdmin(user)) {
+    return { path: homePath, replace: true }
+  }
+
+  if (to.meta.adminOnly && !isAdmin(user)) {
+    return { path: homePath, replace: true }
   }
   return true
 })

@@ -15,19 +15,23 @@ import {
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { listSouls, deleteSoul } from '../../api/souls'
+import { useAuthStore } from '../../stores/auth'
 import type { SoulListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
+import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
+const auth = useAuthStore()
 const list = ref<SoulListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
 const showDeployModal = ref(false)
 const deploySoul = ref<SoulListResponse | null>(null)
 const deployShellType = ref<'openclaw'>('openclaw')
+const canDeployShell = computed(() => canManageOpenClaw(auth.user))
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '灵魂列表' }]
 
@@ -71,11 +75,18 @@ const columns: DataTableColumns<SoulListResponse> = [
     width: 320,
     render: (r) =>
       h(NSpace, null, {
-        default: () => [
-          h(NButton, { size: 'small', onClick: () => router.push(`/souls/${r.id}`) }, () => '查看'),
-          h(NButton, { size: 'small', type: 'primary', ghost: true, onClick: () => openDeployModal(r) }, () => '部署 Shell'),
-          h(NButton, { size: 'small', onClick: () => handleDelete(r.id, r.name) }, () => '删除'),
-        ],
+        default: () => {
+          const actions = [
+            h(NButton, { size: 'small', onClick: () => router.push(`/souls/${r.id}`) }, () => '查看'),
+          ]
+          if (canDeployShell.value) {
+            actions.push(
+              h(NButton, { size: 'small', type: 'primary', ghost: true, onClick: () => openDeployModal(r) }, () => '部署 Shell'),
+            )
+          }
+          actions.push(h(NButton, { size: 'small', onClick: () => handleDelete(r.id, r.name) }, () => '删除'))
+          return actions
+        },
       }),
   },
 ]
@@ -90,6 +101,7 @@ async function load() {
 }
 
 function openDeployModal(soul: SoulListResponse) {
+  if (!canDeployShell.value) return
   deploySoul.value = soul
   deployShellType.value = 'openclaw'
   showDeployModal.value = true
@@ -152,7 +164,7 @@ onMounted(load)
       />
     </NSpin>
 
-    <NModal v-model:show="showDeployModal" preset="card" title="部署 Shell" style="width: 520px">
+    <NModal v-if="canDeployShell" v-model:show="showDeployModal" preset="card" title="部署 Shell" style="width: 520px">
       <div class="space-y-4">
         <div class="text-sm text-gray-600">
           为灵魂

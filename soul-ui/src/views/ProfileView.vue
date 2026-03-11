@@ -48,7 +48,7 @@ const pwForm = ref({
 })
 const pwError = ref('')
 
-const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '个人设置' }]
+const breadcrumbItems = [{ label: '个人中心', path: '/me' }, { label: '个人设置' }]
 
 const orgName = computed(() => {
   if (!auth.user?.org_id) return '—'

@@ -8,10 +8,12 @@ import {
   canAccessSouls,
   canAccessTemplates,
   canAccessShells,
+  canManageOpenClaw,
   canAccessEcs,
   canAccessGraph,
   canAccessMonitoring,
   canAccessSettings,
+  isAdmin,
 } from '../../utils/permission'
 
 const router = useRouter()
@@ -30,6 +32,7 @@ watch(isNarrowScreen, (narrow) => {
 const iconMap: Record<string, string> = {
   // 顶级菜单
   dashboard: '🏠',        // 总览 — 首页
+  me: '👤',               // 个人中心 — 单人
   chat: '💬',             // 聊天 — 对话气泡
   graph: '🕸️',           // 数据图 — 网络拓扑
   'souls-templates': '✨', // 灵魂与模板 — 创造/魂
@@ -39,7 +42,7 @@ const iconMap: Record<string, string> = {
   models: '🧠',           // 模型 — 大脑/AI
   ecs: '🗄️',             // ECS — 服务器机柜
   settings: '🏛️',        // 组织管理 — 机构/柱廊
-  profile: '👤',          // 个人设置 — 单人
+  profile: '⚙️',          // 个人设置 — 齿轮
 
   // 灵魂与模板 子项
   souls: '✨',
@@ -96,8 +99,12 @@ const menuOptions = computed(() => {
     icon?: () => unknown
     children?: Array<{ label: string; key: string; path: string; icon?: () => unknown }>
   }> = []
-  // 1. 总览
-  items.push({ label: '总览', key: 'dashboard', path: '/', icon: renderIcon('dashboard') })
+  // 1. 首页 / 个人中心
+  if (isAdmin(auth.user)) {
+    items.push({ label: '总览', key: 'dashboard', path: '/', icon: renderIcon('dashboard') })
+  } else {
+    items.push({ label: '个人中心', key: 'me', path: '/me', icon: renderIcon('me') })
+  }
 
   // 2. 聊天
   if (canAccessShells(auth.user)) {
@@ -156,8 +163,10 @@ const menuOptions = computed(() => {
   if (canAccessShells(auth.user)) {
     const openclawChildren = [
       { label: '实例列表', key: 'openclaw-list', path: '/openclaw', icon: renderIcon('openclaw-list') },
-      { label: '创建实例', key: 'openclaw-create', path: '/openclaw/create', icon: renderIcon('openclaw-create') },
     ]
+    if (canManageOpenClaw(auth.user)) {
+      openclawChildren.push({ label: '创建实例', key: 'openclaw-create', path: '/openclaw/create', icon: renderIcon('openclaw-create') })
+    }
     if (canAccessSettings(auth.user)) {
       openclawChildren.push({ label: '镜像管理', key: 'openclaw-images', path: '/openclaw/images', icon: renderIcon('openclaw-images') })
     }
@@ -226,6 +235,7 @@ const menuOptions = computed(() => {
 
 const keyToPath: Record<string, string> = {
   dashboard: '/',
+  me: '/me',
   'souls-list': '/souls',
   'souls-create': '/souls/create',
   'templates-list': '/templates',
@@ -254,6 +264,7 @@ const keyToPath: Record<string, string> = {
 const activeKey = computed(() => {
   const path = route.path
   if (path === '/') return 'dashboard'
+  if (path === '/me') return 'me'
   if (path === '/profile') return 'profile'
   // 灵魂与模板
   if (path.startsWith('/souls/create')) return 'souls-create'
@@ -280,7 +291,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/settings/orgs')) return 'orgs'
   if (path.startsWith('/settings/roles')) return 'roles'
   if (path.startsWith('/settings/apikeys')) return 'apikeys'
-  return 'dashboard'
+  return isAdmin(auth.user) ? 'dashboard' : 'me'
 })
 
 function handleUpdateValue(key: string) {

@@ -40,11 +40,13 @@ import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
 import { getInstanceModels, setInstanceModels, listModels } from '../../api/models'
 import { listProviders } from '../../api/modelProviders'
+import { useAuthStore } from '../../stores/auth'
 import type {
   OpenClawInstanceResponse, SoulListResponse, DeployLogResponse,
   ModelResponse, ModelProviderResponse, InstanceModelResponse, OpenClawImageResponse,
 } from '../../types'
 import { formatDate } from '../../utils/format'
+import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 import OpenClawChannelConfigPanel from '../../components/OpenClawChannelConfigPanel.vue'
@@ -55,6 +57,7 @@ const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
+const auth = useAuthStore()
 
 const instanceId = route.params.id as string
 const instance = ref<OpenClawInstanceResponse | null>(null)
@@ -250,6 +253,7 @@ const breadcrumbItems = [
   { label: 'OpenClaw 实例', path: '/openclaw' },
   { label: '实例详情' },
 ]
+const canManageInstance = computed(() => canManageOpenClaw(auth.user))
 
 function deployStatusType(s: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
   if (s === 'online') return 'success'
@@ -596,17 +600,19 @@ async function handleConfigUpdated(notice: string) {
 onMounted(async () => {
   await refresh()
   if (isDeploying.value) startPolling()
-  try {
-    const [souls, images] = await Promise.all([
-      listSouls({ limit: 200 }),
-      listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
-    ])
-    soulList.value = souls
-    imageList.value = images
-    ensureCurrentImageOption()
-  } catch { /* ignore */ }
-  loadDeployLogs()
-  loadInstanceModels()
+  if (canManageInstance.value) {
+    try {
+      const [souls, images] = await Promise.all([
+        listSouls({ limit: 200 }),
+        listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
+      ])
+      soulList.value = souls
+      imageList.value = images
+      ensureCurrentImageOption()
+    } catch { /* ignore */ }
+    loadDeployLogs()
+    loadInstanceModels()
+  }
 })
 
 onUnmounted(() => {
@@ -636,6 +642,7 @@ onUnmounted(() => {
           <div v-else class="flex items-center gap-2">
             <span class="text-base font-semibold text-gray-800 truncate">{{ instance.name }}</span>
             <NButton
+              v-if="canManageInstance"
               text
               size="small"
               title="编辑名称"
@@ -677,16 +684,18 @@ onUnmounted(() => {
           </div>
           <NSpace class="ml-auto" align="center">
             <NButton @click="router.push(`/chat/${instanceId}`)">聊天</NButton>
-            <NButton type="primary" :loading="actionLoading" @click="handleDeploy">部署</NButton>
-            <NButton :loading="actionLoading" @click="handleStop">停止</NButton>
-            <NButton :loading="actionLoading" @click="handleRestart">重启</NButton>
-            <NButton type="error" @click="handleDelete">删除</NButton>
+            <template v-if="canManageInstance">
+              <NButton type="primary" :loading="actionLoading" @click="handleDeploy">部署</NButton>
+              <NButton :loading="actionLoading" @click="handleStop">停止</NButton>
+              <NButton :loading="actionLoading" @click="handleRestart">重启</NButton>
+              <NButton type="error" @click="handleDelete">删除</NButton>
+            </template>
           </NSpace>
         </div>
 
         <!-- Deploy failure / stopped alerts -->
         <NAlert
-          v-if="instance.deploy_status === 'failed' && deployError"
+          v-if="instance.deploy_status === 'failed' && deployError && canManageInstance"
           type="error"
           title="部署失败"
         >
@@ -697,19 +706,29 @@ onUnmounted(() => {
           type="error"
           title="部署失败"
         >
-          部署过程出错。请查看下方容器日志获取详细信息，或点击「部署」重试。
+          <template v-if="canManageInstance">
+            部署过程出错。请查看下方容器日志获取详细信息，或点击「部署」重试。
+          </template>
+          <template v-else>
+            当前实例部署异常，请联系管理员检查部署日志并重新处理。
+          </template>
         </NAlert>
         <NAlert
           v-if="instance.deploy_status === 'stopped'"
           type="warning"
           title="已停止"
         >
-          实例已停止运行。点击「部署」重新启动。
+          <template v-if="canManageInstance">
+            实例已停止运行。点击「部署」重新启动。
+          </template>
+          <template v-else>
+            实例当前已停止，请联系管理员重新启动或重新部署。
+          </template>
         </NAlert>
 
         <!-- Soul-changed redeploy alert -->
         <NAlert
-          v-if="redeployNotice"
+          v-if="redeployNotice && canManageInstance"
           type="warning"
           class="mt-2"
           title="配置已更新"
@@ -770,13 +789,13 @@ onUnmounted(() => {
                 </NDescriptionsItem>
                 <NDescriptionsItem label="ECS ID">
                   <span
-                    v-if="instance.ecs_id"
+                    v-if="instance.ecs_id && canManageInstance"
                     class="cursor-pointer text-blue-600 hover:underline"
                     @click="router.push(`/ecs/${instance.ecs_id}`)"
                   >
                     {{ instance.ecs_id }}
                   </span>
-                  <span v-else>—</span>
+                  <span v-else>{{ instance.ecs_id || '—' }}</span>
                 </NDescriptionsItem>
                 <NDescriptionsItem label="灵魂">
                   <div class="flex items-center gap-2">
@@ -789,7 +808,7 @@ onUnmounted(() => {
                         {{ instance.soul_id }}
                       </span>
                       <span v-else class="text-gray-400">—</span>
-                      <NButton size="tiny" @click="startEditSoul">更换</NButton>
+                      <NButton v-if="canManageInstance" size="tiny" @click="startEditSoul">更换</NButton>
                     </template>
                     <template v-else>
                       <NSelect
@@ -804,7 +823,7 @@ onUnmounted(() => {
                       <NButton size="tiny" @click="cancelEditSoul">取消</NButton>
                     </template>
                   </div>
-                  <div v-if="editingSoul" class="mt-1 text-xs text-orange-500">
+                  <div v-if="editingSoul && canManageInstance" class="mt-1 text-xs text-orange-500">
                     更换灵魂后需重新部署才能生效
                   </div>
                 </NDescriptionsItem>
@@ -815,7 +834,7 @@ onUnmounted(() => {
                       <NTag v-if="instance.image_source_type" size="small">
                         {{ sourceTypeLabel[instance.image_source_type] }}
                       </NTag>
-                      <NButton size="tiny" @click="startEditImage">更换</NButton>
+                      <NButton v-if="canManageInstance" size="tiny" @click="startEditImage">更换</NButton>
                     </template>
                     <template v-else>
                       <NSelect
@@ -849,7 +868,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Model Config Tab -->
-          <NTabPane name="models" tab="模型配置">
+          <NTabPane v-if="canManageInstance" name="models" tab="模型配置">
             <NCard title="当前模型配置" size="small">
               <template #header-extra>
                 <NButton size="small" type="primary" @click="openAddModelModal">
@@ -901,11 +920,11 @@ onUnmounted(() => {
             </NAlert>
           </NTabPane>
 
-          <NTabPane name="channels" tab="渠道配置">
+          <NTabPane v-if="canManageInstance" name="channels" tab="渠道配置">
             <OpenClawChannelConfigPanel :instance-id="instanceId" @updated="handleConfigUpdated" />
           </NTabPane>
 
-          <NTabPane name="openclaw-json" tab="openclaw.json">
+          <NTabPane v-if="canManageInstance" name="openclaw-json" tab="openclaw.json">
             <OpenClawJsonEditor :instance-id="instanceId" @updated="handleConfigUpdated" />
           </NTabPane>
 
@@ -917,7 +936,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Logs Tab -->
-          <NTabPane name="logs" tab="容器日志">
+          <NTabPane v-if="canManageInstance" name="logs" tab="容器日志">
             <NCard title="容器日志">
               <template #header-extra>
                 <NButton size="small" :loading="logsLoading" @click="handleLoadLogs">
@@ -935,7 +954,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Deploy Logs Tab -->
-          <NTabPane name="deploy-logs" tab="部署历史">
+          <NTabPane v-if="canManageInstance" name="deploy-logs" tab="部署历史">
             <NCard title="部署历史">
               <template #header-extra>
                 <NButton size="small" :loading="deployLogsLoading" @click="loadDeployLogs">

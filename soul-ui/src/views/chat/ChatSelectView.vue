@@ -3,14 +3,18 @@ import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NCard, NButton, NEmpty, NSpin, NTag, NSpace, NInput, useMessage } from 'naive-ui'
 import { listOpenClawInstances } from '../../api/openclaw'
+import { useAuthStore } from '../../stores/auth'
 import type { OpenClawInstanceListResponse } from '../../types'
+import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 const router = useRouter()
 const message = useMessage()
+const auth = useAuthStore()
 const instances = ref<OpenClawInstanceListResponse[]>([])
 const loading = ref(true)
 const search = ref('')
+const canManageInstance = computed(() => canManageOpenClaw(auth.user))
 
 const breadcrumbItems = [{ label: '总览', path: '/' }, { label: '聊天' }]
 
@@ -64,9 +68,12 @@ onMounted(async () => {
         description="还没有 OpenClaw 实例"
       >
         <template #extra>
-          <NButton type="primary" @click="router.push('/openclaw/create')">
+          <NButton v-if="canManageInstance" type="primary" @click="router.push('/openclaw/create')">
             创建实例
           </NButton>
+          <div v-else class="text-sm text-gray-500">
+            当前实例由管理员开通，请联系管理员分配可用实例。
+          </div>
         </template>
       </NEmpty>
 
@@ -134,11 +141,16 @@ onMounted(async () => {
         v-if="!loading && onlineInstances.length === 0 && instances.length > 0"
         class="mt-4 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800"
       >
-        当前没有在线实例。请先前往
-        <router-link to="/openclaw" class="font-medium text-yellow-900 underline">
-          OpenClaw 实例列表
-        </router-link>
-        部署一个实例。
+        <template v-if="canManageInstance">
+          当前没有在线实例。请先前往
+          <router-link to="/openclaw" class="font-medium text-yellow-900 underline">
+            OpenClaw 实例列表
+          </router-link>
+          部署一个实例。
+        </template>
+        <template v-else>
+          当前没有在线实例。请联系管理员检查实例状态或分配可用实例。
+        </template>
       </div>
     </NSpin>
   </div>
