@@ -99,7 +99,7 @@ const createSurfaceCardStyles = (theme) => StyleSheet.create({
     padding: 0,
   },
   elevated: {
-    shadowColor: '#0f172a',
+    shadowColor: '#0b2214',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: theme.colors.background === '#ffffff' ? 0.08 : 0.24,
     shadowRadius: 24,

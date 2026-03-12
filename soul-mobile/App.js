@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createStackNavigator } from '@react-navigation/stack';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -9,16 +10,40 @@ import Toast from 'react-native-toast-message';
 import { AuthProvider, useAuth } from './src/contexts/AuthContext';
 import { ThemeProvider, useTheme } from './src/contexts/ThemeContext';
 
-// Screens
 import LoginScreen from './src/screens/LoginScreen';
-import MainTabs from './src/navigation/MainTabs';
+import ShellsScreen from './src/screens/ShellsScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
 import ChatScreen from './src/screens/ChatScreen';
 import FileBrowserScreen from './src/screens/FileBrowserScreen';
 import FileViewerScreen from './src/screens/FileViewerScreen';
 
-const Stack = createNativeStackNavigator();
+// Web: use JS-based stack navigator to avoid react-native-screens flash.
+// Native: use native stack for better performance.
+const Stack = Platform.OS === 'web'
+  ? createStackNavigator()
+  : createNativeStackNavigator();
 
-// 根导航组件
+// Web: set initial background on html/body, respecting dark mode preference,
+// to prevent white flash before React mounts and hydrates theme state.
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const s = document.createElement('style');
+  s.textContent = `
+    html, body, #root { background-color: #f3f8f3; }
+    @media (prefers-color-scheme: dark) {
+      html, body, #root { background-color: #1e1e1e; }
+    }
+  `;
+  document.head.appendChild(s);
+}
+
+// Helper: sync html/body background to current theme (called from AppShell).
+function syncWebBackground(surfaceColor) {
+  if (Platform.OS === 'web' && typeof document !== 'undefined') {
+    document.documentElement.style.backgroundColor = surfaceColor;
+    document.body.style.backgroundColor = surfaceColor;
+  }
+}
+
 function RootNavigator() {
   const { isLoggedIn, isLoading: authLoading } = useAuth();
   const { theme, isLoading: themeLoading } = useTheme();
@@ -34,38 +59,50 @@ function RootNavigator() {
     );
   }
 
-  return (
-    <Stack.Navigator
-      screenOptions={{
+  // Build platform-specific screen options
+  const screenOptions = Platform.OS === 'web'
+    ? {
         headerShown: false,
-        animation: Platform.OS === 'android' ? 'slide_from_right' : 'default',
-        contentStyle: {
-          backgroundColor: theme.colors.background,
-        },
-        headerStyle: {
-          backgroundColor: theme.colors.surface,
-        },
+        // JS stack uses animationEnabled + cardStyle instead of animation + contentStyle
+        animationEnabled: false,
+        cardStyle: { backgroundColor: theme.colors.surface },
+        headerStyle: { backgroundColor: theme.colors.surface },
         headerTintColor: theme.colors.text,
         headerShadowVisible: false,
-      }}
-    >
+      }
+    : {
+        headerShown: false,
+        animation: Platform.OS === 'android' ? 'slide_from_right' : 'default',
+        contentStyle: { backgroundColor: theme.colors.surface },
+        headerStyle: { backgroundColor: theme.colors.surface },
+        headerTintColor: theme.colors.text,
+        headerShadowVisible: false,
+      };
+
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
       {!isLoggedIn ? (
         <Stack.Screen name="Login" component={LoginScreen} />
       ) : (
         <>
-          <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen 
-            name="Chat" 
+          <Stack.Screen name="Main" component={ShellsScreen} />
+          <Stack.Screen
+            name="Settings"
+            component={SettingsScreen}
+            options={{ headerShown: true, title: '设置' }}
+          />
+          <Stack.Screen
+            name="Chat"
             component={ChatScreen}
             options={{ headerShown: false }}
           />
-          <Stack.Screen 
-            name="FileBrowser" 
+          <Stack.Screen
+            name="FileBrowser"
             component={FileBrowserScreen}
             options={{ headerShown: true, title: '文件管理' }}
           />
-          <Stack.Screen 
-            name="FileViewer" 
+          <Stack.Screen
+            name="FileViewer"
             component={FileViewerScreen}
             options={{ headerShown: true, title: '文件详情' }}
           />
@@ -77,12 +114,19 @@ function RootNavigator() {
 
 function AppShell() {
   const { theme, isDark } = useTheme();
+
+  // Keep html/body background in sync with current theme so any gap
+  // between screen transitions shows the correct color (not white).
+  useEffect(() => {
+    syncWebBackground(theme.colors.surface);
+  }, [theme.colors.surface]);
+
   const navigationTheme = {
     ...(isDark ? DarkTheme : DefaultTheme),
     colors: {
       ...(isDark ? DarkTheme.colors : DefaultTheme.colors),
       primary: theme.colors.primary,
-      background: theme.colors.background,
+      background: theme.colors.surface,
       card: theme.colors.surface,
       text: theme.colors.text,
       border: theme.colors.border,

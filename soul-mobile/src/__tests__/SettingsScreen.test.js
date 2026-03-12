@@ -1,7 +1,6 @@
 import React from 'react';
-import { Share } from 'react-native';
+import { Alert } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import * as Clipboard from 'expo-clipboard';
 import Toast from 'react-native-toast-message';
 
 import SettingsScreen from '../screens/SettingsScreen';
@@ -14,20 +13,21 @@ const mockUser = {
   org_id: 'org-001',
 };
 
-const mockRefreshUser = jest.fn();
 const mockLogout = jest.fn();
 const mockSetTheme = jest.fn();
 
 const theme = {
   colors: {
-    primary: '#6366f1',
+    primary: '#16a34a',
+    primaryDark: '#15803d',
+    primarySoft: 'rgba(22, 163, 74, 0.14)',
     background: '#ffffff',
-    surface: '#f9fafb',
-    surfaceVariant: '#f3f4f6',
-    text: '#111827',
-    textSecondary: '#6b7280',
-    textTertiary: '#9ca3af',
-    border: '#e5e7eb',
+    surface: '#f3f8f3',
+    surfaceVariant: '#e9f3eb',
+    text: '#0d1b12',
+    textSecondary: '#516456',
+    textTertiary: '#78917c',
+    border: 'rgba(21, 101, 52, 0.14)',
     error: '#ef4444',
     info: '#3b82f6',
   },
@@ -50,10 +50,6 @@ const theme = {
     caption: { fontSize: 12 },
   },
 };
-
-jest.mock('expo-clipboard', () => ({
-  setStringAsync: jest.fn(),
-}));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
@@ -78,7 +74,6 @@ jest.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
     user: mockUser,
     logout: mockLogout,
-    refreshUser: mockRefreshUser,
     isLoggedIn: true,
   }),
 }));
@@ -93,44 +88,50 @@ jest.mock('../contexts/ThemeContext', () => ({
 }));
 
 describe('SettingsScreen', () => {
-  let shareSpy;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    mockRefreshUser.mockResolvedValue(mockUser);
-    shareSpy = jest.spyOn(Share, 'share').mockResolvedValue({});
   });
 
-  afterEach(() => {
-    shareSpy.mockRestore();
+  test('renders user profile information', () => {
+    const { getAllByText, getByText } = render(<SettingsScreen />);
+
+    expect(getAllByText('Test User').length).toBeGreaterThanOrEqual(1);
+    expect(getByText('@tester')).toBeTruthy();
   });
 
-  test('copies account field values when info rows are pressed', async () => {
-    const { getByTestId } = render(<SettingsScreen />);
+  test('renders account info section', () => {
+    const { getByText } = render(<SettingsScreen />);
 
-    fireEvent.press(getByTestId('info-row-username'));
+    expect(getByText('账户信息')).toBeTruthy();
+    expect(getByText('tester')).toBeTruthy();
+    expect(getByText('tester@example.com')).toBeTruthy();
+  });
+
+  test('selects theme mode', async () => {
+    const { getByText } = render(<SettingsScreen />);
+
+    fireEvent.press(getByText('深色模式'));
 
     await waitFor(() => {
-      expect(Clipboard.setStringAsync).toHaveBeenCalledWith('tester');
+      expect(mockSetTheme).toHaveBeenCalledWith('dark');
       expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({
-        text1: '用户名已复制',
+        text1: '外观已更新',
       }));
     });
   });
 
-  test('shares diagnostics from settings actions', async () => {
-    const { getByTestId } = render(<SettingsScreen />);
+  test('shows logout confirmation', () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    const { getByText } = render(<SettingsScreen />);
 
-    fireEvent.press(getByTestId('action-share-diagnostics'));
+    fireEvent.press(getByText('退出登录'));
 
-    await waitFor(() => {
-      expect(shareSpy).toHaveBeenCalledWith(expect.objectContaining({
-        title: 'SoulStore 诊断信息',
-        message: expect.stringContaining('User: tester'),
-      }));
-      expect(Toast.show).toHaveBeenCalledWith(expect.objectContaining({
-        text1: '诊断信息已发起分享',
-      }));
-    });
+    expect(alertSpy).toHaveBeenCalledWith(
+      '确认退出',
+      expect.any(String),
+      expect.any(Array),
+    );
+
+    alertSpy.mockRestore();
   });
 });

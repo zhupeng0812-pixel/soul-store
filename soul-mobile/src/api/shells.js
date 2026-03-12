@@ -3,7 +3,7 @@ import apiClient from './client';
 // 获取 Shells 列表
 export async function listShells() {
   const { data } = await apiClient.get('/shells');
-  return data;
+  return Array.isArray(data) ? data : (data.items || []);
 }
 
 // 获取 Shell 详情
@@ -40,7 +40,7 @@ export async function shellHeartbeat(id, body) {
 // 获取 OpenClaw 实例列表
 export async function listOpenClawInstances() {
   const { data } = await apiClient.get('/shells/openclaw/list');
-  return data;
+  return Array.isArray(data) ? data : (data.items || []);
 }
 
 // 获取 OpenClaw 实例详情

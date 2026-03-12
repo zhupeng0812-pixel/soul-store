@@ -7,8 +7,9 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "backgroundColor": "#6366f1"
+      "backgroundColor": "#f3f8f3"
     },
+    "backgroundColor": "#f3f8f3",
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -19,15 +20,17 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#6366f1"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#f3f8f3"
       },
       "softwareKeyboardLayoutMode": "resize",
       "usesCleartextTraffic": true,
       "package": "com.soulstore.mobile",
       "versionCode": 1
     },
-    "web": {},
+    "web": {
+      "backgroundColor": "#f3f8f3"
+    },
     "plugins": [
       [
         "expo-image-picker",
