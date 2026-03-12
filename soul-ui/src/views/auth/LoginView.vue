@@ -41,12 +41,17 @@ const dingtalkProcessingCode = ref<string | null>(null)
 const dingtalkConsumedCode = ref<string | null>(null)
 const desktopBridgeSuccess = ref(false)
 const desktopBridgeMessage = ref('')
+const mobileBridgeSuccess = ref(false)
+const mobileBridgeMessage = ref('')
+const mobileBridgeUrl = ref('')
 
 const CONSUMED_CODE_KEY = 'soul_dingtalk_consumed_code'
 const DESKTOP_DINGTALK_STATE_PREFIX = 'soulstore-desktop:'
+const MOBILE_DINGTALK_STATE_PREFIX = 'soulstore-mobile:'
+const MOBILE_DINGTALK_DEEP_LINK_BASE = ((import.meta.env.VITE_MOBILE_DINGTALK_DEEP_LINK_BASE as string | undefined) || 'soulmobile://auth/dingtalk').trim()
 
 interface ParsedDingtalkState {
-  flow: 'web' | 'desktop'
+  flow: 'web' | 'desktop' | 'mobile'
   orgId: string | null
   redirect: string
   rawState: string
@@ -101,6 +106,14 @@ function parseDingtalkState(raw: unknown): ParsedDingtalkState | null {
       rawState: raw,
     }
   }
+  if (raw.startsWith(MOBILE_DINGTALK_STATE_PREFIX)) {
+    return {
+      flow: 'mobile',
+      orgId: null,
+      redirect: MOBILE_DINGTALK_DEEP_LINK_BASE,
+      rawState: raw,
+    }
+  }
   if (!raw.startsWith('soulstore:')) return null
   try {
     const decoded = JSON.parse(decodeStateSegment(raw.slice('soulstore:'.length))) as {
@@ -132,6 +145,9 @@ function resetDingtalkQrState() {
   dingtalkQrErrorMessage.value = ''
   desktopBridgeSuccess.value = false
   desktopBridgeMessage.value = ''
+  mobileBridgeSuccess.value = false
+  mobileBridgeMessage.value = ''
+  mobileBridgeUrl.value = ''
 }
 
 function scheduleDingtalkQrStaleHint() {
@@ -167,6 +183,10 @@ async function handleDingtalkCallback() {
     dingtalkLoading.value = true
     return completeDesktopBridge(authCode, parsedState.rawState)
   }
+  if (parsedState?.flow === 'mobile') {
+    dingtalkLoading.value = true
+    return completeMobileBridge(authCode, parsedState.rawState)
+  }
 
   // If already authenticated (e.g., callback succeeded but page reloaded), just redirect
   if (await ensureAccessToken()) {
@@ -190,6 +210,57 @@ async function handleDingtalkCallback() {
 
   dingtalkLoading.value = true
   return completeDingtalkLogin(authCode, targetOrgId, redirect)
+}
+
+function buildMobileBridgeUrl(authCode: string, rawState: string) {
+  const query = new URLSearchParams({
+    authCode,
+    state: rawState,
+    source: 'web-bridge',
+  })
+  return `${MOBILE_DINGTALK_DEEP_LINK_BASE}${MOBILE_DINGTALK_DEEP_LINK_BASE.includes('?') ? '&' : '?'}${query.toString()}`
+}
+
+function openMobileBridgeUrl(url: string) {
+  if (!url) return
+  const link = document.createElement('a')
+  link.href = url
+  link.rel = 'noopener'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+}
+
+async function completeMobileBridge(authCode: string, rawState: string) {
+  if (!authCode || !rawState) return false
+  dingtalkLoading.value = true
+  mobileBridgeSuccess.value = false
+  mobileBridgeMessage.value = ''
+  try {
+    const deepLinkUrl = buildMobileBridgeUrl(authCode, rawState)
+    markAuthCodeConsumed(authCode)
+    resetDingtalkQrState()
+    mobileBridgeUrl.value = deepLinkUrl
+    mobileBridgeSuccess.value = true
+    mobileBridgeMessage.value = '已尝试唤起 Soul Mobile。若未自动返回 App，请点击下方按钮重新打开。'
+    message.success('已将钉钉授权回流到 Soul Mobile')
+    await nextTick()
+    openMobileBridgeUrl(deepLinkUrl)
+    return true
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } } }
+    const msg = err.response?.data?.detail ?? 'Soul Mobile 回调桥接失败'
+    mobileBridgeSuccess.value = false
+    mobileBridgeMessage.value = String(msg)
+    message.error(String(msg))
+    return false
+  } finally {
+    if (dingtalkProcessingCode.value === authCode) {
+      dingtalkProcessingCode.value = null
+    }
+    dingtalkLoading.value = false
+  }
 }
 
 async function completeDesktopBridge(authCode: string, rawState: string) {
@@ -433,11 +504,23 @@ onBeforeUnmount(() => {
           {{ desktopBridgeMessage }}
         </NAlert>
         <NAlert
-          v-else-if="desktopBridgeMessage"
+          v-else-if="mobileBridgeSuccess"
+          type="success"
+          class="mb-4"
+        >
+          <div>{{ mobileBridgeMessage }}</div>
+          <div v-if="mobileBridgeUrl" class="mt-3">
+            <NButton size="small" @click="openMobileBridgeUrl(mobileBridgeUrl)">
+              打开 Soul Mobile
+            </NButton>
+          </div>
+        </NAlert>
+        <NAlert
+          v-else-if="desktopBridgeMessage || mobileBridgeMessage"
           type="error"
           class="mb-4"
         >
-          {{ desktopBridgeMessage }}
+          {{ desktopBridgeMessage || mobileBridgeMessage }}
         </NAlert>
 
         <NTabs

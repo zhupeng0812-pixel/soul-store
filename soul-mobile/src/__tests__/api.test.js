@@ -4,10 +4,14 @@
  */
 
 import {
+  dingtalkLogin,
+  exchangeMobileDingtalkLogin,
   login,
   logout,
   fetchMe,
+  getDingtalkLoginOptions,
   logoutLocal,
+  startMobileDingtalkLogin,
 } from '../api/auth';
 
 import {
@@ -98,6 +102,73 @@ describe('Auth API', () => {
     await logout();
 
     expect(apiClient.post).toHaveBeenCalledWith('/auth/logout');
+  });
+
+  test('dingtalkLogin should pass org id when provided', async () => {
+    const mockResponse = {
+      data: {
+        access_token: 'dt_access_token',
+        refresh_token: 'dt_refresh_token',
+      },
+    };
+    apiClient.post = jest.fn().mockResolvedValue(mockResponse);
+
+    const result = await dingtalkLogin('auth-code', 'org-1');
+
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/dingtalk', {
+      auth_code: 'auth-code',
+      org_id: 'org-1',
+    });
+    expect(result).toEqual(mockResponse.data);
+  });
+
+  test('getDingtalkLoginOptions should fetch organizations', async () => {
+    const mockResponse = {
+      data: {
+        organizations: [{ org_id: 'org-1', org_name: 'Org 1' }],
+      },
+    };
+    apiClient.get = jest.fn().mockResolvedValue(mockResponse);
+
+    const result = await getDingtalkLoginOptions();
+
+    expect(apiClient.get).toHaveBeenCalledWith('/auth/dingtalk/login-options');
+    expect(result).toEqual(mockResponse.data);
+  });
+
+  test('startMobileDingtalkLogin should create a mobile login transaction', async () => {
+    const mockResponse = {
+      data: {
+        login_id: 'login-1',
+        auth_url: 'https://login.dingtalk.com/oauth2/auth?state=test',
+      },
+    };
+    apiClient.post = jest.fn().mockResolvedValue(mockResponse);
+
+    const result = await startMobileDingtalkLogin('org-1');
+
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/dingtalk/mobile/start', {
+      org_id: 'org-1',
+    });
+    expect(result).toEqual(mockResponse.data);
+  });
+
+  test('exchangeMobileDingtalkLogin should exchange auth code and set tokens', async () => {
+    const mockResponse = {
+      data: {
+        access_token: 'mobile_access_token',
+        refresh_token: 'mobile_refresh_token',
+      },
+    };
+    apiClient.post = jest.fn().mockResolvedValue(mockResponse);
+
+    const result = await exchangeMobileDingtalkLogin('auth-code', 'mobile-state');
+
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/dingtalk/mobile/exchange', {
+      auth_code: 'auth-code',
+      state: 'mobile-state',
+    });
+    expect(result).toEqual(mockResponse.data);
   });
 
   test('fetchMe should return user info', async () => {

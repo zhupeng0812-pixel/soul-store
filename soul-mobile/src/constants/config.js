@@ -13,6 +13,14 @@ function normalizePort(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function normalizeScheme(value) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  return value.trim().replace(/:\/?\/?$/, '').replace(/:$/, '');
+}
+
 function getExpoExtra() {
   return Constants?.expoConfig?.extra
     || Constants?.manifest?.extra
@@ -66,6 +74,8 @@ function deriveApiUrl(serverUrl) {
 const configuredApiUrl = normalizeUrl(process.env.EXPO_PUBLIC_API_URL);
 const configuredServerUrl = normalizeUrl(process.env.EXPO_PUBLIC_SERVER_URL);
 const inferredServerUrl = getExpoDevServerOrigin();
+const configuredMobileScheme = normalizeScheme(process.env.EXPO_PUBLIC_MOBILE_DINGTALK_SCHEME);
+const expoScheme = normalizeScheme(Constants?.expoConfig?.scheme);
 const primaryServerUrl = Platform.OS === 'web'
   ? (inferredServerUrl || configuredServerUrl)
   : (configuredServerUrl || inferredServerUrl);
@@ -78,6 +88,9 @@ export const API_BASE_URL =
   deriveApiUrl(primaryServerUrl) ||
   deriveApiUrl(secondaryServerUrl) ||
   'https://soulstore.ciqtek.com';
+
+export const MOBILE_DINGTALK_SCHEME = configuredMobileScheme || expoScheme || 'soulmobile';
+export const MOBILE_DINGTALK_CALLBACK_URL = `${MOBILE_DINGTALK_SCHEME}://auth/dingtalk`;
 
 export const APP_CONFIG = {
   name: 'SoulStore',
