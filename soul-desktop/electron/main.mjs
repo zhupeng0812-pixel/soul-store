@@ -52,6 +52,7 @@ import {
   cloudLogin,
   cloudLoginWithDingtalk,
   cloudLogout,
+  completeDingtalkDesktopLogin,
   deleteRemoteChatSession,
   downloadRemoteFile,
   getCloudSession,
@@ -580,6 +581,9 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:get-dingtalk-desktop-login-status', (_event, payload) =>
     getDingtalkDesktopLoginStatus(payload),
+  )
+  ipcMain.handle('desktop:cloud:complete-dingtalk-desktop-login', (_event, payload) =>
+    completeDingtalkDesktopLogin(payload),
   )
   ipcMain.handle('desktop:cloud:exchange-dingtalk-desktop-login', (_event, payload) =>
     exchangeDingtalkDesktopLogin(payload),

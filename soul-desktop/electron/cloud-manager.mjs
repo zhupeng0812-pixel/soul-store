@@ -31,6 +31,14 @@ const remoteChatStreamReconnectTimers = new Map()
 const stoppedRemoteChatStreams = new Set()
 const MAX_REMOTE_CHAT_STREAM_RETRIES = 5
 
+function logDingtalkDesktopMain(phase, payload = {}) {
+  console.info('[desktop-dingtalk-main]', {
+    phase,
+    ts: new Date().toISOString(),
+    ...payload,
+  })
+}
+
 function createRemoteChatPerfId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
@@ -633,9 +641,23 @@ function mapDingtalkDesktopLoginStatus(data) {
   }
 }
 
+function mapDingtalkDesktopLoginComplete(data) {
+  return {
+    ok: data?.ok !== false,
+    loginId: String(data?.login_id || ''),
+    status: String(data?.status || 'pending'),
+    redirect: String(data?.redirect || '/desktop/workspaces'),
+  }
+}
+
 export async function startDingtalkDesktopLogin(payload) {
   const serverUrl = normalizeServerUrl(payload?.serverUrl)
   const redirect = String(payload?.redirect || '/desktop/workspaces')
+  logDingtalkDesktopMain('start.request', {
+    serverUrl,
+    orgId: payload?.orgId ?? null,
+    redirect,
+  })
   const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/start'), {
     method: 'POST',
     headers: {
@@ -648,11 +670,23 @@ export async function startDingtalkDesktopLogin(payload) {
   })
   const data = await readJsonResponse(response)
   if (response.ok) {
-    return mapDingtalkDesktopLoginStart(data)
+    const mapped = mapDingtalkDesktopLoginStart(data)
+    logDingtalkDesktopMain('start.success', {
+      loginId: mapped.loginId,
+      mode: mapped.mode,
+      orgId: mapped.orgId,
+      hasState: Boolean(mapped.state),
+    })
+    return mapped
   }
 
   if (response.status === 404 || response.status === 405) {
     const config = await getDingtalkConfig(serverUrl, payload?.orgId ?? null)
+    logDingtalkDesktopMain('start.legacy-fallback', {
+      serverUrl,
+      orgId: payload?.orgId ?? null,
+      redirect,
+    })
     return {
       mode: 'legacy',
       loginId: null,
@@ -682,11 +716,61 @@ export async function getDingtalkDesktopLoginStatus(payload) {
     serverUrl,
     `/api/v1/auth/dingtalk/desktop/status?login_id=${loginId}&poll_token=${pollToken}`,
   )
-  return mapDingtalkDesktopLoginStatus(data)
+  const mapped = mapDingtalkDesktopLoginStatus(data)
+  if (mapped.status !== 'pending') {
+    logDingtalkDesktopMain('status.result', {
+      loginId: mapped.loginId,
+      status: mapped.status,
+      errorMessage: mapped.errorMessage || null,
+    })
+  }
+  return mapped
+}
+
+export async function completeDingtalkDesktopLogin(payload) {
+  const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  logDingtalkDesktopMain('complete.request', {
+    serverUrl,
+    hasAuthCode: Boolean(payload?.authCode),
+    hasState: Boolean(payload?.state),
+  })
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/complete'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      auth_code: payload?.authCode,
+      state: payload?.state,
+    }),
+  })
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    logDingtalkDesktopMain('complete.error', {
+      status: response.status,
+      detail: data?.detail || data?.message || formatErrorDetail(data),
+    })
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
+  }
+  const mapped = mapDingtalkDesktopLoginComplete(data)
+  logDingtalkDesktopMain('complete.success', {
+    loginId: mapped.loginId,
+    status: mapped.status,
+  })
+  return mapped
 }
 
 export async function exchangeDingtalkDesktopLogin(payload) {
   const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  logDingtalkDesktopMain('exchange.request', {
+    serverUrl,
+    loginId: payload?.loginId ?? null,
+  })
   const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/exchange'), {
     method: 'POST',
     headers: {
@@ -699,8 +783,16 @@ export async function exchangeDingtalkDesktopLogin(payload) {
   })
   const data = await response.json()
   if (!response.ok) {
+    logDingtalkDesktopMain('exchange.error', {
+      loginId: payload?.loginId ?? null,
+      status: response.status,
+      detail: data?.detail || null,
+    })
     throw new Error(mapHttpError(response.status, data?.detail))
   }
+  logDingtalkDesktopMain('exchange.success', {
+    loginId: payload?.loginId ?? null,
+  })
   return finalizeCloudLogin(serverUrl, data)
 }
 

@@ -83,6 +83,15 @@ let ignoreNextOrgWatch = false
 let dingtalkSdkPromise: Promise<void> | null = null
 let dingtalkExchangeInFlight = false
 
+function logDingtalkDesktopFlow(phase: string, payload: Record<string, unknown> = {}) {
+  if (!import.meta.env.DEV) return
+  console.warn('[desktop-dingtalk]', {
+    phase,
+    ts: new Date().toISOString(),
+    ...payload,
+  })
+}
+
 function normalizeRedirect(value: unknown) {
   return typeof value === 'string' && value.startsWith('/desktop')
     ? value
@@ -366,6 +375,10 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
   const login = dingtalkDesktopLogin.value
   if (!login || !login.loginId || !login.pollToken || dingtalkExchangeInFlight) return
 
+  logDingtalkDesktopFlow('exchange.start', {
+    flowToken,
+    loginId: login.loginId,
+  })
   dingtalkExchangeInFlight = true
   dingtalkLoading.value = true
   try {
@@ -376,11 +389,20 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
       pollToken: login.pollToken,
     })
     if (flowToken !== dingtalkFlowToken) return
+    logDingtalkDesktopFlow('exchange.success', {
+      flowToken,
+      loginId: login.loginId,
+    })
     form.password = ''
     resetDingtalkQrState(true)
     message.success('云端登录成功')
     await router.replace(normalizeRedirect(login.redirect || redirectTarget.value))
   } catch (error) {
+    logDingtalkDesktopFlow('exchange.error', {
+      flowToken,
+      loginId: login.loginId,
+      error: error instanceof Error ? error.message : String(error),
+    })
     const msg = error instanceof Error ? error.message : '桌面钉钉登录结果交换失败'
     if (flowToken === dingtalkFlowToken) {
       dingtalkStatusMessage.value = String(msg)
@@ -388,6 +410,63 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
     message.error(String(msg))
   } finally {
     dingtalkExchangeInFlight = false
+    dingtalkLoading.value = false
+  }
+}
+
+async function completeAndExchangeDingtalkDesktopLogin(payload: {
+  authCode: string
+  state: string
+  flowToken: number
+}) {
+  if (!currentServerUrl()) return false
+
+  logDingtalkDesktopFlow('complete.start', {
+    flowToken: payload.flowToken,
+    hasAuthCode: Boolean(payload.authCode),
+    hasState: Boolean(payload.state),
+  })
+  dingtalkLoading.value = true
+  dingtalkStatusMessage.value = '已收到扫码确认，正在确认授权结果...'
+
+  try {
+    const result = await desktopApi.cloud.completeDingtalkDesktopLogin({
+      serverUrl: currentServerUrl(),
+      authCode: payload.authCode,
+      state: payload.state,
+    })
+    if (payload.flowToken !== dingtalkFlowToken) return false
+    logDingtalkDesktopFlow('complete.success', {
+      flowToken: payload.flowToken,
+      loginId: result.loginId,
+      status: result.status,
+    })
+
+    if (result.status === 'authorized') {
+      await exchangeDingtalkDesktopLogin(payload.flowToken)
+      return true
+    }
+
+    if (result.status === 'exchanged') {
+      clearDingtalkStatusPollTimer()
+      dingtalkStatusMessage.value = '该登录结果已被消费，请刷新二维码后重试。'
+      return true
+    }
+
+    dingtalkStatusMessage.value = '已收到扫码确认，正在等待授权状态同步...'
+    scheduleDingtalkStatusPoll(payload.flowToken, 300)
+    return false
+  } catch (error) {
+    logDingtalkDesktopFlow('complete.error', {
+      flowToken: payload.flowToken,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    if (payload.flowToken !== dingtalkFlowToken) return false
+    const msg = error instanceof Error ? error.message : '确认钉钉扫码结果失败'
+    dingtalkStatusMessage.value = `已收到扫码确认，正在等待授权回调完成：${String(msg)}`
+    scheduleDingtalkStatusPoll(payload.flowToken, 300)
+    return false
+  } finally {
     dingtalkLoading.value = false
   }
 }
@@ -405,16 +484,29 @@ async function pollDingtalkDesktopStatus(flowToken: number) {
     if (!dingtalkDesktopLogin.value || flowToken !== dingtalkFlowToken) return
 
     if (status.status === 'authorized') {
+      logDingtalkDesktopFlow('status.authorized', {
+        flowToken,
+        loginId: login.loginId,
+      })
       await exchangeDingtalkDesktopLogin(flowToken)
       return
     }
 
     if (status.status === 'exchanged') {
+      logDingtalkDesktopFlow('status.exchanged', {
+        flowToken,
+        loginId: login.loginId,
+      })
       dingtalkStatusMessage.value = '该桌面登录结果已被消费，请刷新二维码后重试。'
       return
     }
 
     if (status.status === 'expired') {
+      logDingtalkDesktopFlow('status.expired', {
+        flowToken,
+        loginId: login.loginId,
+        errorMessage: status.errorMessage || null,
+      })
       clearDingtalkStatusPollTimer()
       dingtalkQrExpired.value = true
       dingtalkStatusMessage.value = status.errorMessage || '二维码已过期，请刷新后重试。'
@@ -426,6 +518,11 @@ async function pollDingtalkDesktopStatus(flowToken: number) {
     }
     scheduleDingtalkStatusPoll(flowToken)
   } catch (error) {
+    logDingtalkDesktopFlow('status.error', {
+      flowToken,
+      loginId: login.loginId,
+      error: error instanceof Error ? error.message : String(error),
+    })
     if (flowToken !== dingtalkFlowToken) return
     const msg = error instanceof Error ? error.message : '读取桌面钉钉登录状态失败'
     if (isLikelyQrExpiredMessage(msg)) {
@@ -468,6 +565,13 @@ async function initDingtalkQr() {
     }
     dingtalkDesktopLogin.value = login
     const isLegacyMode = login.mode === 'legacy'
+    logDingtalkDesktopFlow('qr.started', {
+      flowToken,
+      mode: login.mode,
+      loginId: login.loginId,
+      hasState: Boolean(login.state),
+      orgId: login.orgId || null,
+    })
     dingtalkStatusMessage.value = isLegacyMode
       ? '当前服务端未发布 desktop 钉钉事务接口，已回退到兼容登录模式。'
       : '扫码后请在浏览器中确认授权，桌面端会自动继续登录。'
@@ -493,6 +597,11 @@ async function initDingtalkQr() {
       },
       async (result) => {
         if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+        logDingtalkDesktopFlow('qr.callback.success', {
+          flowToken,
+          hasAuthCode: Boolean(result.authCode),
+          hasState: Boolean(result.state),
+        })
         if (isLegacyMode) {
           const parsedState = parseDingtalkState(result.state)
           await completeDingtalkLogin(
@@ -502,10 +611,31 @@ async function initDingtalkQr() {
           )
           return
         }
+        const stateToken =
+          (typeof result.state === 'string' && result.state.trim()) ||
+          (typeof login.state === 'string' && login.state.trim()) ||
+          ''
+        if (!stateToken) {
+          logDingtalkDesktopFlow('qr.callback.missing-state', {
+            flowToken,
+          })
+          dingtalkStatusMessage.value = '已收到扫码确认，等待网页回调完成授权...'
+          scheduleDingtalkStatusPoll(flowToken, 300)
+          return
+        }
+        return completeAndExchangeDingtalkDesktopLogin({
+          authCode: result.authCode,
+          state: stateToken,
+          flowToken,
+        })
         dingtalkStatusMessage.value = '已收到扫码确认，等待网页回调完成授权...'
       },
       (errorMsg) => {
         if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+        logDingtalkDesktopFlow('qr.callback.error', {
+          flowToken,
+          error: String(errorMsg || 'unknown'),
+        })
         clearDingtalkQrStaleTimer()
         clearDingtalkStatusPollTimer()
         if (isLikelyQrExpiredMessage(errorMsg)) {

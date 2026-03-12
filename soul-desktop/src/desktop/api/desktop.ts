@@ -191,6 +191,11 @@ export const desktopApi = {
       loginId: string
       pollToken: string
     }) => requireCloudMethod('getDingtalkDesktopLoginStatus')(toPlainJson(payload)),
+    completeDingtalkDesktopLogin: (payload: {
+      serverUrl: string
+      authCode: string
+      state: string
+    }) => requireCloudMethod('completeDingtalkDesktopLogin')(toPlainJson(payload)),
     exchangeDingtalkDesktopLogin: (payload: {
       serverUrl: string
       loginId: string

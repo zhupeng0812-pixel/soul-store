@@ -307,6 +307,13 @@ export interface DesktopDingtalkDesktopLoginStatus {
   errorMessage?: string | null
 }
 
+export interface DesktopDingtalkDesktopLoginCompleteResult {
+  ok: boolean
+  loginId: string
+  status: string
+  redirect: string
+}
+
 export interface DesktopRemoteWorkspaceSummary {
   workspace: DesktopWorkspace
   bridgeConnected: boolean
@@ -677,6 +684,11 @@ export interface DesktopBridge {
       loginId: string
       pollToken: string
     }): Promise<DesktopDingtalkDesktopLoginStatus>
+    completeDingtalkDesktopLogin(payload: {
+      serverUrl: string
+      authCode: string
+      state: string
+    }): Promise<DesktopDingtalkDesktopLoginCompleteResult>
     exchangeDingtalkDesktopLogin(payload: {
       serverUrl: string
       loginId: string
