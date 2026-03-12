@@ -627,10 +627,10 @@ class TestTypeDefinitions:
 class TestGenerateCompose:
     """直接调用 generate_compose() 验证 compose 输出内容。"""
 
-    def _make_mock_instance(self, with_soul: bool = True):
+    def _make_mock_instance(self, with_soul: bool = True, instance_id: uuid.UUID | None = None):
         """创建简单的 mock OpenClawInstance 对象。"""
         class MockInstance:
-            id = uuid.UUID("12345678-1234-1234-1234-123456789abc")
+            id = instance_id or uuid.UUID("12345678-1234-1234-1234-123456789abc")
             soul_id = uuid.UUID("aaaabbbb-cccc-dddd-eeee-ffffaaaabbbb") if with_soul else None
             gateway_token = ""
             bridge_token = ""
@@ -723,6 +723,19 @@ class TestGenerateCompose:
         result = generate_compose([inst], ecs_id, soul_agent_tokens=tokens, core_url_for_sidecar="http://core:8000")
         host_port = _sidecar_host_port(inst.id)
         assert f"127.0.0.1:{host_port}:8081" in result
+
+    def test_compose_uses_per_instance_networks(self):
+        """同一 ECS 上的不同实例应使用不同的 Docker 网络。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import _instance_network_name, generate_compose
+        ecs_id = uuid.uuid4()
+        inst_a = self._make_mock_instance(with_soul=True, instance_id=uuid.UUID("12345678-1234-1234-1234-123456789abc"))
+        inst_b = self._make_mock_instance(with_soul=False, instance_id=uuid.UUID("87654321-4321-4321-4321-cba987654321"))
+        result = generate_compose([inst_a, inst_b], ecs_id, soul_agent_tokens={inst_a.id: "tok"})
+        assert _instance_network_name(inst_a.id) in result
+        assert _instance_network_name(inst_b.id) in result
+        assert "soulstore-net" not in result
 
     def test_sidecar_host_port_range(self):
         """_sidecar_host_port 应返回 20000-29999 范围内的端口。"""

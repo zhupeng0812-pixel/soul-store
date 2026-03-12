@@ -233,10 +233,11 @@ async def test_update_openclaw_json_config_returns_runtime_apply_fields(
         ).scalar_one()
         instance.deploy_status = "online"
         instance.gateway_token = encrypt_credential("gateway-token")
-        instance.bridge_token = "bridge-token"
+        instance.bridge_token = f"bridge-token-{instance.id.hex[:8]}"
         await db.commit()
 
     async def fake_resolve_effective_openclaw_config(db, instance, bridge_ws_url):
+        bridge_token = instance.bridge_token
         config = {
             "models": {
                 "providers": {
@@ -253,7 +254,7 @@ async def test_update_openclaw_json_config_returns_runtime_apply_fields(
                 "entries": {
                     "soul-bridge": {
                         "config": {
-                            "bridge": {"token": "bridge-token"},
+                            "bridge": {"token": bridge_token},
                             "gateway": {"token": "gateway-token"},
                         }
                     }

@@ -94,6 +94,11 @@ def _inst_short_id(uid: uuid.UUID) -> str:
     return str(uid).replace("-", "")[:12]
 
 
+def _instance_network_name(uid: uuid.UUID) -> str:
+    """Per-instance Docker bridge network name."""
+    return f"instance-net-{_inst_short_id(uid)}"
+
+
 def _sidecar_host_port(uid: uuid.UUID) -> int:
     """Deterministic host port for soul-agent sidecar HTTP server (20000–29999).
 
@@ -621,10 +626,16 @@ def generate_compose(
 
     ecs_short = _short_id(ecs_id)
     services: list[str] = []
+    networks: list[str] = []
+    seen_networks: set[str] = set()
 
     for inst in instances:
         inst_short = _short_id(inst.id)
         runtime_image = _resolve_instance_image_ref(inst)
+        instance_network = _instance_network_name(inst.id)
+        if instance_network not in seen_networks:
+            seen_networks.add(instance_network)
+            networks.append(instance_network)
 
         svc_block = f"""\
   openclaw-{inst_short}:
@@ -645,7 +656,7 @@ def generate_compose(
       - {plugin_dir}:/app/plugins/soul-bridge:ro
     command: ["node", "openclaw.mjs", "gateway", "--bind", "loopback", "--port", "18789"]
     networks:
-      - soulstore-net
+      - {instance_network}
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -694,7 +705,7 @@ def generate_compose(
       - "127.0.0.1:{host_port}:8081"
     command: {json.dumps(sidecar_command)}
     networks:
-      - soulstore-net
+      - {instance_network}
     cpus: 0.5
     mem_limit: 256M
     memswap_limit: 256M
@@ -706,7 +717,8 @@ def generate_compose(
             services.append(sidecar_block)
 
     compose = f"name: soulstore-openclaw-{ecs_short}\n\nservices:\n" + "\n\n".join(services)
-    compose += "\n\nnetworks:\n  soulstore-net:\n    driver: bridge\n"
+    network_blocks = "\n".join(f"  {network_name}:\n    driver: bridge" for network_name in networks)
+    compose += f"\n\nnetworks:\n{network_blocks}\n"
     return compose
 
 
