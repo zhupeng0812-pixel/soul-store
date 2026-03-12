@@ -71,7 +71,7 @@ PROVIDER_BASE_URLS: dict[str, str] = {
 }
 
 # OpenClaw 内置识别的 provider，不需要显式指定 api 类型
-BUILTIN_PROVIDERS = {"google", "anthropic", "openai", "deepseek"}
+BUILTIN_PROVIDERS = {"google", "anthropic", "openai"}
 BUILTIN_PROVIDER_ENV_VARS = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
