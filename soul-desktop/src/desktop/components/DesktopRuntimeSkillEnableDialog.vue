@@ -106,10 +106,7 @@ async function submit() {
     for (const entry of nextEntries) {
       await desktopApi.cloud.updateRuntimeSkill(props.instanceId, entry.slug, { enabled: true })
     }
-    const successMessage = nextEntries.length === 1
-      ? `已启用 ${nextEntries[0]?.slug ?? '技能'}`
-      : `已启用 ${nextEntries.length} 个技能`
-    message.success(successMessage)
+    message.success('配置已写入，需重启实例才能确保生效')
     emit('enabled', nextEntries.length)
     emit('update:show', false)
   } catch (error) {
@@ -142,7 +139,7 @@ watch(
   >
     <div class="text-sm leading-7 text-[var(--desktop-muted)]">
       这里只处理当前实例 {{ runtimeRoot }} 目录里已经存在的技能。勾选后会把对应技能写成
-      <code>enabled: true</code>，不会安装文件，也不会校验环境依赖。
+      <code>enabled: true</code>，不会安装文件，也不会校验环境依赖。配置写入后，需重启实例才能确保生效。
     </div>
 
     <div
@@ -204,7 +201,7 @@ watch(
     <template #footer>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="text-xs text-[var(--desktop-muted)]">
-          {{ pendingEntries.length ? `本次将启用 ${pendingEntries.length} 个技能` : '请选择要启用的技能' }}
+          {{ pendingEntries.length ? `本次将写入 ${pendingEntries.length} 个技能的启用配置` : '请选择要启用的技能' }}
         </div>
         <div class="flex justify-end gap-2">
           <NButton :disabled="submitting" @click="emit('update:show', false)">取消</NButton>
@@ -215,7 +212,7 @@ watch(
             :disabled="confirmDisabled"
             @click="submit"
           >
-            确认启用
+            写入配置
           </NButton>
         </div>
       </div>

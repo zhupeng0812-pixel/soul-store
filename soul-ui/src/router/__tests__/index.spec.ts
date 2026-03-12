@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import router, { isDingtalkBridgeCallbackQuery } from '../index'
+import router, {
+  isDingtalkBridgeCallbackQuery,
+  isDingtalkBridgeCallbackRoute,
+  normalizeDingtalkBridgeCallbackPath,
+} from '../index'
 
 describe('router dingtalk callback route', () => {
   it('resolves /login/callback to the login callback route', () => {
@@ -36,5 +40,51 @@ describe('router dingtalk callback route', () => {
         state: 'soulstore:web-flow',
       }),
     ).toBe(false)
+  })
+
+  it('only treats login and login callback routes as bridge callback pages', () => {
+    expect(
+      isDingtalkBridgeCallbackRoute('/login/callback', {
+        code: 'desktop-code',
+        state: 'soulstore-desktop:token',
+      }),
+    ).toBe(true)
+
+    expect(
+      isDingtalkBridgeCallbackRoute('/login', {
+        authCode: 'mobile-code',
+        state: 'soulstore-mobile:token',
+      }),
+    ).toBe(true)
+
+    expect(
+      isDingtalkBridgeCallbackRoute('/chat', {
+        code: 'desktop-code',
+        state: 'soulstore-desktop:token',
+      }),
+    ).toBe(false)
+  })
+
+  it('normalizes legacy login bridge callbacks onto the callback route', () => {
+    expect(
+      normalizeDingtalkBridgeCallbackPath('/login', {
+        code: 'desktop-code',
+        state: 'soulstore-desktop:token',
+      }),
+    ).toBe('/login/callback')
+
+    expect(
+      normalizeDingtalkBridgeCallbackPath('/login', {
+        code: 'web-code',
+        state: 'soulstore:web-flow',
+      }),
+    ).toBe('/login')
+
+    expect(
+      normalizeDingtalkBridgeCallbackPath('/login/callback', {
+        code: 'desktop-code',
+        state: 'soulstore-desktop:token',
+      }),
+    ).toBe('/login/callback')
   })
 })

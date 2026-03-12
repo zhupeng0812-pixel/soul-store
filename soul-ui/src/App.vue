@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { NConfigProvider, NMessageProvider, NDialogProvider } from 'naive-ui'
 import { useAuthStore } from './stores/auth'
 import { onUnauthorized, getRefreshToken, ensureAccessToken } from './api/client'
+import { isDingtalkBridgeCallbackRoute } from './router'
 import NetworkStatusBanner from './components/layout/NetworkStatusBanner.vue'
 import AppMessageHandler from './components/layout/AppMessageHandler.vue'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 
 // 401 跳转登录页
@@ -16,6 +18,9 @@ onUnauthorized(() => {
 })
 
 onMounted(async () => {
+  if (isDingtalkBridgeCallbackRoute(route.path, route.query)) {
+    return
+  }
   if (getRefreshToken() && !auth.user) {
     const ok = await ensureAccessToken()
     if (!ok) {

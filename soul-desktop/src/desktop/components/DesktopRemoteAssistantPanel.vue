@@ -2728,14 +2728,22 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
-        <NButton
-          v-if="chatMessages.length > 0"
-          size="small"
-          :type="shareMode ? 'primary' : 'default'"
-          @click="toggleShareMode"
-        >
+        <NTooltip v-if="chatMessages.length > 0" trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :type="shareMode ? 'primary' : 'default'"
+              :aria-label="shareMode ? '退出分享' : '分享'"
+              :title="shareMode ? '退出分享' : '分享'"
+              @click="toggleShareMode"
+            >
+              <DesktopIcon name="share" :size="14" />
+            </NButton>
+          </template>
           {{ shareMode ? '退出分享' : '分享' }}
-        </NButton>
+        </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
             <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
@@ -3335,21 +3343,7 @@ onBeforeUnmount(() => {
                 <DesktopIcon name="paperclip" :size="15" />
               </template>
             </NButton>
-            <NTooltip v-if="currentModelIndicator" trigger="hover">
-              <template #trigger>
-                <div
-                  class="flex min-w-0 max-w-[280px] items-center gap-2 rounded-full border border-[var(--desktop-border)] bg-[var(--desktop-panel)] px-2.5 py-1 text-xs text-[var(--desktop-soft)]"
-                >
-                  <span class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.16em]">
-                    模型
-                  </span>
-                  <span class="truncate text-[var(--desktop-text)]">
-                    {{ currentModelIndicator.label }}
-                  </span>
-                </div>
-              </template>
-              {{ currentModelIndicator.title }}
-            </NTooltip>
+   
             <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
               {{ composerStatusText }}
             </div>

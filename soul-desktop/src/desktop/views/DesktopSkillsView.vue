@@ -34,6 +34,7 @@ interface RuntimeSkillCardEntry {
   description: string
   category: string
   enabled: boolean
+  installed: boolean
   path: string
   updatedAt?: string | null
   config: Record<string, unknown>
@@ -131,7 +132,7 @@ const installStateTagType: Record<string, 'default' | 'info' | 'success' | 'warn
 
 const viewOptions: Array<{ key: SkillsCenterView; label: string; description: string }> = [
   { key: 'catalog', label: 'Catalog', description: '/app/skills 全量技能' },
-  { key: 'installed', label: 'Installed', description: '当前 agent 已标记启用的技能' },
+  { key: 'installed', label: 'Installed', description: '当前实例 /app/skills 中已存在的技能' },
 ]
 
 const categoryOptions = [
@@ -243,7 +244,7 @@ function buildRuntimeSkillCard(
   const description =
     platformSkill?.description || (typeof entry.description === 'string' ? entry.description.trim() : '')
   const managementHint =
-    platformInstall && !effectiveEnabled ? '平台记录已存在，但当前 agent 尚未启用这个技能。' : null
+    platformInstall && !effectiveEnabled ? '平台记录已存在，但当前配置尚未启用这个技能。' : null
   return {
     key: `${entry.slug}:${entry.path}`,
     slug: entry.slug,
@@ -251,6 +252,7 @@ function buildRuntimeSkillCard(
     description,
     category: platformSkill?.category ?? '',
     enabled: effectiveEnabled,
+    installed: true,
     path: entry.path,
     updatedAt: entry.updatedAt ?? null,
     config: entry.config || {},
@@ -376,7 +378,7 @@ const filteredCatalogEntries = computed(() =>
 const filteredInstalledEntries = computed(() =>
   runtimeSkillEntries.value.filter(
     (item) =>
-      item.enabled &&
+      item.installed &&
       matchesFilters({
         displayName: item.displayName,
         slug: item.slug,
@@ -406,7 +408,7 @@ const currentViewEntries = computed(() =>
 
 const runtimeSkillCount = computed(() => runtimeSkillEntries.value.length)
 const installedSkillCount = computed(() =>
-  runtimeSkillEntries.value.filter((item) => item.enabled).length,
+  runtimeSkillEntries.value.filter((item) => item.installed).length,
 )
 const uninstalledSkillCount = computed(() => runtimeSkillCount.value - installedSkillCount.value)
 const mismatchCount = computed(() => mismatchEntries.value.length)
@@ -420,8 +422,8 @@ const currentViewHeading = computed(() =>
 
 const currentViewDescription = computed(() =>
   activeView.value === 'installed'
-    ? '只展示当前 agent 已标记为启用的技能。'
-    : '展示 /app/skills 下的全部技能，并按当前 agent 的启用状态区分 installed / uninstalled。',
+    ? '只展示当前实例 /app/skills 中已存在的技能。'
+    : '展示 /app/skills 下的全部技能，并按当前配置的启用状态区分已启用 / 未启用。',
 )
 
 const currentViewCount = computed(() => currentViewEntries.value.length)
@@ -439,9 +441,9 @@ const installedEmptyDescription = computed(() => {
   if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看 Installed'
   if (!runtimeSnapshot.value?.rootExists) return `${runtimeRoot.value} 当前不存在`
   if (!filteredInstalledEntries.value.length && (searchQuery.value || selectedCategory.value)) {
-    return '没有匹配当前筛选条件的已启用技能'
+    return '没有匹配当前筛选条件的已安装技能'
   }
-  return '当前 agent 还没有标记启用任何技能'
+  return '当前 /app/skills 下没有可展示的已安装技能'
 })
 
 const currentViewEmptyDescription = computed(() =>
@@ -560,7 +562,7 @@ async function handleToggleEnabled(item: RuntimeSkillCardEntry) {
       { enabled: nextEnabled },
     )
     await loadTargetSkills(selectedInstanceId.value)
-    message.success(nextEnabled ? '技能已启用' : '技能已停用')
+    message.success(nextEnabled ? '配置已写入，需重启实例才能确保生效' : '停用配置已写入，需重启实例才能确保生效')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '更新技能状态失败')
   } finally {
@@ -581,7 +583,7 @@ async function handleInstallSkill(item: RuntimeSkillCardEntry) {
       enabled: true,
     })
     await loadTargetSkills(selectedInstanceId.value)
-    message.success('技能已启用，本地 agent 可使用')
+    message.success('配置已写入，需重启实例才能确保生效')
   } catch (error) {
     const detail = error instanceof Error ? error.message : '启用技能失败'
     if (detail.includes("No handler registered for 'desktop:cloud:update-runtime-skill'")) {
@@ -686,8 +688,8 @@ onBeforeUnmount(() => {
             <div class="min-w-0">
               <div class="desktop-section-title">技能中心</div>
               <div class="desktop-section-copy mt-1">
-                技能中心以当前实例的 <code>/app/skills</code> 为主数据源，Installed 只代表当前
-                agent 已标记启用的技能。
+                技能中心以当前实例的 <code>/app/skills</code> 为主数据源，Installed 代表当前实例
+                已存在的技能，是否启用以配置状态为准。
               </div>
               <div v-if="!isLoggedIn" class="mt-3 flex flex-wrap gap-2">
                 <NButton
@@ -777,7 +779,7 @@ onBeforeUnmount(() => {
                 v-if="runtimeSnapshot && !runtimeSnapshot.configLoaded"
                 class="mt-3 rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
               >
-                当前 agent 启用状态读取失败：{{ runtimeSnapshot.configError || 'openclaw.json 未就绪' }}。
+                当前配置启用状态读取失败：{{ runtimeSnapshot.configError || 'openclaw.json 未就绪' }}。
               </div>
               <div
                 v-if="mismatchCount"
@@ -851,8 +853,8 @@ onBeforeUnmount(() => {
                     <div class="text-[34px] opacity-60">🔐</div>
                     <div class="mt-3 text-[18px] font-semibold text-slate-900">登录后查看实例技能</div>
                     <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
-                      登录后可以直接查看远程实例 <code>/app/skills</code> 中的全部技能，并按当前
-                      agent 的启用状态区分 Installed / Uninstalled。
+                      登录后可以直接查看远程实例 <code>/app/skills</code> 中的全部技能；技能目录存在
+                      即视为已安装，是否启用按当前配置展示。
                     </div>
                     <NButton class="mt-5" type="primary" strong @click="router.push('/desktop/login')">
                       去登录
@@ -962,12 +964,12 @@ onBeforeUnmount(() => {
                               </div>
                               <NTag
                                 size="small"
-                                :type="item.enabled ? 'success' : item.platformInstall ? 'info' : 'default'"
+                                :type="item.enabled ? 'success' : item.installed ? 'info' : 'default'"
                               >
                                 {{
                                   item.enabled
                                     ? '已启用'
-                                    : item.platformInstall
+                                    : item.installed
                                       ? '已安装'
                                       : '未安装'
                                 }}
@@ -1054,7 +1056,7 @@ onBeforeUnmount(() => {
                         >
                           <template v-if="item.platformInstall">
                             <div class="flex items-center gap-2">
-                              <span class="text-xs text-[var(--desktop-muted)]">当前 agent 启用</span>
+                              <span class="text-xs text-[var(--desktop-muted)]">配置中启用</span>
                               <NSwitch
                                 :value="item.enabled"
                                 size="small"
@@ -1316,6 +1318,7 @@ onBeforeUnmount(() => {
 .skills-card-actions {
   display: flex;
   min-width: 220px;
+  padding-left: 50px;
   flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-end;

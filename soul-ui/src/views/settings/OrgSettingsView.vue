@@ -3,7 +3,6 @@ import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   NAlert,
   NButton,
-  NCheckbox,
   NDataTable,
   NDescriptions,
   NDescriptionsItem,
@@ -79,7 +78,7 @@ const dingtalkSecretInput = ref('')
 const dingtalkLastVerifiedAt = ref<string | null>(null)
 const dingtalkLastVerifyResult = ref<Record<string, unknown>>({})
 const dingtalkForm = ref<OrgDingtalkConfigUpsert>({
-  enabled: false,
+  enabled: true,
   app_key: '',
   app_secret: null,
   redirect_uri: '',
@@ -196,29 +195,21 @@ const dingtalkPolicyLabel = computed(() =>
 const dingtalkStatusMeta = computed(() => {
   if (!selectedOrg.value) {
     return {
-      label: '未选择组织',
-      type: 'default' as const,
       description: '先选择一个组织，再配置钉钉登录与通讯录同步。',
     }
   }
-  if (!dingtalkForm.value.enabled) {
+  if (!dingtalkForm.value.app_key.trim() && !dingtalkForm.value.redirect_uri.trim() && !dingtalkHasSecret.value) {
     return {
-      label: '未启用',
-      type: 'warning' as const,
-      description: '当前组织尚未启用钉钉扫码登录，员工只能使用现有登录方式。',
+      description: '当前组织尚未保存钉钉扫码登录配置，请先补全 AppKey、AppSecret 和 Redirect URI。',
     }
   }
   if (!dingtalkHasSecret.value) {
     return {
-      label: '待补密钥',
-      type: 'warning' as const,
       description: '已开启组织配置，但还缺少可用的 AppSecret。',
     }
   }
   return {
-    label: '已启用',
-    type: 'success' as const,
-    description: '扫码登录入口可对外开放，建议在首次使用前先校验配置并同步通讯录。',
+    description: '扫码登录配置已保存，建议在首次使用前先校验配置并同步通讯录。',
   }
 })
 const dingtalkLastVerifiedLabel = computed(() =>
@@ -294,7 +285,7 @@ function formatSyncSampleLabel(item: Record<string, unknown>) {
 
 function resetDingtalkForm() {
   dingtalkForm.value = {
-    enabled: false,
+    enabled: true,
     app_key: '',
     app_secret: null,
     redirect_uri: '',
@@ -648,6 +639,7 @@ async function handleSaveDingtalk() {
   try {
     const payload: OrgDingtalkConfigUpsert = {
       ...dingtalkForm.value,
+      enabled: true,
       app_secret: dingtalkSecretInput.value.trim() ? dingtalkSecretInput.value.trim() : null,
       corp_id: dingtalkForm.value.corp_id?.trim() || null,
       redirect_uri: dingtalkForm.value.redirect_uri.trim(),
@@ -868,9 +860,6 @@ onBeforeUnmount(() => {
                 <div class="grid gap-3 md:grid-cols-3">
                   <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div class="text-xs font-medium uppercase tracking-[0.12em] text-slate-400">登录状态</div>
-                    <div class="mt-3 flex items-center gap-2">
-                      <NTag size="small" :type="dingtalkStatusMeta.type" :bordered="false">{{ dingtalkStatusMeta.label }}</NTag>
-                    </div>
                     <p class="mt-3 text-sm leading-6 text-slate-600">{{ dingtalkStatusMeta.description }}</p>
                   </div>
                   <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -902,11 +891,6 @@ onBeforeUnmount(() => {
                       <div class="mt-1 text-sm text-slate-500">保存后可以校验配置，并按组织维度触发通讯录同步。</div>
                     </div>
                     <NForm label-placement="top">
-                      <NFormItem label="启用钉钉登录">
-                        <NCheckbox v-model:checked="dingtalkForm.enabled">
-                          启用当前组织的钉钉扫码登录
-                        </NCheckbox>
-                      </NFormItem>
                       <NFormItem label="AppKey">
                         <NInput v-model:value="dingtalkForm.app_key" placeholder="请输入钉钉应用 AppKey" />
                       </NFormItem>
@@ -922,7 +906,7 @@ onBeforeUnmount(() => {
                         </div>
                       </NFormItem>
                       <NFormItem label="Redirect URI">
-                        <NInput v-model:value="dingtalkForm.redirect_uri" placeholder="https://soulstore.ciqtek.com/login/callback" />
+                        <NInput v-model:value="dingtalkForm.redirect_uri" placeholder="http://soulstore.ciqtek.com/login" />
                       </NFormItem>
                       <NFormItem label="登录策略">
                         <NSelect

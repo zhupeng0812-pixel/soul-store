@@ -13,6 +13,7 @@ type IconName =
   | 'refresh'
   | 'handoff'
   | 'download'
+  | 'share'
   | 'copy'
   | 'quote'
   | 'trash'
@@ -91,6 +92,14 @@ const paths = computed(() => {
         'M12 4v11',
         'm7 10 5 5 5-5',
         'M5 20h14',
+      ]
+    case 'share':
+      return [
+        'M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+        'M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+        'M18 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+        'M8.59 16.51 15.42 19.49',
+        'M15.41 4.51 8.59 7.49',
       ]
     case 'copy':
       return [

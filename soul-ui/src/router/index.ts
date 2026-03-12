@@ -13,6 +13,23 @@ export function isDingtalkBridgeCallbackQuery(query: Record<string, unknown>): b
   return DINGTALK_BRIDGE_STATE_PREFIXES.some((prefix) => state.startsWith(prefix))
 }
 
+export function isDingtalkBridgeCallbackRoute(
+  path: string,
+  query: Record<string, unknown>,
+): boolean {
+  return (path === '/login' || path === '/login/callback') && isDingtalkBridgeCallbackQuery(query)
+}
+
+export function normalizeDingtalkBridgeCallbackPath(
+  path: string,
+  query: Record<string, unknown>,
+): string {
+  if (path === '/login' && isDingtalkBridgeCallbackQuery(query)) {
+    return '/login/callback'
+  }
+  return path
+}
+
 const routes = [
   {
     path: '/introduce',
@@ -105,7 +122,7 @@ router.beforeEach(async (to) => {
   const hasToken = !!getRefreshToken()
   if (to.meta.public) {
     if (!to.meta.redirectIfAuth) return true
-    if (isDingtalkBridgeCallbackQuery(to.query)) return true
+    if (isDingtalkBridgeCallbackRoute(to.path, to.query)) return true
     if (!hasToken) return true
     const user = await resolveCurrentUser()
     if (!user) return true

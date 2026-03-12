@@ -5,6 +5,7 @@ import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSelect, NSpin, NTabP
 import { useAuthStore } from '../../stores/auth'
 import { ensureAccessToken } from '../../api/client'
 import { completeDesktopDingtalkLogin, getDingtalkConfig, getDingtalkLoginOptions } from '../../api/auth'
+import { normalizeDingtalkBridgeCallbackPath } from '../../router'
 import type { DingtalkConfig, DingtalkLoginOption } from '../../types'
 
 declare global {
@@ -176,7 +177,10 @@ async function handleDingtalkCallback() {
     const cleanQuery: Record<string, string> = {}
     if (typeof route.query.redirect === 'string') cleanQuery.redirect = route.query.redirect
     if (typeof route.query.org_id === 'string') cleanQuery.org_id = route.query.org_id
-    await router.replace({ path: route.path, query: Object.keys(cleanQuery).length ? cleanQuery : undefined })
+    await router.replace({
+      path: normalizeDingtalkBridgeCallbackPath(route.path, route.query),
+      query: Object.keys(cleanQuery).length ? cleanQuery : undefined,
+    })
   }
 
   if (parsedState?.flow === 'desktop') {
