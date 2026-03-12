@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+
+import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
+import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
+import type { DesktopFileEntry } from '../types'
+import { useDesktopTitlebarActions } from '../titlebar'
+import { useDesktopWorkspaceContext } from '../workspace/context'
+
+const context = useDesktopWorkspaceContext()
+const router = useRouter()
+
+const workspace = computed(() => context.workspace.value)
+
+useDesktopTitlebarActions(() => {
+  if (!workspace.value) return []
+  return [
+    {
+      id: 'workspace-tab-collaborate',
+      label: '协作',
+      emphasis: 'primary',
+      onClick: () => {
+        if (workspace.value) {
+          router.push(`/desktop/workspaces/${workspace.value.workspaceId}`)
+        }
+      },
+    },
+    {
+      id: 'workspace-tab-files',
+      label: '文件',
+      onClick: () => {
+        if (workspace.value) {
+          router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
+        }
+      },
+    },
+  ]
+})
+
+function openFileFromCollaborate(relativePath: string) {
+  if (!workspace.value) return
+  const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
+  if (!normalizedPath) return
+  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
+  const existingTabs = context.workspaceState.value?.openTabs || []
+  const nextOpenTabs = existingTabs.includes(normalizedPath)
+    ? existingTabs
+    : [...existingTabs, normalizedPath]
+  const nextEntry: DesktopFileEntry = {
+    key: normalizedPath,
+    name,
+    relativePath: normalizedPath,
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: inferPreviewKind(name),
+  }
+  context.persistWorkspaceState({
+    selectedFile: normalizedPath,
+    activeTab: normalizedPath,
+    openTabs: nextOpenTabs,
+  })
+  context.updateSelectedEntry(nextEntry)
+  router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
+}
+
+function updateRemoteModel(modelFullName: string | null) {
+  context.persistWorkspaceState({ preferredRemoteModel: modelFullName })
+}
+
+function inferPreviewKind(name: string) {
+  const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
+  if (lower.endsWith('.pdf')) return 'pdf'
+  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
+  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
+    return 'text'
+  }
+  return 'binary'
+}
+</script>
+
+<template>
+  <div v-if="workspace" class="flex h-full min-h-0 flex-col overflow-hidden">
+    <DesktopRemoteAssistantPanel
+      v-if="context.isRemoteWorkspace.value"
+      class="min-h-0 flex-1"
+      :workspace="workspace"
+      :current-entry="context.selectedEntry.value"
+      :initial-session-id="context.workspaceState.value?.lastSessionId || null"
+      :initial-model-full-name="context.workspaceState.value?.preferredRemoteModel || null"
+      @open-file="openFileFromCollaborate"
+      @model-changed="updateRemoteModel"
+      @session-changed="context.setLastSessionId"
+    />
+
+    <DesktopAssistantPanel
+      v-else
+      class="min-h-0 flex-1"
+      :workspace="workspace"
+      :current-entry="context.selectedEntry.value"
+      :initial-session-id="context.workspaceState.value?.lastSessionId || null"
+      @open-file="openFileFromCollaborate"
+      @session-changed="context.setLastSessionId"
+    />
+  </div>
+</template>

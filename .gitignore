@@ -3,6 +3,7 @@ Thumbs.db
 
 # 测试输出（脚本生成）
 /output/
+/.tmp-playwright/
 
 # Python
 .venv/
@@ -47,3 +48,4 @@ openclaw-local/data/
 *.swp
 *.swo
 *~
+soul-desktop/.logs/*

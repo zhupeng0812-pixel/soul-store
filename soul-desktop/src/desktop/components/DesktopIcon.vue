@@ -5,11 +5,22 @@ type IconName =
   | 'app'
   | 'home'
   | 'workspaces'
+  | 'primary'
   | 'skills'
+  | 'cloud'
   | 'settings'
+  | 'plus'
+  | 'refresh'
+  | 'handoff'
+  | 'trash'
+  | 'upload'
+  | 'paperclip'
   | 'sidebar-open'
   | 'sidebar-close'
   | 'minus'
+  | 'fit-screen'
+  | 'rotate-left'
+  | 'rotate-right'
   | 'maximize'
   | 'close'
 
@@ -40,14 +51,55 @@ const paths = computed(() => {
       return [
         'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z',
       ]
+    case 'primary':
+      return [
+        'M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2',
+        'M12 10.2l1.3 2.65 2.92.42-2.11 2.06.5 2.9L12 16.85 9.39 18.23l.5-2.9-2.11-2.06 2.92-.42L12 10.2z',
+        'M4 11v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5',
+      ]
     case 'skills':
       return [
         'M12 3 9.5 8.5 4 11l5.5 2.5L12 19l2.5-5.5L20 11l-5.5-2.5L12 3z',
+      ]
+    case 'cloud':
+      return [
+        'M17.5 19H9a7 7 0 1 1 2.67-13.467A10 10 0 1 1 17.5 19Z',
       ]
     case 'settings':
       return [
         'M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 1 0 12 8.5z',
         'M19.4 15a1 1 0 0 0 .2 1.1l.1.1a1 1 0 0 1 0 1.4l-1 1a1 1 0 0 1-1.4 0l-.1-.1a1 1 0 0 0-1.1-.2 1 1 0 0 0-.6.9V20a1 1 0 0 1-1 1h-1.5a1 1 0 0 1-1-1v-.2a1 1 0 0 0-.7-1 1 1 0 0 0-1.1.2l-.1.1a1 1 0 0 1-1.4 0l-1-1a1 1 0 0 1 0-1.4l.1-.1a1 1 0 0 0 .2-1.1 1 1 0 0 0-.9-.6H4a1 1 0 0 1-1-1v-1.5a1 1 0 0 1 1-1h.2a1 1 0 0 0 1-.7 1 1 0 0 0-.2-1.1l-.1-.1a1 1 0 0 1 0-1.4l1-1a1 1 0 0 1 1.4 0l.1.1a1 1 0 0 0 1.1.2 1 1 0 0 0 .6-.9V4a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v.2a1 1 0 0 0 .7 1 1 1 0 0 0 1.1-.2l.1-.1a1 1 0 0 1 1.4 0l1 1a1 1 0 0 1 0 1.4l-.1.1a1 1 0 0 0-.2 1.1 1 1 0 0 0 .9.6H20a1 1 0 0 1 1 1v1.5a1 1 0 0 1-1 1h-.2a1 1 0 0 0-1 .7z',
+      ]
+    case 'plus':
+      return ['M12 5v14', 'M5 12h14']
+    case 'refresh':
+      return [
+        'M21 12a9 9 0 1 1-2.64-6.36',
+        'M21 3v6h-6',
+      ]
+    case 'handoff':
+      return [
+        'M15 8h4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4',
+        'M9 16l-4-4 4-4',
+        'M5 12h11',
+      ]
+    case 'trash':
+      return [
+        'M4 7h16',
+        'M10 11v6',
+        'M14 11v6',
+        'M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13',
+        'M9 7V4h6v3',
+      ]
+    case 'upload':
+      return [
+        'M12 16V5',
+        'm5 5-5-5-5 5',
+        'M5 19h14',
+      ]
+    case 'paperclip':
+      return [
+        'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.82l8.48-8.48',
       ]
     case 'sidebar-open':
       return [
@@ -63,6 +115,25 @@ const paths = computed(() => {
       ]
     case 'minus':
       return ['M5 12h14']
+    case 'fit-screen':
+      return [
+        'M9 9V4.5',
+        'M9 9H4.5',
+        'M9 9 3.75 3.75',
+        'M9 15v4.5',
+        'M9 15H4.5',
+        'M9 15l-5.25 5.25',
+        'M15 9h4.5',
+        'M15 9V4.5',
+        'M15 9l5.25-5.25',
+        'M15 15h4.5',
+        'M15 15v4.5',
+        'M15 15 20.25 20.25',
+      ]
+    case 'rotate-left':
+      return ['M19.95 11a8 8 0 1 0 -.5 4m.5 5v-5h-5']
+    case 'rotate-right':
+      return ['M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5']
     case 'maximize':
       return ['M5 5h14v14H5z']
     case 'close':

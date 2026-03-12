@@ -28,6 +28,7 @@ from app.models.skill import Skill, InstanceSkill
 from app.models.token_usage import TokenUsage
 from app.models.org_dingtalk_config import OrgDingtalkConfig
 from app.models.dingtalk_sync_job import DingtalkSyncJob
+from app.models.dingtalk_desktop_login import DingtalkDesktopLogin
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

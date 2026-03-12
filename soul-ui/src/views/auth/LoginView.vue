@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSelect, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { useAuthStore } from '../../stores/auth'
 import { ensureAccessToken } from '../../api/client'
-import { getDingtalkConfig, getDingtalkLoginOptions } from '../../api/auth'
+import { completeDesktopDingtalkLogin, getDingtalkConfig, getDingtalkLoginOptions } from '../../api/auth'
 import type { DingtalkConfig, DingtalkLoginOption } from '../../types'
 
 declare global {
@@ -39,8 +39,18 @@ const dingtalkQrStale = ref(false)
 const dingtalkQrErrorMessage = ref('')
 const dingtalkProcessingCode = ref<string | null>(null)
 const dingtalkConsumedCode = ref<string | null>(null)
+const desktopBridgeSuccess = ref(false)
+const desktopBridgeMessage = ref('')
 
 const CONSUMED_CODE_KEY = 'soul_dingtalk_consumed_code'
+const DESKTOP_DINGTALK_STATE_PREFIX = 'soulstore-desktop:'
+
+interface ParsedDingtalkState {
+  flow: 'web' | 'desktop'
+  orgId: string | null
+  redirect: string
+  rawState: string
+}
 
 function isAuthCodeConsumed(code: string): boolean {
   if (dingtalkConsumedCode.value === code || dingtalkProcessingCode.value === code) return true
@@ -81,16 +91,27 @@ function buildDingtalkState() {
   return `soulstore:${encodeStateSegment(JSON.stringify(payload))}`
 }
 
-function parseDingtalkState(raw: unknown): { orgId: string | null; redirect: string } | null {
-  if (typeof raw !== 'string' || !raw.startsWith('soulstore:')) return null
+function parseDingtalkState(raw: unknown): ParsedDingtalkState | null {
+  if (typeof raw !== 'string') return null
+  if (raw.startsWith(DESKTOP_DINGTALK_STATE_PREFIX)) {
+    return {
+      flow: 'desktop',
+      orgId: null,
+      redirect: '/',
+      rawState: raw,
+    }
+  }
+  if (!raw.startsWith('soulstore:')) return null
   try {
     const decoded = JSON.parse(decodeStateSegment(raw.slice('soulstore:'.length))) as {
       orgId?: string | null
       redirect?: string
     }
     return {
+      flow: 'web',
       orgId: decoded.orgId || null,
       redirect: decoded.redirect || '/',
+      rawState: raw,
     }
   } catch {
     return null
@@ -109,6 +130,8 @@ function resetDingtalkQrState() {
   dingtalkQrExpired.value = false
   dingtalkQrStale.value = false
   dingtalkQrErrorMessage.value = ''
+  desktopBridgeSuccess.value = false
+  desktopBridgeMessage.value = ''
 }
 
 function scheduleDingtalkQrStaleHint() {
@@ -140,6 +163,11 @@ async function handleDingtalkCallback() {
     await router.replace({ path: route.path, query: Object.keys(cleanQuery).length ? cleanQuery : undefined })
   }
 
+  if (parsedState?.flow === 'desktop') {
+    dingtalkLoading.value = true
+    return completeDesktopBridge(authCode, parsedState.rawState)
+  }
+
   // If already authenticated (e.g., callback succeeded but page reloaded), just redirect
   if (await ensureAccessToken()) {
     await router.replace(redirect)
@@ -162,6 +190,37 @@ async function handleDingtalkCallback() {
 
   dingtalkLoading.value = true
   return completeDingtalkLogin(authCode, targetOrgId, redirect)
+}
+
+async function completeDesktopBridge(authCode: string, rawState: string) {
+  if (!authCode || !rawState) return false
+  dingtalkLoading.value = true
+  desktopBridgeSuccess.value = false
+  desktopBridgeMessage.value = ''
+  try {
+    const result = await completeDesktopDingtalkLogin(authCode, rawState)
+    markAuthCodeConsumed(authCode)
+    resetDingtalkQrState()
+    desktopBridgeSuccess.value = true
+    desktopBridgeMessage.value =
+      result.status === 'authorized' || result.status === 'exchanged'
+        ? '桌面端登录授权已完成，请返回 SoulStore Desktop 继续。'
+        : '桌面端登录状态已更新，请返回 SoulStore Desktop 查看。'
+    message.success('桌面端钉钉登录已确认')
+    return true
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } } }
+    const msg = err.response?.data?.detail ?? '桌面端钉钉登录回调失败'
+    desktopBridgeSuccess.value = false
+    desktopBridgeMessage.value = String(msg)
+    message.error(String(msg))
+    return false
+  } finally {
+    if (dingtalkProcessingCode.value === authCode) {
+      dingtalkProcessingCode.value = null
+    }
+    dingtalkLoading.value = false
+  }
 }
 
 onMounted(async () => {
@@ -365,6 +424,21 @@ onBeforeUnmount(() => {
         <template #header-extra>
           <NTag v-if="dingtalkEnabled" size="small" type="success" :bordered="false">DingTalk Ready</NTag>
         </template>
+
+        <NAlert
+          v-if="desktopBridgeSuccess"
+          type="success"
+          class="mb-4"
+        >
+          {{ desktopBridgeMessage }}
+        </NAlert>
+        <NAlert
+          v-else-if="desktopBridgeMessage"
+          type="error"
+          class="mb-4"
+        >
+          {{ desktopBridgeMessage }}
+        </NAlert>
 
         <NTabs
           v-if="dingtalkEnabled"

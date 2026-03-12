@@ -10,6 +10,13 @@ npm install
 npm run desktop:dev
 ```
 
+Windows 开发环境更稳定的方式是走下面这个启动脚本。它会等到 Vite 页面真正可访问后再启动 Electron，并把日志写到 `soul-desktop/.logs`。
+
+```bash
+cd soul-desktop
+npm run desktop:dev:windows
+```
+
 ## 构建
 
 ```bash

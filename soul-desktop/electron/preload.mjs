@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desktop', {
     checkForUpdates: () => ipcRenderer.invoke('desktop:app:check-updates'),
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
+    saveClipboardImage: () => ipcRenderer.invoke('desktop:app:save-clipboard-image'),
     openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
     revealPath: (targetPath) => ipcRenderer.invoke('desktop:app:reveal-path', targetPath),
     exportDiagnostics: () => ipcRenderer.invoke('desktop:app:export-diagnostics'),
@@ -74,11 +75,33 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   cloud: {
     login: (payload) => ipcRenderer.invoke('desktop:cloud:login', payload),
+    loginWithDingtalk: (payload) => ipcRenderer.invoke('desktop:cloud:login-dingtalk', payload),
     logout: () => ipcRenderer.invoke('desktop:cloud:logout'),
     getSession: () => ipcRenderer.invoke('desktop:cloud:get-session'),
+    getDingtalkLoginOptions: (serverUrl) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-login-options', serverUrl),
+    getDingtalkConfig: (serverUrl, orgId = null) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-config', serverUrl, orgId),
+    startDingtalkDesktopLogin: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:start-dingtalk-desktop-login', payload),
+    getDingtalkDesktopLoginStatus: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-desktop-login-status', payload),
+    exchangeDingtalkDesktopLogin: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:exchange-dingtalk-desktop-login', payload),
+    requestRemoteInstance: (payload) => ipcRenderer.invoke('desktop:cloud:request-instance', payload),
+    listRemoteModels: () => ipcRenderer.invoke('desktop:cloud:list-models'),
+    listRemoteSouls: (limit = 200) => ipcRenderer.invoke('desktop:cloud:list-souls', limit),
+    listRemoteInstanceRequests: (limit = 10) => ipcRenderer.invoke('desktop:cloud:list-instance-requests', limit),
+    getRemoteInstanceRequest: (requestId) => ipcRenderer.invoke('desktop:cloud:get-instance-request', requestId),
+    retryRemoteInstanceRequest: (requestId) => ipcRenderer.invoke('desktop:cloud:retry-instance-request', requestId),
+    deleteRemoteInstanceRequest: (requestId) => ipcRenderer.invoke('desktop:cloud:delete-instance-request', requestId),
     listRemoteWorkspaces: () => ipcRenderer.invoke('desktop:cloud:list-workspaces'),
     openRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:open-workspace', instanceId),
+    updateRemoteWorkspace: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-workspace', instanceId, payload),
+    restartRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:restart-workspace', instanceId),
+    deleteRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:delete-workspace', instanceId),
     getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),
+    listAppSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-app-skills', instanceId),
     listFiles: (instanceId, relativePath = '') => ipcRenderer.invoke('desktop:cloud:list-files', instanceId, relativePath),
     readFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:read-file', instanceId, relativePath),
     writeFile: (instanceId, relativePath, content) => ipcRenderer.invoke('desktop:cloud:write-file', instanceId, relativePath, content),
@@ -87,6 +110,8 @@ contextBridge.exposeInMainWorld('desktop', {
     deleteFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:delete-file', instanceId, relativePath),
     uploadFiles: (instanceId, localPaths, targetDir) => ipcRenderer.invoke('desktop:cloud:upload-files', instanceId, localPaths, targetDir),
     downloadFile: (instanceId, relativePath, targetDir) => ipcRenderer.invoke('desktop:cloud:download-file', instanceId, relativePath, targetDir),
+    openOfficeDocument: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:open-office-document', instanceId, relativePath),
+    listRemoteInstanceModels: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-models', instanceId),
     listChatSessions: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-chat-sessions', instanceId),
     listChatMessages: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:list-chat-messages', instanceId, sessionKey),
     sendChatMessage: (payload) => ipcRenderer.invoke('desktop:cloud:send-chat-message', payload),
@@ -100,8 +125,16 @@ contextBridge.exposeInMainWorld('desktop', {
       return () => ipcRenderer.removeListener('desktop:cloud:event', wrapped)
     },
     listSkills: (params) => ipcRenderer.invoke('desktop:cloud:list-skills', params),
+    listInstanceSkillCatalog: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skill-catalog', instanceId),
     listInstanceSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skills', instanceId),
-    installSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:install-skill', instanceId, skillId),
+    installSkill: (instanceId, payload) =>
+      ipcRenderer.invoke(
+        'desktop:cloud:install-skill',
+        instanceId,
+        payload?.skillId ?? null,
+        payload?.releaseId ?? null,
+        payload?.config ?? null,
+      ),
     updateInstanceSkill: (instanceId, skillId, payload) => ipcRenderer.invoke('desktop:cloud:update-instance-skill', instanceId, skillId, payload),
     uninstallSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:uninstall-instance-skill', instanceId, skillId),
   },

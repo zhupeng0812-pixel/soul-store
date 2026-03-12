@@ -45,6 +45,14 @@ export type DesktopRuntimeEventType =
   | 'run.completed'
   | 'run.failed'
 export type DesktopCloudConnectionStatus = 'disconnected' | 'connected' | 'refreshing' | 'error'
+export type DesktopRemoteInstanceRequestStatus =
+  | 'pending_review'
+  | 'approved'
+  | 'rejected'
+  | 'provisioning'
+  | 'fulfilled'
+  | 'failed'
+  | 'cancelled'
 
 export interface DesktopWorkspace {
   workspaceId: string
@@ -62,6 +70,7 @@ export interface DesktopWorkspace {
   materialRoot: string
   outputRoot: string
   favorite: boolean
+  primary: boolean
   lastOpenedAt: string
   createdAt: string
   updatedAt: string
@@ -162,6 +171,8 @@ export interface DesktopWorkspaceViewState {
   openTabs: string[]
   activeTab: string | null
   lastSessionId: string | null
+  preferredRemoteModel: string | null
+  collaborateSidebarWidth?: number | null
   updatedAt: string
 }
 
@@ -261,14 +272,110 @@ export interface DesktopCloudSession {
   user: UserInfo | null
 }
 
+export interface DesktopDingtalkConfig {
+  enabled: boolean
+  orgId?: string | null
+  appKey: string
+  redirectUri: string
+}
+
+export interface DesktopDingtalkLoginOption {
+  orgId: string
+  orgName: string
+}
+
+export interface DesktopDingtalkDesktopLoginStart {
+  mode: 'desktop' | 'legacy'
+  loginId: string | null
+  orgId?: string | null
+  appKey: string
+  redirectUri: string
+  state: string | null
+  pollToken: string | null
+  redirect: string
+  expiresAt: string | null
+}
+
+export interface DesktopDingtalkDesktopLoginStatus {
+  loginId: string
+  orgId?: string | null
+  status: string
+  redirect: string
+  expiresAt: string
+  authorizedAt?: string | null
+  exchangedAt?: string | null
+  errorMessage?: string | null
+}
+
 export interface DesktopRemoteWorkspaceSummary {
   workspace: DesktopWorkspace
   bridgeConnected: boolean
   deployStatus: string
   modelName: string | null
+  soulId: string | null
   ownerId: string | null
   orgId: string | null
   updatedAt: string
+}
+
+export interface DesktopRemoteInstanceRequest {
+  id: string
+  orgId: string | null
+  requesterId: string
+  reviewedBy: string | null
+  instanceId: string | null
+  targetEcsId: string | null
+  imageId: string | null
+  requestedModelIds: string[]
+  defaultModelId: string | null
+  soulId: string | null
+  name: string
+  reason: string | null
+  modelProvider: string | null
+  modelName: string | null
+  modelBaseUrl: string | null
+  status: DesktopRemoteInstanceRequestStatus
+  approvalMode: string
+  reviewNote: string | null
+  failureReason: string | null
+  reviewedAt: string | null
+  fulfilledAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopRemoteCatalogModel {
+  id: string
+  providerId: string
+  providerName: string | null
+  providerDisplayName: string | null
+  modelId: string
+  displayName: string
+  description: string | null
+  fullName: string
+  enabled: boolean
+}
+
+export interface DesktopRemoteSoulSummary {
+  id: string
+  name: string
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DesktopRemoteInstanceModelBinding {
+  id: string
+  modelId: string
+  providerId: string | null
+  providerName: string | null
+  providerDisplayName: string | null
+  modelName: string
+  displayName: string
+  fullName: string
+  inputModalities: string[]
+  isDefault: boolean
+  sortOrder: number
 }
 
 export interface DesktopRemoteLogSummary {
@@ -283,19 +390,63 @@ export interface DesktopRemoteSkillCatalogItem {
   description: string | null
   version: string
   category: string
+  tags: string[]
   status: string
+  isBuiltin: boolean
+  installCount: number
+  createdAt: string
   requiresBins: string[]
   requiresEnv: string[]
+  sourceType: string
+  visibility: string
+  latestReleaseId?: string | null
+  latestApprovedReleaseId?: string | null
+  latestReleaseStatus?: string | null
+  latestApprovedVersion?: string | null
+}
+
+export interface DesktopRemoteSkillReleaseSummary {
+  id: string
+  version: string
+  releaseStatus: string
 }
 
 export interface DesktopRemoteInstanceSkill {
   id: string
   instanceId: string
   skillId: string
+  releaseId?: string | null
   enabled: boolean
   config: Record<string, unknown>
+  installState?: string
+  runtimeStatus?: string | null
+  lastSyncedAt?: string | null
+  lastError?: string | null
   installedAt: string
+  updatedAt?: string
   skill?: DesktopRemoteSkillCatalogItem
+  release?: DesktopRemoteSkillReleaseSummary | null
+}
+
+export interface DesktopRemoteInstanceSkillCatalogItem {
+  skill: DesktopRemoteSkillCatalogItem
+  latestApprovedRelease?: DesktopRemoteSkillReleaseSummary | null
+  compatible: boolean
+  missingBins: string[]
+  missingEnv: string[]
+  osMismatch: boolean
+}
+
+export interface DesktopRemoteAppSkillEntry {
+  slug: string
+  path: string
+  updatedAt?: string | null
+}
+
+export interface DesktopRemoteAppSkillList {
+  root: string
+  rootExists: boolean
+  entries: DesktopRemoteAppSkillEntry[]
 }
 
 export interface DesktopCloudEvent {
@@ -304,6 +455,16 @@ export interface DesktopCloudEvent {
   sessionKey: string
   type: 'connected' | 'token' | 'message' | 'error' | 'status'
   payload: Record<string, unknown>
+}
+
+export interface DesktopRemoteOfficeSyncSession {
+  ok: true
+  channelId: string
+  instanceId: string
+  relativePath: string
+  localPath: string
+  executablePath: string
+  reused: boolean
 }
 
 export interface DesktopHandoffExportResult {
@@ -350,6 +511,7 @@ export interface DesktopBridge {
     checkForUpdates(): Promise<DesktopUpdateCheck>
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
+    saveClipboardImage(): Promise<string | null>
     openPath(targetPath: string): Promise<string>
     revealPath(targetPath: string): Promise<void>
     exportDiagnostics(): Promise<string>
@@ -434,11 +596,58 @@ export interface DesktopBridge {
   }
   cloud: {
     login(payload: { serverUrl: string; username: string; password: string }): Promise<DesktopCloudSession>
+    loginWithDingtalk(payload: {
+      serverUrl: string
+      authCode: string
+      orgId?: string | null
+    }): Promise<DesktopCloudSession>
     logout(): Promise<{ ok: true }>
     getSession(): Promise<DesktopCloudSession>
+    getDingtalkLoginOptions(serverUrl: string): Promise<{ organizations: DesktopDingtalkLoginOption[] }>
+    getDingtalkConfig(serverUrl: string, orgId?: string | null): Promise<DesktopDingtalkConfig>
+    startDingtalkDesktopLogin(payload: {
+      serverUrl: string
+      orgId?: string | null
+      redirect?: string | null
+    }): Promise<DesktopDingtalkDesktopLoginStart>
+    getDingtalkDesktopLoginStatus(payload: {
+      serverUrl: string
+      loginId: string
+      pollToken: string
+    }): Promise<DesktopDingtalkDesktopLoginStatus>
+    exchangeDingtalkDesktopLogin(payload: {
+      serverUrl: string
+      loginId: string
+      pollToken: string
+    }): Promise<DesktopCloudSession>
+    requestRemoteInstance(payload: {
+      name: string
+      reason?: string | null
+      soulId?: string | null
+      models?: string[]
+      defaultModelId?: string | null
+    }): Promise<DesktopRemoteInstanceRequest>
+    listRemoteModels(): Promise<DesktopRemoteCatalogModel[]>
+    listRemoteSouls(limit?: number): Promise<DesktopRemoteSoulSummary[]>
+    listRemoteInstanceRequests(limit?: number): Promise<DesktopRemoteInstanceRequest[]>
+    getRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
+    retryRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
+    deleteRemoteInstanceRequest(requestId: string): Promise<{ ok: true }>
     listRemoteWorkspaces(): Promise<DesktopRemoteWorkspaceSummary[]>
     openRemoteWorkspace(instanceId: string): Promise<DesktopWorkspace>
+    updateRemoteWorkspace(
+      instanceId: string,
+      payload: {
+        name: string
+        soulId?: string | null
+        modelIds: string[]
+        defaultModelId?: string | null
+      },
+    ): Promise<DesktopRemoteWorkspaceSummary>
+    restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
+    deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
+    listAppSkills(instanceId: string): Promise<DesktopRemoteAppSkillList>
     listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>
     writeFile(instanceId: string, relativePath: string, content: string): Promise<{ ok: true }>
@@ -447,6 +656,8 @@ export interface DesktopBridge {
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
     uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
     downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
+    openOfficeDocument(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeSyncSession>
+    listRemoteInstanceModels(instanceId: string): Promise<DesktopRemoteInstanceModelBinding[]>
     listChatSessions(instanceId: string): Promise<Array<{
       sessionKey: string
       title: string | null
@@ -459,6 +670,7 @@ export interface DesktopBridge {
       instanceId: string
       sessionKey?: string
       message: string
+      model?: string | null
       attachments?: Array<{ path: string; name: string; size: number; type: 'image' | 'file'; mimeType?: string | null }>
     }): Promise<{ sessionKey: string; messageId: string }>
     renameChatSession(instanceId: string, sessionKey: string, title: string): Promise<{ ok: true }>
@@ -467,8 +679,12 @@ export interface DesktopBridge {
     stopChatStream(channelId: string): Promise<{ ok: true }>
     onEvent(listener: (event: DesktopCloudEvent) => void): () => void
     listSkills(params?: { q?: string; category?: string; status?: string }): Promise<DesktopRemoteSkillCatalogItem[]>
+    listInstanceSkillCatalog(instanceId: string): Promise<DesktopRemoteInstanceSkillCatalogItem[]>
     listInstanceSkills(instanceId: string): Promise<DesktopRemoteInstanceSkill[]>
-    installSkill(instanceId: string, skillId: string): Promise<DesktopRemoteInstanceSkill>
+    installSkill(
+      instanceId: string,
+      payload: { skillId?: string; releaseId?: string; config?: Record<string, unknown> },
+    ): Promise<DesktopRemoteInstanceSkill>
     updateInstanceSkill(
       instanceId: string,
       skillId: string,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { h, ref, watch } from 'vue'
+import { h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NAlert,
   NButton,
@@ -14,6 +14,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import type { DesktopFileEntry } from '../types'
+import { deriveInitialExpandedKeys } from '../utils/file-tree.mjs'
 
 interface FileTreeNode extends TreeOption {
   key: string
@@ -45,9 +46,16 @@ const selectedKeys = ref<string[]>([])
 const loadedKeys = ref(new Set<string>())
 const renamingKey = ref<string | null>(null)
 const renameValue = ref('')
-const creatingDirIn = ref<string | null>(null)
-const newDirName = ref('')
+const creatingEntryMode = ref<'file' | 'directory' | null>(null)
+const creatingEntryIn = ref<string | null>(null)
+const newEntryName = ref('')
 const uploading = ref(false)
+const contextMenuVisible = ref(false)
+const contextMenuX = ref(0)
+const contextMenuY = ref(0)
+const contextMenuNode = ref<FileTreeNode | null>(null)
+const contextMenuLabel = ref('/')
+const contextMenuRef = ref<HTMLElement | null>(null)
 
 function entriesToNodes(entries: DesktopFileEntry[]): FileTreeNode[] {
   return entries.map((entry) => ({
@@ -73,22 +81,48 @@ function findNode(nodes: FileTreeNode[], key: string): FileTreeNode | null {
   return null
 }
 
-function removeNode(nodes: FileTreeNode[], key: string): boolean {
-  for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index]
-    if (!node) continue
-    if (node.key === key) {
-      nodes.splice(index, 1)
-      return true
-    }
-    if (node.children?.length && removeNode(node.children as FileTreeNode[], key)) {
-      return true
-    }
+function getParentPath(path: string) {
+  if (!path.includes('/')) return ''
+  return path.slice(0, path.lastIndexOf('/'))
+}
+
+function getCurrentNode() {
+  const currentKey = selectedKeys.value[0]
+  return currentKey ? findNode(treeData.value, currentKey) : null
+}
+
+function getActiveSelectionPath() {
+  return selectedKeys.value[0] || props.selectedPath || null
+}
+
+function resolveTargetDirectory(node: FileTreeNode | null) {
+  if (!node) return ''
+  return node.isDir ? node.relativePath : getParentPath(node.relativePath)
+}
+
+async function selectNode(node: FileTreeNode | null) {
+  if (!node) {
+    selectedKeys.value = []
+    emit('selected', null)
+    return
   }
-  return false
+  selectedKeys.value = [node.key]
+  if (node.isDir) {
+    await loadChildren(node)
+  }
+  emit('selected', {
+    key: node.key,
+    name: String(node.label),
+    relativePath: node.relativePath,
+    isDir: node.isDir,
+    size: node.size,
+    updatedAt: '',
+    previewKind: node.previewKind,
+  })
 }
 
 async function loadChildren(node: FileTreeNode) {
+  if (props.bridgeConnected === false) return
   if (!node.isDir || loadedKeys.value.has(node.relativePath)) return
   const entries = await desktopApi.cloud.listFiles(props.instanceId, node.relativePath)
   node.children = entriesToNodes(entries)
@@ -127,17 +161,48 @@ async function restoreSelection(targetPath: string | null) {
       updatedAt: '',
       previewKind: node.previewKind,
     })
+    return
   }
+  emit('selected', null)
 }
 
-async function loadRoot() {
+async function loadRoot(selectionPath: string | null = props.selectedPath || null) {
+  if (!props.instanceId) {
+    treeData.value = []
+    errorMessage.value = ''
+    loadedKeys.value = new Set()
+    loading.value = false
+    return
+  }
+
+  if (props.bridgeConnected === false) {
+    loading.value = false
+    errorMessage.value = ''
+    treeData.value = []
+    loadedKeys.value = new Set()
+    renamingKey.value = null
+    creatingEntryMode.value = null
+    creatingEntryIn.value = null
+    return
+  }
+
   loading.value = true
   errorMessage.value = ''
   try {
     const entries = await desktopApi.cloud.listFiles(props.instanceId)
     treeData.value = entriesToNodes(entries)
     loadedKeys.value = new Set([''])
-    await restoreSelection(props.selectedPath || null)
+    expandedKeys.value = deriveInitialExpandedKeys(entries, expandedKeys.value)
+    const keysToLoad = [...expandedKeys.value].sort(
+      (left, right) => left.split('/').length - right.split('/').length,
+    )
+    for (const key of keysToLoad) {
+      const node = findNode(treeData.value, key)
+      if (node) {
+        await loadChildren(node)
+      }
+    }
+    await restoreSelection(selectionPath)
   } catch (error) {
     treeData.value = []
     errorMessage.value = error instanceof Error ? error.message : '加载远程文件树失败'
@@ -146,19 +211,12 @@ async function loadRoot() {
   }
 }
 
-async function refreshDirectory(dirPath = '') {
-  if (!dirPath) {
-    loadedKeys.value = new Set()
-    await loadRoot()
-    return
-  }
-  const node = findNode(treeData.value, dirPath)
-  if (node) {
-    loadedKeys.value.delete(dirPath)
-    node.children = []
-    treeData.value = [...treeData.value]
-    await loadChildren(node)
-  }
+async function refreshDirectory(
+  _dirPath = '',
+  selectionPath: string | null = getActiveSelectionPath(),
+) {
+  loadedKeys.value = new Set()
+  await loadRoot(selectionPath)
 }
 
 function onExpand(keys: Array<string | number>) {
@@ -185,21 +243,67 @@ async function onSelect(keys: Array<string | number>) {
     emit('selected', null)
     return
   }
-  if (node.isDir) {
-    await loadChildren(node)
-  }
-  emit('selected', {
-    key: node.key,
-    name: String(node.label),
-    relativePath: node.relativePath,
-    isDir: node.isDir,
-    size: node.size,
-    updatedAt: '',
-    previewKind: node.previewKind,
-  })
+  await selectNode(node)
+}
+
+function closeContextMenu() {
+  contextMenuVisible.value = false
+  contextMenuNode.value = null
+  contextMenuLabel.value = '/'
+}
+
+function showContextMenu(clientX: number, clientY: number, node: FileTreeNode | null) {
+  contextMenuNode.value = node
+  contextMenuLabel.value = resolveTargetDirectory(node) || '/'
+  contextMenuX.value = Math.min(clientX, window.innerWidth - 220)
+  contextMenuY.value = Math.min(clientY, window.innerHeight - 260)
+  contextMenuVisible.value = true
+}
+
+function openBlankContextMenu(event: MouseEvent) {
+  if (props.bridgeConnected === false) return
+  const targetElement = event.target as HTMLElement | null
+  if (targetElement?.closest('input, textarea, button')) return
+  if (targetElement?.closest('.n-tree-node')) return
+  event.preventDefault()
+  event.stopPropagation()
+  showContextMenu(event.clientX, event.clientY, null)
+}
+
+async function openNodeContextMenu(event: MouseEvent, node: FileTreeNode) {
+  if (props.bridgeConnected === false) return
+  event.preventDefault()
+  event.stopPropagation()
+  await selectNode(node)
+  showContextMenu(event.clientX, event.clientY, node)
+}
+
+function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
+  closeContextMenu()
+  renamingKey.value = null
+  creatingEntryMode.value = 'file'
+  creatingEntryIn.value = resolveTargetDirectory(node)
+  newEntryName.value = ''
+}
+
+function startCreateDir(node: FileTreeNode | null = getCurrentNode()) {
+  closeContextMenu()
+  renamingKey.value = null
+  creatingEntryMode.value = 'directory'
+  creatingEntryIn.value = resolveTargetDirectory(node)
+  newEntryName.value = ''
+}
+
+function cancelCreateEntry() {
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
+  newEntryName.value = ''
 }
 
 function startRename(node: FileTreeNode) {
+  closeContextMenu()
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
   renamingKey.value = node.key
   renameValue.value = String(node.label || '')
 }
@@ -229,14 +333,12 @@ async function commitRename(node: FileTreeNode) {
 }
 
 async function handleDelete(node: FileTreeNode) {
+  closeContextMenu()
+  const parentPath = getParentPath(node.relativePath)
+  const nextSelectionPath = selectedKeys.value[0] === node.key ? null : getActiveSelectionPath()
   try {
     await desktopApi.cloud.deleteFile(props.instanceId, node.relativePath)
-    removeNode(treeData.value, node.key)
-    treeData.value = [...treeData.value]
-    if (selectedKeys.value[0] === node.key) {
-      selectedKeys.value = []
-      emit('selected', null)
-    }
+    await refreshDirectory(parentPath, nextSelectionPath)
     emit('changed')
     message.success('远程文件已删除')
   } catch (error) {
@@ -244,32 +346,40 @@ async function handleDelete(node: FileTreeNode) {
   }
 }
 
-function startCreateDir() {
-  const selected = selectedKeys.value[0] ? findNode(treeData.value, selectedKeys.value[0]) : null
-  creatingDirIn.value = selected?.isDir ? selected.relativePath : ''
-  newDirName.value = ''
-}
-
-async function commitCreateDir() {
-  const name = newDirName.value.trim()
+async function commitCreateEntry() {
+  const nextMode = creatingEntryMode.value
+  const name = newEntryName.value.trim()
   if (!name) {
-    creatingDirIn.value = null
+    creatingEntryMode.value = null
+    creatingEntryIn.value = null
     return
   }
-  const targetDir = creatingDirIn.value || ''
+  const targetDir = creatingEntryIn.value || ''
   const fullPath = targetDir ? `${targetDir}/${name}` : name
   try {
-    await desktopApi.cloud.mkdir(props.instanceId, fullPath)
-    creatingDirIn.value = null
-    newDirName.value = ''
+    if (nextMode === 'directory') {
+      await desktopApi.cloud.mkdir(props.instanceId, fullPath)
+    } else {
+      await desktopApi.cloud.writeFile(props.instanceId, fullPath, '')
+    }
+    creatingEntryMode.value = null
+    creatingEntryIn.value = null
+    newEntryName.value = ''
     await refreshDirectory(targetDir)
     if (targetDir && !expandedKeys.value.includes(targetDir)) {
       expandedKeys.value = [...expandedKeys.value, targetDir]
     }
+    await restoreSelection(fullPath)
     emit('changed')
-    message.success('远程目录已创建')
+    message.success(nextMode === 'directory' ? '已创建远程目录' : '已创建远程文件')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '创建目录失败')
+    message.error(
+      error instanceof Error
+        ? error.message
+        : nextMode === 'directory'
+          ? '创建目录失败'
+          : '创建文件失败',
+    )
   }
 }
 
@@ -284,25 +394,83 @@ async function downloadFile(node: FileTreeNode) {
   }
 }
 
-async function triggerUpload() {
+async function triggerUpload(node: FileTreeNode | null = getCurrentNode()) {
+  closeContextMenu()
   const localPaths = await desktopApi.app.selectFiles()
   if (!localPaths.length) return
-  const selected = selectedKeys.value[0] ? findNode(treeData.value, selectedKeys.value[0]) : null
-  const targetDir = selected?.isDir
-    ? selected.relativePath
-    : selected?.relativePath.includes('/')
-      ? selected.relativePath.slice(0, selected.relativePath.lastIndexOf('/'))
-      : ''
+  const targetDir = resolveTargetDirectory(node)
+  const preservedSelectionPath = getActiveSelectionPath()
   uploading.value = true
   try {
     const result = await desktopApi.cloud.uploadFiles(props.instanceId, localPaths, targetDir)
-    await refreshDirectory(targetDir)
+    await refreshDirectory(targetDir, preservedSelectionPath)
     emit('changed')
     message.success(`已上传 ${result.uploaded.length} 个文件`)
   } catch (error) {
     message.error(error instanceof Error ? error.message : '上传失败')
   } finally {
     uploading.value = false
+  }
+}
+
+async function refreshContextTarget() {
+  const targetNode = contextMenuNode.value
+  closeContextMenu()
+  await refreshDirectory(resolveTargetDirectory(targetNode))
+}
+
+async function requestDeleteFromMenu() {
+  const node = contextMenuNode.value
+  if (!node) return
+  const confirmed = window.confirm(`确认删除“${node.label}”？`)
+  if (!confirmed) {
+    closeContextMenu()
+    return
+  }
+  await handleDelete(node)
+}
+
+async function handleContextMenuAction(action: string) {
+  switch (action) {
+    case 'new-file':
+      startCreateFile(contextMenuNode.value)
+      return
+    case 'new-folder':
+      startCreateDir(contextMenuNode.value)
+      return
+    case 'upload':
+      await triggerUpload(contextMenuNode.value)
+      return
+    case 'refresh':
+      await refreshContextTarget()
+      return
+    case 'rename':
+      if (contextMenuNode.value) startRename(contextMenuNode.value)
+      return
+    case 'download':
+      if (contextMenuNode.value && !contextMenuNode.value.isDir) {
+        closeContextMenu()
+        await downloadFile(contextMenuNode.value)
+      }
+      return
+    case 'delete':
+      await requestDeleteFromMenu()
+      return
+    default:
+      closeContextMenu()
+  }
+}
+
+function handleWindowPointerDown(event: PointerEvent) {
+  if (!contextMenuVisible.value) return
+  const target = event.target as Node | null
+  if (contextMenuRef.value?.contains(target)) return
+  closeContextMenu()
+}
+
+function handleWindowKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeContextMenu()
   }
 }
 
@@ -358,7 +526,15 @@ function renderLabel({ option }: { option: TreeOption }) {
     ])
   }
 
-  return h('div', { class: 'group flex w-full items-center justify-between gap-2' }, [
+  return h(
+    'div',
+    {
+      class: 'group flex w-full items-center justify-between gap-2',
+      onContextmenu: (event: MouseEvent) => {
+        void openNodeContextMenu(event, node)
+      },
+    },
+    [
     h('span', { class: 'truncate' }, String(node.label || '')),
     h('span', { class: 'ml-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100' }, [
       h(
@@ -430,13 +606,18 @@ function renderLabel({ option }: { option: TreeOption }) {
 watch(
   () => props.instanceId,
   () => {
+    const preservedSelection = props.selectedPath ? [String(props.selectedPath)] : []
     treeData.value = []
     expandedKeys.value = []
-    selectedKeys.value = []
+    selectedKeys.value = preservedSelection
     loadedKeys.value = new Set()
     renamingKey.value = null
-    creatingDirIn.value = null
-    emit('selected', null)
+    creatingEntryMode.value = null
+    creatingEntryIn.value = null
+    closeContextMenu()
+    if (!preservedSelection.length) {
+      emit('selected', null)
+    }
     loadRoot().catch(() => {})
   },
   { immediate: true },
@@ -449,42 +630,73 @@ watch(
   },
 )
 
-defineExpose({ refresh: loadRoot })
+watch(
+  () => props.bridgeConnected,
+  (connected, previous) => {
+    if (connected === false) {
+      loading.value = false
+      errorMessage.value = ''
+      treeData.value = []
+      loadedKeys.value = new Set()
+      renamingKey.value = null
+      creatingEntryMode.value = null
+      creatingEntryIn.value = null
+      closeContextMenu()
+      return
+    }
+
+    if (connected === true && previous === false) {
+      loadRoot().catch(() => {})
+    }
+  },
+)
+
+onMounted(() => {
+  window.addEventListener('pointerdown', handleWindowPointerDown, true)
+  window.addEventListener('keydown', handleWindowKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', handleWindowPointerDown, true)
+  window.removeEventListener('keydown', handleWindowKeydown)
+})
+
+defineExpose({
+  refresh: loadRoot,
+  startCreateFile,
+  startCreateDir,
+  triggerUpload,
+})
 </script>
 
 <template>
-  <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
+  <div class="desktop-panel-strong flex h-full min-h-0 flex-col" @contextmenu="openBlankContextMenu($event)">
     <div class="border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>
-        <div class="flex gap-1">
-          <NButton size="small" tertiary :loading="loading" @click="loadRoot">刷新</NButton>
-          <NButton size="small" tertiary :disabled="!props.bridgeConnected" @click="startCreateDir">
-            新建目录
-          </NButton>
-          <NButton size="small" tertiary :loading="uploading" :disabled="!props.bridgeConnected" @click="triggerUpload">
-            上传
-          </NButton>
-        </div>
       </div>
-      <div v-if="creatingDirIn !== null" class="mt-3 flex items-center gap-2">
+      <div v-if="creatingEntryMode !== null" class="mt-3 flex items-center gap-2">
         <NInput
-          v-model:value="newDirName"
+          v-model:value="newEntryName"
           size="small"
-          placeholder="目录名称"
-          @keyup.enter="commitCreateDir"
-          @keyup.escape="creatingDirIn = null"
+          :placeholder="creatingEntryMode === 'directory' ? '目录名称' : '文件名称'"
+          @keyup.enter="commitCreateEntry"
+          @keyup.escape="cancelCreateEntry"
         />
-        <NButton size="small" type="primary" @click="commitCreateDir">创建</NButton>
-        <NButton size="small" @click="creatingDirIn = null">取消</NButton>
+        <NButton size="small" type="primary" @click="commitCreateEntry">
+          {{ creatingEntryMode === 'directory' ? '创建目录' : '创建文件' }}
+        </NButton>
+        <NButton size="small" @click="cancelCreateEntry">
+          取消
+        </NButton>
       </div>
     </div>
     <div class="flex-1 overflow-auto px-2 py-3">
       <NSpin :show="loading">
         <NAlert v-if="props.bridgeConnected === false" type="warning" :show-icon="false" class="mb-3">
-          远程实例离线，文件树暂时不可用。
+          远程实例离线，文件树暂时不可用。请先点击上方“刷新远程”确认状态，必要时重启实例。
         </NAlert>
-        <NAlert v-if="errorMessage" type="error" :show-icon="false" class="mb-3">
+        <NAlert v-else-if="errorMessage" type="error" :show-icon="false" class="mb-3">
           {{ errorMessage }}
         </NAlert>
         <NEmpty v-else-if="treeData.length === 0" description="当前远程工作区暂无文件" />
@@ -501,10 +713,115 @@ defineExpose({ refresh: loadRoot })
         />
       </NSpin>
     </div>
+
+    <div
+      v-if="contextMenuVisible"
+      ref="contextMenuRef"
+      class="remote-files-context-menu"
+      :style="{ left: `${contextMenuX}px`, top: `${contextMenuY}px` }"
+      @contextmenu.prevent
+    >
+      <div class="remote-files-context-kicker">Remote Files</div>
+      <div class="remote-files-context-path">{{ contextMenuLabel }}</div>
+
+      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-file')">
+        新建文件
+      </button>
+      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-folder')">
+        新建目录
+      </button>
+      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('upload')">
+        上传文件
+      </button>
+      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('refresh')">
+        刷新
+      </button>
+
+      <template v-if="contextMenuNode">
+        <div class="remote-files-context-divider" />
+        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('rename')">
+          重命名
+        </button>
+        <button
+          v-if="!contextMenuNode.isDir"
+          type="button"
+          class="remote-files-context-item"
+          @click="handleContextMenuAction('download')"
+        >
+          下载
+        </button>
+        <button
+          type="button"
+          class="remote-files-context-item remote-files-context-item-danger"
+          @click="handleContextMenuAction('delete')"
+        >
+          删除
+        </button>
+      </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.remote-files-context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 220px;
+  border: 1px solid var(--desktop-border);
+  background: rgba(255, 255, 255, 0.96);
+  border-radius: 18px;
+  padding: 10px;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
+  backdrop-filter: blur(14px);
+}
+
+.remote-files-context-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--desktop-soft);
+}
+
+.remote-files-context-path {
+  margin-top: 4px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--desktop-muted);
+  word-break: break-all;
+}
+
+.remote-files-context-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  border-radius: 12px;
+  padding: 8px 10px;
+  color: var(--desktop-text);
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
+}
+
+.remote-files-context-item:hover {
+  background: rgba(24, 160, 88, 0.1);
+  color: var(--desktop-brand-strong);
+}
+
+.remote-files-context-item-danger:hover {
+  background: rgba(244, 63, 94, 0.1);
+  color: #be123c;
+}
+
+.remote-files-context-divider {
+  margin: 8px 0;
+  border-top: 1px solid var(--desktop-border);
+}
+
 :deep(.n-tree-node-content) {
   border-radius: 14px;
   min-height: 34px;

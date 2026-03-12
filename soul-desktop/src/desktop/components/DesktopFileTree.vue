@@ -3,6 +3,7 @@ import { ref, watch, onMounted } from 'vue'
 import { NAlert, NEmpty, NSpin, NTree, type TreeOption } from 'naive-ui'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopFileEntry } from '../types'
+import { deriveInitialExpandedKeys } from '../utils/file-tree.mjs'
 
 interface FileTreeNode extends TreeOption {
   key: string
@@ -94,7 +95,9 @@ async function restoreSelection(targetPath: string | null) {
       updatedAt: '',
       previewKind: node.previewKind,
     })
+    return
   }
+  emit('selected', null)
 }
 
 async function loadRoot() {
@@ -104,7 +107,7 @@ async function loadRoot() {
     const entries = await props.adapter.list()
     treeData.value = entriesToNodes(entries)
     loadedKeys.value = new Set([''])
-    expandedKeys.value = [...(props.expandedPaths || [])]
+    expandedKeys.value = deriveInitialExpandedKeys(entries, props.expandedPaths || [])
     if (expandedKeys.value.length) {
       emit('expanded-change', expandedKeys.value)
       for (const key of expandedKeys.value) {
@@ -162,11 +165,14 @@ async function onSelect(keys: Array<string | number>) {
 watch(
   () => props.adapter.id,
   () => {
+    const preservedSelection = props.selectedPath ? [String(props.selectedPath)] : []
     treeData.value = []
     expandedKeys.value = []
-    selectedKeys.value = []
+    selectedKeys.value = preservedSelection
     loadedKeys.value = new Set()
-    emit('selected', null)
+    if (!preservedSelection.length) {
+      emit('selected', null)
+    }
     loadRoot().catch(() => {})
   },
 )

@@ -271,6 +271,13 @@ export async function updateWorkspace(workspaceId, patch) {
   return mutateState(async (state) => {
     const target = state.workspaces.find((item) => item.workspaceId === workspaceId)
     if (!target) throw new Error('Workspace not found')
+    if (patch?.primary === true) {
+      for (const workspace of state.workspaces) {
+        if (workspace.workspaceId !== workspaceId) {
+          workspace.primary = false
+        }
+      }
+    }
     Object.assign(target, patch, { updatedAt: nowIso() })
     await ensureLocalWorkspaceSkeleton(target)
     return target
