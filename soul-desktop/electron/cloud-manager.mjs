@@ -1019,6 +1019,24 @@ export async function getRemoteLogSummary(instanceId) {
   }
 }
 
+export async function listRemoteAppSkills(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/app-skills`)
+  return {
+    root: typeof data?.root === 'string' ? data.root : '/app/skills',
+    rootExists: Boolean(data?.root_exists),
+    entries: Array.isArray(data?.entries)
+      ? data.entries
+          .map((item) => ({
+            slug: String(item?.slug || '').trim(),
+            path: String(item?.path || '').trim(),
+            updatedAt: item?.updated_at ?? null,
+          }))
+          .filter((item) => item.slug && item.path)
+      : [],
+  }
+}
+
 export async function listRemoteFiles(instanceId, relativePath = '') {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const encoded = encodePath(relativePath)

@@ -61,6 +61,7 @@ import {
   deleteRemoteInstanceRequest,
   getRemoteInstanceRequest,
   getRemoteLogSummary,
+  listRemoteAppSkills,
   listRemoteInstanceSkillCatalog,
   installRemoteSkill,
   deleteRemoteWorkspace,
@@ -595,6 +596,7 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))
+  ipcMain.handle('desktop:cloud:list-app-skills', (_event, instanceId) => listRemoteAppSkills(instanceId))
   ipcMain.handle('desktop:cloud:list-files', (_event, instanceId, relativePath) => listRemoteFiles(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:read-file', (_event, instanceId, relativePath) => readRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:write-file', (_event, instanceId, relativePath, content) => writeRemoteFile(instanceId, relativePath, content))

@@ -437,6 +437,18 @@ export interface DesktopRemoteInstanceSkillCatalogItem {
   osMismatch: boolean
 }
 
+export interface DesktopRemoteAppSkillEntry {
+  slug: string
+  path: string
+  updatedAt?: string | null
+}
+
+export interface DesktopRemoteAppSkillList {
+  root: string
+  rootExists: boolean
+  entries: DesktopRemoteAppSkillEntry[]
+}
+
 export interface DesktopCloudEvent {
   channelId: string
   instanceId: string
@@ -635,6 +647,7 @@ export interface DesktopBridge {
     restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
+    listAppSkills(instanceId: string): Promise<DesktopRemoteAppSkillList>
     listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>
     writeFile(instanceId: string, relativePath: string, content: string): Promise<{ ok: true }>

@@ -74,7 +74,7 @@ interface InstalledSkillEntry {
   discoveryHint?: string | null
 }
 
-const installedSkillDiscoveryFallbackRoots = ['/app/skills', '/home/node/.openclaw/workspace/skills']
+const installedSkillDiscoveryFallbackRoots = ['/home/node/.openclaw/workspace/skills']
 const installedSkillPollIntervalMs = 60_000
 const autoSyncManagedSkillRoot = '/app/skills'
 const autoSyncBackoffScheduleMs = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000]
@@ -863,9 +863,21 @@ async function discoverInstalledSkills(instanceId: string) {
       }
     }),
   )
+  let managedSkillGroup: DiscoveredInstalledSkill[] = []
+  try {
+    const appSkills = await desktopApi.cloud.listAppSkills(normalizedInstanceId)
+    managedSkillGroup = appSkills.entries.map((entry) => ({
+      slug: entry.slug,
+      path: entry.path,
+      sourceRoot: appSkills.root || autoSyncManagedSkillRoot,
+      updatedAt: entry.updatedAt || '',
+    }))
+  } catch {
+    managedSkillGroup = []
+  }
 
   const deduped = new Map<string, DiscoveredInstalledSkill>()
-  discoveredGroups.flat().forEach((item) => {
+  ;[...discoveredGroups.flat(), ...managedSkillGroup].forEach((item) => {
     deduped.set(`${item.slug}:${item.path}`, item)
   })
   return [...deduped.values()]

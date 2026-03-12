@@ -239,6 +239,7 @@ export const desktopApi = {
       return result
     },
     getRemoteLogSummary: (instanceId: string) => bridge().cloud.getRemoteLogSummary(instanceId),
+    listAppSkills: (instanceId: string) => requireCloudMethod('listAppSkills')(instanceId),
     listFiles: (instanceId: string, relativePath = '') => bridge().cloud.listFiles(instanceId, relativePath),
     readFile: (instanceId: string, relativePath: string) => bridge().cloud.readFile(instanceId, relativePath),
     writeFile: (instanceId: string, relativePath: string, content: string) => bridge().cloud.writeFile(instanceId, relativePath, content),
