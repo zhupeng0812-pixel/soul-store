@@ -23,6 +23,9 @@ from app.schemas.dingtalk import (
     DingtalkDesktopLoginStartRequest,
     DingtalkDesktopLoginStartResponse,
     DingtalkDesktopLoginStatusResponse,
+    DingtalkMobileLoginExchangeRequest,
+    DingtalkMobileLoginStartRequest,
+    DingtalkMobileLoginStartResponse,
     DingtalkLoginOptionsResponse,
 )
 from app.services import org_dingtalk_service
@@ -33,6 +36,10 @@ from app.services.dingtalk_desktop_login_service import (
     exchange_dingtalk_desktop_login,
     get_dingtalk_desktop_login_status,
     start_dingtalk_desktop_login,
+)
+from app.services.dingtalk_mobile_login_service import (
+    exchange_dingtalk_mobile_login,
+    start_dingtalk_mobile_login,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -142,6 +149,33 @@ async def exchange_dingtalk_desktop_auth(
         db,
         login_id=body.login_id,
         poll_token=body.poll_token,
+    )
+    await db.commit()
+    return result
+
+
+@router.post("/dingtalk/mobile/start", response_model=DingtalkMobileLoginStartResponse)
+async def start_dingtalk_mobile_auth(
+    body: DingtalkMobileLoginStartRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await start_dingtalk_mobile_login(
+        db,
+        org_id=body.org_id,
+    )
+    await db.commit()
+    return result
+
+
+@router.post("/dingtalk/mobile/exchange", response_model=TokenResponse)
+async def exchange_dingtalk_mobile_auth(
+    body: DingtalkMobileLoginExchangeRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await exchange_dingtalk_mobile_login(
+        db,
+        auth_code=body.auth_code,
+        state_token=body.state,
     )
     await db.commit()
     return result

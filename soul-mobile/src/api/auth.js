@@ -1,5 +1,9 @@
 import apiClient, { setTokens, clearTokens } from './client';
 
+function buildOrgPayload(orgId) {
+  return orgId ? { org_id: orgId } : {};
+}
+
 // 用户名密码登录
 export async function login(username, password) {
   const { data } = await apiClient.post('/auth/login', {
@@ -11,17 +15,42 @@ export async function login(username, password) {
 }
 
 // 钉钉登录
-export async function dingtalkLogin(authCode) {
+export async function dingtalkLogin(authCode, orgId = null) {
   const { data } = await apiClient.post('/auth/dingtalk', {
     auth_code: authCode,
+    ...buildOrgPayload(orgId),
   });
   await setTokens(data.access_token, data.refresh_token);
   return data;
 }
 
 // 获取钉钉配置
-export async function getDingtalkConfig() {
-  const { data } = await apiClient.get('/auth/dingtalk/config');
+export async function getDingtalkConfig(orgId = null) {
+  const { data } = await apiClient.get('/auth/dingtalk/config', {
+    params: buildOrgPayload(orgId),
+  });
+  return data;
+}
+
+// 获取公开钉钉登录组织
+export async function getDingtalkLoginOptions() {
+  const { data } = await apiClient.get('/auth/dingtalk/login-options');
+  return data;
+}
+
+// 发起移动端钉钉登录
+export async function startMobileDingtalkLogin(orgId = null) {
+  const { data } = await apiClient.post('/auth/dingtalk/mobile/start', buildOrgPayload(orgId));
+  return data;
+}
+
+// 完成移动端钉钉登录
+export async function exchangeMobileDingtalkLogin(authCode, state) {
+  const { data } = await apiClient.post('/auth/dingtalk/mobile/exchange', {
+    auth_code: authCode,
+    state,
+  });
+  await setTokens(data.access_token, data.refresh_token);
   return data;
 }
 

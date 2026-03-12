@@ -78,6 +78,26 @@ class DingtalkDesktopLoginExchangeRequest(BaseModel):
     poll_token: str
 
 
+class DingtalkMobileLoginStartRequest(BaseModel):
+    org_id: uuid.UUID | None = None
+
+
+class DingtalkMobileLoginStartResponse(BaseModel):
+    login_id: uuid.UUID
+    org_id: uuid.UUID | None = None
+    app_key: str
+    redirect_uri: str
+    state: str
+    redirect: str
+    auth_url: str
+    expires_at: datetime
+
+
+class DingtalkMobileLoginExchangeRequest(BaseModel):
+    auth_code: str
+    state: str
+
+
 class OrgDingtalkConfigUpsert(BaseModel):
     enabled: bool = False
     app_key: str = ""

@@ -70,4 +70,27 @@ describe('config API base url resolution', () => {
       expect(API_BASE_URL).toBe('http://10.0.0.8:9000');
     });
   });
+
+  test('prefers configured mobile DingTalk scheme for deep link callback', () => {
+    process.env.EXPO_PUBLIC_MOBILE_DINGTALK_SCHEME = 'soulmobile-dev';
+
+    jest.doMock('react-native', () => ({
+      NativeModules: {},
+      Platform: { OS: 'android' },
+    }));
+    jest.doMock('expo-constants', () => ({
+      expoConfig: {
+        scheme: 'soulmobile',
+      },
+    }));
+
+    jest.isolateModules(() => {
+      const {
+        MOBILE_DINGTALK_CALLBACK_URL,
+        MOBILE_DINGTALK_SCHEME,
+      } = require('../constants/config');
+      expect(MOBILE_DINGTALK_SCHEME).toBe('soulmobile-dev');
+      expect(MOBILE_DINGTALK_CALLBACK_URL).toBe('soulmobile-dev://auth/dingtalk');
+    });
+  });
 });
