@@ -154,6 +154,8 @@ const loadedMessageSessionKey = ref('')
 const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
 const liveRemoteReply = ref('')
+const shareMode = ref(false)
+const selectedMessageIds = ref<string[]>([])
 const loading = ref(false)
 const refreshing = ref(false)
 const loadingModels = ref(false)
@@ -275,6 +277,10 @@ const currentLocalSession = computed(
 )
 
 const sessionListItems = computed(() => buildRemoteChatSessionListItems(remoteSessions.value))
+const selectedMessages = computed(() =>
+  chatMessages.value.filter((item) => selectedMessageIds.value.includes(item.messageId)),
+)
+const shareSelectionCount = computed(() => selectedMessageIds.value.length)
 
 const modelOptions = computed(() =>
   remoteInstanceModels.value.map((item) => ({
@@ -553,6 +559,9 @@ async function hydrateFromLocalCache() {
   const cachedSessions = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
     (item) => item.backendSessionKey,
   )
+  clearFailedMessages()
+  clearShareSelection()
+  resetChatPaginationState()
   localSessions.value = cachedSessions
   remoteSessions.value = cachedSessions.map((item) => toCachedRemoteSession(item))
 
@@ -699,6 +708,46 @@ function handleQuoteMessage(item: DesktopMessage) {
     scheduleComposerSuggestionRefresh(cursor)
   })
   message.success('已插入引用')
+}
+
+function clearShareSelection() {
+  shareMode.value = false
+  selectedMessageIds.value = []
+}
+
+function toggleShareMode() {
+  if (shareMode.value) {
+    clearShareSelection()
+    return
+  }
+  shareMode.value = true
+  selectedMessageIds.value = []
+}
+
+function isMessageSelected(messageId: string) {
+  return selectedMessageIds.value.includes(messageId)
+}
+
+function toggleMessageSelection(messageId: string) {
+  if (!shareMode.value) return
+  if (selectedMessageIds.value.includes(messageId)) {
+    selectedMessageIds.value = selectedMessageIds.value.filter((item) => item !== messageId)
+    return
+  }
+  selectedMessageIds.value = [...selectedMessageIds.value, messageId]
+}
+
+function handleShareCardClick(messageId: string) {
+  if (!shareMode.value) return
+  toggleMessageSelection(messageId)
+}
+
+function handleShareCardKeydown(messageId: string, event: KeyboardEvent) {
+  if (!shareMode.value) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    toggleMessageSelection(messageId)
+  }
 }
 
 function closeSlashSuggestions() {
@@ -1699,33 +1748,90 @@ async function loadRemoteInstanceModels() {
   }
 }
 
-async function loadRemoteMessages() {
+async function loadRemoteMessages(options?: {
+  beforeMessageId?: string | null
+  afterMessageId?: string | null
+  preserveScroll?: boolean
+}) {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
+    resetChatPaginationState()
     syncSelectedSession()
     return
   }
   const instanceId = props.workspace.remoteInstanceId
   const sessionKey = currentSessionKey.value
+  const beforeMessageId = options?.beforeMessageId || null
+  const afterMessageId = options?.afterMessageId || null
+  const loadingOlder = Boolean(beforeMessageId)
+  const viewport = messageViewportRef.value
+  const previousScrollHeight = loadingOlder ? viewport?.scrollHeight || 0 : 0
+  const previousScrollTop = loadingOlder ? viewport?.scrollTop || 0 : 0
   const [messages, sessions] = await Promise.all([
-    desktopApi.cloud.listChatMessages(instanceId, sessionKey),
+    desktopApi.cloud.listChatMessages(instanceId, sessionKey, {
+      limit: PAGE_SIZE,
+      beforeMessageId,
+      afterMessageId,
+    }),
     desktopApi.sessions.list(props.workspace.workspaceId),
   ])
   if (props.workspace.remoteInstanceId !== instanceId || currentSessionKey.value !== sessionKey) {
     return
   }
+
+  if (loadingOlder) {
+    const existingIds = new Set(chatMessages.value.map((item) => item.messageId))
+    chatMessages.value = [
+      ...messages.filter((item) => !existingIds.has(item.messageId)),
+      ...chatMessages.value,
+    ]
+    hasMoreMessages.value = messages.length === PAGE_SIZE
+    loadedMessageSessionKey.value = sessionKey
+    localSessions.value = sessions
+    syncSelectedSession()
+    await nextTick()
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight - previousScrollHeight + previousScrollTop
+    }
+    return
+  }
+
   chatMessages.value = resolveRemoteChatMessagesForSession({
     incomingSessionKey: sessionKey,
     loadedSessionKey: loadedMessageSessionKey.value,
     fetchedMessages: messages,
     localMessages: chatMessages.value,
   })
+  hasMoreMessages.value = messages.length === PAGE_SIZE
   loadedMessageSessionKey.value = sessionKey
   localSessions.value = sessions
   syncSelectedSession()
   void startStream(sessionKey).catch(() => {})
   scrollToBottom(true)
+}
+
+async function loadOlderMessages() {
+  if (loadingMore.value || !hasMoreMessages.value) return
+  const firstMessageId = chatMessages.value[0]?.messageId
+  if (!firstMessageId) return
+  loadingMore.value = true
+  try {
+    await loadRemoteMessages({
+      beforeMessageId: firstMessageId,
+      preserveScroll: true,
+    })
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+function handleMessageViewportScroll(event: Event) {
+  const target = event.target as HTMLElement | null
+  if (!target || loading.value || loadingMore.value || !hasMoreMessages.value) return
+  if (target.scrollTop < 60) {
+    void loadOlderMessages()
+  }
 }
 
 function clearReplyTimers() {
@@ -1963,11 +2069,13 @@ async function refresh() {
         await loadRemoteMessages()
       } else {
         chatMessages.value = []
+        resetChatPaginationState()
       }
     } else {
       remoteInstanceModels.value = []
       currentModelFullName.value = null
       remoteModelError.value = ''
+      resetChatPaginationState()
       syncSelectedSession()
     }
   } finally {
@@ -1994,22 +2102,27 @@ async function startStream(sessionKey = currentSessionKey.value) {
   )
 }
 
-async function sendMessage() {
+async function sendMessage(options?: {
+  retryMessageId?: string
+  retryContent?: string
+  retryAttachments?: ComposerAttachment[]
+}) {
   if (!props.workspace.remoteInstanceId) return
   if (awaitingRemoteReply.value) {
     message.warning('上一条远程消息还在处理中，请等待当前回复返回')
     return
   }
-  const content = composer.value.trim()
+  const content = options?.retryContent ?? composer.value.trim()
   const slashMode = content.startsWith('/')
   const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
-  if (slashMode && pendingAttachments.value.length) {
+  const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
+  if (slashMode && pendingRetryAttachments.length) {
     message.warning('Slash 命令不能和附件一起发送，请先移除附件')
     return
   }
   const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
   const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
-  const attachments = [...pendingAttachments.value, ...autoMentionAttachments].filter(
+  const attachments = [...pendingRetryAttachments, ...autoMentionAttachments].filter(
     (attachment, index, list) => list.findIndex((item) => item.path === attachment.path) === index,
   )
   const unsupportedAttachments = findUnsupportedAttachments(attachments)
@@ -2047,8 +2160,13 @@ async function sendMessage() {
       model: slashMode ? null : currentModelFullName.value,
       attachments,
     })
-    composer.value = ''
-    pendingAttachments.value = []
+    if (options?.retryMessageId) {
+      failedMessages.value.delete(options.retryMessageId)
+      removeChatMessageById(options.retryMessageId)
+    } else {
+      composer.value = ''
+      pendingAttachments.value = []
+    }
     if (slashSelectedModel) {
       currentModelFullName.value = slashSelectedModel
     }
@@ -2074,6 +2192,22 @@ async function sendMessage() {
     }
   } catch (error) {
     finishReplyWait()
+    if (!options?.retryMessageId) {
+      const failedMessageId = `failed-${Date.now()}`
+      failedMessages.value.set(failedMessageId, {
+        content: content || '（发送了附件）',
+        attachments,
+      })
+      appendOptimisticRemoteMessage(
+        buildOptimisticRemoteMessage({
+          messageId: failedMessageId,
+          role: 'user',
+          content: content || '（发送了附件）',
+          attachments,
+          status: 'failed',
+        }),
+      )
+    }
     message.error(error instanceof Error ? error.message : '发送失败')
   } finally {
     sending.value = false
@@ -2086,6 +2220,9 @@ function startNewSession() {
   setCurrentSessionKeySilently('')
   chatMessages.value = []
   loadedMessageSessionKey.value = ''
+  resetChatPaginationState()
+  clearFailedMessages()
+  clearShareSelection()
   liveRemoteReply.value = ''
   activeStreamSessionKey.value = ''
   streamStatus.value = 'idle'
@@ -2305,6 +2442,53 @@ function handleChatExportSelect(key: string | number) {
   }
 }
 
+function buildSelectedMessagesMarkdown() {
+  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Chat'
+  const sessionKey = currentSessionKey.value || 'session'
+  return exportRemoteChatAsMarkdown(selectedMessages.value, {
+    workspaceName,
+    sessionKey,
+    title: `聊天分享：${workspaceName}`,
+  })
+}
+
+async function copySelectedMessages() {
+  if (!selectedMessages.value.length) return
+  if (!window.navigator?.clipboard?.writeText) {
+    message.error('当前环境不支持复制消息')
+    return
+  }
+  try {
+    await window.navigator.clipboard.writeText(buildSelectedMessagesMarkdown())
+    message.success('已复制所选消息')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '复制所选消息失败')
+  }
+}
+
+async function downloadSelectedMessages() {
+  if (!selectedMessages.value.length) return
+  const targetDir = await desktopApi.app.selectDirectory()
+  if (!targetDir) return
+  const exportedAt = new Date()
+  const filename = buildRemoteChatExportFilename({
+    sessionKey: currentSessionKey.value || 'session',
+    exportedAt,
+    extension: 'md',
+  }).replace(/^chat-/, 'chat-share-')
+
+  try {
+    const result = await desktopApi.app.writeTextFile(
+      targetDir,
+      filename,
+      buildSelectedMessagesMarkdown(),
+    )
+    message.success(`所选消息已导出到 ${result.savedTo}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '导出所选消息失败')
+  }
+}
+
 async function exportHandoff() {
   if (!currentLocalSession.value) {
     message.error('当前远程会话尚未同步到本地索引，先刷新一次消息')
@@ -2413,6 +2597,9 @@ watch(
         finishReplyWait()
         chatMessages.value = []
         loadedMessageSessionKey.value = ''
+        resetChatPaginationState()
+        clearFailedMessages()
+        clearShareSelection()
         liveRemoteReply.value = ''
         streamStatus.value = 'idle'
         desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
@@ -2430,6 +2617,9 @@ watch(
       finishReplyWait()
       chatMessages.value = []
       loadedMessageSessionKey.value = ''
+      resetChatPaginationState()
+      clearFailedMessages()
+      clearShareSelection()
       liveRemoteReply.value = ''
       streamStatus.value = 'idle'
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
@@ -2438,6 +2628,9 @@ watch(
     if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
       chatMessages.value = []
       loadedMessageSessionKey.value = ''
+      resetChatPaginationState()
+      clearFailedMessages()
+      clearShareSelection()
     }
     liveRemoteReply.value = ''
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
@@ -2465,6 +2658,9 @@ watch(
     remoteInstanceModels.value = []
     remoteModelError.value = ''
     pendingAttachments.value = []
+    clearFailedMessages()
+    clearShareSelection()
+    resetChatPaginationState()
     resetDropzone()
     mentionDirectoryCache.clear()
     closeSlashSuggestions()
@@ -2532,6 +2728,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
+        <NButton
+          v-if="chatMessages.length > 0"
+          size="small"
+          :type="shareMode ? 'primary' : 'default'"
+          @click="toggleShareMode"
+        >
+          {{ shareMode ? '退出分享' : '分享' }}
+        </NButton>
         <NTooltip trigger="hover">
           <template #trigger>
             <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
@@ -2570,6 +2774,24 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div
+      v-if="shareMode"
+      class="flex flex-wrap items-center justify-between gap-2 border-b border-sky-100 bg-sky-50 px-3 py-2 text-sm text-sky-900"
+    >
+      <span>已选择 {{ shareSelectionCount }} 条消息</span>
+      <div class="flex items-center gap-2">
+        <NButton size="small" :disabled="shareSelectionCount === 0" @click="void copySelectedMessages()">
+          复制到剪贴板
+        </NButton>
+        <NButton size="small" :disabled="shareSelectionCount === 0" @click="void downloadSelectedMessages()">
+          下载 Markdown
+        </NButton>
+        <NButton size="small" quaternary @click="clearShareSelection">
+          取消
+        </NButton>
+      </div>
+    </div>
+
     <NAlert v-if="!cloudSession?.loggedIn" type="warning" class="m-4 mb-0">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <span>当前未登录云端账号，请先完成云端登录后再继续远程协作。</span>
@@ -2595,52 +2817,62 @@ onBeforeUnmount(() => {
           <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
         </div>
         <div class="desktop-scrollbar flex-1 overflow-y-auto px-2 pb-2">
-          <div
-            v-for="session in remoteSessions"
-            :key="session.sessionKey"
-            class="mb-2 cursor-pointer rounded-2xl border px-3 py-2 text-sm transition"
-            :class="
-              session.sessionKey === currentSessionKey
-                ? 'border-[var(--desktop-border-strong)] bg-white shadow-[0_8px_20px_rgba(39,30,23,0.08)]'
-                : 'border-transparent bg-transparent hover:border-[var(--desktop-border)] hover:bg-white/80'
-            "
-            @click="currentSessionKey = session.sessionKey"
-            @dblclick="startInlineRename(session)"
-          >
-            <div class="flex items-start gap-2">
-              <input
-                v-if="editingSessionKey === session.sessionKey"
-                v-model="editingSessionTitle"
-                type="text"
-                data-inline-session-rename="true"
-                class="min-w-0 flex-1 rounded-lg border border-[var(--desktop-border-strong)] bg-white px-2 py-1 text-[13px] font-medium text-[var(--desktop-text)] outline-none"
-                :disabled="renamingSession"
-                @click.stop
-                @dblclick.stop
-                @keydown.enter.prevent="submitInlineRename"
-                @keydown.esc.prevent="cancelInlineRename"
-                @blur="submitInlineRename"
-              />
-              <div
-                v-else
-                class="min-w-0 flex-1 truncate font-medium text-[var(--desktop-text)]"
-              >
-                {{ getSessionDisplayTitle(session) }}
+          <template v-for="item in sessionListItems" :key="item.key">
+            <div
+              v-if="item.type === 'divider'"
+              class="sticky top-0 z-10 mb-2 rounded-full bg-[rgba(244,239,229,0.96)] px-3 py-1 text-center text-[11px] font-medium text-[var(--desktop-soft)] backdrop-blur"
+            >
+              {{ item.label }}
+            </div>
+            <div
+              v-else
+              class="mb-2 cursor-pointer rounded-2xl border px-3 py-2 text-sm transition"
+              :class="
+                item.session.sessionKey === currentSessionKey
+                  ? 'border-[var(--desktop-border-strong)] bg-white shadow-[0_8px_20px_rgba(39,30,23,0.08)]'
+                  : 'border-transparent bg-transparent hover:border-[var(--desktop-border)] hover:bg-white/80'
+              "
+              @click="currentSessionKey = item.session.sessionKey"
+              @dblclick="startInlineRename(item.session)"
+            >
+              <div class="flex items-start gap-2">
+                <input
+                  v-if="editingSessionKey === item.session.sessionKey"
+                  v-model="editingSessionTitle"
+                  type="text"
+                  data-inline-session-rename="true"
+                  class="min-w-0 flex-1 rounded-lg border border-[var(--desktop-border-strong)] bg-white px-2 py-1 text-[13px] font-medium text-[var(--desktop-text)] outline-none"
+                  :disabled="renamingSession"
+                  @click.stop
+                  @dblclick.stop
+                  @keydown.enter.prevent="submitInlineRename"
+                  @keydown.esc.prevent="cancelInlineRename"
+                  @blur="submitInlineRename"
+                />
+                <div
+                  v-else
+                  class="min-w-0 flex-1 truncate font-medium text-[var(--desktop-text)]"
+                >
+                  {{ getSessionDisplayTitle(item.session) }}
+                </div>
+                <button
+                  v-if="item.session.sessionKey === currentSessionKey"
+                  type="button"
+                  class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
+                  title="删除会话"
+                  @click.stop="openDeleteSession(item.session.sessionKey)"
+                >
+                  <DesktopIcon name="trash" :size="14" />
+                </button>
               </div>
-              <button
-                v-if="session.sessionKey === currentSessionKey"
-                type="button"
-                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
-                title="删除会话"
-                @click.stop="openDeleteSession(session.sessionKey)"
-              >
-                <DesktopIcon name="trash" :size="14" />
-              </button>
+              <div class="mt-1 text-xs text-[var(--desktop-soft)]">
+                {{ item.session.messageCount }} 条 · {{ formatTime(item.session.lastMessageAt) }}
+                <span v-if="item.session.totalTokens > 0" class="ml-1">
+                  {{ formatRemoteChatSessionTokens(item.session.totalTokens) }}
+                </span>
+              </div>
             </div>
-            <div class="mt-1 text-xs text-[var(--desktop-soft)]">
-              {{ session.messageCount }} 条 · {{ formatTime(session.lastMessageAt) }}
-            </div>
-          </div>
+          </template>
           <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程会话" />
         </div>
         <div class="flex items-center gap-1 border-t border-[var(--desktop-border)] px-3 py-2">
@@ -2704,8 +2936,24 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div ref="messageViewportRef" class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4">
+        <div
+          ref="messageViewportRef"
+          class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4"
+          @scroll="handleMessageViewportScroll"
+          @click="handleMessageViewportClick"
+        >
           <NSpin :show="loading">
+            <div v-if="loadingMore" class="mb-3 flex justify-center">
+              <NSpin size="small" />
+            </div>
+            <div
+              v-else-if="hasMoreMessages && chatMessages.length >= PAGE_SIZE"
+              class="mb-3 flex justify-center"
+            >
+              <NButton text size="small" @click="void loadOlderMessages()">
+                加载更早消息
+              </NButton>
+            </div>
             <NEmpty
               v-if="!chatMessages.length && !liveRemoteReply"
               description="发送一条消息开始远程协作"
@@ -2718,16 +2966,38 @@ onBeforeUnmount(() => {
               :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="max-w-[88%] rounded-2xl px-3 py-3 text-sm sm:max-w-[78%]"
+                class="relative max-w-[88%] rounded-2xl px-3 py-3 text-sm sm:max-w-[78%]"
                 :class="
                   item.role === 'user'
-                    ? 'bg-[var(--desktop-brand)] text-white'
+                    ? item.status === 'failed'
+                      ? 'border border-rose-300 bg-rose-50 text-rose-700'
+                      : 'bg-[var(--desktop-brand)] text-white'
                     : 'border border-[var(--desktop-border)] bg-[var(--desktop-panel)] text-[var(--desktop-text)]'
                 "
+                :data-selected="shareMode ? isMessageSelected(item.messageId) : false"
+                :tabindex="shareMode ? 0 : undefined"
+                @click="handleShareCardClick(item.messageId)"
+                @keydown="handleShareCardKeydown(item.messageId, $event)"
               >
+                <button
+                  v-if="shareMode"
+                  type="button"
+                  class="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold"
+                  :class="
+                    isMessageSelected(item.messageId)
+                      ? 'border-sky-500 bg-sky-500 text-white'
+                      : item.role === 'user'
+                        ? 'border-white/30 bg-white/10 text-white/90'
+                        : 'border-[var(--desktop-border)] bg-white text-[var(--desktop-soft)]'
+                  "
+                  :aria-pressed="isMessageSelected(item.messageId)"
+                  @click.stop="toggleMessageSelection(item.messageId)"
+                >
+                  {{ isMessageSelected(item.messageId) ? '✓' : '' }}
+                </button>
                 <div
                   class="prose prose-sm max-w-none"
-                  :class="item.role === 'user' ? 'prose-invert' : ''"
+                  :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert' : ''"
                   v-html="renderMarkdown(item.content)"
                 />
                 <div
@@ -2739,7 +3009,7 @@ onBeforeUnmount(() => {
                     :key="`${item.messageId}:${attachment.path}`"
                     type="button"
                     class="rounded-xl border border-current/10 px-3 py-2 text-left text-xs opacity-90 transition hover:opacity-100"
-                    @click="void handleAttachmentClick(attachment)"
+                    @click="shareMode ? toggleMessageSelection(item.messageId) : void handleAttachmentClick(attachment)"
                   >
                     <div class="flex items-center justify-between gap-3">
                       <div class="min-w-0 flex-1">
@@ -2759,7 +3029,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="mt-2 flex items-center justify-between gap-3 text-xs">
                   <div class="opacity-60">{{ formatTime(item.createdAt) }}</div>
-                  <div class="inline-flex items-center gap-1.5">
+                  <div v-if="!shareMode" class="inline-flex items-center gap-1.5">
                     <button
                       type="button"
                       class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
@@ -2789,6 +3059,12 @@ onBeforeUnmount(() => {
                       <DesktopIcon name="quote" :size="12" />
                     </button>
                   </div>
+                </div>
+                <div v-if="item.status === 'failed' && !shareMode" class="mt-2 flex items-center gap-2 text-xs">
+                  <span class="text-rose-600">发送失败</span>
+                  <NButton size="tiny" type="error" ghost @click="retryFailedMessage(item.messageId)">
+                    重试
+                  </NButton>
                 </div>
               </div>
             </div>
@@ -3093,7 +3369,7 @@ onBeforeUnmount(() => {
                 awaitingRemoteReply ||
                 (!composer.trim() && pendingAttachments.length === 0)
               "
-              @click="sendMessage"
+              @click="void sendMessage()"
             >
               {{ awaitingRemoteReply ? '等待回复' : '发送' }}
             </NButton>
@@ -3200,4 +3476,102 @@ onBeforeUnmount(() => {
   height: min(72vh, 860px);
   border: 0;
 }
+
+.prose :deep(pre) {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  margin: 8px 0;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+
+.prose :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.prose :deep(code) {
+  font-size: 0.85em;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.prose :deep(p),
+.prose :deep(li),
+.prose :deep(a) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.prose-user :deep(pre) {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+
+.prose-user :deep(code) {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.prose-user :deep(.code-copy-btn) {
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.prose-user :deep(.code-copy-btn:hover) {
+  background: rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+.prose :deep(.code-block-wrapper) {
+  position: relative;
+}
+
+.prose :deep(.code-copy-btn) {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: #aaa;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.prose :deep(.code-block-wrapper:hover .code-copy-btn) {
+  opacity: 1;
+}
+
+.prose :deep(.code-copy-btn:hover) {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.prose :deep(.hljs-keyword) { color: #569cd6; }
+.prose :deep(.hljs-string) { color: #ce9178; }
+.prose :deep(.hljs-number) { color: #b5cea8; }
+.prose :deep(.hljs-comment) { color: #6a9955; font-style: italic; }
+.prose :deep(.hljs-function) { color: #dcdcaa; }
+.prose :deep(.hljs-title) { color: #dcdcaa; }
+.prose :deep(.hljs-params) { color: #9cdcfe; }
+.prose :deep(.hljs-built_in) { color: #4ec9b0; }
+.prose :deep(.hljs-type) { color: #4ec9b0; }
+.prose :deep(.hljs-attr) { color: #9cdcfe; }
+.prose :deep(.hljs-variable) { color: #9cdcfe; }
+.prose :deep(.hljs-literal) { color: #569cd6; }
+.prose :deep(.hljs-meta) { color: #c586c0; }
+.prose :deep(.hljs-selector-tag) { color: #d7ba7d; }
+.prose :deep(.hljs-selector-class) { color: #d7ba7d; }
+.prose :deep(.hljs-selector-id) { color: #d7ba7d; }
+.prose :deep(.hljs-name) { color: #569cd6; }
 </style>
