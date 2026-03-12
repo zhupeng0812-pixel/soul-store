@@ -11,7 +11,6 @@ import type {
   DesktopWorkspace,
   DesktopWorkspaceViewState,
 } from '../types'
-import { isFatalRemoteWorkspaceError } from '../utils/remote-workspace.mjs'
 import {
   isFatalRemoteWorkspaceError,
   normalizeDesktopErrorMessage,

@@ -25,6 +25,23 @@ def _file_service_base(shell) -> str:
     return base.rstrip("/")
 
 
+async def _send_file_service_request(
+    method: str,
+    url: str,
+    *,
+    timeout: float = 30.0,
+    **kwargs,
+) -> httpx.Response:
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            return await client.request(method, url, **kwargs)
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Shell file service unavailable",
+        ) from exc
+
+
 @router.get("/{shell_id}/files")
 async def list_shell_files(
     shell_id: uuid.UUID,
@@ -40,8 +57,7 @@ async def list_shell_files(
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     base = _file_service_base(shell)
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        r = await client.get(f"{base}/files")
+    r = await _send_file_service_request("GET", f"{base}/files")
     if r.status_code >= 400:
         raise HTTPException(status_code=r.status_code, detail=r.text)
     return r.json() if r.headers.get("content-type", "").startswith("application/json") else {"paths": []}
@@ -68,8 +84,7 @@ async def get_shell_file(
     url = f"{base}/files/{path}"
     if download:
         url += "?download=true"
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        r = await client.get(url)
+    r = await _send_file_service_request("GET", url)
     if r.status_code >= 400:
         raise HTTPException(status_code=r.status_code, detail=r.text[:500])
     if download or "application/octet-stream" in r.headers.get("content-type", ""):
@@ -96,8 +111,7 @@ async def put_shell_file(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     base = _file_service_base(shell)
     body = await request.body()
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        r = await client.put(f"{base}/files/{path}", content=body)
+    r = await _send_file_service_request("PUT", f"{base}/files/{path}", timeout=60.0, content=body)
     if r.status_code >= 400:
         raise HTTPException(status_code=r.status_code, detail=r.text[:500])
     return r.json() if r.content else {"ok": True}
@@ -119,8 +133,7 @@ async def delete_shell_file(
     if not shell:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shell not found")
     base = _file_service_base(shell)
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        r = await client.delete(f"{base}/files/{path}")
+    r = await _send_file_service_request("DELETE", f"{base}/files/{path}")
     if r.status_code >= 400:
         raise HTTPException(status_code=r.status_code, detail=r.text[:500])
     return r.json() if r.content else {"ok": True}

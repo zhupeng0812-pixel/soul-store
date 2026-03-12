@@ -237,6 +237,10 @@ function buildRuntimeSkillCard(entry: DesktopRemoteRuntimeSkillEntry): RuntimeSk
         ? null
         : '平台记录已存在，但当前 agent 尚未启用这个技能。'
       : '该技能只存在于 /app/skills，缺少平台安装记录，暂时无法在技能中心中启用或配置。',
+    managementHint:
+      platformInstall && !entry.enabled
+        ? '骞冲彴璁板綍宸插瓨鍦紝浣嗗綋鍓?agent 灏氭湭鍚敤杩欎釜鎶€鑳姐€?'
+        : null,
   }
 }
 
@@ -857,7 +861,7 @@ onBeforeUnmount(() => {
                     :class="
                       activeView === 'installed'
                         ? 'flex flex-col gap-3'
-                        : 'grid content-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]'
+                        : 'grid content-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(340px,1fr))]'
                     "
                   >
                     <article
@@ -865,8 +869,11 @@ onBeforeUnmount(() => {
                       :key="item.key"
                       class="skills-card"
                     >
-                      <div class="flex flex-wrap items-start justify-between gap-4">
-                        <div class="flex min-w-0 flex-1 items-start gap-3">
+                      <div
+                        class="skills-card-layout"
+                        :class="{ 'skills-card-layout-stacked': activeView !== 'installed' }"
+                      >
+                        <div class="skills-card-main">
                           <div class="pt-0.5 text-[30px] leading-none">
                             {{ categoryEmoji[item.category] ?? '📦' }}
                           </div>
@@ -948,7 +955,11 @@ onBeforeUnmount(() => {
                           </div>
                         </div>
 
-                        <div class="flex min-w-[220px] flex-col items-end gap-3">
+                        <div
+                          v-if="item.platformInstall"
+                          class="skills-card-actions"
+                          :class="{ 'skills-card-actions-stacked': activeView !== 'installed' }"
+                        >
                           <template v-if="item.platformInstall">
                             <div class="flex items-center gap-2">
                               <span class="text-xs text-[var(--desktop-muted)]">当前 agent 启用</span>
@@ -959,7 +970,10 @@ onBeforeUnmount(() => {
                                 @update:value="handleToggleEnabled(item)"
                               />
                             </div>
-                            <div class="flex flex-wrap justify-end gap-2">
+                            <div
+                              class="skills-card-action-row"
+                              :class="{ 'skills-card-action-row-stacked': activeView !== 'installed' }"
+                            >
                               <NButton size="small" secondary @click="openConfigModal(item)">配置</NButton>
                               <NButton
                                 size="small"
@@ -975,7 +989,8 @@ onBeforeUnmount(() => {
 
                           <div
                             v-else
-                            class="max-w-[240px] rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
+                            class="skills-card-callout rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
+                            :class="{ 'skills-card-callout-stacked': activeView !== 'installed' }"
                           >
                             当前只在 <code>/app/skills</code> 中发现，缺少平台记录，技能中心暂不提供启用、配置和卸载动作。
                           </div>
@@ -1152,17 +1167,74 @@ onBeforeUnmount(() => {
 }
 
 .skills-card {
+  min-width: 0;
   border: 1px solid var(--desktop-border);
   background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-strong) 100%);
   border-radius: 20px;
   padding: 18px;
   box-shadow: var(--desktop-shadow);
+  overflow: hidden;
 }
 
 .skills-card-mismatch {
   border-color: rgba(244, 63, 94, 0.18);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 241, 242, 0.92) 100%);
+}
+
+.skills-card-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.skills-card-layout-stacked {
+  flex-direction: column;
+}
+
+.skills-card-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0%;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.skills-card-actions {
+  display: flex;
+  min-width: 220px;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.skills-card-actions-stacked {
+  width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+}
+
+.skills-card-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.skills-card-action-row-stacked {
+  justify-content: flex-start;
+}
+
+.skills-card-callout {
+  max-width: 240px;
+}
+
+.skills-card-callout-stacked {
+  width: 100%;
+  max-width: none;
 }
 
 .skills-side-stat {

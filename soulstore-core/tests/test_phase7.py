@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 from httpx import AsyncClient
 
+from tests.utils import response_items, response_total
+
 
 class TestDashboardAPI:
     """Dashboard 统计数据 API 测试"""
@@ -49,19 +51,17 @@ class TestDashboardAPI:
         # 获取各列表数据
         souls_resp = await client_with_auth.get("/api/v1/souls?limit=1000")
         instances_resp = await client_with_auth.get("/api/v1/shells/openclaw/list")
-        ecs_resp = await client_with_auth.get("/api/v1/ecs")
+        ecs_resp = await client_with_auth.get("/api/v1/ecs?limit=1000")
         
         assert souls_resp.status_code == 200
         assert instances_resp.status_code == 200
         assert ecs_resp.status_code == 200
         
         # 对比数量（列表返回的是数组，统计是数字）
-        souls_list = souls_resp.json()
-        instances_list = instances_resp.json()
         ecs_list = ecs_resp.json()
-        
-        assert dashboard_data["souls_count"] == len(souls_list)
-        assert dashboard_data["instances_count"] == len(instances_list)
+
+        assert dashboard_data["souls_count"] == response_total(souls_resp.json())
+        assert dashboard_data["instances_count"] == response_total(instances_resp.json())
         assert dashboard_data["ecs_count"] == len(ecs_list)
 
     async def test_dashboard_recent_activities_format(self, client_with_auth: AsyncClient):
@@ -1154,7 +1154,7 @@ class TestEcsMonitoringAPI:
     async def test_instance_stats_response_schema(self, client_with_auth: AsyncClient):
         """测试获取真实实例（若存在）返回正确 schema"""
         list_resp = await client_with_auth.get("/api/v1/shells")
-        instances = list_resp.json()
+        instances = response_items(list_resp.json())
         if not instances:
             pytest.skip("no instances available")
         inst_id = instances[0]["id"]

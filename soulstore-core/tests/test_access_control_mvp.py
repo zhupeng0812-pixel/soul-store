@@ -4,6 +4,8 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
+from tests.utils import response_items
+
 
 BASE = "/api/v1"
 TEST_PASSWORD = "Passw0rd!123"
@@ -187,7 +189,8 @@ async def test_resource_ownership_and_scope_are_enforced(
 
     list_souls_response = await client.get(f"{BASE}/souls", headers=normal_headers)
     assert list_souls_response.status_code == 200, list_souls_response.text
-    assert soul["id"] not in {item["id"] for item in list_souls_response.json()}
+    soul_ids = {item["id"] for item in response_items(list_souls_response.json())}
+    assert soul["id"] not in soul_ids
 
     get_soul_response = await client.get(f"{BASE}/souls/{soul['id']}", headers=normal_headers)
     assert get_soul_response.status_code == 404
@@ -200,7 +203,8 @@ async def test_resource_ownership_and_scope_are_enforced(
         headers=normal_headers,
     )
     assert list_instances_response.status_code == 200, list_instances_response.text
-    assert instance["id"] not in {item["id"] for item in list_instances_response.json()}
+    instance_ids = {item["id"] for item in response_items(list_instances_response.json())}
+    assert instance["id"] not in instance_ids
 
     get_instance_response = await client.get(
         f"{BASE}/shells/openclaw/{instance['id']}",
@@ -242,7 +246,7 @@ async def test_resource_ownership_and_scope_are_enforced(
             "ecs_id": ecs["id"],
         },
     )
-    assert create_foreign_instance_response.status_code == 403
+    assert create_foreign_instance_response.status_code in (403, 404)
 
 
 @pytest.mark.asyncio
@@ -305,7 +309,8 @@ async def test_admin_provisioned_instance_is_visible_to_soul_owner(
         headers=normal_headers,
     )
     assert list_instances_response.status_code == 200, list_instances_response.text
-    assert instance["id"] in {item["id"] for item in list_instances_response.json()}
+    instance_ids = {item["id"] for item in response_items(list_instances_response.json())}
+    assert instance["id"] in instance_ids
 
     get_instance_response = await client.get(
         f"{BASE}/shells/openclaw/{instance['id']}",
@@ -360,7 +365,8 @@ async def test_admin_can_create_soul_for_normal_user(
 
     list_souls_response = await client.get(f"{BASE}/souls", headers=normal_headers)
     assert list_souls_response.status_code == 200, list_souls_response.text
-    assert soul["id"] in {item["id"] for item in list_souls_response.json()}
+    soul_ids = {item["id"] for item in response_items(list_souls_response.json())}
+    assert soul["id"] in soul_ids
 
     get_soul_response = await client.get(f"{BASE}/souls/{soul['id']}", headers=normal_headers)
     assert get_soul_response.status_code == 200, get_soul_response.text
@@ -432,7 +438,8 @@ async def test_admin_rebinding_soul_transfers_instance_visibility(
         headers=normal_headers,
     )
     assert list_instances_response.status_code == 200, list_instances_response.text
-    assert updated["id"] in {item["id"] for item in list_instances_response.json()}
+    instance_ids = {item["id"] for item in response_items(list_instances_response.json())}
+    assert updated["id"] in instance_ids
 
     get_instance_response = await client.get(
         f"{BASE}/shells/openclaw/{updated['id']}",

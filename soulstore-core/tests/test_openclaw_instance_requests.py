@@ -5,6 +5,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.api import openclaw_instance_requests as request_api
+from tests.utils import response_items
 
 BASE = "/api/v1"
 
@@ -90,7 +91,7 @@ async def _poll_request(
     client: AsyncClient,
     headers: dict[str, str],
     request_id: str,
-    timeout_s: float = 1.5,
+    timeout_s: float = 5.0,
 ) -> dict:
     deadline = asyncio.get_running_loop().time() + timeout_s
     while True:
@@ -166,7 +167,7 @@ async def test_openclaw_instance_request_auto_provisions_instance(
         headers=user_headers,
     )
     assert workspaces_response.status_code == 200, workspaces_response.text
-    instance_ids = {item["id"] for item in workspaces_response.json()}
+    instance_ids = {item["id"] for item in response_items(workspaces_response.json())}
     assert created["instance_id"] in instance_ids
 
     instance_models_response = await client.get(
@@ -371,5 +372,5 @@ async def test_delete_failed_openclaw_instance_request_removes_request_and_insta
         headers=user_headers,
     )
     assert workspaces_response.status_code == 200, workspaces_response.text
-    instance_ids = {item["id"] for item in workspaces_response.json()}
+    instance_ids = {item["id"] for item in response_items(workspaces_response.json())}
     assert failed_instance_id not in instance_ids

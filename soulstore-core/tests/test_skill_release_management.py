@@ -7,6 +7,7 @@ from httpx import AsyncClient
 
 from app.db.database import async_session
 from app.models.skill import Skill
+from tests.utils import response_items
 
 
 def _suffix(prefix: str) -> str:
@@ -78,7 +79,7 @@ async def _approve_skill(client_with_auth: AsyncClient, skill_id: str) -> dict:
 async def _seed_instance_id(client_with_auth: AsyncClient) -> str:
     resp = await client_with_auth.get("/api/v1/shells/openclaw/list")
     assert resp.status_code == 200, resp.text
-    items = resp.json()
+    items = response_items(resp.json())
     assert items, "seed should provide at least one openclaw instance"
     return items[0]["id"]
 

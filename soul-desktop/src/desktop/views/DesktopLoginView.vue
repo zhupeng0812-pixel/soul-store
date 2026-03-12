@@ -821,21 +821,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.desktop-login-page { height: 100%; padding: 24px; }
-.desktop-login-spin, .desktop-login-spin :deep(.n-spin-container) { height: 100%; }
-.desktop-login-shell { display: flex; width: 100%; height: 100%; min-height: 0; }
+.desktop-login-page { display: flex; width: 100%; min-width: 0; min-height: 0; height: 100%; padding: 24px; }
+.desktop-login-spin { display: flex; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; }
+.desktop-login-spin :deep(.n-spin-container) { display: flex; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; }
+.desktop-login-spin :deep(.n-spin-content) { width: 100%; min-width: 0; }
+.desktop-login-shell { display: flex; flex: 1 1 auto; width: 100%; height: 100%; min-height: 0; }
 .desktop-login-card {
   display: flex;
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  min-height: 100%;
+  min-height: 0;
+  height: 100%;
   padding: 32px;
   align-items: center;
   justify-content: center;
   overflow: auto;
 }
-.desktop-login-card-inner { display: flex; width: min(460px, 100%); max-width: 100%; flex-direction: column; gap: 20px; }
+.desktop-login-card-inner { display: flex; width: 40%; min-width: 0; max-width: 100%; flex-direction: column; gap: 20px; }
 .desktop-login-note, .desktop-login-card-copy { color: var(--desktop-muted); line-height: 1.8; }
 .desktop-login-card-title { color: #0f172a; margin-top: 8px; font-size: 24px; font-weight: 600; letter-spacing: -.04em; }
 .desktop-login-card-head, .desktop-login-tag-group, .desktop-login-actions { display: flex; gap: 12px; }
