@@ -12,6 +12,7 @@ import os
 import shlex
 import tempfile
 import uuid
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
@@ -54,10 +55,13 @@ DEFAULT_BASE_DIR = "/opt/soulstore/instances"
 FALLBACK_BASE_DIR = "$HOME/.soulstore/instances"
 DEFAULT_PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
+RUNTIME_ENV_NAME = "runtime.env"
+SIDECAR_ENV_NAME = "soul-agent.env"
 
 SSH_PATH_PREFIX = "export PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+RUNNING_DEPLOY_STATUSES = {"deployed", "connecting", "online"}
 
 PROVIDER_BASE_URLS: dict[str, str] = {
     "google": "https://generativelanguage.googleapis.com/v1beta",
@@ -184,57 +188,180 @@ def _collect_openclaw_builtin_env(
     return env_map
 
 
-def _build_soul_agent_sidecar_block(
-    inst: OpenClawInstance,
-    *,
-    base_dir: str,
-    core_url_for_sidecar: str,
-    plain_token: str = "",
-) -> str:
-    """Build a soul-agent sidecar block.
+def _env_placeholder(name: str) -> str:
+    return f"${{{name}}}"
 
-    All remote instances get a file sidecar so Remote Files can work.
-    Sync mode is enabled only when a soul_id and API token are both available.
-    """
-    container_inst_short = _inst_short_id(inst.id)
-    host_port = _sidecar_host_port(inst.id)
-    sync_enabled = bool(inst.soul_id and plain_token and core_url_for_sidecar)
-    env_lines = [f"      SOUL_AGENT_INSTANCE_ID: {inst.id}"]
-    if core_url_for_sidecar:
-        env_lines.insert(0, f"      SOULSTORE_SERVER_URL: {core_url_for_sidecar}")
-    if sync_enabled:
-        env_lines.extend(
-            [
-                f"      SOUL_AGENT_APIKEY: {plain_token}",
-                f"      SOUL_AGENT_SOUL_ID: {inst.soul_id}",
-                '      SOUL_AGENT_SYNC_INTERVAL: "30"',
-            ]
+
+def _sanitize_env_name(name: str) -> str:
+    cleaned = "".join(ch if ch.isalnum() else "_" for ch in name.upper())
+    cleaned = cleaned.strip("_") or "VALUE"
+    if cleaned[0].isdigit():
+        cleaned = f"VALUE_{cleaned}"
+    return cleaned
+
+
+def _provider_api_key_env_name(provider_name: str) -> str:
+    return f"{_sanitize_env_name(provider_name)}_API_KEY"
+
+
+def _set_nested_value(mapping: dict, path: tuple[str, ...], value: str) -> bool:
+    current: object = mapping
+    for key in path[:-1]:
+        if not isinstance(current, dict):
+            return False
+        current = current.get(key)
+    if not isinstance(current, dict):
+        return False
+    leaf = path[-1]
+    if not isinstance(current.get(leaf), str):
+        return False
+    current[leaf] = value
+    return True
+
+
+def _build_runtime_config_artifacts(
+    instance: OpenClawInstance,
+    config: dict,
+    mode: str,
+) -> tuple[dict, dict[str, str]]:
+    """Return (runtime_config, runtime_env) for remote deployment."""
+    runtime_config = deepcopy(config)
+    runtime_env: dict[str, str] = {}
+
+    gateway_token = decrypt_credential(instance.gateway_token or "")
+    if gateway_token:
+        runtime_env["OPENCLAW_GATEWAY_TOKEN"] = gateway_token
+
+    if instance.bridge_token:
+        runtime_env["SOULSTORE_BRIDGE_TOKEN"] = instance.bridge_token
+
+    if mode != "generated":
+        return runtime_config, runtime_env
+
+    if gateway_token:
+        _set_nested_value(
+            runtime_config,
+            ("gateway", "auth", "token"),
+            _env_placeholder("OPENCLAW_GATEWAY_TOKEN"),
+        )
+        _set_nested_value(
+            runtime_config,
+            ("plugins", "entries", "soul-bridge", "config", "gateway", "token"),
+            _env_placeholder("OPENCLAW_GATEWAY_TOKEN"),
         )
 
-    command = ["serve", "--path", "/workspace", "--adapter", "openclaw"]
-    if sync_enabled:
-        command.extend(["--soul-id", str(inst.soul_id)])
+    if instance.bridge_token:
+        _set_nested_value(
+            runtime_config,
+            ("plugins", "entries", "soul-bridge", "config", "bridge", "token"),
+            _env_placeholder("SOULSTORE_BRIDGE_TOKEN"),
+        )
 
-    return f"""\
-  soul-agent-{container_inst_short}:
-    image: {SOUL_AGENT_IMAGE}
-    pull_policy: never
-    container_name: soul-agent-{container_inst_short}
-    restart: unless-stopped
-    environment:
-{chr(10).join(env_lines)}
-    volumes:
-      - {base_dir}/{inst.id}/workspace:/workspace
-    ports:
-      - "127.0.0.1:{host_port}:8081"
-    command: {json.dumps(command)}
-    networks:
-      - soulstore-net
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M"""
+    providers = runtime_config.get("models", {}).get("providers", {})
+    if isinstance(providers, dict):
+        for provider_name, provider_cfg in providers.items():
+            if not isinstance(provider_cfg, dict):
+                continue
+            api_key = provider_cfg.get("apiKey")
+            if not isinstance(api_key, str) or not api_key or api_key.startswith("${"):
+                continue
+            env_name = _provider_api_key_env_name(provider_name)
+            runtime_env[env_name] = api_key
+            provider_cfg["apiKey"] = _env_placeholder(env_name)
+
+    channels = runtime_config.get("channels", {})
+    if isinstance(channels, dict):
+        feishu = channels.get("feishu")
+        if isinstance(feishu, dict):
+            accounts = feishu.get("accounts", {})
+            if isinstance(accounts, dict):
+                for account_name, account_cfg in accounts.items():
+                    if not isinstance(account_cfg, dict):
+                        continue
+                    suffix = _sanitize_env_name(account_name)
+                    app_secret = account_cfg.get("appSecret")
+                    if isinstance(app_secret, str) and app_secret and not app_secret.startswith("${"):
+                        env_name = f"OPENCLAW_FEISHU_{suffix}_APP_SECRET"
+                        runtime_env[env_name] = app_secret
+                        account_cfg["appSecret"] = _env_placeholder(env_name)
+                    verification_token = account_cfg.get("verificationToken")
+                    if isinstance(verification_token, str) and verification_token and not verification_token.startswith("${"):
+                        env_name = f"OPENCLAW_FEISHU_{suffix}_VERIFICATION_TOKEN"
+                        runtime_env[env_name] = verification_token
+                        account_cfg["verificationToken"] = _env_placeholder(env_name)
+                    encrypt_key = account_cfg.get("encryptKey")
+                    if isinstance(encrypt_key, str) and encrypt_key and not encrypt_key.startswith("${"):
+                        env_name = f"OPENCLAW_FEISHU_{suffix}_ENCRYPT_KEY"
+                        runtime_env[env_name] = encrypt_key
+                        account_cfg["encryptKey"] = _env_placeholder(env_name)
+
+        discord = channels.get("discord")
+        if isinstance(discord, dict):
+            token = discord.get("token")
+            if isinstance(token, str) and token and not token.startswith("${"):
+                runtime_env["OPENCLAW_DISCORD_TOKEN"] = token
+                discord["token"] = _env_placeholder("OPENCLAW_DISCORD_TOKEN")
+
+        dingtalk = channels.get(config_svc.DINGTALK_CONNECTOR_NAME)
+        if isinstance(dingtalk, dict):
+            client_secret = dingtalk.get("clientSecret")
+            if isinstance(client_secret, str) and client_secret and not client_secret.startswith("${"):
+                runtime_env["OPENCLAW_DINGTALK_CLIENT_SECRET"] = client_secret
+                dingtalk["clientSecret"] = _env_placeholder("OPENCLAW_DINGTALK_CLIENT_SECRET")
+            gateway_token_value = dingtalk.get("gatewayToken")
+            if isinstance(gateway_token_value, str) and gateway_token_value and not gateway_token_value.startswith("${"):
+                runtime_env.setdefault("OPENCLAW_GATEWAY_TOKEN", gateway_token_value)
+                dingtalk["gatewayToken"] = _env_placeholder("OPENCLAW_GATEWAY_TOKEN")
+
+    return runtime_config, runtime_env
+
+
+def build_redacted_config_view(
+    instance: OpenClawInstance,
+    config: dict,
+    mode: str,
+) -> dict:
+    """Return a config view safe for DB caching / API responses."""
+    if mode != "generated":
+        return deepcopy(config)
+    redacted_config, _ = _build_runtime_config_artifacts(instance, config, "generated")
+    return redacted_config
+
+
+def _build_sidecar_runtime_env(
+    instance: OpenClawInstance,
+    plain_token: str,
+    core_url_for_sidecar: str,
+) -> dict[str, str]:
+    env = {
+        "SOUL_AGENT_INSTANCE_ID": str(instance.id),
+    }
+    if core_url_for_sidecar:
+        env["SOULSTORE_SERVER_URL"] = core_url_for_sidecar
+    if instance.soul_id and plain_token:
+        env["SOUL_AGENT_APIKEY"] = plain_token
+        env["SOUL_AGENT_SOUL_ID"] = str(instance.soul_id)
+        env["SOUL_AGENT_SYNC_INTERVAL"] = "30"
+    return env
+
+
+def _render_env_file(env_values: dict[str, str]) -> str:
+    lines: list[str] = []
+    for key in sorted(env_values):
+        value = env_values[key]
+        if any(ch in value for ch in ('"', "\\", "\n", "\r")):
+            escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+            lines.append(f'{key}="{escaped}"')
+        elif any(ch.isspace() for ch in value) or "#" in value:
+            lines.append(f'{key}="{value}"')
+        else:
+            lines.append(f"{key}={value}")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _flush_temp_file(handle) -> None:
+    handle.flush()
+    os.fsync(handle.fileno())
 
 
 # ── soul-agent Image Build & Transfer ────────────────────────────
@@ -486,52 +613,57 @@ def generate_compose(
 ) -> str:
     """为一台 ECS 生成包含所有实例的 docker-compose.yml。
 
-    When soul_agent_tokens is provided (instance_id → plain token), a
-    soul-agent sidecar service is added for every instance.
+    A file sidecar service is added for every instance. soul_agent_tokens
+    controls whether the sidecar also enables Soul sync for that instance.
     """
+    if soul_agent_tokens is None:
+        soul_agent_tokens = {}
+
     ecs_short = _short_id(ecs_id)
     services: list[str] = []
 
     for inst in instances:
         inst_short = _short_id(inst.id)
-        gateway_token = decrypt_credential(inst.gateway_token or "")
-        api_key = decrypt_credential(inst.api_key_encrypted or "")
         runtime_image = _resolve_instance_image_ref(inst)
-
-        env_lines = [
-            f"      HOME: /home/node",
-            f"      OPENCLAW_GATEWAY_TOKEN: {gateway_token}",
-        ]
-        if api_key and inst.model_provider:
-            key_name = f"{inst.model_provider.upper()}_API_KEY"
-            env_lines.append(f"      {key_name}: {api_key}")
-        config_env = getattr(inst, "openclaw_config", None) or {}
-        for env_name, env_value in (config_env.get("env") or {}).items():
-            if env_name and env_value:
-                env_lines.append(f"      {env_name}: {env_value}")
 
         svc_block = f"""\
   openclaw-{inst_short}:
     image: {json.dumps(runtime_image)}
     container_name: openclaw-{inst_short}
     restart: unless-stopped
+    init: true
+    env_file:
+      - {base_dir}/{inst.id}/{RUNTIME_ENV_NAME}
     environment:
-{chr(10).join(env_lines)}
+      HOME: /home/node
+      TERM: xterm-256color
+      NODE_ENV: production
     volumes:
       - {base_dir}/{inst.id}/config:/home/node/.openclaw
       - {base_dir}/{inst.id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - {base_dir}/{inst.id}/workspace:/home/node/.openclaw/workspace
       - {plugin_dir}:/app/plugins/soul-bridge:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
+    command: ["node", "openclaw.mjs", "gateway", "--bind", "loopback", "--port", "18789"]
     networks:
       - soulstore-net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: 2.0
+    mem_limit: 2G
+    memswap_limit: 2G
+    stop_grace_period: 30s
     deploy:
       resources:
         limits:
           cpus: "2.0"
           memory: 2G
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "node openclaw.mjs health --token \\"$$OPENCLAW_GATEWAY_TOKEN\\" 2>/dev/null || exit 1"]
       interval: 30s
@@ -542,15 +674,36 @@ def generate_compose(
         services.append(svc_block)
 
         if soul_agent_tokens is not None:
-            plain_token = soul_agent_tokens.get(inst.id, "")
-            services.append(
-                _build_soul_agent_sidecar_block(
-                    inst,
-                    base_dir=base_dir,
-                    core_url_for_sidecar=core_url_for_sidecar,
-                    plain_token=plain_token,
-                )
-            )
+            container_inst_short = _inst_short_id(inst.id)
+            host_port = _sidecar_host_port(inst.id)
+            sidecar_command = ["serve", "--path", "/workspace", "--adapter", "openclaw"]
+            if inst.soul_id and inst.id in soul_agent_tokens:
+                sidecar_command.extend(["--soul-id", str(inst.soul_id)])
+            sidecar_block = f"""\
+  soul-agent-{container_inst_short}:
+    image: {SOUL_AGENT_IMAGE}
+    pull_policy: never
+    container_name: soul-agent-{container_inst_short}
+    restart: unless-stopped
+    init: true
+    env_file:
+      - {base_dir}/{inst.id}/{SIDECAR_ENV_NAME}
+    volumes:
+      - {base_dir}/{inst.id}/workspace:/workspace
+    ports:
+      - "127.0.0.1:{host_port}:8081"
+    command: {json.dumps(sidecar_command)}
+    networks:
+      - soulstore-net
+    cpus: 0.5
+    mem_limit: 256M
+    memswap_limit: 256M
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M"""
+            services.append(sidecar_block)
 
     compose = f"name: soulstore-openclaw-{ecs_short}\n\nservices:\n" + "\n\n".join(services)
     compose += "\n\nnetworks:\n  soulstore-net:\n    driver: bridge\n"
@@ -588,10 +741,9 @@ def generate_openclaw_config(
         "gateway": {
             "port": 18789,
             "mode": "local",
-            "bind": "lan",
+            "bind": "loopback",
             "auth": {"mode": "token", "token": gateway_token},
             "reload": {"mode": "off", "debounceMs": 300},
-            "controlUi": {"dangerouslyAllowHostHeaderOriginFallback": True},
         },
         "plugins": {
             "load": {"paths": ["/app/plugins/soul-bridge"]},
@@ -752,58 +904,127 @@ async def resolve_effective_openclaw_config(
     return "generated", generated_config, manual_config, generated_config
 
 
-async def sync_effective_openclaw_config_to_remote(
+def _instance_runtime_paths(base_dir: str, instance_id: uuid.UUID) -> dict[str, str]:
+    instance_root = f"{base_dir}/{instance_id}"
+    config_dir = f"{instance_root}/config"
+    return {
+        "instance_root": instance_root,
+        "config_dir": config_dir,
+        "workspace_dir": f"{instance_root}/workspace",
+        "openclaw_json": f"{config_dir}/openclaw.json",
+        "runtime_env": f"{instance_root}/{RUNTIME_ENV_NAME}",
+        "sidecar_env": f"{instance_root}/{SIDECAR_ENV_NAME}",
+    }
+
+
+async def _write_instance_runtime_files_to_remote(
     db: AsyncSession,
     instance: OpenClawInstance,
     config: dict,
+    mode: str,
+    *,
+    sidecar_env: dict[str, str] | None = None,
 ) -> tuple[str | None, str | None]:
     if not instance.ecs_id:
         return None, "instance has no ECS assigned"
 
     base_dir = await _resolve_base_dir(db, instance.ecs_id)
-    remote_dir = f"{base_dir}/{instance.id}/config"
-    remote_path = f"{remote_dir}/openclaw.json"
-    quoted_remote_dir = shlex.quote(remote_dir)
+    paths = _instance_runtime_paths(base_dir, instance.id)
+    runtime_config, runtime_env = _build_runtime_config_artifacts(instance, config, mode)
+    remote_path = paths["openclaw_json"]
+
+    quoted_instance_root = shlex.quote(paths["instance_root"])
+    quoted_config_dir = shlex.quote(paths["config_dir"])
+    quoted_workspace_dir = shlex.quote(paths["workspace_dir"])
     quoted_remote_path = shlex.quote(remote_path)
+    quoted_runtime_env = shlex.quote(paths["runtime_env"])
+    quoted_sidecar_env = shlex.quote(paths["sidecar_env"])
+
+    prep_parts = [
+        f"{SSH_PATH_PREFIX}",
+        f"mkdir -p {quoted_config_dir}",
+        f"mkdir -p {quoted_workspace_dir}",
+        f"touch {quoted_remote_path}",
+        f"touch {quoted_runtime_env}",
+    ]
+    if sidecar_env is not None:
+        prep_parts.append(f"touch {quoted_sidecar_env}")
     prep = await ssh_service.execute_command(
         db,
         instance.ecs_id,
-        (
-            f"{SSH_PATH_PREFIX} && "
-            f"mkdir -p {quoted_remote_dir} && "
-            f"chmod 644 {quoted_remote_path} 2>/dev/null || true"
-        ),
+        " && ".join(prep_parts),
         timeout=20,
     )
     if prep.exit_code != 0:
-        return remote_path, prep.stderr.strip() or prep.stdout.strip() or "prepare remote config failed"
+        return remote_path, prep.stderr.strip() or prep.stdout.strip() or "prepare remote runtime files failed"
 
-    temp_path = ""
+    temp_paths: list[str] = []
     try:
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
-            json.dump(config, handle, indent=2, ensure_ascii=False)
+            json.dump(runtime_config, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
-            temp_path = handle.name
-        await ssh_service.upload_file(db, instance.ecs_id, temp_path, remote_path)
+            _flush_temp_file(handle)
+            temp_paths.append(handle.name)
+            await ssh_service.upload_file(db, instance.ecs_id, handle.name, remote_path)
+
+        with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8") as handle:
+            handle.write(_render_env_file(runtime_env))
+            _flush_temp_file(handle)
+            temp_paths.append(handle.name)
+            await ssh_service.upload_file(db, instance.ecs_id, handle.name, paths["runtime_env"])
+
+        if sidecar_env is not None:
+            with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8") as handle:
+                handle.write(_render_env_file(sidecar_env))
+                _flush_temp_file(handle)
+                temp_paths.append(handle.name)
+                await ssh_service.upload_file(db, instance.ecs_id, handle.name, paths["sidecar_env"])
+
+        finalize_parts = [
+            f"{SSH_PATH_PREFIX}",
+            "OWNER_UID=$(id -u)",
+            "OWNER_GID=$(id -g)",
+            f"chown \"$OWNER_UID:$OWNER_GID\" {quoted_instance_root} 2>/dev/null || true",
+            f"chown \"$OWNER_UID:$OWNER_GID\" {quoted_runtime_env} 2>/dev/null || true",
+            f"chown -R 1000:1000 {quoted_config_dir} {quoted_workspace_dir} 2>/dev/null || true",
+            f"chmod 700 {quoted_instance_root} 2>/dev/null || true",
+            f"chmod 700 {quoted_config_dir} 2>/dev/null || true",
+            f"chmod 700 {quoted_workspace_dir} 2>/dev/null || true",
+            f"chmod 600 {quoted_remote_path} 2>/dev/null || true",
+            f"chmod 600 {quoted_runtime_env} 2>/dev/null || true",
+        ]
+        if sidecar_env is not None:
+            finalize_parts.append(f"chown \"$OWNER_UID:$OWNER_GID\" {quoted_sidecar_env} 2>/dev/null || true")
+            finalize_parts.append(f"chmod 600 {quoted_sidecar_env} 2>/dev/null || true")
         finalize = await ssh_service.execute_command(
             db,
             instance.ecs_id,
-            (
-                f"{SSH_PATH_PREFIX} && "
-                f"chown -R 1000:1000 {shlex.quote(f'{base_dir}/{instance.id}')} 2>/dev/null || true && "
-                f"chmod 444 {quoted_remote_path} 2>/dev/null || true"
-            ),
+            " && ".join(finalize_parts),
             timeout=20,
         )
         if finalize.exit_code != 0:
-            return remote_path, finalize.stderr.strip() or finalize.stdout.strip() or "finalize remote config failed"
+            return remote_path, finalize.stderr.strip() or finalize.stdout.strip() or "finalize remote runtime files failed"
     except Exception as exc:
         return remote_path, str(exc)
     finally:
-        if temp_path and os.path.exists(temp_path):
-            os.unlink(temp_path)
+        for temp_path in temp_paths:
+            if temp_path and os.path.exists(temp_path):
+                os.unlink(temp_path)
 
     return remote_path, None
+
+
+async def sync_effective_openclaw_config_to_remote(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    config: dict,
+) -> tuple[str | None, str | None]:
+    return await _write_instance_runtime_files_to_remote(
+        db,
+        instance,
+        config,
+        config_svc.get_config_mode(instance),
+    )
 
 
 # ── Deployment ───────────────────────────────────────────────────
@@ -1080,40 +1301,8 @@ async def deploy_instance(
     else:
         core_url = _derive_core_url(actual_bridge_url)
 
-    # 1. Generate configs — structure-first, then optional hand-maintained override
-    _, _, _, openclaw_config = await resolve_effective_openclaw_config(db, instance, actual_bridge_url)
-    config_json = json.dumps(openclaw_config, indent=2, ensure_ascii=False)
-
-    # 2. Prepare directories and write config via SSH
-    # NOTE: chmod 644 first to allow overwrite on redeploy (file may be 444 from prior deploy).
-    # NOTE: heredoc terminator EOFCFG must be on its own line, so chown runs after heredoc ends.
-    setup_cmds = (
-        f"{SSH_PATH_PREFIX} && "
-        f"mkdir -p {base_dir}/{inst_id}/config && "
-        f"mkdir -p {base_dir}/{inst_id}/workspace && "
-        f"chmod 644 {base_dir}/{inst_id}/config/openclaw.json 2>/dev/null || true && "
-        f"cat > {base_dir}/{inst_id}/config/openclaw.json << 'EOFCFG'\n{config_json}\nEOFCFG"
-    )
-    chown_cmd = f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id} 2>/dev/null || true"
-    # openclaw.json 只读：容器内 node 可读不可写，同时 .openclaw 目录可写以便创建 canvas/cron
-    chmod_cmd = f"{SSH_PATH_PREFIX} && chmod 444 {base_dir}/{inst_id}/config/openclaw.json 2>/dev/null || true"
-
-    result = await ssh_service.execute_command(db, instance.ecs_id, setup_cmds, timeout=30)
-    log_parts.append(f"=== setup ===\n{result.stdout}{result.stderr}")
-    if result.exit_code != 0:
-        logger.error(f"[deploy] setup failed for {inst_id}: {result.stderr}")
-        instance.health = {"error": f"Setup failed: {result.stderr[:500]}"}
-        await oc_svc.update_deploy_status(db, instance, "failed")
-        await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
-        return False
-
-    # 2.5. Inject Soul content into workspace
-    await _inject_soul_to_workspace(db, instance, base_dir)
-
-    await ssh_service.execute_command(db, instance.ecs_id, chown_cmd, timeout=10)
-    await ssh_service.execute_command(db, instance.ecs_id, chmod_cmd, timeout=5)
-
-    # 3. Generate compose for all instances on this ECS
+    # 1. Generate configs for all instances on this ECS so the compose file can
+    # reference per-instance env files without tripping on missing paths.
     all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)
 
     # Collect soul_agent_tokens for all instances on this ECS (so re-deploys don't reset them)
@@ -1121,6 +1310,40 @@ async def deploy_instance(
         if inst.id not in soul_agent_tokens and inst.soul_id and inst.soul_agent_token:
             _, raw_key = _decode_soul_agent_token(inst.soul_agent_token)
             soul_agent_tokens[inst.id] = raw_key
+
+    effective_configs: dict[uuid.UUID, tuple[str, dict]] = {}
+    for inst in all_instances:
+        mode, _, _, effective_config = await resolve_effective_openclaw_config(db, inst, actual_bridge_url)
+        effective_configs[inst.id] = (mode, effective_config)
+        sidecar_env = _build_sidecar_runtime_env(inst, soul_agent_tokens.get(inst.id, ""), core_url)
+        remote_path, remote_error = await _write_instance_runtime_files_to_remote(
+            db,
+            inst,
+            effective_config,
+            mode,
+            sidecar_env=sidecar_env,
+        )
+        if remote_error:
+            logger.error(f"[deploy] runtime file sync failed for {inst.id}: {remote_error}")
+            instance.health = {"error": f"Runtime file sync failed: {remote_error[:500]}"}
+            await oc_svc.update_deploy_status(db, instance, "failed")
+            log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path or '-'}\n{remote_error}")
+            await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
+            return False
+        log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path}")
+
+    openclaw_mode, openclaw_config = effective_configs.get(instance.id, ("generated", {}))
+
+    # 2. Inject Soul content into workspace
+    await _inject_soul_to_workspace(db, instance, base_dir)
+    await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id}/workspace 2>/dev/null || true && chmod 700 {base_dir}/{inst_id}/workspace 2>/dev/null || true",
+        timeout=10,
+    )
+
+    # 3. Generate compose for all instances on this ECS
 
     compose_content = generate_compose(
         all_instances,
@@ -1148,7 +1371,7 @@ async def deploy_instance(
         return False
 
     # 3.5. Ensure soul-agent image is on the ECS (build locally + transfer if needed)
-    if instance.soul_id and soul_agent_tokens:
+    if all_instances:
         try:
             await _ensure_soul_agent_image_on_ecs(db, instance.ecs_id, is_local)
         except Exception as e:
@@ -1159,9 +1382,7 @@ async def deploy_instance(
             return False
 
     # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
-    services_to_start = [f"openclaw-{inst_short}"]
-    if instance.soul_id:
-        services_to_start.append(f"soul-agent-{_inst_short_id(instance.id)}")
+    services_to_start = [f"openclaw-{inst_short}", f"soul-agent-{_inst_short_id(instance.id)}"]
     start_cmd = (
         f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --force-recreate --remove-orphans "
         + " ".join(services_to_start)
@@ -1180,7 +1401,7 @@ async def deploy_instance(
     instance.deploy_status = "deployed"
     instance.docker_compose_hash = compose_hash
     instance.deployed_at = datetime.now(timezone.utc)
-    instance.openclaw_config = openclaw_config
+    instance.openclaw_config = build_redacted_config_view(instance, openclaw_config, openclaw_mode)
     instance.health = {"status": "starting"}
     await db.flush()
 
@@ -1241,6 +1462,23 @@ async def teardown_instance(db: AsyncSession, instance: OpenClawInstance) -> Non
     logger.info(f"[teardown] stopped and removed container openclaw-{inst_short} on ECS {instance.ecs_id}")
 
 
+async def apply_runtime_config_if_running(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    was_running: bool,
+) -> tuple[bool, str | None, str | None]:
+    if not was_running:
+        return False, None, None
+
+    ok = await restart_instance(db, instance)
+    if ok:
+        return True, "restart", None
+
+    health_error = (instance.health or {}).get("error") if isinstance(instance.health, dict) else None
+    return False, "restart", health_error or "instance restart failed"
+
+
 async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
     if not instance.ecs_id:
         return False
@@ -1253,9 +1491,13 @@ async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool
     log_text = result.stdout + result.stderr
     if result.exit_code != 0:
         logger.error(f"[deploy] restart failed: {result.stderr}")
+        instance.health = {"error": f"Restart failed: {result.stderr[:500]}"}
+        await db.flush()
         await _finish_deploy_log(db, deploy_log, False, log_text)
         return False
 
+    instance.deploy_status = "deployed"
+    instance.bridge_connected = False
     instance.health = {"status": "restarting"}
     await db.flush()
     await _finish_deploy_log(db, deploy_log, True, log_text)

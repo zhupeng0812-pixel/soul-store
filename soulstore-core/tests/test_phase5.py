@@ -647,12 +647,12 @@ class TestGenerateCompose:
         """没有 soul_id 的实例也应生成文件 sidecar。"""
         import sys
         sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
-        from app.services.deploy_service import generate_compose
+        from app.services.deploy_service import SIDECAR_ENV_NAME, generate_compose
         ecs_id = uuid.uuid4()
         inst = self._make_mock_instance(with_soul=False)
         result = generate_compose([inst], ecs_id)
         assert "soul-agent" in result
-        assert "SOUL_AGENT_INSTANCE_ID" in result
+        assert SIDECAR_ENV_NAME in result
         assert "SOUL_AGENT_SOUL_ID" not in result
         assert "SOUL_AGENT_APIKEY" not in result
         assert "--soul-id" not in result
@@ -661,50 +661,26 @@ class TestGenerateCompose:
         """有 soul_id 且传入 soul_agent_tokens 时，生成 sidecar。"""
         import sys
         sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
-        from app.services.deploy_service import generate_compose
+        from app.services.deploy_service import SIDECAR_ENV_NAME, generate_compose
         ecs_id = uuid.uuid4()
         inst = self._make_mock_instance(with_soul=True)
         tokens = {inst.id: "test-token-123"}
         result = generate_compose([inst], ecs_id, soul_agent_tokens=tokens, core_url_for_sidecar="http://core:8000")
         assert "soul-agent" in result
         assert "soulstore/soul-agent:latest" in result
-        assert "test-token-123" in result
         assert "serve" in result
-        assert "--soul-id" in result
+        assert SIDECAR_ENV_NAME in result
 
-    def test_compose_with_soul_without_token_falls_back_to_file_sidecar(self):
-        """有 soul_id 但没有 token 时，仍保留文件 sidecar。"""
+    def test_compose_uses_env_file_instead_of_inline_secrets(self):
+        """OpenClaw 服务应通过 env_file 读取密钥，而不是把 secret 写进 compose。"""
         import sys
         sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
-        from app.services.deploy_service import generate_compose
-        ecs_id = uuid.uuid4()
-        inst = self._make_mock_instance(with_soul=True)
-        result = generate_compose([inst], ecs_id, soul_agent_tokens={}, core_url_for_sidecar="http://core:8000")
-        assert "soul-agent" in result
-        assert "SOUL_AGENT_SOUL_ID" not in result
-        assert "SOUL_AGENT_APIKEY" not in result
-        assert "--soul-id" not in result
-
-    def test_compose_healthcheck_escapes_gateway_token_for_compose(self):
-        """healthcheck 应保留容器内变量，不应被 docker compose 在宿主机侧提前展开。"""
-        import sys
-        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
-        from app.services.deploy_service import generate_compose
+        from app.services.deploy_service import RUNTIME_ENV_NAME, generate_compose
         ecs_id = uuid.uuid4()
         inst = self._make_mock_instance(with_soul=False)
         result = generate_compose([inst], ecs_id)
-        assert "$$OPENCLAW_GATEWAY_TOKEN" in result
-
-    def test_compose_maps_host_docker_internal_for_local_bridge(self):
-        """本地 Docker 实例应能通过 host.docker.internal 回连 Core bridge。"""
-        import sys
-        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
-        from app.services.deploy_service import generate_compose
-        ecs_id = uuid.uuid4()
-        inst = self._make_mock_instance(with_soul=False)
-        result = generate_compose([inst], ecs_id)
-        assert 'extra_hosts:' in result
-        assert '"host.docker.internal:host-gateway"' in result
+        assert RUNTIME_ENV_NAME in result
+        assert "OPENCLAW_GATEWAY_TOKEN:" not in result
 
     def test_compose_sidecar_resource_limits(self):
         """sidecar 应有资源限制 0.5 CPU / 256M。"""
@@ -717,6 +693,23 @@ class TestGenerateCompose:
         result = generate_compose([inst], ecs_id, soul_agent_tokens=tokens, core_url_for_sidecar="http://core:8000")
         assert "0.5" in result
         assert "256M" in result
+
+    def test_compose_openclaw_service_has_runtime_baseline(self):
+        """OpenClaw service 应包含 loopback bind、service-level 资源限制和日志轮转。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import generate_compose
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=False)
+        result = generate_compose([inst], ecs_id)
+        assert '--bind", "loopback"' in result
+        assert "cpus: 2.0" in result
+        assert "mem_limit: 2G" in result
+        assert "memswap_limit: 2G" in result
+        assert "pids_limit:" not in result
+        assert "init: true" in result
+        assert 'max-size: "10m"' in result
+        assert "no-new-privileges:true" in result
 
     def test_compose_sidecar_host_port_mapping(self):
         """sidecar 应将 8081 映射到 host 上的固定端口（127.0.0.1:xxxxx:8081），

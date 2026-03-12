@@ -19,7 +19,7 @@ services:
       - ../soul-bridge-plugin/dist:/app/plugins/soul-bridge:ro
 
     ports:
-      - "${OPENCLAW_GATEWAY_PORT:-18789}:18789"
+      - "127.0.0.1:${OPENCLAW_GATEWAY_PORT:-18789}:18789"
 
     command:
       - node
@@ -34,7 +34,7 @@ services:
       - "host.docker.internal:host-gateway"
 
     healthcheck:
-      test: ["CMD-SHELL", "node openclaw.mjs health --token \"$OPENCLAW_GATEWAY_TOKEN\" 2>/dev/null || exit 1"]
+      test: ["CMD-SHELL", "node openclaw.mjs health --token \"$$OPENCLAW_GATEWAY_TOKEN\" 2>/dev/null || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3

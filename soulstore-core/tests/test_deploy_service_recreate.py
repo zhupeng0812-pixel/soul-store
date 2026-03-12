@@ -70,6 +70,12 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
     async def fake_list_openclaw_instances(*args, **kwargs):
         return [instance]
 
+    async def fake_resolve_effective_openclaw_config(*args, **kwargs):
+        return "generated", {"ok": True}, None, {"ok": True}
+
+    async def fake_write_instance_runtime_files_to_remote(*args, **kwargs):
+        return "/opt/soulstore/instances/runtime/openclaw.json", None
+
     monkeypatch.setattr(deploy_service, "_create_deploy_log", fake_create_deploy_log)
     monkeypatch.setattr(deploy_service, "_finish_deploy_log", fake_finish_deploy_log)
     monkeypatch.setattr(deploy_service, "_is_local_ecs", fake_is_local_ecs)
@@ -98,6 +104,16 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
     )
     monkeypatch.setattr(
         deploy_service,
+        "resolve_effective_openclaw_config",
+        fake_resolve_effective_openclaw_config,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "_write_instance_runtime_files_to_remote",
+        fake_write_instance_runtime_files_to_remote,
+    )
+    monkeypatch.setattr(
+        deploy_service,
         "generate_openclaw_config",
         lambda *args, **kwargs: {"ok": True},
     )
@@ -119,3 +135,5 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
         command for command in commands if "docker compose -f" in command and " up -d " in command
     )
     assert "--force-recreate --remove-orphans" in start_cmd
+    assert f"openclaw-{str(instance_id).split('-')[0]}" in start_cmd
+    assert f"soul-agent-{str(instance_id).replace('-', '')[:12]}" in start_cmd

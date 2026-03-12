@@ -1,0 +1,295 @@
+from types import SimpleNamespace
+import uuid
+import json
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.db.database import async_session
+from app.models.openclaw_instance import OpenClawInstance
+from app.services import deploy_service
+from app.services import openclaw_config_service as config_svc
+from app.utils.crypto import encrypt_credential
+
+
+def _make_instance(**kwargs):
+    defaults = {
+        "id": uuid.uuid4(),
+        "soul_id": None,
+        "gateway_token": encrypt_credential("gateway-token"),
+        "bridge_token": "bridge-token",
+        "image": None,
+        "model_provider": None,
+        "model_name": None,
+        "api_key_encrypted": "",
+        "deploy_status": "online",
+        "bridge_connected": True,
+        "health": {},
+        "ecs_id": uuid.uuid4(),
+    }
+    defaults.update(kwargs)
+    return SimpleNamespace(**defaults)
+
+
+def test_generate_openclaw_config_uses_loopback_and_omits_control_ui():
+    instance = OpenClawInstance(
+        id=uuid.uuid4(),
+        name="baseline-test",
+        shell_type="openclaw",
+        gateway_token=encrypt_credential("gateway-token"),
+        bridge_token="bridge-token",
+        model_provider="openai",
+        model_name="openai/gpt-4o-mini",
+        api_key_encrypted=encrypt_credential("openai-key"),
+    )
+
+    config = deploy_service.generate_openclaw_config(
+        instance,
+        "ws://core.example/api/v1/bridge/ws",
+        instance_models=None,
+    )
+
+    assert config["gateway"]["bind"] == "loopback"
+    assert "controlUi" not in config["gateway"]
+
+
+def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
+    instance = _make_instance()
+    config = {
+        "models": {
+            "providers": {
+                "openai": {
+                    "apiKey": "openai-key",
+                    "baseUrl": "https://api.openai.com/v1",
+                }
+            }
+        },
+        "gateway": {
+            "auth": {
+                "token": "gateway-token",
+            }
+        },
+        "plugins": {
+            "entries": {
+                "soul-bridge": {
+                    "config": {
+                        "bridge": {
+                            "token": "bridge-token",
+                        },
+                        "gateway": {
+                            "token": "gateway-token",
+                        },
+                    }
+                }
+            }
+        },
+        "channels": {
+            "feishu": {
+                "accounts": {
+                    "main": {
+                        "appSecret": "feishu-secret",
+                        "verificationToken": "verify-token",
+                        "encryptKey": "encrypt-key",
+                    }
+                }
+            },
+            "discord": {
+                "token": "discord-token",
+            },
+            config_svc.DINGTALK_CONNECTOR_NAME: {
+                "clientSecret": "ding-secret",
+                "gatewayToken": "gateway-token",
+            },
+        },
+    }
+
+    runtime_config, runtime_env = deploy_service._build_runtime_config_artifacts(
+        instance,
+        config,
+        "generated",
+    )
+
+    assert runtime_env["OPENCLAW_GATEWAY_TOKEN"] == "gateway-token"
+    assert runtime_env["SOULSTORE_BRIDGE_TOKEN"] == "bridge-token"
+    assert runtime_env["OPENAI_API_KEY"] == "openai-key"
+    assert runtime_env["OPENCLAW_FEISHU_MAIN_APP_SECRET"] == "feishu-secret"
+    assert runtime_env["OPENCLAW_FEISHU_MAIN_VERIFICATION_TOKEN"] == "verify-token"
+    assert runtime_env["OPENCLAW_FEISHU_MAIN_ENCRYPT_KEY"] == "encrypt-key"
+    assert runtime_env["OPENCLAW_DISCORD_TOKEN"] == "discord-token"
+    assert runtime_env["OPENCLAW_DINGTALK_CLIENT_SECRET"] == "ding-secret"
+
+    assert runtime_config["gateway"]["auth"]["token"] == "${OPENCLAW_GATEWAY_TOKEN}"
+    assert runtime_config["plugins"]["entries"]["soul-bridge"]["config"]["bridge"]["token"] == "${SOULSTORE_BRIDGE_TOKEN}"
+    assert runtime_config["plugins"]["entries"]["soul-bridge"]["config"]["gateway"]["token"] == "${OPENCLAW_GATEWAY_TOKEN}"
+    assert runtime_config["models"]["providers"]["openai"]["apiKey"] == "${OPENAI_API_KEY}"
+    assert runtime_config["channels"]["feishu"]["accounts"]["main"]["appSecret"] == "${OPENCLAW_FEISHU_MAIN_APP_SECRET}"
+    assert runtime_config["channels"]["discord"]["token"] == "${OPENCLAW_DISCORD_TOKEN}"
+    assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["clientSecret"] == "${OPENCLAW_DINGTALK_CLIENT_SECRET}"
+
+
+@pytest.mark.asyncio
+async def test_write_instance_runtime_files_flushes_content_before_local_upload(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    instance = _make_instance(ecs_id=uuid.uuid4())
+    uploads: dict[str, str] = {}
+
+    async def fake_resolve_base_dir(*args, **kwargs):
+        return str(tmp_path)
+
+    async def fake_execute_command(*args, **kwargs):
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    async def fake_upload_file(db, ecs_id, local_path, remote_path):
+        uploads[remote_path] = open(local_path, encoding="utf-8").read()
+
+    monkeypatch.setattr(deploy_service, "_resolve_base_dir", fake_resolve_base_dir)
+    monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+    monkeypatch.setattr(deploy_service.ssh_service, "upload_file", fake_upload_file)
+
+    remote_path, error = await deploy_service._write_instance_runtime_files_to_remote(
+        object(),
+        instance,
+        {"hello": "world"},
+        "manual",
+        sidecar_env={"SOUL_AGENT_INSTANCE_ID": str(instance.id)},
+    )
+
+    assert error is None
+    assert remote_path is not None
+    assert json.loads(uploads[remote_path]) == {"hello": "world"}
+    assert "OPENCLAW_GATEWAY_TOKEN=gateway-token" in uploads[str(tmp_path / str(instance.id) / deploy_service.RUNTIME_ENV_NAME)]
+    assert "SOUL_AGENT_INSTANCE_ID" in uploads[str(tmp_path / str(instance.id) / deploy_service.SIDECAR_ENV_NAME)]
+
+
+@pytest.mark.asyncio
+async def test_apply_runtime_config_if_running_restarts_instance(monkeypatch: pytest.MonkeyPatch):
+    instance = _make_instance(deploy_status="needs_redeploy", bridge_connected=True)
+
+    async def fake_restart(db, inst):
+        inst.deploy_status = "deployed"
+        inst.bridge_connected = False
+        return True
+
+    monkeypatch.setattr(deploy_service, "restart_instance", fake_restart)
+
+    applied, action, error = await deploy_service.apply_runtime_config_if_running(
+        object(),
+        instance,
+        was_running=True,
+    )
+
+    assert applied is True
+    assert action == "restart"
+    assert error is None
+    assert instance.deploy_status == "deployed"
+    assert instance.bridge_connected is False
+
+
+async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:
+    suffix = str(uuid.uuid4())[:8]
+    ecs_resp = await client_with_auth.post(
+        "/api/v1/ecs",
+        json={
+            "name": f"baseline-ecs-{suffix}",
+            "provider": "aliyun",
+            "ssh": {
+                "host": "10.0.0.2",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "test123",
+            },
+        },
+    )
+    assert ecs_resp.status_code in (200, 201), ecs_resp.text
+    ecs_id = ecs_resp.json()["id"]
+
+    instance_resp = await client_with_auth.post(
+        "/api/v1/shells/openclaw",
+        json={
+            "name": f"baseline-instance-{suffix}",
+            "ecs_id": ecs_id,
+            "model_provider": "openai",
+            "model_name": "openai/gpt-4o-mini",
+        },
+    )
+    assert instance_resp.status_code == 201, instance_resp.text
+    return instance_resp.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_update_openclaw_json_config_returns_runtime_apply_fields(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        instance.deploy_status = "online"
+        instance.gateway_token = encrypt_credential("gateway-token")
+        instance.bridge_token = "bridge-token"
+        await db.commit()
+
+    async def fake_resolve_effective_openclaw_config(db, instance, bridge_ws_url):
+        config = {
+            "models": {
+                "providers": {
+                    "step": {
+                        "apiKey": "raw-step-key",
+                    }
+                }
+            },
+            "gateway": {
+                "bind": "loopback",
+                "auth": {"token": "gateway-token"},
+            },
+            "plugins": {
+                "entries": {
+                    "soul-bridge": {
+                        "config": {
+                            "bridge": {"token": "bridge-token"},
+                            "gateway": {"token": "gateway-token"},
+                        }
+                    }
+                }
+            },
+        }
+        return "generated", config, None, config
+
+    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config):
+        return f"/opt/soulstore/instances/{instance.id}/config/openclaw.json", None
+
+    async def fake_apply_runtime_config_if_running(db, instance, *, was_running):
+        assert was_running is True
+        instance.deploy_status = "deployed"
+        return True, "restart", None
+
+    monkeypatch.setattr(deploy_service, "resolve_effective_openclaw_config", fake_resolve_effective_openclaw_config)
+    monkeypatch.setattr(deploy_service, "sync_effective_openclaw_config_to_remote", fake_sync_effective_openclaw_config_to_remote)
+    monkeypatch.setattr(deploy_service, "apply_runtime_config_if_running", fake_apply_runtime_config_if_running)
+
+    resp = await client_with_auth.put(
+        f"/api/v1/shells/openclaw/{instance_id}/openclaw-config",
+        json={"mode": "generated", "config": None},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["remote_synced"] is True
+    assert data["runtime_applied"] is True
+    assert data["runtime_apply_action"] == "restart"
+    assert data["runtime_apply_error"] is None
+    assert data["generated_config"]["models"]["providers"]["step"]["apiKey"] == "${STEP_API_KEY}"
+    assert data["effective_config"]["gateway"]["auth"]["token"] == "${OPENCLAW_GATEWAY_TOKEN}"
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.deploy_status == "deployed"
+        assert reloaded.openclaw_config["models"]["providers"]["step"]["apiKey"] == "${STEP_API_KEY}"

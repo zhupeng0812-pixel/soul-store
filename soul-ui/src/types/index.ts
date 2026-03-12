@@ -618,6 +618,9 @@ export interface OpenClawChannelSettingsResponse extends OpenClawChannelSettings
   remote_synced: boolean
   remote_sync_error: string | null
   remote_path: string | null
+  runtime_applied: boolean
+  runtime_apply_action: string | null
+  runtime_apply_error: string | null
 }
 
 export interface OpenClawJsonConfigResponse {
@@ -628,6 +631,9 @@ export interface OpenClawJsonConfigResponse {
   remote_synced: boolean
   remote_sync_error: string | null
   remote_path: string | null
+  runtime_applied: boolean
+  runtime_apply_action: string | null
+  runtime_apply_error: string | null
 }
 
 // Chat

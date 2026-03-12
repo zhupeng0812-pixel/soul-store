@@ -29,7 +29,7 @@ const emit = defineEmits<{ updated: [message: string] }>()
 const message = useMessage()
 const loading = ref(true)
 const saving = ref(false)
-const syncResult = ref<Pick<OpenClawChannelSettingsResponse, 'remote_synced' | 'remote_sync_error' | 'remote_path'> | null>(null)
+const syncResult = ref<Pick<OpenClawChannelSettingsResponse, 'remote_synced' | 'remote_sync_error' | 'remote_path' | 'runtime_applied' | 'runtime_apply_action' | 'runtime_apply_error'> | null>(null)
 
 function createDefaultSettings(): OpenClawChannelSettings {
   return {
@@ -76,7 +76,25 @@ function hydrateForm(data: OpenClawChannelSettingsResponse) {
     remote_synced: data.remote_synced,
     remote_sync_error: data.remote_sync_error,
     remote_path: data.remote_path,
+    runtime_applied: data.runtime_applied,
+    runtime_apply_action: data.runtime_apply_action,
+    runtime_apply_error: data.runtime_apply_error,
   }
+}
+
+function syncResultType(data: typeof syncResult.value) {
+  if (!data) return 'info' as const
+  if (data.remote_sync_error || data.runtime_apply_error) return 'warning' as const
+  if (data.runtime_applied) return 'success' as const
+  return 'info' as const
+}
+
+function syncResultText(data: typeof syncResult.value) {
+  if (!data?.remote_path) return ''
+  if (data.remote_sync_error) return `远端同步失败：${data.remote_sync_error}`
+  if (data.runtime_apply_error) return `远端配置已同步：${data.remote_path}；但自动${data.runtime_apply_action === 'restart' ? '重启' : '生效'}失败：${data.runtime_apply_error}`
+  if (data.runtime_applied) return `远端配置已同步：${data.remote_path}；实例已自动${data.runtime_apply_action === 'restart' ? '重启' : '生效'}`
+  return `远端配置已同步：${data.remote_path}；实例当前未运行，配置将在下次启动或部署时生效`
 }
 
 function listToText(items: string[]) {
@@ -147,10 +165,22 @@ async function save() {
     hydrateForm(data)
     if (data.remote_sync_error) {
       message.warning('渠道配置已保存，但远端 openclaw.json 同步失败')
+    } else if (data.runtime_apply_error) {
+      message.warning('渠道配置已同步到远端，但自动重启失败')
+    } else if (data.runtime_applied) {
+      message.success('渠道配置已同步并自动重启实例')
     } else {
-      message.success('渠道配置已保存')
+      message.success('渠道配置已保存到远端，等待下次启动生效')
     }
-    emit('updated', '渠道配置已更新，建议重启或重新部署实例使其生效。')
+    if (data.remote_sync_error) {
+      emit('updated', '渠道配置已保存到数据库，但远端 openclaw.json 同步失败。')
+    } else if (data.runtime_apply_error) {
+      emit('updated', '渠道配置已同步到远端，但自动重启失败；请手动重启或重新部署实例。')
+    } else if (data.runtime_applied) {
+      emit('updated', '渠道配置已同步到远端，并已自动重启实例。')
+    } else {
+      emit('updated', '渠道配置已同步到远端；实例当前未运行，配置将在下次启动或重新部署时生效。')
+    }
   } catch (error: unknown) {
     const err = error as { response?: { data?: { detail?: string } } }
     message.error(err.response?.data?.detail || '渠道配置保存失败')
@@ -173,10 +203,10 @@ onMounted(load)
 
       <NAlert
         v-if="syncResult?.remote_path"
-        :type="syncResult.remote_sync_error ? 'warning' : 'success'"
+        :type="syncResultType(syncResult)"
         size="small"
       >
-        {{ syncResult.remote_sync_error ? `远端同步失败：${syncResult.remote_sync_error}` : `远端配置已同步：${syncResult.remote_path}` }}
+        {{ syncResultText(syncResult) }}
       </NAlert>
 
       <NCard title="飞书">

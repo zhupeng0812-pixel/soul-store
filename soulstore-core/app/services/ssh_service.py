@@ -420,7 +420,13 @@ async def upload_file(
     if _is_local_conn_kw(conn_kw):
         target = Path(remote_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(local_path, target)
+        temp_target = target.with_name(f".{target.name}.tmp-{uuid.uuid4().hex}")
+        try:
+            shutil.copy2(local_path, temp_target)
+            temp_target.replace(target)
+        finally:
+            if temp_target.exists():
+                temp_target.unlink(missing_ok=True)
         logger.info(f"[local] copied {local_path} → {remote_path}")
         return
     if "client_keys" not in conn_kw and "password" not in conn_kw:

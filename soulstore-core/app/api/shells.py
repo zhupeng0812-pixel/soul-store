@@ -453,6 +453,7 @@ async def update_openclaw_channel_settings(
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 
+    was_running = instance.deploy_status in deploy_service.RUNNING_DEPLOY_STATUSES
     instance = await oc_svc.update_channel_settings(db, instance, body.model_dump())
     bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
     _, _, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
@@ -460,19 +461,35 @@ async def update_openclaw_channel_settings(
         instance,
         bridge_ws_url,
     )
-    instance.openclaw_config = effective_config
-    await db.commit()
+    instance.openclaw_config = deploy_service.build_redacted_config_view(
+        instance,
+        effective_config,
+        config_svc.get_config_mode(instance),
+    )
 
     remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
         db,
         instance,
         effective_config,
     )
+    runtime_applied = False
+    runtime_apply_action: str | None = None
+    runtime_apply_error: str | None = None
+    if remote_path and not remote_error:
+        runtime_applied, runtime_apply_action, runtime_apply_error = await deploy_service.apply_runtime_config_if_running(
+            db,
+            instance,
+            was_running=was_running,
+        )
+    await db.commit()
     return OpenClawChannelSettingsResponse(
         **config_svc.get_channel_settings(instance),
         remote_synced=bool(remote_path and not remote_error),
         remote_sync_error=remote_error,
         remote_path=remote_path,
+        runtime_applied=runtime_applied,
+        runtime_apply_action=runtime_apply_action,
+        runtime_apply_error=runtime_apply_error,
     )
 
 
@@ -498,11 +515,13 @@ async def get_openclaw_json_config(
         instance,
         bridge_ws_url,
     )
+    generated_config_view = deploy_service.build_redacted_config_view(instance, generated_config, "generated")
+    effective_config_view = deploy_service.build_redacted_config_view(instance, effective_config, mode)
     return OpenClawJsonConfigResponse(
         mode=mode,
-        generated_config=generated_config,
+        generated_config=generated_config_view,
         manual_config=manual_config,
-        effective_config=effective_config,
+        effective_config=effective_config_view,
     )
 
 
@@ -523,6 +542,7 @@ async def update_openclaw_json_config(
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 
+    was_running = instance.deploy_status in deploy_service.RUNNING_DEPLOY_STATUSES
     instance = await oc_svc.update_manual_openclaw_config(db, instance, body.mode, body.config)
     bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
     mode, generated_config, manual_config, effective_config = await deploy_service.resolve_effective_openclaw_config(
@@ -530,22 +550,36 @@ async def update_openclaw_json_config(
         instance,
         bridge_ws_url,
     )
-    instance.openclaw_config = effective_config
-    await db.commit()
+    generated_config_view = deploy_service.build_redacted_config_view(instance, generated_config, "generated")
+    effective_config_view = deploy_service.build_redacted_config_view(instance, effective_config, mode)
+    instance.openclaw_config = effective_config_view
 
     remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
         db,
         instance,
         effective_config,
     )
+    runtime_applied = False
+    runtime_apply_action: str | None = None
+    runtime_apply_error: str | None = None
+    if remote_path and not remote_error:
+        runtime_applied, runtime_apply_action, runtime_apply_error = await deploy_service.apply_runtime_config_if_running(
+            db,
+            instance,
+            was_running=was_running,
+        )
+    await db.commit()
     return OpenClawJsonConfigResponse(
         mode=mode,
-        generated_config=generated_config,
+        generated_config=generated_config_view,
         manual_config=manual_config,
-        effective_config=effective_config,
+        effective_config=effective_config_view,
         remote_synced=bool(remote_path and not remote_error),
         remote_sync_error=remote_error,
         remote_path=remote_path,
+        runtime_applied=runtime_applied,
+        runtime_apply_action=runtime_apply_action,
+        runtime_apply_error=runtime_apply_error,
     )
 
 
