@@ -29,6 +29,7 @@ yarn-error.log*
 pnpm-debug.log*
 .npm
 .eslintcache
+/soul-desktop/.logs/
 
 # 环境与本地配置
 .env

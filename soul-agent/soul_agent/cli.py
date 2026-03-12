@@ -242,6 +242,23 @@ def _ts() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
+def _start_file_server_thread(target: Path, port: int, max_upload_mb: int) -> threading.Thread:
+    """Start the REST file server on a background thread."""
+    file_server_thread = threading.Thread(
+        target=run_file_server,
+        kwargs={
+            "host": "0.0.0.0",
+            "port": port,
+            "root_paths": [str(target)],
+            "max_upload_mb": max_upload_mb,
+        },
+        daemon=True,
+    )
+    file_server_thread.start()
+    console.print(f"[cyan][{_ts()}] File server started on 0.0.0.0:{port} (root: {target})[/cyan]")
+    return file_server_thread
+
+
 def _poll_loop(
     client: CoreClient,
     cache: LocalCache,
@@ -397,7 +414,7 @@ def create(
 
 @app.command()
 def serve(
-    soul_id: str = typer.Option(..., "--soul-id", envvar="SOUL_AGENT_SOUL_ID", help="Soul UUID to sync"),
+    soul_id: str | None = typer.Option(None, "--soul-id", envvar="SOUL_AGENT_SOUL_ID", help="Soul UUID to sync (optional for file-only mode)"),
     instance_id: str = typer.Option(None, "--instance-id", envvar="SOUL_AGENT_INSTANCE_ID", help="OpenClaw instance UUID (for heartbeat)"),
     path: str = typer.Option("/workspace", "--path", help="Local workspace path"),
     adapter: str = typer.Option("openclaw", "--adapter"),
@@ -406,12 +423,30 @@ def serve(
     apikey: str = typer.Option(None, "--apikey", envvar="SOUL_AGENT_APIKEY", help="API key for headless login"),
     server_url: str = typer.Option(None, "--server", envvar="SOULSTORE_SERVER_URL", help="Core server URL"),
 ):
-    """Start fileserver + sync daemon together (for Docker sidecar use)."""
+    """Start fileserver + optional sync daemon together (for Docker sidecar use)."""
     # ------------------------------------------------------------------
-    # 1. Auth: if apikey + server_url provided, do headless login first
+    # 1. Common setup
     # ------------------------------------------------------------------
     cfg = _config()
     ensure_home(cfg.home)
+    target = Path(path).expanduser().resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    normalized_soul_id = (soul_id or "").strip()
+
+    if not normalized_soul_id:
+        console.print(f"[cyan][{_ts()}] soul-agent serve starting — mode=file-only path={target} port={port}[/cyan]")
+        _start_file_server_thread(target, port, cfg.file_service.max_upload_mb)
+        console.print(f"[cyan][{_ts()}] File-only mode active (no soul sync). Press Ctrl+C to stop.[/cyan]")
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            console.print(f"\n[cyan][{_ts()}] serve stopped.[/cyan]")
+        return
+
+    # ------------------------------------------------------------------
+    # 2. Auth: if apikey + server_url provided, do headless login first
+    # ------------------------------------------------------------------
     store = _store(cfg)
 
     if apikey and server_url:
@@ -432,15 +467,12 @@ def serve(
     cache = _cache(cfg)
 
     try:
-        sid = uuid.UUID(soul_id)
+        sid = uuid.UUID(normalized_soul_id)
     except ValueError:
         console.print("[red]Invalid SOUL_AGENT_SOUL_ID UUID.[/red]")
         raise typer.Exit(1)
 
-    target = Path(path).expanduser().resolve()
-    target.mkdir(parents=True, exist_ok=True)
-
-    console.print(f"[cyan][{_ts()}] soul-agent serve starting — soul={soul_id} path={target} port={port} interval={interval}s[/cyan]")
+    console.print(f"[cyan][{_ts()}] soul-agent serve starting — soul={normalized_soul_id} path={target} port={port} interval={interval}s[/cyan]")
 
     # ------------------------------------------------------------------
     # 2. Initial pull
@@ -474,19 +506,7 @@ def serve(
     # ------------------------------------------------------------------
     # 4. File server thread (REST API for UI/tools)
     # ------------------------------------------------------------------
-    root_paths = [str(target)]
-    file_server_thread = threading.Thread(
-        target=run_file_server,
-        kwargs={
-            "host": "0.0.0.0",
-            "port": port,
-            "root_paths": root_paths,
-            "max_upload_mb": cfg.file_service.max_upload_mb,
-        },
-        daemon=True,
-    )
-    file_server_thread.start()
-    console.print(f"[cyan][{_ts()}] File server started on 0.0.0.0:{port} (root: {target})[/cyan]")
+    _start_file_server_thread(target, port, cfg.file_service.max_upload_mb)
 
     # ------------------------------------------------------------------
     # 5. Main thread: watch for file changes and push (local -> Core)

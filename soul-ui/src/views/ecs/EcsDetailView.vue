@@ -15,10 +15,12 @@ import {
   useDialog,
 } from 'naive-ui'
 import { getEcs, deleteEcs, ecsSshTest, ecsSshExec, batchUpdateSoulAgents } from '../../api/ecs'
+import type { EcsResourceStats } from '../../api/monitoring'
 import type { EcsResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import EcsStatsCard from '../../components/monitoring/EcsStatsCard.vue'
+import { getEcsStatusTagType, inferEcsStatusFromStats } from './ecsStatus'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,6 +32,7 @@ const testingSsh = ref(false)
 const execCommand = ref('')
 const execOutput = ref<{ stdout: string; stderr: string; exitCode: number; duration: number } | null>(null)
 const execLoading = ref(false)
+const liveStatus = ref<string | null>(null)
 
 const batchUpdateLoading = ref(false)
 const batchUpdateResult = ref<{ updated: number; failed: number; log?: string; details?: string[] } | null>(null)
@@ -42,17 +45,29 @@ const breadcrumbItems = computed(() => [
   { label: ecs.value?.name ?? '详情' },
 ])
 
+const displayStatus = computed(() => liveStatus.value ?? ecs.value?.status ?? 'unknown')
+const statusTagType = computed(() => getEcsStatusTagType(displayStatus.value))
+
 onMounted(async () => {
   if (!ecsId.value) return
   loading.value = true
   try {
     ecs.value = await getEcs(ecsId.value)
+    liveStatus.value = ecs.value.status
   } catch {
     message.error('加载失败')
   } finally {
     loading.value = false
   }
 })
+
+function handleStatsUpdated(stats: EcsResourceStats) {
+  liveStatus.value = inferEcsStatusFromStats(stats)
+}
+
+function handleStatsRefreshError() {
+  liveStatus.value = 'unknown'
+}
 
 async function handleTestSsh() {
   if (!ecsId.value) return
@@ -162,7 +177,7 @@ function handleDelete() {
             <NDescriptionsItem label="实例 ID">{{ ecs.instance_id ?? '—' }}</NDescriptionsItem>
             <NDescriptionsItem label="规格">{{ ecs.instance_type ?? '—' }}</NDescriptionsItem>
             <NDescriptionsItem label="状态">
-              <NTag :type="ecs.status === 'running' ? 'success' : 'default'">{{ ecs.status }}</NTag>
+              <NTag :type="statusTagType">{{ displayStatus }}</NTag>
             </NDescriptionsItem>
             <NDescriptionsItem label="壳注册">
               <template v-if="ecs.shell_id">
@@ -196,7 +211,16 @@ function handleDelete() {
         </NCard>
 
         <!-- 资源监控（F7-16） -->
-        <EcsStatsCard :ecs-id="ecsId" title="资源监控" class="mt-4" />
+        <EcsStatsCard
+          :ecs-id="ecsId"
+          title="资源监控"
+          class="mt-4"
+          :auto-refresh-ms="30000"
+          :force-refresh-on-mount="true"
+          :force-refresh-on-interval="true"
+          @updated="handleStatsUpdated"
+          @refresh-error="handleStatsRefreshError"
+        />
 
         <NCard class="mt-4" title="远程终端">
           <div class="space-y-2">

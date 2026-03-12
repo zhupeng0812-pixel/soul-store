@@ -1,15 +1,17 @@
 import uuid
 from datetime import datetime
 from typing import Literal
+
 from pydantic import BaseModel, field_validator
 
 
 class ChatAttachment(BaseModel):
     """聊天消息附件（图片或文件）。"""
+
     type: Literal["image", "file"]
-    path: str          # workspace 相对路径，如 uploads/xxx.png
-    name: str          # 原始文件名
-    size: int = 0      # 字节数
+    path: str  # workspace 相对路径，如 uploads/xxx.png
+    name: str  # 原始文件名
+    size: int = 0  # 字节数
     mime_type: str | None = None
 
 
@@ -17,6 +19,7 @@ class ChatSendRequest(BaseModel):
     instance_id: uuid.UUID
     message: str
     session_key: str | None = None
+    model: str | None = None
     attachments: list[ChatAttachment] = []
 
     @field_validator("attachments")
@@ -66,7 +69,7 @@ class ChatSessionResponse(BaseModel):
     last_message_at: datetime | None = None
     first_message: str | None = None
     title: str | None = None
-    total_tokens: int = 0        # 基于消息字符数估算的 token 用量（chars/4），OpenClaw 不上报实际用量
+    total_tokens: int = 0  # 基于消息字符数估算的 token 用量（chars/4），OpenClaw 不上报实际用量
 
 
 class ChatSessionUpdateRequest(BaseModel):

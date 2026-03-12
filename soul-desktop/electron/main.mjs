@@ -674,6 +674,36 @@ app.on('before-quit', () => {
   disposeOfficeSyncSessions().catch(() => {})
 })
 
+if (gotSingleInstanceLock) {
+  app.on('second-instance', () => {
+    focusMainWindow()
+  })
+
+  app.whenReady().then(async () => {
+    await markAppLaunch()
+    registerHandlers()
+    setRuntimeEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:runtime:event', event)
+    })
+    setCloudEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:cloud:event', event)
+    })
+    createMainWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow()
+        return
+      }
+      focusMainWindow()
+    })
+  })
+}
+
+app.on('before-quit', () => {
+  markAppExitClean().catch(() => {})
+})
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()

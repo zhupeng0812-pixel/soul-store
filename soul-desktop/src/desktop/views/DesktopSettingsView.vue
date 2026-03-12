@@ -205,24 +205,18 @@ async function handleThemeChange(theme: string) {
 
 async function persistModelCatalog(successMessage = '模型目录已保存') {
   if (!settings.value) return
-  savingModels.value = true
+  const previousTheme = settings.value.theme
+  settings.value.theme = theme
+  emitSettingsPreview({ ...settings.value, theme })
+  savingTheme.value = true
   try {
-    settings.value = await desktopApi.settings.set({
-      modelProviders: settings.value.modelProviders,
-      models: settings.value.models,
-    })
-    for (const provider of settings.value.modelProviders) {
-      await desktopApi.settings.setSecret(
-        provider.apiKeyRef,
-        draftApiKeys.value[provider.providerId] || null,
-      )
-    }
-    message.success(successMessage)
+    settings.value = await desktopApi.settings.set({ theme })
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '模型目录保存失败')
-    throw error
+    settings.value.theme = previousTheme
+    emitSettingsPreview({ ...settings.value, theme: previousTheme })
+    message.error(error instanceof Error ? error.message : '主题切换失败')
   } finally {
-    savingModels.value = false
+    savingTheme.value = false
   }
 }
 

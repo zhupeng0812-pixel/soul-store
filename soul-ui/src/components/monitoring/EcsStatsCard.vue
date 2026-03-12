@@ -106,29 +106,45 @@
       </div>
     </div>
 
-    <div v-else class="text-center text-gray-400 py-6 text-sm">暂无数据</div>
+    <div v-else class="text-center text-gray-400 py-6 text-sm">
+      {{ loadError || '暂无数据' }}
+    </div>
   </NCard>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { NAlert, NButton, NCard, NProgress, NSpin } from 'naive-ui'
 import { getEcsStats, type EcsResourceStats } from '../../api/monitoring'
 
 const props = defineProps<{
   ecsId: string
   title?: string
+  autoRefreshMs?: number
+  forceRefreshOnMount?: boolean
+  forceRefreshOnInterval?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'updated', stats: EcsResourceStats): void
+  (e: 'refresh-error', message: string): void
 }>()
 
 const stats = ref<EcsResourceStats | null>(null)
 const loading = ref(false)
+const loadError = ref('')
+let refreshTimer: number | null = null
 
 async function refresh(force = false) {
   loading.value = true
+  loadError.value = ''
   try {
-    stats.value = await getEcsStats(props.ecsId, force)
+    const nextStats = await getEcsStats(props.ecsId, force)
+    stats.value = nextStats
+    emit('updated', nextStats)
   } catch {
-    // 错误由全局拦截器处理，组件保持空状态
+    loadError.value = '资源监控加载失败'
+    emit('refresh-error', loadError.value)
   } finally {
     loading.value = false
   }
@@ -161,5 +177,29 @@ const formatTime = (s: string) => {
   return `${h}:${m}:${sec}`
 }
 
-onMounted(() => refresh())
+function stopAutoRefresh() {
+  if (refreshTimer !== null) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+}
+
+function startAutoRefresh() {
+  stopAutoRefresh()
+  if (!props.autoRefreshMs || props.autoRefreshMs <= 0) return
+  refreshTimer = window.setInterval(() => {
+    refresh(Boolean(props.forceRefreshOnInterval)).catch(() => {})
+  }, props.autoRefreshMs)
+}
+
+onMounted(() => {
+  refresh(Boolean(props.forceRefreshOnMount)).catch(() => {})
+  startAutoRefresh()
+})
+
+onUnmounted(() => {
+  stopAutoRefresh()
+})
+
+defineExpose({ refresh })
 </script>

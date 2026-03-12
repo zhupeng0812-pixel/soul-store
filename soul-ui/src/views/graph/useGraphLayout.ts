@@ -12,11 +12,11 @@ export interface LayoutOptions {
   nodesep?: number
 }
 
-export function applyDagreLayout(
-  nodes: Node[],
-  edges: Edge[],
+export function applyDagreLayout<TNode extends Node, TEdge extends Edge>(
+  nodes: TNode[],
+  edges: TEdge[],
   options: LayoutOptions = {},
-): { nodes: Node[]; edges: Edge[] } {
+): { nodes: TNode[]; edges: TEdge[] } {
   const {
     direction = 'TB',
     nodeWidth = 180,
@@ -38,7 +38,7 @@ export function applyDagreLayout(
 
   dagre.layout(g)
 
-  const layoutNodes = nodes.map((node) => {
+  const layoutNodes = nodes.map((node): TNode => {
     const pos = g.node(node.id)
     return {
       ...node,

@@ -8,6 +8,7 @@ import {
 import { createEcs, ecsSshTest, ecsSshExec } from '../../api/ecs'
 import type { EcsCreate } from '../../types'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import { formatDockerDaemonCheckDetail } from './dockerChecks'
 
 const router = useRouter()
 const message = useMessage()
@@ -139,7 +140,7 @@ async function runChecks() {
       checks.value[2]!.detail = `v${res.stdout.trim()}`
     } else {
       checks.value[2]!.status = 'fail'
-      checks.value[2]!.detail = res.stderr.trim() || 'Docker daemon 未运行'
+      checks.value[2]!.detail = formatDockerDaemonCheckDetail(res.stderr, form.ssh.username)
     }
   } catch {
     checks.value[2]!.status = 'fail'

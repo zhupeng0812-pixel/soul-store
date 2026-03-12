@@ -796,6 +796,35 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <!-- 待确认文件改动 -->
+        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-3 py-2.5">
+          <div class="rounded-[16px] border border-amber-200 bg-white p-3.5">
+            <div class="text-[13px] font-medium text-stone-800">待确认文件改动</div>
+            <div class="mt-1.5 text-[13px] leading-6 text-stone-600">{{ pendingTool.summary }}</div>
+            <div class="mt-2.5 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <div>
+                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">目标路径</div>
+                <NInput v-model:value="pendingToolTarget" size="small" />
+                <div v-if="pendingTool.overwrite" class="mt-1.5 text-xs text-amber-700">
+                  目标文件已存在，批准后会覆盖。
+                </div>
+              </div>
+              <div>
+                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">内容预览</div>
+                <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2.5 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
+              </div>
+            </div>
+            <div v-if="pendingTool.existingPreview" class="mt-2.5">
+              <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">现有内容</div>
+              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2.5 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
+            </div>
+            <div class="mt-3 flex justify-end gap-2">
+              <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
+              <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
+            </div>
+          </div>
+        </div>
+
         <!-- 活动面板：运行活动 / 产物 / 审批 -->
         <div class="border-t border-[var(--desktop-border)] px-3 py-2">
           <NTabs v-model:value="activityTab" type="line" size="small">

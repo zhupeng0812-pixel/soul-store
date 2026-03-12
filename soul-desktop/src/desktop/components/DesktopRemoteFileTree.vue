@@ -161,6 +161,52 @@ async function restoreSelection(targetPath: string | null) {
       updatedAt: '',
       previewKind: node.previewKind,
     })
+  }
+}
+
+async function loadRoot() {
+  if (!props.instanceId) {
+    treeData.value = []
+    errorMessage.value = ''
+    loadedKeys.value = new Set()
+    loading.value = false
+    return
+  }
+
+  if (props.bridgeConnected === false) {
+    loading.value = false
+    errorMessage.value = ''
+    treeData.value = []
+    loadedKeys.value = new Set()
+    renamingKey.value = null
+    creatingDirIn.value = null
+    return
+  }
+  const parts = targetPath.split('/').filter(Boolean)
+  let currentPath = ''
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    currentPath = currentPath ? `${currentPath}/${parts[index]}` : parts[index] || ''
+    if (!currentPath) continue
+    if (!expandedKeys.value.includes(currentPath)) {
+      expandedKeys.value = [...expandedKeys.value, currentPath]
+    }
+    const node = findNode(treeData.value, currentPath)
+    if (node) {
+      await loadChildren(node)
+    }
+  }
+  selectedKeys.value = [targetPath]
+  const node = findNode(treeData.value, targetPath)
+  if (node) {
+    emit('selected', {
+      key: node.key,
+      name: String(node.label),
+      relativePath: node.relativePath,
+      isDir: node.isDir,
+      size: node.size,
+      updatedAt: '',
+      previewKind: node.previewKind,
+    })
     return
   }
   emit('selected', null)
@@ -664,6 +710,19 @@ onBeforeUnmount(() => {
 defineExpose({
   refresh: loadRoot,
   startCreateFile,
+  startCreateDir,
+  triggerUpload,
+})
+</script>
+
+    if (connected === true && previous === false) {
+      loadRoot().catch(() => {})
+    }
+  },
+)
+
+defineExpose({
+  refresh: loadRoot,
   startCreateDir,
   triggerUpload,
 })

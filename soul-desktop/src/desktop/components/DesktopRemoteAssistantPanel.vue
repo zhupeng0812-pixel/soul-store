@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 ﻿<script setup lang="ts">
+=======
+<script setup lang="ts">
+>>>>>>> main
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -6,7 +10,11 @@ import {
   NButton,
   NEmpty,
   NInput,
+<<<<<<< HEAD
   NModal,
+=======
+  NSelect,
+>>>>>>> main
   NSpin,
   NTag,
   NTooltip,
@@ -16,7 +24,10 @@ import { Marked } from 'marked'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
+<<<<<<< HEAD
   DesktopFileContent,
+=======
+>>>>>>> main
   DesktopRemoteInstanceModelBinding,
   DesktopMessage,
   DesktopSession,
@@ -24,13 +35,17 @@ import type {
 } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+<<<<<<< HEAD
 import DesktopImageViewer from './DesktopImageViewer.vue'
+=======
+>>>>>>> main
 import DesktopIcon from './DesktopIcon.vue'
 import {
   deriveRemoteUploadDir,
   resolveRemoteSessionId,
   resolveRemoteSessionKey,
 } from '../utils/remote-workspace.mjs'
+<<<<<<< HEAD
 import {
   resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
@@ -44,6 +59,9 @@ import {
   resolveRemoteModelIndicator,
 } from '../utils/remote-model.mjs'
 
+=======
+
+>>>>>>> main
 const props = defineProps<{
   workspace: DesktopWorkspace
   currentEntry?: DesktopFileEntry | null
@@ -65,6 +83,7 @@ interface ComposerMentionContext {
   search: string
 }
 
+<<<<<<< HEAD
 interface HashSuggestionOption {
   key: string
   name: string
@@ -81,6 +100,8 @@ interface ComposerHashContext {
   braceWrapped: boolean
 }
 
+=======
+>>>>>>> main
 type SlashCommandScope = 'root' | 'model'
 
 interface SlashSuggestionOption {
@@ -101,6 +122,7 @@ interface ComposerSlashContext {
   search: string
 }
 
+<<<<<<< HEAD
 interface ComposerAttachment {
   type: 'image' | 'file'
   name: string
@@ -111,12 +133,15 @@ interface ComposerAttachment {
 
 type AttachmentPreviewKind = 'image' | 'pdf'
 
+=======
+>>>>>>> main
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
   (e: 'model-changed', modelFullName: string | null): void
   (e: 'files-changed'): void
   (e: 'open-file', relativePath: string): void
 }>()
+<<<<<<< HEAD
 
 const context = useDesktopWorkspaceContext()
 const router = useRouter()
@@ -126,6 +151,13 @@ const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 220
 const MIN_COLLABORATE_SIDEBAR_WIDTH = 168
 const MIN_COLLABORATE_MAIN_WIDTH = 560
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
+=======
+
+const router = useRouter()
+const message = useMessage()
+const marked = new Marked()
+const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
+>>>>>>> main
 const remoteSessions = ref<Array<{
   sessionKey: string
   title: string | null
@@ -136,7 +168,10 @@ const remoteSessions = ref<Array<{
 const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
+<<<<<<< HEAD
 const loadedMessageSessionKey = ref('')
+=======
+>>>>>>> main
 const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
 const liveRemoteReply = ref('')
@@ -146,6 +181,7 @@ const loadingModels = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
 const streamStatus = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
+<<<<<<< HEAD
 const activeStreamSessionKey = ref('')
 interface RemoteReplyPerfTrace {
   traceId: string
@@ -161,6 +197,8 @@ interface RemoteReplyPerfTrace {
   completedAt: number | null
 }
 let remoteReplyPerfTrace: RemoteReplyPerfTrace | null = null
+=======
+>>>>>>> main
 const awaitingRemoteReply = ref(false)
 const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
@@ -174,6 +212,7 @@ const editingSessionTitle = ref('')
 const messageViewportRef = ref<HTMLElement | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
 const composerFieldRef = ref<HTMLElement | null>(null)
+<<<<<<< HEAD
 const collaborateSplitRef = ref<HTMLElement | null>(null)
 const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
 const resizingCollaborateSidebar = ref(false)
@@ -190,6 +229,10 @@ const hashReplaceEnd = ref(-1)
 const hashBraceWrapped = ref(false)
 const hashSuggestions = ref<HashSuggestionOption[]>([])
 const hashHighlightedIndex = ref(0)
+=======
+const mentionListRef = ref<HTMLElement | null>(null)
+const remoteModelError = ref('')
+>>>>>>> main
 const mentionOpen = ref(false)
 const mentionLoading = ref(false)
 const mentionError = ref('')
@@ -208,6 +251,7 @@ const slashReplaceEnd = ref(-1)
 const slashHighlightedIndex = ref(0)
 const slashSuggestions = ref<SlashSuggestionOption[]>([])
 const dropzoneActive = ref(false)
+<<<<<<< HEAD
 const pendingAttachments = ref<ComposerAttachment[]>([])
 const attachmentPreview = ref<{
   visible: boolean
@@ -236,14 +280,34 @@ const IMAGE_ATTACHMENT_MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
 }
 
+=======
+const pendingAttachments = ref<
+  Array<{
+    type: 'image' | 'file'
+    name: string
+    path: string
+    size: number
+    mimeType?: string | null
+  }>
+>([])
+const streamChannelId = crypto.randomUUID()
+
+>>>>>>> main
 let unsubscribeCloud: (() => void) | null = null
 let slowReplyTimer: number | null = null
 let replyPollTimer: number | null = null
 let ignoreNextSessionWatch = false
 let mentionLoadToken = 0
+<<<<<<< HEAD
 let hashLoadToken = 0
 let skipNextMentionCursorSync = false
 let dropzoneDepth = 0
+
+const mentionDirectoryCache = new Map<string, DesktopFileEntry[]>()
+=======
+let skipNextMentionCursorSync = false
+let dropzoneDepth = 0
+>>>>>>> main
 
 const mentionDirectoryCache = new Map<string, DesktopFileEntry[]>()
 
@@ -252,6 +316,16 @@ const currentLocalSession = computed(
     localSessions.value.find((item) => item.backendSessionKey === currentSessionKey.value) || null,
 )
 
+const modelOptions = computed(() =>
+  remoteInstanceModels.value.map((item) => ({
+    label: item.providerDisplayName
+      ? `${item.displayName} · ${item.providerDisplayName}`
+      : item.displayName,
+    value: item.fullName,
+  })),
+)
+
+<<<<<<< HEAD
 const modelOptions = computed(() =>
   remoteInstanceModels.value.map((item) => ({
     label: formatRemoteModelLabel(item),
@@ -332,6 +406,36 @@ const highlightedMention = computed(
   () => mentionSuggestions.value[mentionHighlightedIndex.value] || null,
 )
 
+=======
+const composerStatusText = computed(() => {
+  const parts = []
+  if (pendingAttachments.value.length) {
+    parts.push(`已附加 ${pendingAttachments.value.length} 项`)
+  }
+  const mentionedPaths = extractMentionedRemotePaths(composer.value)
+  if (mentionedPaths.length) {
+    parts.push(`@文件 ${mentionedPaths.length} 项`)
+  }
+  if (props.currentEntry && !props.currentEntry.isDir) {
+    parts.push(`当前文件：${props.currentEntry.name}`)
+  }
+  return parts.join(' · ')
+})
+
+const pendingReplyNotice = computed(() => {
+  if (!awaitingRemoteReply.value) return ''
+  return slowRemoteReply.value
+    ? '远程实例已经收到消息，Gemini 这次响应较慢，我会继续自动刷新结果。'
+    : '远程实例已经收到消息，正在等待模型回复。'
+})
+
+const mentionDirectoryLabel = computed(() => (mentionDirectory.value ? `/${mentionDirectory.value}` : '/'))
+
+const highlightedMention = computed(
+  () => mentionSuggestions.value[mentionHighlightedIndex.value] || null,
+)
+
+>>>>>>> main
 const slashCommandCatalog = computed<SlashSuggestionOption[]>(() => {
   const builtins: SlashSuggestionOption[] = [
     {
@@ -382,7 +486,11 @@ const slashCommandCatalog = computed<SlashSuggestionOption[]>(() => {
       : item.fullName,
     insertText: `/model ${item.fullName}`,
     scope: 'model' as const,
+<<<<<<< HEAD
     badge: resolveRemoteModelBadge(item, currentModelFullName.value),
+=======
+    badge: item.isDefault ? '默认' : null,
+>>>>>>> main
   }))
 
   return [...builtins, ...modelCommands]
@@ -402,6 +510,7 @@ const slashCommandNotice = computed(() => {
   return 'Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。'
 })
 
+<<<<<<< HEAD
 function clampCollaborateSidebarWidth(nextWidth: number) {
   const fallbackWidth = Number.isFinite(nextWidth)
     ? nextWidth
@@ -494,6 +603,8 @@ function handleCollaborateViewportResize() {
   )
 }
 
+=======
+>>>>>>> main
 function toCachedRemoteSession(session: DesktopSession) {
   return {
     sessionKey: session.backendSessionKey || session.sessionId,
@@ -530,13 +641,19 @@ async function hydrateFromLocalCache() {
     chatMessages.value = cachedSession
       ? await desktopApi.sessions.listMessages(cachedSession.sessionId)
       : []
+<<<<<<< HEAD
     loadedMessageSessionKey.value = chatMessages.value.length ? nextSessionKey : ''
+=======
+>>>>>>> main
     if (chatMessages.value.length) {
       scrollToBottom(true)
     }
   } else {
     chatMessages.value = []
+<<<<<<< HEAD
     loadedMessageSessionKey.value = ''
+=======
+>>>>>>> main
   }
 
   syncSelectedSession()
@@ -607,6 +724,7 @@ function closeMentionSuggestions() {
   mentionHighlightedIndex.value = 0
 }
 
+<<<<<<< HEAD
 function closeHashSuggestions() {
   hashLoadToken += 1
   hashOpen.value = false
@@ -621,6 +739,8 @@ function closeHashSuggestions() {
   hashHighlightedIndex.value = 0
 }
 
+=======
+>>>>>>> main
 function parseComposerSlashContext(text: string, caret: number): ComposerSlashContext | null {
   const leadingWhitespaceLength = text.match(/^\s*/)?.[0].length || 0
   const trimmedStart = text.slice(leadingWhitespaceLength)
@@ -714,6 +834,7 @@ function parseComposerMentionContext(text: string, caret: number): ComposerMenti
   }
 }
 
+<<<<<<< HEAD
 function parseComposerHashContext(text: string, caret: number): ComposerHashContext | null {
   if (caret < 0 || caret > text.length) return null
   const prefix = text.slice(0, caret)
@@ -777,6 +898,27 @@ function rankMentionEntry(entry: DesktopFileEntry, search: string) {
   return (entry.isDir ? 0 : 10) + matchRank
 }
 
+=======
+function rankMentionEntry(entry: DesktopFileEntry, search: string) {
+  const normalizedSearch = search.trim().toLowerCase()
+  if (!normalizedSearch) {
+    return entry.isDir ? 0 : 10
+  }
+
+  const name = entry.name.toLowerCase()
+  const path = entry.relativePath.toLowerCase()
+  const matchRank = name.startsWith(normalizedSearch)
+    ? 0
+    : name.includes(normalizedSearch)
+      ? 1
+      : path.includes(normalizedSearch)
+        ? 2
+        : 99
+
+  return (entry.isDir ? 0 : 10) + matchRank
+}
+
+>>>>>>> main
 function extractMentionedRemotePaths(text: string) {
   const matches = text.matchAll(/(^|[\s([{<"'`，。！？、：；（）【】])@([^\s]+)/g)
   const unique = new Set<string>()
@@ -815,6 +957,7 @@ function toMentionSuggestions(entries: DesktopFileEntry[], search: string) {
     }))
 }
 
+<<<<<<< HEAD
 function toHashSuggestions(entries: DesktopFileEntry[], search: string, braceWrapped: boolean) {
   return toMentionSuggestions(entries, search).map((entry) => ({
     ...entry,
@@ -822,6 +965,8 @@ function toHashSuggestions(entries: DesktopFileEntry[], search: string, braceWra
   }))
 }
 
+=======
+>>>>>>> main
 function toSlashSuggestions(scope: SlashCommandScope, search: string) {
   const normalizedSearch = search.trim().toLowerCase()
   return slashCommandCatalog.value
@@ -835,11 +980,16 @@ function toSlashSuggestions(scope: SlashCommandScope, search: string) {
       )
     })
     .sort((left, right) => {
+<<<<<<< HEAD
       if (scope === 'model') {
         const rankDiff =
           resolveRemoteModelBadgeRank(left.badge) - resolveRemoteModelBadgeRank(right.badge)
         if (rankDiff !== 0) return rankDiff
       }
+=======
+      if (scope === 'model' && left.badge === '默认' && right.badge !== '默认') return -1
+      if (scope === 'model' && left.badge !== '默认' && right.badge === '默认') return 1
+>>>>>>> main
       return left.label.localeCompare(right.label, 'zh-Hans-CN')
     })
 }
@@ -891,6 +1041,7 @@ function scrollMentionOptionIntoView(index: number) {
   })
 }
 
+<<<<<<< HEAD
 function scrollHashOptionIntoView(index: number) {
   nextTick(() => {
     const target = hashListRef.value?.querySelector<HTMLElement>(
@@ -945,6 +1096,8 @@ async function refreshHashSuggestions(selectionStart?: number | null) {
   }
 }
 
+=======
+>>>>>>> main
 async function refreshMentionSuggestions(selectionStart?: number | null) {
   if (!props.workspace.remoteInstanceId || !cloudSession.value?.loggedIn) {
     closeMentionSuggestions()
@@ -990,6 +1143,7 @@ function scheduleMentionRefresh(selectionStart?: number | null) {
   })
 }
 
+<<<<<<< HEAD
 function scheduleHashRefresh(selectionStart?: number | null) {
   window.requestAnimationFrame(() => {
     refreshHashSuggestions(selectionStart).catch(() => {})
@@ -1007,6 +1161,12 @@ function scheduleComposerSuggestionRefresh(selectionStart?: number | null) {
       .catch(() => {
         refreshMentionSuggestions(selectionStart).catch(() => {})
       })
+=======
+function scheduleComposerSuggestionRefresh(selectionStart?: number | null) {
+  window.requestAnimationFrame(() => {
+    if (refreshSlashSuggestions(selectionStart)) return
+    refreshMentionSuggestions(selectionStart).catch(() => {})
+>>>>>>> main
   })
 }
 
@@ -1043,6 +1203,7 @@ function applyMentionSuggestion(
   closeMentionSuggestions()
 }
 
+<<<<<<< HEAD
 function applyHashSuggestion(
   suggestion: HashSuggestionOption,
   options?: { browseChildren?: boolean },
@@ -1072,6 +1233,8 @@ function applyHashSuggestion(
   closeHashSuggestions()
 }
 
+=======
+>>>>>>> main
 function applySlashSuggestion(
   suggestion: SlashSuggestionOption,
   options?: { browseChildren?: boolean },
@@ -1102,6 +1265,7 @@ function moveMentionHighlight(offset: number) {
   scrollMentionOptionIntoView(nextIndex)
 }
 
+<<<<<<< HEAD
 function moveHashHighlight(offset: number) {
   if (!hashSuggestions.value.length) return
   const nextIndex =
@@ -1111,6 +1275,8 @@ function moveHashHighlight(offset: number) {
   scrollHashOptionIntoView(nextIndex)
 }
 
+=======
+>>>>>>> main
 function moveSlashHighlight(offset: number) {
   if (!slashSuggestions.value.length) return
   const nextIndex =
@@ -1156,6 +1322,7 @@ function handleComposerKeydown(event: KeyboardEvent) {
     }
   }
 
+<<<<<<< HEAD
   if (hashOpen.value) {
     if (event.key === 'ArrowDown' && hashSuggestions.value.length) {
       skipNextMentionCursorSync = true
@@ -1189,6 +1356,8 @@ function handleComposerKeydown(event: KeyboardEvent) {
     }
   }
 
+=======
+>>>>>>> main
   if (mentionOpen.value) {
     if (event.key === 'ArrowDown' && mentionSuggestions.value.length) {
       skipNextMentionCursorSync = true
@@ -1239,9 +1408,12 @@ function handleComposerCursorChange(event?: Event) {
 
 function invalidateMentionDirectoryCache() {
   mentionDirectoryCache.clear()
+<<<<<<< HEAD
   if (hashOpen.value) {
     scheduleHashRefresh()
   }
+=======
+>>>>>>> main
   if (mentionOpen.value) {
     scheduleMentionRefresh()
   }
@@ -1252,6 +1424,7 @@ function isFileDrag(event: DragEvent) {
   return types.includes('Files')
 }
 
+<<<<<<< HEAD
 function getPathBasename(targetPath: string) {
   const normalized = String(targetPath || '').replace(/\\/g, '/')
   const segments = normalized.split('/').filter(Boolean)
@@ -1351,6 +1524,8 @@ function findUnsupportedAttachments(attachments: ComposerAttachment[]) {
   return attachments.filter((attachment) => attachment.type === 'image')
 }
 
+=======
+>>>>>>> main
 async function extractDroppedLocalPaths(event: DragEvent) {
   const items = Array.from(event.dataTransfer?.items || [])
   const directoryKeys = new Set<string>()
@@ -1374,9 +1549,12 @@ async function extractDroppedLocalPaths(event: DragEvent) {
 
 async function uploadLocalPaths(localPaths: string[]) {
   if (!props.workspace.remoteInstanceId || !localPaths.length) return
+<<<<<<< HEAD
   const { uploadablePaths, skippedImageNames } = filterUploadableLocalPaths(localPaths)
   notifySkippedImageUploads(skippedImageNames)
   if (!uploadablePaths.length) return
+=======
+>>>>>>> main
   uploading.value = true
   try {
     const targetDir = deriveRemoteUploadDir(
@@ -1405,6 +1583,7 @@ async function uploadLocalPaths(localPaths: string[]) {
 function resetDropzone() {
   dropzoneDepth = 0
   dropzoneActive.value = false
+<<<<<<< HEAD
 }
 
 function clipboardIncludesImageData(event: ClipboardEvent) {
@@ -2052,6 +2231,336 @@ async function handleAttachmentClick(attachment: ComposerAttachment) {
   await downloadAttachment(attachment)
 }
 
+=======
+}
+
+function handleComposerDragEnter(event: DragEvent) {
+  if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
+  event.preventDefault()
+  dropzoneDepth += 1
+  dropzoneActive.value = true
+}
+
+function handleComposerDragOver(event: DragEvent) {
+  if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  dropzoneActive.value = true
+}
+
+function handleComposerDragLeave(event: DragEvent) {
+  if (!isFileDrag(event)) return
+  event.preventDefault()
+  dropzoneDepth = Math.max(0, dropzoneDepth - 1)
+  if (dropzoneDepth === 0) {
+    dropzoneActive.value = false
+  }
+}
+
+async function handleComposerDrop(event: DragEvent) {
+  if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
+  event.preventDefault()
+  resetDropzone()
+  const localPaths = await extractDroppedLocalPaths(event)
+  if (!localPaths.length) {
+    message.warning('当前只支持拖入本地文件，文件夹请先展开后拖入具体文件')
+    return
+  }
+  await uploadLocalPaths(localPaths)
+}
+
+async function resolveMentionAttachments(text: string) {
+  const paths = extractMentionedRemotePaths(text)
+  if (!paths.length || !props.workspace.remoteInstanceId) return []
+
+  const attachments: Array<{
+    type: 'image' | 'file'
+    name: string
+    path: string
+    size: number
+    mimeType?: string | null
+  }> = []
+
+  for (const path of paths) {
+    const slashIndex = path.lastIndexOf('/')
+    const directory = slashIndex >= 0 ? path.slice(0, slashIndex) : ''
+    const targetName = slashIndex >= 0 ? path.slice(slashIndex + 1) : path
+    if (!targetName) continue
+
+    try {
+      const entries = await ensureMentionDirectoryEntries(directory)
+      const entry = entries.find((item) => item.relativePath === path || item.name === targetName)
+      if (!entry || entry.isDir) continue
+      attachments.push({
+        type: 'file',
+        name: entry.name,
+        path: entry.relativePath,
+        size: entry.size,
+      })
+    } catch {
+      // Ignore unresolved mention paths so free text remains usable.
+    }
+  }
+
+  return attachments
+}
+
+async function loadRemoteSessions() {
+  remoteSessions.value = await desktopApi.cloud.listChatSessions(
+    props.workspace.remoteInstanceId || '',
+  )
+  localSessions.value = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
+    (item) => item.backendSessionKey,
+  )
+
+  const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, localSessions.value)
+  const currentExists = remoteSessions.value.some((item) => item.sessionKey === currentSessionKey.value)
+  if (!currentExists) {
+    setCurrentSessionKeySilently(
+      (restoredKey && remoteSessions.value.some((item) => item.sessionKey === restoredKey)
+        ? restoredKey
+        : remoteSessions.value[0]?.sessionKey) || '',
+    )
+  }
+  syncSelectedSession()
+}
+
+async function loadRemoteInstanceModels() {
+  if (!props.workspace.remoteInstanceId) {
+    remoteInstanceModels.value = []
+    currentModelFullName.value = null
+    remoteModelError.value = ''
+    return
+  }
+  loadingModels.value = true
+  remoteModelError.value = ''
+  try {
+    const bindings = await desktopApi.cloud.listRemoteInstanceModels(
+      props.workspace.remoteInstanceId,
+    )
+    remoteInstanceModels.value = bindings.filter((item) => item.fullName)
+    const rememberedModel =
+      props.initialModelFullName &&
+      remoteInstanceModels.value.some((item) => item.fullName === props.initialModelFullName)
+        ? props.initialModelFullName
+        : null
+    const fallbackModel =
+      rememberedModel ||
+      remoteInstanceModels.value.find((item) => item.isDefault)?.fullName ||
+      remoteInstanceModels.value[0]?.fullName ||
+      null
+    if (
+      !currentModelFullName.value ||
+      !remoteInstanceModels.value.some((item) => item.fullName === currentModelFullName.value)
+    ) {
+      currentModelFullName.value = fallbackModel
+    }
+  } catch (error) {
+    remoteInstanceModels.value = []
+    currentModelFullName.value = null
+    remoteModelError.value =
+      error instanceof Error ? error.message : '加载远程实例模型失败'
+  } finally {
+    loadingModels.value = false
+  }
+}
+
+async function loadRemoteMessages() {
+  if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
+    chatMessages.value = []
+    syncSelectedSession()
+    return
+  }
+  chatMessages.value = await desktopApi.cloud.listChatMessages(
+    props.workspace.remoteInstanceId,
+    currentSessionKey.value,
+  )
+  localSessions.value = await desktopApi.sessions.list(props.workspace.workspaceId)
+  syncSelectedSession()
+  scrollToBottom(true)
+}
+
+function clearReplyTimers() {
+  if (slowReplyTimer != null) {
+    window.clearTimeout(slowReplyTimer)
+    slowReplyTimer = null
+  }
+  if (replyPollTimer != null) {
+    window.clearInterval(replyPollTimer)
+    replyPollTimer = null
+  }
+}
+
+function hasReplyAfterPending(messages = chatMessages.value) {
+  if (!pendingReplyMessageId.value || !pendingReplySessionKey.value) return false
+  if (currentSessionKey.value !== pendingReplySessionKey.value) return false
+  const pendingIndex = messages.findIndex((item) => item.messageId === pendingReplyMessageId.value)
+  if (pendingIndex < 0) return false
+  return messages.slice(pendingIndex + 1).some((item) => item.role === 'assistant')
+}
+
+function finishReplyWait() {
+  clearReplyTimers()
+  awaitingRemoteReply.value = false
+  slowRemoteReply.value = false
+  pendingReplyMessageId.value = null
+  pendingReplySessionKey.value = null
+}
+
+function beginReplyWait(messageId: string) {
+  clearReplyTimers()
+  pendingReplyMessageId.value = messageId
+  pendingReplySessionKey.value = currentSessionKey.value
+  awaitingRemoteReply.value = true
+  slowRemoteReply.value = false
+  slowReplyTimer = window.setTimeout(() => {
+    slowRemoteReply.value = true
+  }, 15000)
+  replyPollTimer = window.setInterval(async () => {
+    if (!props.workspace.remoteInstanceId || !currentSessionKey.value) return
+    try {
+      await loadRemoteMessages()
+      if (hasReplyAfterPending()) {
+        finishReplyWait()
+        await loadRemoteSessions()
+      }
+    } catch {
+      // Keep polling until the remote reply lands or the workspace changes.
+    }
+  }, 4000)
+}
+
+async function refresh() {
+  const shouldBlock = !remoteSessions.value.length && !chatMessages.value.length && !liveRemoteReply.value
+  if (shouldBlock) {
+    loading.value = true
+  } else {
+    refreshing.value = true
+  }
+  try {
+    cloudSession.value = await desktopApi.cloud.getSession()
+    if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
+      await Promise.all([
+        loadRemoteSessions(),
+        loadRemoteInstanceModels(),
+      ])
+      if (currentSessionKey.value) {
+        await loadRemoteMessages()
+      } else {
+        chatMessages.value = []
+      }
+    } else {
+      remoteInstanceModels.value = []
+      currentModelFullName.value = null
+      remoteModelError.value = ''
+      syncSelectedSession()
+    }
+  } finally {
+    loading.value = false
+    refreshing.value = false
+  }
+}
+
+async function startStream(sessionKey = currentSessionKey.value) {
+  if (!props.workspace.remoteInstanceId || !sessionKey) return
+  await desktopApi.cloud.stopChatStream(streamChannelId)
+  streamStatus.value = 'connecting'
+  liveRemoteReply.value = ''
+  await desktopApi.cloud.startChatStream(
+    props.workspace.remoteInstanceId,
+    sessionKey,
+    streamChannelId,
+  )
+}
+
+async function sendMessage() {
+  if (!props.workspace.remoteInstanceId) return
+  if (awaitingRemoteReply.value) {
+    message.warning('上一条远程消息还在处理中，请等待当前回复返回')
+    return
+  }
+  const content = composer.value.trim()
+  const slashMode = content.startsWith('/')
+  const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
+  if (slashMode && pendingAttachments.value.length) {
+    message.warning('Slash 命令不能和附件一起发送，请先移除附件')
+    return
+  }
+  const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
+  const attachments = [...pendingAttachments.value, ...autoMentionAttachments].filter(
+    (attachment, index, list) => list.findIndex((item) => item.path === attachment.path) === index,
+  )
+  if (!content && attachments.length === 0) return
+  sending.value = true
+  closeSlashSuggestions()
+  closeMentionSuggestions()
+  try {
+    const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
+    if (!currentSessionKey.value) {
+      setCurrentSessionKeySilently(sessionKey)
+    }
+    await startStream(sessionKey)
+    const result = await desktopApi.cloud.sendChatMessage({
+      instanceId: props.workspace.remoteInstanceId,
+      sessionKey,
+      message: content || '（发送了附件）',
+      model: slashMode ? null : currentModelFullName.value,
+      attachments,
+    })
+    composer.value = ''
+    pendingAttachments.value = []
+    if (slashSelectedModel) {
+      currentModelFullName.value = slashSelectedModel
+    }
+    setCurrentSessionKeySilently(result.sessionKey)
+    beginReplyWait(result.messageId)
+    await loadRemoteSessions()
+    await loadRemoteMessages()
+    if (hasReplyAfterPending()) {
+      finishReplyWait()
+    }
+  } catch (error) {
+    finishReplyWait()
+    message.error(error instanceof Error ? error.message : '发送失败')
+  } finally {
+    sending.value = false
+  }
+}
+
+function startNewSession() {
+  finishReplyWait()
+  setCurrentSessionKeySilently('')
+  chatMessages.value = []
+  liveRemoteReply.value = ''
+  streamStatus.value = 'idle'
+  syncSelectedSession()
+}
+
+async function uploadLocalFiles() {
+  if (!props.workspace.remoteInstanceId) return
+  const localPaths = await desktopApi.app.selectFiles()
+  if (!localPaths.length) return
+  await uploadLocalPaths(localPaths)
+}
+
+async function downloadAttachment(attachment: {
+  path: string
+  name: string
+}) {
+  if (!props.workspace.remoteInstanceId) return
+  const targetDir = await desktopApi.app.selectDirectory()
+  if (!targetDir) return
+  const result = await desktopApi.cloud.downloadFile(
+    props.workspace.remoteInstanceId,
+    attachment.path,
+    targetDir,
+  )
+  message.success(`已下载到 ${result.savedTo}`)
+}
+
+>>>>>>> main
 function removeAttachment(targetPath: string) {
   pendingAttachments.value = pendingAttachments.value.filter((item) => item.path !== targetPath)
 }
@@ -2115,6 +2624,7 @@ async function confirmDeleteSession() {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) return
   deletingSession.value = true
   try {
+<<<<<<< HEAD
     await desktopApi.cloud.deleteChatSession(
       props.workspace.remoteInstanceId,
       currentSessionKey.value,
@@ -2175,6 +2685,61 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     scrollToBottom()
     return
   }
+=======
+    await desktopApi.cloud.deleteChatSession(
+      props.workspace.remoteInstanceId,
+      currentSessionKey.value,
+    )
+    deleteSessionVisible.value = false
+    startNewSession()
+    await loadRemoteSessions()
+    message.success('远程会话已删除')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '删除远程会话失败')
+  } finally {
+    deletingSession.value = false
+  }
+}
+
+async function exportHandoff() {
+  if (!currentLocalSession.value) {
+    message.error('当前远程会话尚未同步到本地索引，先刷新一次消息')
+    return
+  }
+  const summary =
+    chatMessages.value
+      .filter((item) => item.role === 'assistant')
+      .slice(-1)[0]?.content || '远程会话交接摘要'
+  const result = await desktopApi.handoff.export({
+    workspaceId: props.workspace.workspaceId,
+    sessionId: currentLocalSession.value.sessionId,
+    title: currentLocalSession.value.title || '远程会话交接',
+    summary,
+    nextSteps: [
+      '确认远程实例当前状态是否稳定。',
+      '检查本次会话涉及的远程文件是否已保存。',
+      '如需继续执行，请在同一远程会话中继续。',
+    ],
+    messageIds: chatMessages.value.map((item) => item.messageId),
+    artifactIds: [],
+  })
+  message.success(`交接包已导出到 ${result.outputDir}`)
+}
+
+function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0]>[0]) {
+  if (event.channelId !== streamChannelId) return
+  if (event.type === 'connected') {
+    streamStatus.value = 'connected'
+    return
+  }
+  if (event.type === 'token') {
+    liveRemoteReply.value += String(
+      event.payload.delta || event.payload.content || event.payload.text || '',
+    )
+    scrollToBottom()
+    return
+  }
+>>>>>>> main
   if (event.type === 'message') {
     const attachments = Array.isArray(event.payload.attachments)
       ? event.payload.attachments.map((attachment) => ({
@@ -2202,24 +2767,46 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
       assistantAttachmentCount: attachments.length,
     })
     liveRemoteReply.value = ''
+<<<<<<< HEAD
     streamStatus.value = 'connected'
     if (hasReplyAfterPending()) {
       finishReplyWait()
     }
     void loadRemoteMessages().catch(() => {})
     void loadRemoteSessions().catch(() => {})
+=======
+    streamStatus.value = 'idle'
+    loadRemoteMessages()
+      .then(() => {
+        if (hasReplyAfterPending()) {
+          finishReplyWait()
+        }
+      })
+      .catch(() => {})
+    loadRemoteSessions().catch(() => {})
+>>>>>>> main
     return
   }
   if (event.type === 'error') {
     streamStatus.value = 'error'
+<<<<<<< HEAD
     completeRemoteReplyPerf('reply.error', {
       source: 'stream',
       error: String(event.payload.message || 'remote_stream_error'),
     })
+=======
+>>>>>>> main
     finishReplyWait()
     message.error(String(event.payload.message || '远程消息流异常'))
   }
 }
+
+watch(
+  () => composer.value,
+  () => {
+    scheduleComposerSuggestionRefresh()
+  },
+)
 
 watch(
   () => composer.value,
@@ -2237,7 +2824,10 @@ watch(
       if (!sessionKey) {
         finishReplyWait()
         chatMessages.value = []
+<<<<<<< HEAD
         loadedMessageSessionKey.value = ''
+=======
+>>>>>>> main
         liveRemoteReply.value = ''
         streamStatus.value = 'idle'
         desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
@@ -2260,11 +2850,14 @@ watch(
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
       return
     }
+<<<<<<< HEAD
     if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
       chatMessages.value = []
       loadedMessageSessionKey.value = ''
     }
     liveRemoteReply.value = ''
+=======
+>>>>>>> main
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     streamStatus.value = 'idle'
     loadRemoteMessages().catch(() => {})
@@ -2285,7 +2878,10 @@ watch(
     remoteSessions.value = []
     localSessions.value = []
     chatMessages.value = []
+<<<<<<< HEAD
     loadedMessageSessionKey.value = ''
+=======
+>>>>>>> main
     currentModelFullName.value = null
     remoteInstanceModels.value = []
     remoteModelError.value = ''
@@ -2293,7 +2889,10 @@ watch(
     resetDropzone()
     mentionDirectoryCache.clear()
     closeSlashSuggestions()
+<<<<<<< HEAD
     closeHashSuggestions()
+=======
+>>>>>>> main
     closeMentionSuggestions()
     liveRemoteReply.value = ''
     composer.value = ''
@@ -2305,6 +2904,7 @@ watch(
       .finally(() => {
         refresh().catch(() => {})
       })
+<<<<<<< HEAD
   },
   { immediate: true },
 )
@@ -2328,12 +2928,25 @@ onMounted(() => {
   syncCollaborateSidebarWidth(context.workspaceState.value?.collaborateSidebarWidth)
 })
 
+=======
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  unsubscribeCloud = desktopApi.cloud.onEvent(handleCloudEvent)
+})
+
+>>>>>>> main
 onBeforeUnmount(() => {
   unsubscribeCloud?.()
   clearReplyTimers()
   resetDropzone()
   mentionDirectoryCache.clear()
+<<<<<<< HEAD
   closeHashSuggestions()
+=======
+>>>>>>> main
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
   window.removeEventListener('pointermove', handleCollaborateResizeMove)
   window.removeEventListener('pointerup', finishCollaborateResize)
@@ -2389,6 +3002,7 @@ onBeforeUnmount(() => {
         </NButton>
       </div>
     </NAlert>
+<<<<<<< HEAD
 
     <div
       ref="collaborateSplitRef"
@@ -2398,6 +3012,11 @@ onBeforeUnmount(() => {
         class="flex shrink-0 flex-col bg-[rgba(246,241,234,0.65)]"
         :style="{ width: `${collaborateSidebarWidth}px` }"
       >
+=======
+
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <div class="flex w-[220px] shrink-0 flex-col border-r border-[var(--desktop-border)] bg-[rgba(246,241,234,0.65)]">
+>>>>>>> main
         <div class="flex items-center justify-between px-3 py-3">
           <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
         </div>
@@ -2489,6 +3108,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+<<<<<<< HEAD
       <div
         class="group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
         :class="resizingCollaborateSidebar ? 'bg-[rgba(36,31,28,0.04)]' : ''"
@@ -2510,11 +3130,18 @@ onBeforeUnmount(() => {
         />
       </div>
 
+=======
+>>>>>>> main
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div ref="messageViewportRef" class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4">
           <NSpin :show="loading">
             <NEmpty
               v-if="!chatMessages.length && !liveRemoteReply"
+<<<<<<< HEAD
+              description="发送一条消息开始远程协作"
+              class="mt-10"
+            />
+=======
               description="发送一条消息开始远程协作"
               class="mt-10"
             />
@@ -2524,6 +3151,86 @@ onBeforeUnmount(() => {
               class="mb-4"
               :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
+              <div
+                class="max-w-[88%] rounded-2xl px-3 py-3 text-sm sm:max-w-[78%]"
+                :class="
+                  item.role === 'user'
+                    ? 'bg-[var(--desktop-brand)] text-white'
+                    : 'border border-[var(--desktop-border)] bg-[var(--desktop-panel)] text-[var(--desktop-text)]'
+                "
+              >
+                <div
+                  class="prose prose-sm max-w-none"
+                  :class="item.role === 'user' ? 'prose-invert' : ''"
+                  v-html="renderMarkdown(item.content)"
+                />
+                <div
+                  v-if="item.attachments?.length"
+                  class="mt-3 flex flex-col gap-2"
+                >
+                  <button
+                    v-for="attachment in item.attachments"
+                    :key="`${item.messageId}:${attachment.path}`"
+                    type="button"
+                    class="rounded-xl border border-current/10 px-3 py-2 text-left text-xs opacity-90 transition hover:opacity-100"
+                    @click="downloadAttachment(attachment)"
+                  >
+                    <div class="font-medium">{{ attachment.name }}</div>
+                    <div class="mt-1 opacity-70">{{ attachment.path }}</div>
+                  </button>
+                </div>
+                <div class="mt-2 text-xs opacity-60">{{ formatTime(item.createdAt) }}</div>
+              </div>
+            </div>
+            <div v-if="liveRemoteReply" class="mb-4">
+              <div class="max-w-[88%] rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-[var(--desktop-text)] sm:max-w-[78%]">
+                <div class="prose prose-sm max-w-none" v-html="renderMarkdown(liveRemoteReply)" />
+              </div>
+            </div>
+            <div ref="messageEndRef" class="h-px w-full" />
+          </NSpin>
+        </div>
+
+        <div
+          class="relative border-t border-[var(--desktop-border)] px-4 py-3"
+          @dragenter="handleComposerDragEnter"
+          @dragover="handleComposerDragOver"
+          @dragleave="handleComposerDragLeave"
+          @drop="handleComposerDrop"
+        >
+          <div
+            v-if="dropzoneActive"
+            class="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-[24px] border-2 border-dashed border-[rgba(90,164,105,0.55)] bg-[rgba(90,164,105,0.12)] text-sm font-medium text-[var(--desktop-text)] backdrop-blur-sm"
+          >
+            拖动到这里即可上传本地文件
+          </div>
+          <NAlert v-if="remoteModelError" type="warning" class="mb-3">
+            {{ remoteModelError }}
+          </NAlert>
+          <NAlert
+            v-else-if="cloudSession?.loggedIn && !loadingModels && !modelOptions.length"
+            type="warning"
+            class="mb-3"
+          >
+            这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
+          </NAlert>
+          <div v-if="pendingAttachments.length" class="mb-3 flex flex-wrap gap-2">
+            <NTag
+              v-for="attachment in pendingAttachments"
+              :key="attachment.path"
+              closable
+              @close="removeAttachment(attachment.path)"
+            >
+              {{ attachment.name }}
+            </NTag>
+          </div>
+          <div ref="composerFieldRef" class="relative">
+>>>>>>> main
+            <div
+              v-if="slashOpen"
+              class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
+            >
+<<<<<<< HEAD
               <div
                 class="max-w-[88%] rounded-2xl px-3 py-3 text-sm sm:max-w-[78%]"
                 :class="
@@ -2563,9 +3270,17 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="mt-2 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
                   </button>
+=======
+              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
+                <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
+                  Slash Commands
                 </div>
-                <div class="mt-2 text-xs opacity-60">{{ formatTime(item.createdAt) }}</div>
+                <div class="text-xs text-[var(--desktop-soft)]">
+                  {{ slashScope === 'model' ? '当前实例模型' : '当前远程实例' }}
+>>>>>>> main
+                </div>
               </div>
+<<<<<<< HEAD
             </div>
             <div v-if="liveRemoteReply" class="mb-4">
               <div class="max-w-[88%] rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-[var(--desktop-text)] sm:max-w-[78%]">
@@ -2623,6 +3338,9 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
+=======
+
+>>>>>>> main
               <div
                 v-if="slashSuggestions.length"
                 ref="slashListRef"
@@ -2677,6 +3395,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div
+<<<<<<< HEAD
               v-if="hashOpen"
               class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
             >
@@ -2743,6 +3462,8 @@ onBeforeUnmount(() => {
             </div>
 
             <div
+=======
+>>>>>>> main
               v-if="mentionOpen"
               class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
             >
@@ -2812,7 +3533,11 @@ onBeforeUnmount(() => {
               v-model:value="composer"
               type="textarea"
               :autosize="{ minRows: 2, maxRows: 5 }"
+<<<<<<< HEAD
               placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
+=======
+              placeholder="输入消息。支持 / OpenClaw 命令、@ 工作区文件、上传本地文件，或直接拖入文件。"
+>>>>>>> main
               @keydown="handleComposerKeydown"
               @keyup="handleComposerCursorChange"
               @click="handleComposerCursorChange"
@@ -2821,6 +3546,19 @@ onBeforeUnmount(() => {
             />
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-2">
+<<<<<<< HEAD
+=======
+            <NSelect
+              v-model:value="currentModelFullName"
+              :options="modelOptions"
+              :loading="loadingModels"
+              :disabled="!modelOptions.length"
+              size="small"
+              filterable
+              class="min-w-[220px] flex-1 sm:max-w-[320px] sm:flex-none"
+              placeholder="选择聊天模型"
+            />
+>>>>>>> main
             <NButton
               size="small"
               quaternary
@@ -2831,7 +3569,11 @@ onBeforeUnmount(() => {
               @click="uploadLocalFiles"
             >
               <template #icon>
+<<<<<<< HEAD
                 <DesktopIcon name="paperclip" :size="15" />
+=======
+                <DesktopIcon name="upload" :size="15" />
+>>>>>>> main
               </template>
             </NButton>
             <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
@@ -2861,6 +3603,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+<<<<<<< HEAD
 
     <DesktopConfirmModal
       v-model:show="deleteSessionVisible"
@@ -2961,3 +3704,16 @@ onBeforeUnmount(() => {
   border: 0;
 }
 </style>
+=======
+
+    <DesktopConfirmModal
+      v-model:show="deleteSessionVisible"
+      title="删除远程会话"
+      message="删除后将移除当前远程会话索引，无法在桌面端继续恢复。"
+      confirm-text="确认删除"
+      danger
+      @confirm="confirmDeleteSession"
+    />
+  </div>
+</template>
+>>>>>>> main
