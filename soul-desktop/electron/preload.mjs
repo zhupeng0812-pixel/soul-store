@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
     saveClipboardImage: () => ipcRenderer.invoke('desktop:app:save-clipboard-image'),
     openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
+    openExternal: (targetUrl) => ipcRenderer.invoke('desktop:app:open-external', targetUrl),
     revealPath: (targetPath) => ipcRenderer.invoke('desktop:app:reveal-path', targetPath),
     exportDiagnostics: () => ipcRenderer.invoke('desktop:app:export-diagnostics'),
     minimizeWindow: () => ipcRenderer.invoke('desktop:app:window-minimize'),
@@ -105,6 +106,8 @@ contextBridge.exposeInMainWorld('desktop', {
     getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),
     listAppSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-app-skills', instanceId),
     listRuntimeSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-runtime-skills', instanceId),
+    updateRuntimeSkill: (instanceId, slug, payload) =>
+      ipcRenderer.invoke('desktop:cloud:update-runtime-skill', instanceId, slug, payload),
     listFiles: (instanceId, relativePath = '') => ipcRenderer.invoke('desktop:cloud:list-files', instanceId, relativePath),
     readFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:read-file', instanceId, relativePath),
     writeFile: (instanceId, relativePath, content) => ipcRenderer.invoke('desktop:cloud:write-file', instanceId, relativePath, content),

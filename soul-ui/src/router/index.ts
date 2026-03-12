@@ -3,6 +3,16 @@ import { ensureAccessToken, getRefreshToken } from '../api/client'
 import AppLayout from '../components/layout/AppLayout.vue'
 import { getDefaultHomePath, isAdmin } from '../utils/permission'
 
+const DINGTALK_BRIDGE_STATE_PREFIXES = ['soulstore-desktop:', 'soulstore-mobile:'] as const
+
+export function isDingtalkBridgeCallbackQuery(query: Record<string, unknown>): boolean {
+  const authCode = typeof query.authCode === 'string' ? query.authCode : null
+  const code = typeof query.code === 'string' ? query.code : null
+  const state = typeof query.state === 'string' ? query.state : null
+  if (!(authCode || code) || !state) return false
+  return DINGTALK_BRIDGE_STATE_PREFIXES.some((prefix) => state.startsWith(prefix))
+}
+
 const routes = [
   {
     path: '/introduce',
@@ -95,6 +105,7 @@ router.beforeEach(async (to) => {
   const hasToken = !!getRefreshToken()
   if (to.meta.public) {
     if (!to.meta.redirectIfAuth) return true
+    if (isDingtalkBridgeCallbackQuery(to.query)) return true
     if (!hasToken) return true
     const user = await resolveCurrentUser()
     if (!user) return true

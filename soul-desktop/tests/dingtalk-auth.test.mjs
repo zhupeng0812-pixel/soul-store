@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  buildDingtalkAuthorizeUrl,
   buildDingtalkState,
   isLikelyQrExpiredMessage,
   parseDingtalkState,
@@ -24,6 +25,24 @@ test('parseDingtalkState rejects invalid payloads', () => {
   assert.equal(parseDingtalkState(''), null)
   assert.equal(parseDingtalkState('other:abc'), null)
   assert.equal(parseDingtalkState('soulstore:not-valid-base64'), null)
+})
+
+test('buildDingtalkAuthorizeUrl encodes redirect and state for browser auth flow', () => {
+  const url = buildDingtalkAuthorizeUrl({
+    appKey: 'ding-test-app',
+    redirectUri: 'https://soul.example.com/auth/dingtalk',
+    state: 'soulstore-desktop:test-state',
+  })
+  const parsed = new URL(url)
+
+  assert.equal(parsed.origin, 'https://login.dingtalk.com')
+  assert.equal(parsed.pathname, '/oauth2/auth')
+  assert.equal(parsed.searchParams.get('client_id'), 'ding-test-app')
+  assert.equal(parsed.searchParams.get('redirect_uri'), 'https://soul.example.com/auth/dingtalk')
+  assert.equal(parsed.searchParams.get('state'), 'soulstore-desktop:test-state')
+  assert.equal(parsed.searchParams.get('scope'), 'openid')
+  assert.equal(parsed.searchParams.get('response_type'), 'code')
+  assert.equal(parsed.searchParams.get('prompt'), 'consent')
 })
 
 test('isLikelyQrExpiredMessage detects common expiry markers', () => {

@@ -293,6 +293,7 @@ export interface DesktopDingtalkDesktopLoginStart {
   state: string | null
   pollToken: string | null
   redirect: string
+  authUrl: string | null
   expiresAt: string | null
 }
 
@@ -448,6 +449,7 @@ export interface DesktopRemoteAppSkillEntry {
   slug: string
   path: string
   updatedAt?: string | null
+  description?: string | null
 }
 
 export interface DesktopRemoteAppSkillList {
@@ -493,6 +495,7 @@ export interface DesktopRemoteRuntimeSkillEntry {
   slug: string
   path: string
   updatedAt?: string | null
+  description?: string | null
   enabled: boolean
   config: Record<string, unknown>
   platformInstall?: DesktopRemoteRuntimeSkillPlatformInstall | null
@@ -516,6 +519,11 @@ export interface DesktopRemoteRuntimeSkillList {
   configError?: string | null
   entries: DesktopRemoteRuntimeSkillEntry[]
   mismatches: DesktopRemoteRuntimeSkillMismatch[]
+}
+
+export interface DesktopRemoteRuntimeSkillUpdatePayload {
+  enabled?: boolean
+  config?: Record<string, unknown>
 }
 
 export interface DesktopCloudEvent {
@@ -582,6 +590,7 @@ export interface DesktopBridge {
     selectFiles(): Promise<string[]>
     saveClipboardImage(): Promise<string | null>
     openPath(targetPath: string): Promise<string>
+    openExternal(targetUrl: string): Promise<void>
     revealPath(targetPath: string): Promise<void>
     exportDiagnostics(): Promise<string>
     minimizeWindow(): Promise<{ ok: true }>
@@ -723,6 +732,11 @@ export interface DesktopBridge {
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
     listAppSkills(instanceId: string): Promise<DesktopRemoteAppSkillList>
     listRuntimeSkills(instanceId: string): Promise<DesktopRemoteRuntimeSkillList>
+    updateRuntimeSkill(
+      instanceId: string,
+      slug: string,
+      payload: DesktopRemoteRuntimeSkillUpdatePayload,
+    ): Promise<DesktopRemoteRuntimeSkillEntry>
     listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>
     writeFile(instanceId: string, relativePath: string, content: string): Promise<{ ok: true }>

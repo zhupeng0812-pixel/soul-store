@@ -62,11 +62,13 @@ async def test_list_instance_app_skills_returns_container_dirs(
                             "slug": "beta",
                             "path": "/app/skills/beta",
                             "updated_at": "2026-03-12T10:00:00.000Z",
+                            "description": "Beta skill description",
                         },
                         {
                             "slug": "alpha",
                             "path": "/app/skills/alpha",
                             "updated_at": "2026-03-12T09:00:00.000Z",
+                            "description": "Alpha skill description",
                         },
                     ],
                 }
@@ -83,6 +85,7 @@ async def test_list_instance_app_skills_returns_container_dirs(
     assert data["root"] == "/app/skills"
     assert data["root_exists"] is True
     assert [item["slug"] for item in data["entries"]] == ["beta", "alpha"]
+    assert data["entries"][0]["description"] == "Beta skill description"
     assert "docker exec openclaw-" in captured["command"]
     assert "/app/skills" in captured["command"]
 
@@ -183,11 +186,13 @@ async def test_list_instance_runtime_skills_merges_runtime_and_platform_state(
                                 "slug": skill["slug"],
                                 "path": f"/app/skills/{skill['slug']}",
                                 "updated_at": "2026-03-12T10:00:00.000Z",
+                                "description": "Runtime managed skill",
                             },
                             {
                                 "slug": "manual-only",
                                 "path": "/app/skills/manual-only",
                                 "updated_at": "2026-03-12T09:00:00.000Z",
+                                "description": "Manual only description",
                             },
                         ],
                     }
@@ -238,12 +243,14 @@ async def test_list_instance_runtime_skills_merges_runtime_and_platform_state(
 
     managed_entry = next(item for item in data["entries"] if item["slug"] == skill["slug"])
     assert managed_entry["enabled"] is True
+    assert managed_entry["description"] == "Runtime managed skill"
     assert managed_entry["config"] == {"apiKey": "masked"}
     assert managed_entry["platform_install"]["id"] == installed["id"]
     assert managed_entry["platform_install"]["skill"]["slug"] == skill["slug"]
 
     manual_entry = next(item for item in data["entries"] if item["slug"] == "manual-only")
     assert manual_entry["enabled"] is False
+    assert manual_entry["description"] == "Manual only description"
     assert manual_entry["platform_install"] is None
 
 
@@ -323,4 +330,85 @@ async def test_list_instance_runtime_skills_reports_mismatch_when_platform_recor
     assert mismatch["enabled"] is True
     assert mismatch["config"] == {"region": "cn"}
     assert mismatch["platform_install"]["id"] == installed["id"]
+    assert "不存在该技能目录" in mismatch["reason"]
+
+
+@pytest.mark.asyncio
+async def test_update_instance_runtime_skill_enables_local_skill(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    captured: dict[str, object] = {}
+
+    async def fake_resolve_base_dir(db, ecs_id):
+        return "/opt/soulstore/instances"
+
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+        if "docker exec openclaw-" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "root": "/app/skills",
+                        "root_exists": True,
+                        "entries": [
+                            {
+                                "slug": "local-only",
+                                "path": "/app/skills/local-only",
+                                "updated_at": "2026-03-12T10:00:00.000Z",
+                                "description": "Local runtime skill",
+                            },
+                        ],
+                    }
+                ),
+                stderr="",
+                duration_ms=5,
+            )
+        if "openclaw.json" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "skills": {
+                            "entries": {
+                                "local-only": {
+                                    "enabled": False,
+                                    "config": {"region": "cn"},
+                                }
+                            }
+                        }
+                    }
+                ),
+                stderr="",
+                duration_ms=5,
+            )
+        raise AssertionError(f"unexpected command: {command}")
+
+    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config):
+        captured["config"] = config
+        return "/opt/soulstore/instances/runtime/config/openclaw.json", None
+
+    monkeypatch.setattr(openclaw_files, "_resolve_base_dir", fake_resolve_base_dir)
+    monkeypatch.setattr(openclaw_files.ssh_service, "execute_command", fake_execute_command)
+    monkeypatch.setattr(
+        openclaw_files,
+        "sync_effective_openclaw_config_to_remote",
+        fake_sync_effective_openclaw_config_to_remote,
+    )
+    monkeypatch.setattr(openclaw_files.bridge_pool, "is_connected", lambda instance_id: False)
+
+    resp = await client_with_auth.patch(
+        f"/api/v1/openclaw/{instance_id}/runtime-skills/local-only",
+        json={"enabled": True},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["slug"] == "local-only"
+    assert data["enabled"] is True
+    assert data["description"] == "Local runtime skill"
+    assert data["config"] == {"region": "cn"}
+    assert data["platform_install"] is None
+    assert captured["config"]["skills"]["entries"]["local-only"]["enabled"] is True
+    mismatch = {"reason": "平台安装记录存在，但 /app/skills 中不存在该技能目录。"}
     assert "不存在该技能目录" in mismatch["reason"]

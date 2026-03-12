@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
-from app.models.skill import InstanceSkill
+from app.models.skill import InstanceSkill, Skill
 from app.models.user import User
 from app.schemas.openclaw_runtime import (
     OpenClawAppSkillListResponse,
@@ -24,7 +24,9 @@ from app.schemas.openclaw_runtime import (
     OpenClawRuntimeSkillEntry,
     OpenClawRuntimeSkillListResponse,
     OpenClawRuntimeSkillMismatch,
+    OpenClawRuntimeSkillUpdateRequest,
 )
+from app.services.bridge_connection_pool import bridge_pool
 from app.services import openclaw_service as oc_svc
 from app.services import ssh_service
 from app.services.deploy_service import (
@@ -32,6 +34,7 @@ from app.services.deploy_service import (
     _resolve_base_dir,
     _short_id,
     _sidecar_host_port,
+    sync_effective_openclaw_config_to_remote,
 )
 
 router = APIRouter(prefix="/openclaw", tags=["openclaw-files"])
@@ -60,6 +63,23 @@ function emit(payload) {{
   process.stdout.write(JSON.stringify(payload));
 }}
 
+function parseDescription(content) {{
+  const normalized = String(content || "")
+    .replace(/^\\uFEFF/, "")
+    .replace(/\\r\\n/g, "\\n")
+    .replace(/\\r/g, "\\n");
+  const match = normalized.match(/^\\s*---\\s*\\n([\\s\\S]*?)\\n\\s*---(?:\\s*\\n|$)/);
+  if (!match) return null;
+  const lines = match[1].split("\\n");
+  for (const line of lines) {{
+    const desc = line.match(/^\\s*description\\s*:\\s*(.+?)\\s*$/);
+    if (!desc) continue;
+    const value = String(desc[1] || "").trim().replace(/^['"]|['"]$/g, "");
+    return value || null;
+  }}
+  return null;
+}}
+
 try {{
   let stat;
   try {{
@@ -83,10 +103,20 @@ try {{
     .map((entry) => {{
       const fullPath = `${{root}}/${{entry.name}}`;
       const entryStat = fs.statSync(fullPath);
+      let description = null;
+      const skillMdPath = `${{fullPath}}/SKILL.md`;
+      if (fs.existsSync(skillMdPath)) {{
+        try {{
+          description = parseDescription(fs.readFileSync(skillMdPath, "utf8"));
+        }} catch (error) {{
+          description = null;
+        }}
+      }}
       return {{
         slug: entry.name,
         path: fullPath,
         updated_at: new Date(entryStat.mtimeMs).toISOString(),
+        description,
       }};
     }})
     .sort((left, right) => left.slug.localeCompare(right.slug));
@@ -294,12 +324,12 @@ async def _inspect_instance_app_skills(
     return instance, OpenClawAppSkillListResponse.model_validate(payload)
 
 
-async def _load_remote_openclaw_config(
+async def _read_remote_openclaw_config(
     db: AsyncSession,
     instance,
-) -> tuple[str | None, bool, bool, str | None, str, dict[str, dict[str, Any]]]:
+) -> tuple[str | None, bool, bool, str | None, dict[str, Any]]:
     if not instance.ecs_id:
-        return None, False, False, "Instance has no ECS assigned", "main", {}
+        return None, False, False, "Instance has no ECS assigned", {}
 
     base_dir = await _resolve_base_dir(db, instance.ecs_id)
     config_path = f"{base_dir}/{instance.id}/config/openclaw.json"
@@ -312,23 +342,79 @@ async def _load_remote_openclaw_config(
     )
     if result.exit_code != 0:
         detail = (result.stderr or result.stdout or "command failed").strip()
-        return config_path, False, False, detail[:500], "main", {}
+        return config_path, False, False, detail[:500], {}
 
     raw_payload = result.stdout or ""
     trimmed = raw_payload.strip()
     if trimmed == OPENCLAW_CONFIG_MISSING_SENTINEL:
-        return config_path, False, False, None, "main", {}
+        return config_path, False, False, None, {}
     if not trimmed:
-        return config_path, True, False, "Remote openclaw.json is empty", "main", {}
+        return config_path, True, False, "Remote openclaw.json is empty", {}
 
     try:
         config_data = json.loads(trimmed)
     except json.JSONDecodeError:
-        return config_path, True, False, "Remote openclaw.json is not valid JSON", "main", {}
+        return config_path, True, False, "Remote openclaw.json is not valid JSON", {}
 
+    if not isinstance(config_data, dict):
+        return config_path, True, False, "Remote openclaw.json is not a JSON object", {}
+    return config_path, True, True, None, config_data
+
+
+async def _load_remote_openclaw_config(
+    db: AsyncSession,
+    instance,
+) -> tuple[str | None, bool, bool, str | None, str, dict[str, dict[str, Any]]]:
+    config_path, config_exists, config_loaded, config_error, config_data = await _read_remote_openclaw_config(
+        db,
+        instance,
+    )
+    if not config_loaded:
+        return config_path, config_exists, config_loaded, config_error, "main", {}
     current_agent_id = _extract_current_agent_id(config_data)
     runtime_entries = _extract_runtime_skill_entries(config_data)
-    return config_path, True, True, None, current_agent_id, runtime_entries
+    return config_path, config_exists, config_loaded, config_error, current_agent_id, runtime_entries
+
+
+def _upsert_runtime_skill_entry(
+    config_data: dict[str, Any],
+    slug: str,
+    *,
+    enabled: bool | None = None,
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    skills = config_data.get("skills")
+    if not isinstance(skills, dict):
+        skills = {}
+        config_data["skills"] = skills
+
+    entries = skills.get("entries")
+    if not isinstance(entries, dict):
+        entries = {}
+        skills["entries"] = entries
+
+    raw_entry = entries.get(slug)
+    entry_enabled = False
+    entry_config: dict[str, Any] = {}
+    if isinstance(raw_entry, bool):
+        entry_enabled = raw_entry
+    elif isinstance(raw_entry, dict):
+        entry_enabled = bool(raw_entry.get("enabled"))
+        raw_config = raw_entry.get("config")
+        if isinstance(raw_config, dict):
+            entry_config = raw_config
+
+    if enabled is not None:
+        entry_enabled = enabled
+    if config is not None:
+        entry_config = config
+
+    next_entry = {
+        "enabled": entry_enabled,
+        "config": entry_config,
+    }
+    entries[slug] = next_entry
+    return next_entry
 
 
 @router.get("/{instance_id}/files")
@@ -427,6 +513,7 @@ async def list_instance_runtime_skills(
                 slug=app_entry.slug,
                 path=app_entry.path,
                 updated_at=app_entry.updated_at,
+                description=app_entry.description,
                 enabled=bool(runtime_state.get("enabled")),
                 config=runtime_state.get("config") if isinstance(runtime_state.get("config"), dict) else {},
                 platform_install=(
@@ -462,6 +549,91 @@ async def list_instance_runtime_skills(
         config_error=config_error,
         entries=entries,
         mismatches=mismatches,
+    )
+
+
+@router.patch("/{instance_id}/runtime-skills/{slug}", response_model=OpenClawRuntimeSkillEntry)
+async def update_instance_runtime_skill(
+    instance_id: uuid.UUID,
+    slug: str,
+    body: OpenClawRuntimeSkillUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    normalized_slug = str(slug or "").strip()
+    if not normalized_slug:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Skill slug is required")
+
+    instance, app_skills = await _inspect_instance_app_skills(db, instance_id, current_user)
+    app_entry = next((entry for entry in app_skills.entries if entry.slug == normalized_slug), None)
+    if not app_entry:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Runtime skill not found in /app/skills")
+
+    config_path, config_exists, config_loaded, config_error, config_data = await _read_remote_openclaw_config(
+        db,
+        instance,
+    )
+    if not config_loaded:
+        detail = config_error or (
+            "Remote openclaw.json is missing" if not config_exists else "Remote openclaw.json is not ready"
+        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    updated_entry = _upsert_runtime_skill_entry(
+        config_data,
+        normalized_slug,
+        enabled=body.enabled,
+        config=body.config,
+    )
+    remote_path, remote_error = await sync_effective_openclaw_config_to_remote(db, instance, config_data)
+    if remote_error:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=remote_error)
+    if not remote_path:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Failed to sync runtime skill config")
+
+    instance_id_str = str(instance_id)
+    if bridge_pool.is_connected(instance_id_str):
+        try:
+            await bridge_pool.send_to_instance(
+                instance_id_str,
+                {
+                    "type": "event",
+                    "event": "skill.config",
+                    "slug": normalized_slug,
+                    "release_id": None,
+                    "enabled": bool(updated_entry.get("enabled")),
+                    "config": updated_entry.get("config") if isinstance(updated_entry.get("config"), dict) else {},
+                },
+            )
+        except Exception:
+            pass
+
+    result = await db.execute(
+        select(InstanceSkill)
+        .options(
+            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.release),
+        )
+        .join(Skill, InstanceSkill.skill_id == Skill.id)
+        .where(
+            InstanceSkill.instance_id == instance_id,
+            Skill.slug == normalized_slug,
+        )
+        .order_by(InstanceSkill.installed_at.desc())
+    )
+    platform_install = result.scalars().first()
+    return OpenClawRuntimeSkillEntry(
+        slug=app_entry.slug,
+        path=app_entry.path,
+        updated_at=app_entry.updated_at,
+        description=app_entry.description,
+        enabled=bool(updated_entry.get("enabled")),
+        config=updated_entry.get("config") if isinstance(updated_entry.get("config"), dict) else {},
+        platform_install=(
+            _platform_install_to_response(platform_install)
+            if platform_install
+            else None
+        ),
     )
 
 

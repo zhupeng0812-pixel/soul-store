@@ -52,6 +52,22 @@ export function buildDingtalkState({ orgId = null, redirect = '/' } = {}) {
 }
 
 /**
+ * @param {{ appKey: string, redirectUri: string, state: string }} payload
+ * @returns {string}
+ */
+export function buildDingtalkAuthorizeUrl({ appKey, redirectUri, state }) {
+  const params = new URLSearchParams({
+    redirect_uri: String(redirectUri || ''),
+    client_id: String(appKey || ''),
+    scope: 'openid',
+    response_type: 'code',
+    state: String(state || ''),
+    prompt: 'consent',
+  })
+  return `https://login.dingtalk.com/oauth2/auth?${params.toString()}`
+}
+
+/**
  * @param {unknown} raw
  * @returns {{ orgId: string | null, redirect: string } | null}
  */

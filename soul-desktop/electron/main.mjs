@@ -93,6 +93,7 @@ import {
   stopRemoteChatStream,
   uninstallRemoteSkill,
   updateRemoteInstanceSkill,
+  updateRemoteRuntimeSkill,
   uploadRemoteFiles,
   writeRemoteFile,
   deleteRemoteFile,
@@ -495,6 +496,7 @@ function registerHandlers() {
     return targetPath
   })
   ipcMain.handle('desktop:app:open-path', async (_event, targetPath) => shell.openPath(targetPath))
+  ipcMain.handle('desktop:app:open-external', async (_event, targetUrl) => shell.openExternal(targetUrl))
   ipcMain.handle('desktop:app:reveal-path', async (_event, targetPath) => shell.showItemInFolder(targetPath))
   ipcMain.handle('desktop:app:export-diagnostics', () => exportDiagnostics())
   ipcMain.handle('desktop:app:window-minimize', () => {
@@ -604,6 +606,9 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:list-app-skills', (_event, instanceId) => listRemoteAppSkills(instanceId))
   ipcMain.handle('desktop:cloud:list-runtime-skills', (_event, instanceId) =>
     listRemoteRuntimeSkills(instanceId),
+  )
+  ipcMain.handle('desktop:cloud:update-runtime-skill', (_event, instanceId, slug, payload) =>
+    updateRemoteRuntimeSkill(instanceId, slug, payload),
   )
   ipcMain.handle('desktop:cloud:list-files', (_event, instanceId, relativePath) => listRemoteFiles(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:read-file', (_event, instanceId, relativePath) => readRemoteFile(instanceId, relativePath))

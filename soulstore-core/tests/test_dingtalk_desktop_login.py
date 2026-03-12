@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from httpx import AsyncClient
@@ -12,6 +13,7 @@ from app.models.user import User
 from app.services.org_dingtalk_service import ResolvedDingtalkLoginConfig
 
 BASE = "/api/v1"
+DESKTOP_CALLBACK_URL = "https://soul.example.com/api/v1/auth/dingtalk/desktop/callback"
 
 
 def make_runtime_config() -> ResolvedDingtalkLoginConfig:
@@ -45,9 +47,13 @@ async def test_desktop_dingtalk_start_and_status(client: AsyncClient):
     assert start_response.status_code == 200, start_response.text
     start_data = start_response.json()
     assert start_data["app_key"] == "desktop-app-key"
-    assert start_data["redirect_uri"] == "https://soul.example.com/login"
+    assert start_data["redirect_uri"] == DESKTOP_CALLBACK_URL
     assert start_data["state"].startswith("soulstore-desktop:")
     assert start_data["poll_token"]
+    parsed_auth_url = urlparse(start_data["auth_url"])
+    params = parse_qs(parsed_auth_url.query)
+    assert params["redirect_uri"] == [DESKTOP_CALLBACK_URL]
+    assert params["state"] == [start_data["state"]]
 
     status_response = await client.get(
         f"{BASE}/auth/dingtalk/desktop/status",
@@ -122,6 +128,48 @@ async def test_desktop_dingtalk_complete_and_exchange(client: AsyncClient):
     )
     assert final_status_response.status_code == 200, final_status_response.text
     assert final_status_response.json()["status"] == "exchanged"
+
+
+@pytest.mark.anyio
+async def test_desktop_dingtalk_callback_marks_transaction_authorized(client: AsyncClient):
+    admin_user_id = await get_admin_user_id()
+
+    with (
+        patch(
+            "app.services.dingtalk_desktop_login_service.resolve_runtime_login_config",
+            new=AsyncMock(return_value=make_runtime_config()),
+        ),
+        patch(
+            "app.services.dingtalk_desktop_login_service.authenticate_dingtalk_user",
+            new=AsyncMock(return_value=SimpleNamespace(id=admin_user_id)),
+        ),
+    ):
+        start_response = await client.post(
+            f"{BASE}/auth/dingtalk/desktop/start",
+            json={"redirect": "/desktop/workspaces"},
+        )
+        assert start_response.status_code == 200, start_response.text
+        start_data = start_response.json()
+
+        callback_response = await client.get(
+            f"{BASE}/auth/dingtalk/desktop/callback",
+            params={
+                "code": "desktop-auth-code",
+                "state": start_data["state"],
+            },
+        )
+        assert callback_response.status_code == 200, callback_response.text
+        assert "桌面端授权已确认" in callback_response.text
+
+    status_response = await client.get(
+        f"{BASE}/auth/dingtalk/desktop/status",
+        params={
+            "login_id": start_data["login_id"],
+            "poll_token": start_data["poll_token"],
+        },
+    )
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json()["status"] == "authorized"
 
 
 @pytest.mark.anyio

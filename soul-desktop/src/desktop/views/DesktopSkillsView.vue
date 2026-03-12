@@ -14,6 +14,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import DesktopRuntimeSkillEnableDialog from '../components/DesktopRuntimeSkillEnableDialog.vue'
 import type {
   DesktopCloudSession,
   DesktopRemoteInstanceSkillCatalogItem,
@@ -157,6 +158,7 @@ const installingSkillKey = ref<string | null>(null)
 const savingConfigSkillId = ref<string | null>(null)
 const editingSkill = ref<DesktopRemoteRuntimeSkillPlatformInstall | null>(null)
 const editingConfig = ref('{}')
+const showRuntimeSkillEnableDialog = ref(false)
 const uninstallingSkill = ref<{
   displayName: string
   install: DesktopRemoteRuntimeSkillPlatformInstall
@@ -236,16 +238,10 @@ function buildRuntimeSkillCard(
 ): RuntimeSkillCardEntry {
   const platformInstall = entry.platformInstall ?? null
   const platformSkill = platformInstall?.skill ?? catalogMatch?.skill ?? null
-  const installDisabledReason = buildInstallDisabledReason(catalogMatch)
   const effectiveEnabled =
     platformInstall?.enabled !== undefined ? Boolean(platformInstall.enabled) : entry.enabled
   const description =
-    platformSkill?.description ??
-    (platformInstall
-      ? '已合并平台安装记录和当前 agent 的启用状态。'
-      : catalogMatch
-        ? '已在当前实例目录中发现，安装后会自动启用给本地 agent。'
-        : '当前只在 /app/skills 中发现，平台目录中没有对应记录。')
+    platformSkill?.description || (typeof entry.description === 'string' ? entry.description.trim() : '')
   const managementHint =
     platformInstall && !effectiveEnabled ? '平台记录已存在，但当前 agent 尚未启用这个技能。' : null
   return {
@@ -273,8 +269,8 @@ function buildRuntimeSkillCard(
     catalogMatch,
     catalogSkillId: catalogMatch?.skill.id ?? null,
     catalogReleaseId: catalogMatch?.latestApprovedRelease?.id ?? null,
-    installable: Boolean(catalogMatch?.latestApprovedRelease?.id) && !installDisabledReason,
-    installDisabledReason,
+    installable: !platformInstall && !effectiveEnabled,
+    installDisabledReason: null,
   }
 }
 
@@ -463,6 +459,7 @@ function resetRuntimeState() {
   selectedInstanceId.value = ''
   installingSkillKey.value = null
   editingSkill.value = null
+  showRuntimeSkillEnableDialog.value = false
   uninstallingSkill.value = null
 }
 
@@ -531,6 +528,10 @@ async function refreshSkills() {
   await load()
 }
 
+function handleRuntimeSkillsEnabled() {
+  void loadTargetSkills(selectedInstanceId.value)
+}
+
 function stopRuntimeSkillPolling() {
   if (runtimeSkillPollTimer !== null) {
     window.clearInterval(runtimeSkillPollTimer)
@@ -568,23 +569,26 @@ async function handleToggleEnabled(item: RuntimeSkillCardEntry) {
 }
 
 async function handleInstallSkill(item: RuntimeSkillCardEntry) {
-  if (item.platformInstall || !item.catalogMatch) return
-  if (!item.installable || !item.catalogReleaseId) {
-    if (item.installDisabledReason) {
-      message.warning(item.installDisabledReason)
-    }
+  if (item.platformInstall || item.enabled) return
+  if (!runtimeSnapshot.value?.configLoaded) {
+    message.warning(runtimeSnapshot.value?.configError || 'openclaw.json 未就绪，暂时无法启用技能')
     return
   }
+  if (!selectedInstanceId.value) return
   installingSkillKey.value = item.key
   try {
-    await desktopApi.cloud.installSkill(selectedInstanceId.value, {
-      releaseId: item.catalogReleaseId,
-      skillId: item.catalogSkillId ?? undefined,
+    await desktopApi.cloud.updateRuntimeSkill(selectedInstanceId.value, item.slug, {
+      enabled: true,
     })
     await loadTargetSkills(selectedInstanceId.value)
-    message.success('技能已安装并启用，本地 agent 可使用')
+    message.success('技能已启用，本地 agent 可使用')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '安装技能失败')
+    const detail = error instanceof Error ? error.message : '启用技能失败'
+    if (detail.includes("No handler registered for 'desktop:cloud:update-runtime-skill'")) {
+      message.error('当前 Electron 主进程还是旧版本，请重启桌面应用后再试')
+    } else {
+      message.error(detail)
+    }
   } finally {
     installingSkillKey.value = null
   }
@@ -804,7 +808,17 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="skills-list-toolbar">
-                <div class="flex justify-end">
+                <div class="flex justify-end gap-2">
+                  <NButton
+                    size="small"
+                    type="primary"
+                    strong
+                    class="desktop-elevated-button"
+                    :disabled="!selectedWorkspaceSummary"
+                    @click="showRuntimeSkillEnableDialog = true"
+                  >
+                    启用技能
+                  </NButton>
                   <NButton
                     size="small"
                     secondary
@@ -979,7 +993,10 @@ onBeforeUnmount(() => {
                               <NTag v-if="item.isBuiltin" size="small" type="info">内置</NTag>
                             </div>
 
-                            <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
+                            <div
+                              v-if="item.description"
+                              class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]"
+                            >
                               {{ item.description }}
                             </div>
 
@@ -1031,7 +1048,7 @@ onBeforeUnmount(() => {
                         </div>
 
                         <div
-                          v-if="item.platformInstall || item.catalogMatch"
+                          v-if="item.platformInstall || !item.enabled"
                           class="skills-card-actions"
                           :class="{ 'skills-card-actions-stacked': activeView !== 'installed' }"
                         >
@@ -1071,7 +1088,7 @@ onBeforeUnmount(() => {
                               :disabled="!item.installable"
                               @click="handleInstallSkill(item)"
                             >
-                              安装
+                              启用
                             </NButton>
                             <div
                               v-if="item.installDisabledReason"
@@ -1125,6 +1142,13 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </NModal>
+
+    <DesktopRuntimeSkillEnableDialog
+      v-model:show="showRuntimeSkillEnableDialog"
+      :instance-id="selectedInstanceId"
+      :target-name="selectedWorkspaceSummary?.workspace.name ?? ''"
+      @enabled="handleRuntimeSkillsEnabled"
+    />
 
     <DesktopConfirmModal
       :show="!!uninstallingSkill"

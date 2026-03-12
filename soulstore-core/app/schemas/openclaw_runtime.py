@@ -9,6 +9,7 @@ class OpenClawAppSkillEntry(BaseModel):
     slug: str
     path: str
     updated_at: datetime | None = None
+    description: str | None = None
 
 
 class OpenClawAppSkillListResponse(BaseModel):
@@ -54,6 +55,7 @@ class OpenClawRuntimeSkillEntry(BaseModel):
     slug: str
     path: str
     updated_at: datetime | None = None
+    description: str | None = None
     enabled: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
     platform_install: OpenClawRuntimePlatformInstallRef | None = None
@@ -65,6 +67,11 @@ class OpenClawRuntimeSkillMismatch(BaseModel):
     enabled: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
     platform_install: OpenClawRuntimePlatformInstallRef
+
+
+class OpenClawRuntimeSkillUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    config: dict[str, Any] | None = None
 
 
 class OpenClawRuntimeSkillListResponse(BaseModel):

@@ -1,6 +1,8 @@
+import html
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -43,6 +45,73 @@ from app.services.dingtalk_mobile_login_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _render_dingtalk_bridge_page(*, ok: bool, title: str, detail: str) -> HTMLResponse:
+    safe_title = html.escape(title)
+    safe_detail = html.escape(detail)
+    accent = "#16a34a" if ok else "#dc2626"
+    label = "Success" if ok else "Failed"
+    badge_background = "rgba(22, 163, 74, 0.08)" if ok else "rgba(220, 38, 38, 0.08)"
+    body = f"""<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{safe_title}</title>
+    <style>
+      :root {{
+        color-scheme: light;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }}
+      body {{
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #f5f7fb;
+        color: #0f172a;
+      }}
+      main {{
+        width: min(480px, calc(100vw - 32px));
+        padding: 28px 24px;
+        border-radius: 20px;
+        background: #ffffff;
+        box-shadow: 0 18px 60px rgba(15, 23, 42, 0.12);
+      }}
+      .badge {{
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: {accent};
+        background: {badge_background};
+      }}
+      h1 {{
+        margin: 16px 0 10px;
+        font-size: 26px;
+        line-height: 1.2;
+      }}
+      p {{
+        margin: 0;
+        color: #475569;
+        line-height: 1.65;
+      }}
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="badge">{label}</div>
+      <h1>{safe_title}</h1>
+      <p>{safe_detail}</p>
+    </main>
+  </body>
+</html>"""
+    return HTMLResponse(content=body, status_code=200 if ok else 400)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -138,6 +207,45 @@ async def complete_dingtalk_desktop_auth(
     )
     await db.commit()
     return result
+
+
+@router.get("/dingtalk/desktop/callback", response_class=HTMLResponse)
+async def dingtalk_desktop_callback(
+    code: str | None = Query(default=None),
+    authCode: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    auth_code = (authCode or code or "").strip()
+    state_token = (state or "").strip()
+    if not auth_code or not state_token:
+        return _render_dingtalk_bridge_page(
+            ok=False,
+            title="桌面端授权回调无效",
+            detail="缺少 code 或 state，请返回 SoulStore Desktop 重新发起钉钉登录。",
+        )
+
+    try:
+        await complete_dingtalk_desktop_login(
+            db,
+            auth_code=auth_code,
+            state_token=state_token,
+        )
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        detail = getattr(exc, "detail", None) or "授权结果写回失败，请返回 SoulStore Desktop 重试。"
+        return _render_dingtalk_bridge_page(
+            ok=False,
+            title="桌面端授权失败",
+            detail=str(detail),
+        )
+
+    return _render_dingtalk_bridge_page(
+        ok=True,
+        title="桌面端授权已确认",
+        detail="授权结果已经回写到 SoulStore Core。现在可以返回 SoulStore Desktop，应用会继续完成登录。",
+    )
 
 
 @router.post("/dingtalk/desktop/exchange", response_model=TokenResponse)

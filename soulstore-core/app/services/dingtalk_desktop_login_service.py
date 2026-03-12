@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException, status
 from jose import JWTError, jwt
@@ -27,7 +28,9 @@ DESKTOP_DINGTALK_STATE_PREFIX = "soulstore-desktop:"
 DESKTOP_DINGTALK_STATE_TYPE = "dingtalk_desktop_state"
 DESKTOP_DINGTALK_LOGIN_TTL_MINUTES = 10
 DESKTOP_DINGTALK_REDIRECT_FALLBACK = "/desktop/workspaces"
+DESKTOP_DINGTALK_AUTH_URL = "https://login.dingtalk.com/oauth2/auth"
 FINALIZED_DINGTALK_DESKTOP_LOGIN_STATUSES = {"authorized", "exchanged"}
+DESKTOP_DINGTALK_CALLBACK_PATH = "/api/v1/auth/dingtalk/desktop/callback"
 
 
 def _utcnow() -> datetime:
@@ -55,6 +58,35 @@ def _build_state_token(login: DingtalkDesktopLogin) -> str:
     }
     signed = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
     return f"{DESKTOP_DINGTALK_STATE_PREFIX}{signed}"
+
+
+def _build_auth_url(*, app_key: str, redirect_uri: str, state_token: str) -> str:
+    return f"{DESKTOP_DINGTALK_AUTH_URL}?{urlencode({
+        'redirect_uri': redirect_uri,
+        'client_id': app_key,
+        'scope': 'openid',
+        'response_type': 'code',
+        'state': state_token,
+        'prompt': 'consent',
+    })}"
+
+
+def _derive_desktop_callback_uri(public_redirect_uri: str) -> str:
+    parts = urlsplit((public_redirect_uri or "").strip())
+    if not parts.scheme or not parts.netloc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Desktop DingTalk login redirect_uri is invalid",
+        )
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            DESKTOP_DINGTALK_CALLBACK_PATH,
+            "",
+            "",
+        )
+    )
 
 
 def _decode_state_token(raw_state: str) -> dict:
@@ -143,27 +175,34 @@ async def start_dingtalk_desktop_login(
     redirect: str | None,
 ) -> DingtalkDesktopLoginStartResponse:
     config = await resolve_runtime_login_config(db, org_id)
+    desktop_callback_uri = _derive_desktop_callback_uri(config.redirect_uri)
     poll_token = secrets.token_urlsafe(32)
     login = DingtalkDesktopLogin(
         org_id=config.org_id,
         status="pending",
         redirect_path=_normalize_desktop_redirect(redirect),
         app_key_snapshot=config.app_key,
-        redirect_uri_snapshot=config.redirect_uri,
+        redirect_uri_snapshot=desktop_callback_uri,
         poll_token_hash=_hash_poll_token(poll_token),
         expires_at=_utcnow() + timedelta(minutes=DESKTOP_DINGTALK_LOGIN_TTL_MINUTES),
     )
     db.add(login)
     await db.flush()
+    state_token = _build_state_token(login)
 
     return DingtalkDesktopLoginStartResponse(
         login_id=login.id,
         org_id=login.org_id,
         app_key=config.app_key,
-        redirect_uri=config.redirect_uri,
-        state=_build_state_token(login),
+        redirect_uri=desktop_callback_uri,
+        state=state_token,
         poll_token=poll_token,
         redirect=login.redirect_path,
+        auth_url=_build_auth_url(
+            app_key=config.app_key,
+            redirect_uri=desktop_callback_uri,
+            state_token=state_token,
+        ),
         expires_at=login.expires_at,
     )
 
@@ -221,10 +260,7 @@ async def complete_dingtalk_desktop_login(
         )
 
     config = await resolve_runtime_login_config(db, login.org_id)
-    if (
-        config.app_key != login.app_key_snapshot
-        or config.redirect_uri != login.redirect_uri_snapshot
-    ):
+    if config.app_key != login.app_key_snapshot:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="DingTalk login configuration changed, please restart the QR flow",

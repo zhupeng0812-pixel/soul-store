@@ -20,6 +20,7 @@ import {
   findRemoteWorkspaceForSession,
   unwrapRemoteCollectionItems,
 } from '../src/desktop/utils/remote-workspace.mjs'
+import { buildDingtalkAuthorizeUrl } from '../src/desktop/utils/dingtalk-auth.mjs'
 
 const ACCESS_KEY = 'desktop_cloud_access_token'
 const REFRESH_KEY = 'desktop_cloud_refresh_token'
@@ -615,6 +616,16 @@ export async function getDingtalkConfig(serverUrl, orgId = null) {
 }
 
 function mapDingtalkDesktopLoginStart(data) {
+  const authUrl =
+    typeof data?.auth_url === 'string' && data.auth_url.trim()
+      ? data.auth_url.trim()
+      : data?.app_key && data?.redirect_uri && data?.state
+        ? buildDingtalkAuthorizeUrl({
+            appKey: String(data.app_key),
+            redirectUri: String(data.redirect_uri),
+            state: String(data.state),
+          })
+        : null
   return {
     mode: 'desktop',
     loginId: data?.login_id ? String(data.login_id) : null,
@@ -624,6 +635,7 @@ function mapDingtalkDesktopLoginStart(data) {
     state: data?.state ? String(data.state) : null,
     pollToken: data?.poll_token ? String(data.poll_token) : null,
     redirect: String(data?.redirect || '/desktop/workspaces'),
+    authUrl,
     expiresAt: data?.expires_at ? String(data.expires_at) : null,
   }
 }
@@ -696,6 +708,7 @@ export async function startDingtalkDesktopLogin(payload) {
       state: null,
       pollToken: null,
       redirect,
+      authUrl: null,
       expiresAt: null,
     }
   }
@@ -1124,6 +1137,7 @@ export async function listRemoteAppSkills(instanceId) {
             slug: String(item?.slug || '').trim(),
             path: String(item?.path || '').trim(),
             updatedAt: item?.updated_at ?? null,
+            description: typeof item?.description === 'string' ? item.description : null,
           }))
           .filter((item) => item.slug && item.path)
       : [],
@@ -1177,6 +1191,7 @@ function mapRemoteRuntimeSkillEntry(item) {
     slug: String(item?.slug || '').trim(),
     path: String(item?.path || '').trim(),
     updatedAt: item?.updated_at ?? null,
+    description: typeof item?.description === 'string' ? item.description : null,
     enabled: Boolean(item?.enabled),
     config: item?.config || {},
     platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
@@ -1630,6 +1645,7 @@ export async function listRemoteAppSkills(instanceId) {
             slug: String(item?.slug || '').trim(),
             path: String(item?.path || '').trim(),
             updatedAt: item?.updated_at ?? null,
+            description: typeof item?.description === 'string' ? item.description : null,
           }))
           .filter((item) => item.slug && item.path)
       : [],
@@ -1683,6 +1699,7 @@ function mapRemoteRuntimeSkillEntry(item) {
     slug: String(item?.slug || '').trim(),
     path: String(item?.path || '').trim(),
     updatedAt: item?.updated_at ?? null,
+    description: typeof item?.description === 'string' ? item.description : null,
     enabled: Boolean(item?.enabled),
     config: item?.config || {},
     platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
@@ -2458,6 +2475,34 @@ export async function listRemoteInstanceSkills(instanceId) {
     await fetchJson(`/api/v1/instances/${normalizedInstanceId}/skills`),
   )
   return data.map((item) => mapRemoteInstanceSkill(item))
+}
+
+export async function updateRemoteRuntimeSkill(instanceId, slug, payload) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedSlug = String(slug || '').trim()
+  if (!normalizedSlug) {
+    throw new Error('Runtime skill slug is required')
+  }
+  const result = await fetchJson(
+    `/api/v1/openclaw/${normalizedInstanceId}/runtime-skills/${encodeURIComponent(normalizedSlug)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload || {}),
+    },
+  )
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_runtime_skill_update',
+    summary: 'Updated remote runtime skill state',
+    target: normalizedSlug,
+    status: 'completed',
+  })
+  return mapRemoteRuntimeSkillEntry(result)
 }
 
 export async function installRemoteSkill(instanceId, payload) {

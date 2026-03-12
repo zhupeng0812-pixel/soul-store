@@ -85,11 +85,13 @@ let dingtalkExchangeInFlight = false
 
 function logDingtalkDesktopFlow(phase: string, payload: Record<string, unknown> = {}) {
   if (!import.meta.env.DEV) return
-  console.warn('[desktop-dingtalk]', {
-    phase,
-    ts: new Date().toISOString(),
-    ...payload,
-  })
+  console.warn(
+    `[desktop-dingtalk] ${JSON.stringify({
+      phase,
+      ts: new Date().toISOString(),
+      ...payload,
+    })}`,
+  )
 }
 
 function normalizeRedirect(value: unknown) {
@@ -100,6 +102,10 @@ function normalizeRedirect(value: unknown) {
 
 function currentServerUrl() {
   return form.serverUrl.trim()
+}
+
+function resolveErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback
 }
 
 const redirectTarget = computed(() => normalizeRedirect(route.query.redirect))
@@ -117,6 +123,7 @@ const needsOrgSelection = computed(
 const dingtalkOrgSelectOptions = computed(() =>
   dingtalkOptions.value.map((item) => ({ label: item.orgName, value: item.orgId })),
 )
+const usesLegacyDingtalkQr = computed(() => dingtalkDesktopLogin.value?.mode === 'legacy')
 const primaryActionLabel = computed(() =>
   redirectTarget.value === '/desktop/workspaces' ? '进入工作区' : '继续之前的操作',
 )
@@ -536,13 +543,163 @@ async function pollDingtalkDesktopStatus(flowToken: number) {
   }
 }
 
-async function initDingtalkQr() {
+async function openDingtalkBrowserLogin(
+  login: DesktopDingtalkDesktopLoginStart,
+  flowToken: number,
+) {
+  if (!login.authUrl) {
+    const msg = '当前服务未返回可用的钉钉授权地址，请刷新后重试'
+    if (flowToken === dingtalkFlowToken) {
+      dingtalkStatusMessage.value = msg
+    }
+    message.error(msg)
+    return
+  }
+  try {
+    await desktopApi.app.openExternal(login.authUrl)
+    if (flowToken === dingtalkFlowToken) {
+      dingtalkStatusMessage.value = '已在系统默认浏览器打开钉钉授权，完成后桌面端会自动继续登录。'
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : '打开系统浏览器失败'
+    if (flowToken === dingtalkFlowToken) {
+      dingtalkStatusMessage.value = '打开系统浏览器失败，请点击下方按钮重试。'
+    }
+    message.error(String(msg))
+  }
+}
+
+async function renderLegacyDingtalkQr(
+  login: DesktopDingtalkDesktopLoginStart,
+  qrGeneration: number,
+  flowToken: number,
+) {
+  try {
+    await ensureDingtalkSdk()
+  } catch (error) {
+    message.error(resolveErrorMessage(error, '閽夐拤鐧诲綍 SDK 鍔犺浇澶辫触'))
+    return
+  }
+
+  window.DTFrameLogin?.(
+    { id: 'dingtalk-qr-container', width: 300, height: 300 },
+    {
+      redirect_uri: encodeURIComponent(login.redirectUri),
+      client_id: login.appKey,
+      scope: 'openid',
+      response_type: 'code',
+      state: buildDingtalkState({
+        orgId: selectedDingtalkOrgId.value,
+        redirect: redirectTarget.value,
+      }),
+      prompt: 'consent',
+    },
+    async (result) => {
+      if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+      logDingtalkDesktopFlow('qr.callback.success', {
+        flowToken,
+        hasAuthCode: Boolean(result.authCode),
+        hasState: Boolean(result.state),
+      })
+      const parsedState = parseDingtalkState(result.state)
+      await completeDingtalkLogin(
+        result.authCode,
+        parsedState?.orgId || selectedDingtalkOrgId.value,
+        parsedState?.redirect || redirectTarget.value,
+      )
+    },
+    (errorMsg) => {
+      if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+      logDingtalkDesktopFlow('qr.callback.error', {
+        flowToken,
+        error: String(errorMsg || 'unknown'),
+      })
+      clearDingtalkQrStaleTimer()
+      clearDingtalkStatusPollTimer()
+      if (isLikelyQrExpiredMessage(errorMsg)) {
+        dingtalkQrExpired.value = true
+        dingtalkQrStale.value = false
+        dingtalkQrErrorMessage.value = ''
+        dingtalkStatusMessage.value = '浜岀淮鐮佸凡杩囨湡锛岃鍒锋柊鍚庨噸璇曘€?'
+        message.warning('閽夐拤浜岀淮鐮佸凡杩囨湡锛岃鎵嬪姩鍒锋柊')
+        return
+      }
+      dingtalkQrErrorMessage.value = String(errorMsg || '鏈煡閿欒')
+      message.error(`閽夐拤鐧诲綍澶辫触: ${String(errorMsg || '鏈煡閿欒')}`)
+    },
+  )
+}
+
+async function initDingtalkQr(options: { forceNew?: boolean } = {}) {
   if (!dingtalkConfig.value?.enabled || needsOrgSelection.value || !currentServerUrl()) return
+
+  {
+    const existingLogin = dingtalkDesktopLogin.value
+    if (
+      !options.forceNew &&
+      existingLogin?.mode === 'desktop' &&
+      existingLogin.loginId &&
+      existingLogin.pollToken &&
+      !dingtalkQrExpired.value
+    ) {
+      scheduleDingtalkQrStaleHint()
+      scheduleDingtalkStatusPoll(dingtalkFlowToken, 300)
+      return
+    }
+
+    clearDingtalkQrContainer()
+    resetDingtalkQrState()
+    scheduleDingtalkQrStaleHint()
+    dingtalkQrGeneration += 1
+    const qrGeneration = dingtalkQrGeneration
+    const flowToken = dingtalkFlowToken
+
+    try {
+      dingtalkLoading.value = true
+      const login = await desktopApi.cloud.startDingtalkDesktopLogin({
+        serverUrl: currentServerUrl(),
+        orgId: selectedDingtalkOrgId.value,
+        redirect: redirectTarget.value,
+      })
+      if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) {
+        return
+      }
+
+      dingtalkDesktopLogin.value = login
+      logDingtalkDesktopFlow('qr.started', {
+        flowToken,
+        mode: login.mode,
+        loginId: login.loginId,
+        hasState: Boolean(login.state),
+        orgId: login.orgId || null,
+        hasAuthUrl: Boolean(login.authUrl),
+      })
+
+      if (login.mode === 'legacy') {
+        dingtalkStatusMessage.value =
+          '当前服务端未提供 desktop 钉钉事务接口，已回退到兼容二维码模式。'
+        await renderLegacyDingtalkQr(login, qrGeneration, flowToken)
+        return
+      }
+
+      dingtalkStatusMessage.value = '正在系统默认浏览器中打开钉钉授权...'
+      scheduleDingtalkStatusPoll(flowToken)
+      await openDingtalkBrowserLogin(login, flowToken)
+    } catch (error) {
+      if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+      dingtalkQrErrorMessage.value = resolveErrorMessage(error, '初始化桌面钉钉登录失败')
+      message.error(String(dingtalkQrErrorMessage.value))
+    } finally {
+      dingtalkLoading.value = false
+    }
+
+    return
+  }
 
   try {
     await ensureDingtalkSdk()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '钉钉登录 SDK 加载失败')
+    message.error(resolveErrorMessage(error, '钉钉登录 SDK 加载失败'))
     return
   }
 
@@ -652,7 +809,7 @@ async function initDingtalkQr() {
     )
   } catch (error) {
     if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
-    dingtalkQrErrorMessage.value = error instanceof Error ? error.message : '初始化桌面钉钉登录失败'
+    dingtalkQrErrorMessage.value = resolveErrorMessage(error, '初始化桌面钉钉登录失败')
     message.error(String(dingtalkQrErrorMessage.value))
   } finally {
     dingtalkLoading.value = false
@@ -665,7 +822,25 @@ async function refreshDingtalkQr() {
     return
   }
   if (needsOrgSelection.value || dingtalkLoading.value || dingtalkConfigLoading.value) return
-  await initDingtalkQr()
+  await initDingtalkQr({ forceNew: true })
+}
+
+async function reopenDingtalkBrowser() {
+  if (!currentServerUrl()) {
+    message.warning('璇峰厛濉啓 SoulStore 鏈嶅姟鍦板潃')
+    return
+  }
+  if (needsOrgSelection.value || dingtalkLoading.value || dingtalkConfigLoading.value) return
+
+  const login = dingtalkDesktopLogin.value
+  if (!login || login.mode !== 'desktop') {
+    await initDingtalkQr({ forceNew: true })
+    return
+  }
+
+  scheduleDingtalkQrStaleHint()
+  scheduleDingtalkStatusPoll(dingtalkFlowToken, 300)
+  await openDingtalkBrowserLogin(login, dingtalkFlowToken)
 }
 
 async function load() {
@@ -863,7 +1038,13 @@ onBeforeUnmount(() => {
                 <NTabPane name="dingtalk" tab="钉钉扫码">
                   <NSpin :show="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading" description="登录中...">
                     <div class="desktop-dingtalk-pane">
-                     
+                      <NSelect
+                        v-if="dingtalkOptions.length > 0"
+                        v-model:value="selectedDingtalkOrgId"
+                        :options="dingtalkOrgSelectOptions"
+                        placeholder="选择要登录的组织"
+                      />
+
 
                       <NAlert v-if="needsOrgSelection" type="info" :show-icon="false">
                         当前存在多个启用钉钉登录的组织，请先选择目标组织。
@@ -881,12 +1062,42 @@ onBeforeUnmount(() => {
                         二维码已显示较久。如扫码无响应，请手动刷新后再试。
                       </NAlert>
 
-                      <div id="dingtalk-qr-container" class="desktop-dingtalk-qr-container" />
-                      <p class="desktop-dingtalk-hint">
+                      <div
+                        v-if="usesLegacyDingtalkQr"
+                        id="dingtalk-qr-container"
+                        class="desktop-dingtalk-qr-container"
+                      />
+                      <div v-else class="desktop-dingtalk-browser-card">
+                        <div class="desktop-dingtalk-browser-title">系统浏览器授权</div>
+                        <p class="desktop-dingtalk-hint">
+                          {{ needsOrgSelection ? '选择组织后即可打开浏览器继续登录。' : '将使用系统默认浏览器打开钉钉授权页，确认后桌面端会自动继续登录。' }}
+                        </p>
+                      </div>
+                      <p v-if="usesLegacyDingtalkQr" class="desktop-dingtalk-hint">
                         {{ needsOrgSelection ? '选择组织后会显示对应二维码' : '请使用钉钉 App 扫码，并在浏览器中确认授权' }}
                       </p>
                       <div class="desktop-dingtalk-actions">
                         <NButton
+                          v-if="!usesLegacyDingtalkQr"
+                          type="primary"
+                          strong
+                          :disabled="needsOrgSelection"
+                          :loading="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading"
+                          @click="reopenDingtalkBrowser"
+                        >
+                          {{ dingtalkDesktopLogin?.authUrl ? '重新打开浏览器' : '打开浏览器登录' }}
+                        </NButton>
+                        <NButton
+                          v-if="!usesLegacyDingtalkQr"
+                          secondary
+                          :disabled="needsOrgSelection"
+                          :loading="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading"
+                          @click="refreshDingtalkQr"
+                        >
+                          刷新登录
+                        </NButton>
+                        <NButton
+                          v-if="usesLegacyDingtalkQr"
                           secondary
                           :disabled="needsOrgSelection"
                           :loading="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading"
@@ -966,6 +1177,8 @@ onBeforeUnmount(() => {
 .desktop-login-inline-note { border: 1px solid rgba(15,23,42,.08); border-radius: 16px; background: rgba(248,250,252,.8); color: var(--desktop-muted); font-size: 12px; line-height: 1.7; padding: 12px 14px; }
 .desktop-dingtalk-pane { display: flex; flex-direction: column; gap: 10px; }
 .desktop-dingtalk-qr-container { min-height: 320px; display: flex; align-items: center; justify-content: center; border-radius: 20px; border: 1px solid rgba(148,163,184,.16); background: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 14px 32px rgba(15,23,42,.06); }
+.desktop-dingtalk-browser-card { display: flex; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: 20px; border: 1px solid rgba(148,163,184,.16); background: linear-gradient(180deg, rgba(248,250,252,.96), rgba(255,255,255,.98)); box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 14px 32px rgba(15,23,42,.06); padding: 28px 24px; }
+.desktop-dingtalk-browser-title { color: #0f172a; font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
 .desktop-dingtalk-hint { margin: 0; text-align: center; color: #64748b; font-size: 13px; }
 .desktop-dingtalk-actions { display: flex; justify-content: center; }
 @media (max-width: 960px) {

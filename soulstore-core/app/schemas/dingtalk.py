@@ -47,6 +47,7 @@ class DingtalkDesktopLoginStartResponse(BaseModel):
     state: str
     poll_token: str
     redirect: str
+    auth_url: str | None = None
     expires_at: datetime
 
 
