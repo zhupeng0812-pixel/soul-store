@@ -2,24 +2,42 @@
 import json
 import shlex
 import uuid
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
+from app.models.skill import InstanceSkill, Skill, SkillRelease
 from app.models.user import User
-from app.schemas.openclaw_runtime import OpenClawAppSkillListResponse
+from app.schemas.openclaw_runtime import (
+    OpenClawAppSkillListResponse,
+    OpenClawRuntimePlatformInstallRef,
+    OpenClawRuntimePlatformReleaseRef,
+    OpenClawRuntimePlatformSkillRef,
+    OpenClawRuntimeSkillEntry,
+    OpenClawRuntimeSkillListResponse,
+    OpenClawRuntimeSkillMismatch,
+)
 from app.services import openclaw_service as oc_svc
 from app.services import ssh_service
-from app.services.deploy_service import SSH_PATH_PREFIX, _short_id, _sidecar_host_port
+from app.services.deploy_service import (
+    SSH_PATH_PREFIX,
+    _resolve_base_dir,
+    _short_id,
+    _sidecar_host_port,
+)
 
 router = APIRouter(prefix="/openclaw", tags=["openclaw-files"])
 
 APP_SKILLS_ROOT = "/app/skills"
+OPENCLAW_CONFIG_MISSING_SENTINEL = "__SOULSTORE_OPENCLAW_CONFIG_MISSING__"
 
 
 class RenameRequest(BaseModel):
@@ -103,6 +121,110 @@ def _raise_app_skills_command_error(stderr: str, stdout: str) -> None:
     )
 
 
+def _build_openclaw_config_read_command(config_path: str) -> str:
+    quoted_path = shlex.quote(config_path)
+    sentinel = shlex.quote(OPENCLAW_CONFIG_MISSING_SENTINEL)
+    return (
+        f"{SSH_PATH_PREFIX} && "
+        f"if [ -f {quoted_path} ]; then cat {quoted_path}; "
+        f"else printf '%s' {sentinel}; fi"
+    )
+
+
+def _extract_current_agent_id(config_data: dict[str, Any]) -> str:
+    agents = config_data.get("agents")
+    if isinstance(agents, dict):
+        agent_list = agents.get("list")
+        if isinstance(agent_list, list):
+            for item in agent_list:
+                if isinstance(item, dict) and item.get("default"):
+                    agent_id = str(item.get("id") or "").strip()
+                    if agent_id:
+                        return agent_id
+            for item in agent_list:
+                if isinstance(item, dict):
+                    agent_id = str(item.get("id") or "").strip()
+                    if agent_id:
+                        return agent_id
+    return "main"
+
+
+def _extract_runtime_skill_entries(
+    config_data: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    runtime_entries: dict[str, dict[str, Any]] = {}
+    skills = config_data.get("skills")
+    entries = skills.get("entries") if isinstance(skills, dict) else None
+    if not isinstance(entries, dict):
+        return runtime_entries
+
+    for raw_slug, raw_entry in entries.items():
+        slug = str(raw_slug or "").strip()
+        if not slug:
+            continue
+        if isinstance(raw_entry, bool):
+            runtime_entries[slug] = {
+                "enabled": bool(raw_entry),
+                "config": {},
+            }
+            continue
+        if not isinstance(raw_entry, dict):
+            runtime_entries[slug] = {
+                "enabled": False,
+                "config": {},
+            }
+            continue
+        raw_config = raw_entry.get("config")
+        runtime_entries[slug] = {
+            "enabled": bool(raw_entry.get("enabled")),
+            "config": raw_config if isinstance(raw_config, dict) else {},
+        }
+    return runtime_entries
+
+
+def _platform_install_to_response(
+    inst_skill: InstanceSkill,
+) -> OpenClawRuntimePlatformInstallRef:
+    skill = inst_skill.skill
+    release = inst_skill.release
+    return OpenClawRuntimePlatformInstallRef(
+        id=inst_skill.id,
+        skill_id=inst_skill.skill_id,
+        release_id=inst_skill.release_id,
+        enabled=inst_skill.enabled,
+        config=inst_skill.config or {},
+        install_state=inst_skill.install_state,
+        runtime_status=inst_skill.runtime_status,
+        last_synced_at=inst_skill.last_synced_at,
+        last_error=inst_skill.last_error,
+        installed_at=inst_skill.installed_at,
+        updated_at=inst_skill.updated_at,
+        skill=(
+            OpenClawRuntimePlatformSkillRef(
+                id=skill.id,
+                slug=skill.slug,
+                display_name=skill.display_name,
+                description=skill.description,
+                category=skill.category,
+                is_builtin=skill.is_builtin,
+                source_type=skill.source_type,
+                visibility=skill.visibility,
+            )
+            if skill
+            else None
+        ),
+        release=(
+            OpenClawRuntimePlatformReleaseRef(
+                id=release.id,
+                version=release.version,
+                release_status=release.release_status,
+            )
+            if release
+            else None
+        ),
+    )
+
+
 async def _get_instance_and_port(
     db,
     instance_id: uuid.UUID,
@@ -130,6 +252,83 @@ async def _get_instance_and_port(
     host_port = _sidecar_host_port(instance.id)
     container_name = instance.soul_agent_container_name or f"soul-agent-{str(instance.id).replace('-','')[:12]}"
     return instance, host_port, container_name
+
+
+async def _inspect_instance_app_skills(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    current_user: User,
+) -> tuple:
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, _, _ = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
+    container_name = _get_openclaw_container_name(instance.id)
+    command = _build_app_skills_inspect_command(container_name)
+    result = await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        command,
+        timeout=20,
+    )
+    if result.exit_code != 0:
+        _raise_app_skills_command_error(result.stderr, result.stdout)
+
+    raw_payload = (result.stdout or "").strip()
+    if not raw_payload:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="OpenClaw app skills command returned no output",
+        )
+    try:
+        payload = json.loads(raw_payload)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected OpenClaw app skills response",
+        ) from exc
+    return instance, OpenClawAppSkillListResponse.model_validate(payload)
+
+
+async def _load_remote_openclaw_config(
+    db: AsyncSession,
+    instance,
+) -> tuple[str | None, bool, bool, str | None, str, dict[str, dict[str, Any]]]:
+    if not instance.ecs_id:
+        return None, False, False, "Instance has no ECS assigned", "main", {}
+
+    base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    config_path = f"{base_dir}/{instance.id}/config/openclaw.json"
+    command = _build_openclaw_config_read_command(config_path)
+    result = await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        command,
+        timeout=20,
+    )
+    if result.exit_code != 0:
+        detail = (result.stderr or result.stdout or "command failed").strip()
+        return config_path, False, False, detail[:500], "main", {}
+
+    raw_payload = result.stdout or ""
+    trimmed = raw_payload.strip()
+    if trimmed == OPENCLAW_CONFIG_MISSING_SENTINEL:
+        return config_path, False, False, None, "main", {}
+    if not trimmed:
+        return config_path, True, False, "Remote openclaw.json is empty", "main", {}
+
+    try:
+        config_data = json.loads(trimmed)
+    except json.JSONDecodeError:
+        return config_path, True, False, "Remote openclaw.json is not valid JSON", "main", {}
+
+    current_agent_id = _extract_current_agent_id(config_data)
+    runtime_entries = _extract_runtime_skill_entries(config_data)
+    return config_path, True, True, None, current_agent_id, runtime_entries
 
 
 @router.get("/{instance_id}/files")
@@ -181,39 +380,89 @@ async def list_instance_app_skills(
     current_user: User = Depends(get_current_user),
 ):
     """List top-level skill directories from the OpenClaw container's /app/skills root."""
-    scoped_org_id = org_scope(current_user)
-    scoped_owner_id = owner_scope(current_user)
-    instance, _, _ = await _get_instance_and_port(
-        db,
-        instance_id,
-        scoped_org_id,
-        scoped_owner_id,
-    )
-    container_name = _get_openclaw_container_name(instance.id)
-    command = _build_app_skills_inspect_command(container_name)
-    result = await ssh_service.execute_command(
-        db,
-        instance.ecs_id,
-        command,
-        timeout=20,
-    )
-    if result.exit_code != 0:
-        _raise_app_skills_command_error(result.stderr, result.stdout)
+    _, payload = await _inspect_instance_app_skills(db, instance_id, current_user)
+    return payload
 
-    raw_payload = (result.stdout or "").strip()
-    if not raw_payload:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="OpenClaw app skills command returned no output",
+
+@router.get("/{instance_id}/runtime-skills", response_model=OpenClawRuntimeSkillListResponse)
+async def list_instance_runtime_skills(
+    instance_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return runtime /app/skills merged with current agent enabled state and platform installs."""
+    instance, app_skills = await _inspect_instance_app_skills(db, instance_id, current_user)
+    (
+        config_path,
+        config_exists,
+        config_loaded,
+        config_error,
+        current_agent_id,
+        runtime_entries,
+    ) = await _load_remote_openclaw_config(db, instance)
+
+    result = await db.execute(
+        select(InstanceSkill)
+        .options(
+            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.release),
         )
-    try:
-        payload = json.loads(raw_payload)
-    except json.JSONDecodeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unexpected OpenClaw app skills response",
-        ) from exc
-    return OpenClawAppSkillListResponse.model_validate(payload)
+        .where(InstanceSkill.instance_id == instance_id)
+        .order_by(InstanceSkill.installed_at.desc())
+    )
+    platform_installs = result.scalars().all()
+    platform_installs_by_slug: dict[str, InstanceSkill] = {}
+    for inst_skill in platform_installs:
+        slug = str(inst_skill.skill.slug if inst_skill.skill else "").strip()
+        if slug and slug not in platform_installs_by_slug:
+            platform_installs_by_slug[slug] = inst_skill
+
+    app_skill_slugs = {entry.slug for entry in app_skills.entries}
+    entries: list[OpenClawRuntimeSkillEntry] = []
+    for app_entry in app_skills.entries:
+        runtime_state = runtime_entries.get(app_entry.slug, {})
+        platform_install = platform_installs_by_slug.get(app_entry.slug)
+        entries.append(
+            OpenClawRuntimeSkillEntry(
+                slug=app_entry.slug,
+                path=app_entry.path,
+                updated_at=app_entry.updated_at,
+                enabled=bool(runtime_state.get("enabled")),
+                config=runtime_state.get("config") if isinstance(runtime_state.get("config"), dict) else {},
+                platform_install=(
+                    _platform_install_to_response(platform_install)
+                    if platform_install
+                    else None
+                ),
+            )
+        )
+
+    mismatches: list[OpenClawRuntimeSkillMismatch] = []
+    for slug, platform_install in platform_installs_by_slug.items():
+        if slug in app_skill_slugs:
+            continue
+        runtime_state = runtime_entries.get(slug, {})
+        mismatches.append(
+            OpenClawRuntimeSkillMismatch(
+                slug=slug,
+                reason="平台安装记录存在，但 /app/skills 中不存在该技能目录。",
+                enabled=bool(runtime_state.get("enabled")),
+                config=runtime_state.get("config") if isinstance(runtime_state.get("config"), dict) else {},
+                platform_install=_platform_install_to_response(platform_install),
+            )
+        )
+
+    return OpenClawRuntimeSkillListResponse(
+        root=app_skills.root,
+        root_exists=app_skills.root_exists,
+        current_agent_id=current_agent_id,
+        config_path=config_path,
+        config_exists=config_exists,
+        config_loaded=config_loaded,
+        config_error=config_error,
+        entries=entries,
+        mismatches=mismatches,
+    )
 
 
 @router.put("/{instance_id}/files/{path:path}")
