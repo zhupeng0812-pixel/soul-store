@@ -156,7 +156,8 @@ def test_generate_openclaw_config_exports_builtin_env_for_prefixed_google_provid
         [instance_model],
     )
 
-    assert config["env"] == {"GEMINI_API_KEY": "google-secret"}
+    # env 段不再写入 openclaw.json（SEC-013: 由 Docker env_file 注入）
+    assert "env" not in config
 
 
 def test_generate_openclaw_config_exports_builtin_provider_api_keys_to_env():
@@ -201,7 +202,8 @@ def test_generate_openclaw_config_exports_builtin_provider_api_keys_to_env():
     )
 
     assert config["agents"]["defaults"]["model"]["primary"] == "anthropic/claude-sonnet-4-20250514"
-    assert config["env"] == {"ANTHROPIC_API_KEY": "anthropic-secret"}
+    # env 段不再写入 openclaw.json（SEC-013: 由 Docker env_file 注入）
+    assert "env" not in config
 
 
 def test_instance_runtime_model_refs_keep_builtin_and_custom_google_distinct():
@@ -236,7 +238,7 @@ def test_instance_runtime_model_refs_keep_builtin_and_custom_google_distinct():
     ]
 
 
-def test_generate_compose_includes_openclaw_config_env_vars():
+def test_generate_compose_uses_env_file_not_inline_env():
     instance_id = uuid4()
     ecs_id = uuid4()
     inst = SimpleNamespace(
@@ -248,9 +250,117 @@ def test_generate_compose_includes_openclaw_config_env_vars():
         soul_id=None,
         soul_agent_token=None,
         soul_agent_container_name=f"soul-agent-{str(instance_id).replace('-', '')[:12]}",
-        openclaw_config={"env": {"GEMINI_API_KEY": "google-secret"}},
+        openclaw_config={},
     )
 
     compose = generate_compose([inst], ecs_id)
 
-    assert "GEMINI_API_KEY: google-secret" in compose
+    # compose 通过 env_file 加载 runtime.env，不内联明文 secrets
+    assert f"{instance_id}/runtime.env" in compose
+    assert "GEMINI_API_KEY" not in compose
+
+
+# ── SEC-013: openclaw.json 配置加固测试 ──
+
+
+def _make_instance(**overrides):
+    defaults = dict(
+        id=uuid4(),
+        soul_id=None,
+        bridge_token="bridge-token",
+        gateway_token=None,
+        api_key_encrypted=None,
+        model_provider=None,
+        model_name=None,
+        endpoints={},
+    )
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
+
+
+def _make_model_binding(provider_name, model_id, *, is_default=False, is_builtin=False):
+    provider = SimpleNamespace(
+        id=uuid4(),
+        name=provider_name,
+        display_name=provider_name.title(),
+        api_type="openai-completions",
+        base_url=f"https://api.{provider_name}.com/v1",
+        api_key_encrypted=encrypt_credential(f"{provider_name}-secret"),
+        is_builtin=is_builtin,
+    )
+    model = SimpleNamespace(
+        provider=provider,
+        model_id=model_id,
+        display_name=model_id,
+        reasoning=False,
+        input_modalities=["text"],
+        context_window=None,
+        max_tokens=None,
+        cost_input=None,
+        cost_output=None,
+        cost_cache_read=None,
+        cost_cache_write=None,
+    )
+    return SimpleNamespace(model=model, is_default=is_default, api_key_encrypted=None)
+
+
+def _gen(instance=None, instance_models=None):
+    inst = instance or _make_instance()
+    return generate_openclaw_config(inst, "ws://localhost:8000/api/v1/bridge/ws", instance_models)
+
+
+class TestSec013ConfigHardening:
+    """SEC-013: openclaw.json 配置加固"""
+
+    def test_plugins_allow_always_includes_soul_bridge(self):
+        config = _gen()
+        assert "soul-bridge" in config["plugins"]["allow"]
+
+    def test_no_env_section_in_config(self):
+        im = _make_model_binding("deepseek", "deepseek-chat", is_default=True)
+        config = _gen(instance_models=[im])
+        assert "env" not in config
+
+    def test_model_fallbacks_from_non_default_models(self):
+        default = _make_model_binding("deepseek", "deepseek-chat", is_default=True)
+        fallback1 = _make_model_binding("step", "step-3.5-flash")
+        fallback2 = _make_model_binding("openai", "gpt-4o", is_builtin=True)
+        config = _gen(instance_models=[default, fallback1, fallback2])
+
+        model_cfg = config["agents"]["defaults"]["model"]
+        assert model_cfg["primary"] == "deepseek/deepseek-chat"
+        assert "fallbacks" in model_cfg
+        assert len(model_cfg["fallbacks"]) == 2
+        assert "step/step-3.5-flash" in model_cfg["fallbacks"]
+
+    def test_no_fallbacks_when_single_model(self):
+        default = _make_model_binding("deepseek", "deepseek-chat", is_default=True)
+        config = _gen(instance_models=[default])
+        assert "fallbacks" not in config["agents"]["defaults"]["model"]
+
+    def test_sandbox_mode_off(self):
+        config = _gen()
+        assert config["agents"]["defaults"]["sandbox"] == {"mode": "off"}
+
+    def test_timeout_seconds(self):
+        config = _gen()
+        assert config["agents"]["defaults"]["timeoutSeconds"] == 300
+
+    def test_loop_detection_enabled(self):
+        config = _gen()
+        assert config["tools"]["loopDetection"]["enabled"] is True
+
+    def test_session_idle_reset_and_maintenance(self):
+        config = _gen()
+        assert config["session"]["reset"]["mode"] == "idle"
+        assert config["session"]["reset"]["idleMinutes"] == 120
+        assert config["session"]["maintenance"]["mode"] == "enforce"
+        assert config["session"]["maintenance"]["pruneAfter"] == "7d"
+
+    def test_browser_disabled(self):
+        config = _gen()
+        assert config["browser"]["enabled"] is False
+
+    def test_control_ui_disabled(self):
+        config = _gen()
+        assert config["gateway"]["controlUi"]["enabled"] is False
