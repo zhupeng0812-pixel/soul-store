@@ -365,16 +365,16 @@ async function handleDeploy() {
   actionLoading.value = true
   try {
     instance.value = await deployOpenClawInstance(instanceId)
-    message.success('部署已触发')
+    message.success('部署已开始，正在后台执行')
     startPolling()
     activeTab.value = 'deploy-logs'
     await loadDeployLogs()
     startLogsPoll()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
-    const detail = err.response?.data?.detail || '部署失败'
+    const detail = err.response?.data?.detail || '部署触发失败'
     dialog.error({
-      title: '部署失败',
+      title: '部署触发失败',
       content: detail,
       positiveText: '我知道了',
       style: { maxWidth: '600px' },
@@ -598,6 +598,9 @@ async function handleConfigUpdated(notice: string) {
 }
 
 onMounted(async () => {
+  if (typeof route.query.tab === 'string' && route.query.tab.trim()) {
+    activeTab.value = route.query.tab
+  }
   await refresh()
   if (isDeploying.value) startPolling()
   if (canManageInstance.value) {
@@ -610,8 +613,11 @@ onMounted(async () => {
       imageList.value = images
       ensureCurrentImageOption()
     } catch { /* ignore */ }
-    loadDeployLogs()
-    loadInstanceModels()
+    await loadDeployLogs()
+    if (isDeploying.value || deployLogs.value.some((log) => log.status === 'running')) {
+      startLogsPoll()
+    }
+    await loadInstanceModels()
   }
 })
 

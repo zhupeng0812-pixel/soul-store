@@ -318,18 +318,18 @@ async function handleCreate(deploy: boolean) {
     if (deploy) {
       try {
         await deployOpenClawInstance(created.id)
-        message.success('创建并部署成功')
-        router.push(`/openclaw/${created.id}`)
+        message.success('实例已创建，部署已开始')
+        router.push({ path: `/openclaw/${created.id}`, query: { tab: 'deploy-logs' } })
       } catch (de: unknown) {
         const derr = de as { response?: { data?: { detail?: string } } }
         const detail = derr.response?.data?.detail || '未知错误'
         dialog.warning({
-          title: '实例已创建，但部署失败',
+          title: '实例已创建，但部署触发失败',
           content: detail,
           positiveText: '前往详情页',
           negativeText: '留在此页',
           style: { maxWidth: '560px' },
-          onPositiveClick: () => router.push(`/openclaw/${created.id}`),
+          onPositiveClick: () => router.push({ path: `/openclaw/${created.id}`, query: { tab: 'deploy-logs' } }),
         })
       }
     } else {

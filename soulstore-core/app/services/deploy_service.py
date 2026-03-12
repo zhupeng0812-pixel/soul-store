@@ -71,7 +71,7 @@ PROVIDER_BASE_URLS: dict[str, str] = {
 }
 
 # OpenClaw 内置识别的 provider，不需要显式指定 api 类型
-BUILTIN_PROVIDERS = {"google", "anthropic", "openai", "deepseek"}
+BUILTIN_PROVIDERS = {"google", "anthropic", "openai"}
 BUILTIN_PROVIDER_ENV_VARS = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
@@ -1241,185 +1241,192 @@ async def deploy_instance(
 
     deploy_log = await _create_deploy_log(db, instance.id, "deploy")
     log_parts: list[str] = []
-
-    inst_id = str(instance.id)
-    inst_short = _short_id(instance.id)
-
-    is_local = await _is_local_ecs(db, instance.ecs_id)
-    base_dir = await _resolve_base_dir(db, instance.ecs_id)
-    plugin_dir = await _resolve_plugin_dir(db, instance.ecs_id, is_local)
-
-    from app.config import settings as app_settings
-    if app_settings.bridge_ws_url_public and (
-        not is_local or _bridge_url_requires_external_access(core_bridge_ws_url)
-    ):
-        actual_bridge_url = app_settings.bridge_ws_url_public
-    else:
-        actual_bridge_url = core_bridge_ws_url
-        if is_local:
-            actual_bridge_url = _normalize_bridge_ws_url_for_local_ecs(actual_bridge_url)
-
-    logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
-
-    # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
     try:
-        await _ensure_openclaw_image_on_ecs(db, instance.ecs_id, instance.image)
-    except Exception as e:
-        logger.error(f"[deploy] openclaw image prepare failed: {e}")
-        instance.health = {"error": f"Image prepare failed: {e}"}
-        await oc_svc.update_deploy_status(db, instance, "failed")
-        await _finish_deploy_log(db, deploy_log, False, f"=== image-prepare ===\n{e}")
-        return False
+        inst_id = str(instance.id)
+        inst_short = _short_id(instance.id)
 
-    # ── soul-agent sidecar token / container name ─────────────────────────
-    soul_agent_tokens: dict[uuid.UUID, str] = {}
-    if instance.soul_id:
-        # Always (re)create a real API key so the sidecar can authenticate via
-        # Bearer token against the standard apikey endpoint.
-        ecs = await ecs_svc.get_ecs(db, instance.ecs_id)
-        owner_id = ecs.owner_id if ecs else None
+        is_local = await _is_local_ecs(db, instance.ecs_id)
+        base_dir = await _resolve_base_dir(db, instance.ecs_id)
+        plugin_dir = await _resolve_plugin_dir(db, instance.ecs_id, is_local)
 
-        # Delete the old API key on redeploy to avoid accumulation
-        if instance.soul_agent_token and owner_id:
-            old_key_id, _ = _decode_soul_agent_token(instance.soul_agent_token)
-            if old_key_id:
-                old_ak = await apikey_service.get_apikey(db, old_key_id, user_id=owner_id)
-                if old_ak:
-                    await apikey_service.delete_apikey(db, old_ak)
-
-        if owner_id:
-            ak_name = f"soul-agent-{_inst_short_id(instance.id)}"
-            apikey, raw_key = await apikey_service.create_apikey(
-                db, owner_id, ApiKeyCreate(name=ak_name, permissions=[])
-            )
-            token_json = json.dumps({"id": str(apikey.id), "key": raw_key})
-            instance.soul_agent_token = encrypt_credential(token_json)
-            soul_agent_tokens[instance.id] = raw_key
+        from app.config import settings as app_settings
+        if app_settings.bridge_ws_url_public and (
+            not is_local or _bridge_url_requires_external_access(core_bridge_ws_url)
+        ):
+            actual_bridge_url = app_settings.bridge_ws_url_public
         else:
-            # Fallback: no owner found (shouldn't happen), skip sidecar
-            logger.warning(f"[deploy] cannot create soul-agent apikey: ECS {instance.ecs_id} has no owner")
+            actual_bridge_url = core_bridge_ws_url
+            if is_local:
+                actual_bridge_url = _normalize_bridge_ws_url_for_local_ecs(actual_bridge_url)
 
-        container_name = f"soul-agent-{_inst_short_id(instance.id)}"
-        instance.soul_agent_container_name = container_name
-        await db.flush()
+        logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
 
-    # Determine Core HTTP URL for sidecar
-    if app_settings.core_url_for_sidecar:
-        core_url = app_settings.core_url_for_sidecar
-    elif app_settings.bridge_ws_url_public and (
-        not is_local or _bridge_url_requires_external_access(app_settings.bridge_ws_url)
-    ):
-        core_url = _derive_core_url(app_settings.bridge_ws_url_public)
-    else:
-        core_url = _derive_core_url(actual_bridge_url)
-
-    # 1. Generate configs for all instances on this ECS so the compose file can
-    # reference per-instance env files without tripping on missing paths.
-    all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)
-
-    # Collect soul_agent_tokens for all instances on this ECS (so re-deploys don't reset them)
-    for inst in all_instances:
-        if inst.id not in soul_agent_tokens and inst.soul_id and inst.soul_agent_token:
-            _, raw_key = _decode_soul_agent_token(inst.soul_agent_token)
-            soul_agent_tokens[inst.id] = raw_key
-
-    effective_configs: dict[uuid.UUID, tuple[str, dict]] = {}
-    for inst in all_instances:
-        mode, _, _, effective_config = await resolve_effective_openclaw_config(db, inst, actual_bridge_url)
-        effective_configs[inst.id] = (mode, effective_config)
-        sidecar_env = _build_sidecar_runtime_env(inst, soul_agent_tokens.get(inst.id, ""), core_url)
-        remote_path, remote_error = await _write_instance_runtime_files_to_remote(
-            db,
-            inst,
-            effective_config,
-            mode,
-            sidecar_env=sidecar_env,
-        )
-        if remote_error:
-            logger.error(f"[deploy] runtime file sync failed for {inst.id}: {remote_error}")
-            instance.health = {"error": f"Runtime file sync failed: {remote_error[:500]}"}
+        # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
+        try:
+            await _ensure_openclaw_image_on_ecs(db, instance.ecs_id, instance.image)
+        except Exception as e:
+            logger.error(f"[deploy] openclaw image prepare failed: {e}")
+            instance.health = {"error": f"Image prepare failed: {e}"}
             await oc_svc.update_deploy_status(db, instance, "failed")
-            log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path or '-'}\n{remote_error}")
+            await _finish_deploy_log(db, deploy_log, False, f"=== image-prepare ===\n{e}")
+            return False
+
+        # ── soul-agent sidecar token / container name ─────────────────────────
+        soul_agent_tokens: dict[uuid.UUID, str] = {}
+        if instance.soul_id:
+            # Always (re)create a real API key so the sidecar can authenticate via
+            # Bearer token against the standard apikey endpoint.
+            ecs = await ecs_svc.get_ecs(db, instance.ecs_id)
+            owner_id = ecs.owner_id if ecs else None
+
+            # Delete the old API key on redeploy to avoid accumulation
+            if instance.soul_agent_token and owner_id:
+                old_key_id, _ = _decode_soul_agent_token(instance.soul_agent_token)
+                if old_key_id:
+                    old_ak = await apikey_service.get_apikey(db, old_key_id, user_id=owner_id)
+                    if old_ak:
+                        await apikey_service.delete_apikey(db, old_ak)
+
+            if owner_id:
+                ak_name = f"soul-agent-{_inst_short_id(instance.id)}"
+                apikey, raw_key = await apikey_service.create_apikey(
+                    db, owner_id, ApiKeyCreate(name=ak_name, permissions=[])
+                )
+                token_json = json.dumps({"id": str(apikey.id), "key": raw_key})
+                instance.soul_agent_token = encrypt_credential(token_json)
+                soul_agent_tokens[instance.id] = raw_key
+            else:
+                # Fallback: no owner found (shouldn't happen), skip sidecar
+                logger.warning(f"[deploy] cannot create soul-agent apikey: ECS {instance.ecs_id} has no owner")
+
+            container_name = f"soul-agent-{_inst_short_id(instance.id)}"
+            instance.soul_agent_container_name = container_name
+            await db.flush()
+
+        # Determine Core HTTP URL for sidecar
+        if app_settings.core_url_for_sidecar:
+            core_url = app_settings.core_url_for_sidecar
+        elif app_settings.bridge_ws_url_public and (
+            not is_local or _bridge_url_requires_external_access(app_settings.bridge_ws_url)
+        ):
+            core_url = _derive_core_url(app_settings.bridge_ws_url_public)
+        else:
+            core_url = _derive_core_url(actual_bridge_url)
+
+        # 1. Generate configs for all instances on this ECS so the compose file can
+        # reference per-instance env files without tripping on missing paths.
+        all_instances = await oc_svc.list_openclaw_instances(db, ecs_id=instance.ecs_id, limit=100)
+
+        # Collect soul_agent_tokens for all instances on this ECS (so re-deploys don't reset them)
+        for inst in all_instances:
+            if inst.id not in soul_agent_tokens and inst.soul_id and inst.soul_agent_token:
+                _, raw_key = _decode_soul_agent_token(inst.soul_agent_token)
+                soul_agent_tokens[inst.id] = raw_key
+
+        effective_configs: dict[uuid.UUID, tuple[str, dict]] = {}
+        for inst in all_instances:
+            mode, _, _, effective_config = await resolve_effective_openclaw_config(db, inst, actual_bridge_url)
+            effective_configs[inst.id] = (mode, effective_config)
+            sidecar_env = _build_sidecar_runtime_env(inst, soul_agent_tokens.get(inst.id, ""), core_url)
+            remote_path, remote_error = await _write_instance_runtime_files_to_remote(
+                db,
+                inst,
+                effective_config,
+                mode,
+                sidecar_env=sidecar_env,
+            )
+            if remote_error:
+                logger.error(f"[deploy] runtime file sync failed for {inst.id}: {remote_error}")
+                instance.health = {"error": f"Runtime file sync failed: {remote_error[:500]}"}
+                await oc_svc.update_deploy_status(db, instance, "failed")
+                log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path or '-'}\n{remote_error}")
+                await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
+                return False
+            log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path}")
+
+        openclaw_mode, openclaw_config = effective_configs.get(instance.id, ("generated", {}))
+
+        # 2. Inject Soul content into workspace
+        await _inject_soul_to_workspace(db, instance, base_dir)
+        await ssh_service.execute_command(
+            db,
+            instance.ecs_id,
+            f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id}/workspace 2>/dev/null || true && chmod 700 {base_dir}/{inst_id}/workspace 2>/dev/null || true",
+            timeout=10,
+        )
+
+        # 3. Generate compose for all instances on this ECS
+
+        compose_content = generate_compose(
+            all_instances,
+            instance.ecs_id,
+            base_dir=base_dir,
+            plugin_dir=plugin_dir,
+            soul_agent_tokens=soul_agent_tokens,
+            core_url_for_sidecar=core_url,
+        )
+        compose_hash = hashlib.sha256(compose_content.encode()).hexdigest()[:16]
+
+        compose_file = f"{base_dir}/docker-compose-{_short_id(instance.ecs_id)}.yml"
+        write_compose_cmd = (
+            f"{SSH_PATH_PREFIX} && "
+            f"cat > {compose_file} << 'EOFCOMPOSE'\n"
+            f"{compose_content}\nEOFCOMPOSE"
+        )
+        result = await ssh_service.execute_command(db, instance.ecs_id, write_compose_cmd, timeout=30)
+        log_parts.append(f"=== write-compose ===\n{result.stdout}{result.stderr}")
+        if result.exit_code != 0:
+            logger.error(f"[deploy] write compose failed: {result.stderr}")
+            instance.health = {"error": f"Write compose failed: {result.stderr[:500]}"}
+            await oc_svc.update_deploy_status(db, instance, "failed")
             await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
             return False
-        log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path}")
 
-    openclaw_mode, openclaw_config = effective_configs.get(instance.id, ("generated", {}))
+        # 3.5. Ensure soul-agent image is on the ECS (build locally + transfer if needed)
+        if all_instances:
+            try:
+                await _ensure_soul_agent_image_on_ecs(db, instance.ecs_id, is_local)
+            except Exception as e:
+                logger.error(f"[deploy] soul-agent image prepare failed: {e}")
+                instance.health = {"error": f"Soul-agent image prepare failed: {str(e)[:500]}"}
+                await oc_svc.update_deploy_status(db, instance, "failed")
+                await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts + [f"=== soul-agent-image ===\n{e}"]))
+                return False
 
-    # 2. Inject Soul content into workspace
-    await _inject_soul_to_workspace(db, instance, base_dir)
-    await ssh_service.execute_command(
-        db,
-        instance.ecs_id,
-        f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id}/workspace 2>/dev/null || true && chmod 700 {base_dir}/{inst_id}/workspace 2>/dev/null || true",
-        timeout=10,
-    )
+        # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
+        services_to_start = [f"openclaw-{inst_short}", f"soul-agent-{_inst_short_id(instance.id)}"]
+        start_cmd = (
+            f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --force-recreate --remove-orphans "
+            + " ".join(services_to_start)
+        )
 
-    # 3. Generate compose for all instances on this ECS
-
-    compose_content = generate_compose(
-        all_instances,
-        instance.ecs_id,
-        base_dir=base_dir,
-        plugin_dir=plugin_dir,
-        soul_agent_tokens=soul_agent_tokens,
-        core_url_for_sidecar=core_url,
-    )
-    compose_hash = hashlib.sha256(compose_content.encode()).hexdigest()[:16]
-
-    compose_file = f"{base_dir}/docker-compose-{_short_id(instance.ecs_id)}.yml"
-    write_compose_cmd = (
-        f"{SSH_PATH_PREFIX} && "
-        f"cat > {compose_file} << 'EOFCOMPOSE'\n"
-        f"{compose_content}\nEOFCOMPOSE"
-    )
-    result = await ssh_service.execute_command(db, instance.ecs_id, write_compose_cmd, timeout=30)
-    log_parts.append(f"=== write-compose ===\n{result.stdout}{result.stderr}")
-    if result.exit_code != 0:
-        logger.error(f"[deploy] write compose failed: {result.stderr}")
-        instance.health = {"error": f"Write compose failed: {result.stderr[:500]}"}
-        await oc_svc.update_deploy_status(db, instance, "failed")
-        await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
-        return False
-
-    # 3.5. Ensure soul-agent image is on the ECS (build locally + transfer if needed)
-    if all_instances:
-        try:
-            await _ensure_soul_agent_image_on_ecs(db, instance.ecs_id, is_local)
-        except Exception as e:
-            logger.error(f"[deploy] soul-agent image prepare failed: {e}")
-            instance.health = {"error": f"Soul-agent image prepare failed: {str(e)[:500]}"}
+        result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
+        log_parts.append(f"=== docker-compose-up ===\n{result.stdout}{result.stderr}")
+        if result.exit_code != 0:
+            logger.error(f"[deploy] docker compose up failed: {result.stderr}")
+            instance.health = {"error": f"Docker start failed: {result.stderr[:500]}"}
             await oc_svc.update_deploy_status(db, instance, "failed")
-            await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts + [f"=== soul-agent-image ===\n{e}"]))
+            await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
             return False
 
-    # 4. Start container（--remove-orphans：顺带停止并移除已从 compose 中删除的 service）
-    services_to_start = [f"openclaw-{inst_short}", f"soul-agent-{_inst_short_id(instance.id)}"]
-    start_cmd = (
-        f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d --force-recreate --remove-orphans "
-        + " ".join(services_to_start)
-    )
+        # 5. Update status
+        instance.deploy_status = "deployed"
+        instance.docker_compose_hash = compose_hash
+        instance.deployed_at = datetime.now(timezone.utc)
+        instance.openclaw_config = build_redacted_config_view(instance, openclaw_config, openclaw_mode)
+        instance.health = {"status": "starting"}
+        await db.flush()
 
-    result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
-    log_parts.append(f"=== docker-compose-up ===\n{result.stdout}{result.stderr}")
-    if result.exit_code != 0:
-        logger.error(f"[deploy] docker compose up failed: {result.stderr}")
-        instance.health = {"error": f"Docker start failed: {result.stderr[:500]}"}
+        await _finish_deploy_log(db, deploy_log, True, "\n".join(log_parts))
+        logger.info(f"[deploy] instance {inst_id} deployed successfully (base_dir={base_dir})")
+        return True
+    except Exception as e:
+        logger.exception("[deploy] unexpected deploy error for instance %s", instance.id)
+        instance.health = {"error": f"Deploy crashed: {str(e)[:500]}"}
         await oc_svc.update_deploy_status(db, instance, "failed")
+        log_parts.append(f"=== unexpected-error ===\n{e}")
         await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
         return False
-
-    # 5. Update status
-    instance.deploy_status = "deployed"
-    instance.docker_compose_hash = compose_hash
-    instance.deployed_at = datetime.now(timezone.utc)
-    instance.openclaw_config = build_redacted_config_view(instance, openclaw_config, openclaw_mode)
-    instance.health = {"status": "starting"}
-    await db.flush()
-
-    await _finish_deploy_log(db, deploy_log, True, "\n".join(log_parts))
-    logger.info(f"[deploy] instance {inst_id} deployed successfully (base_dir={base_dir})")
-    return True
 
 
 async def _find_compose_file(db: AsyncSession, ecs_id: uuid.UUID) -> str:

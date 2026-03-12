@@ -6,6 +6,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
+from app.api import shells as shells_api
 from app.db.database import async_session
 from app.models.openclaw_instance import OpenClawInstance
 from app.services import deploy_service
@@ -294,3 +295,91 @@ async def test_update_openclaw_json_config_returns_runtime_apply_fields(
         ).scalar_one()
         assert reloaded.deploy_status == "deployed"
         assert reloaded.openclaw_config["models"]["providers"]["step"]["apiKey"] == "${STEP_API_KEY}"
+
+
+@pytest.mark.asyncio
+async def test_deploy_endpoint_queues_background_task(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    queued: list[tuple[uuid.UUID, str]] = []
+
+    def fake_start_background_openclaw_deploy(instance_id_arg: uuid.UUID, core_ws_url: str):
+        queued.append((instance_id_arg, core_ws_url))
+
+    monkeypatch.setattr(shells_api, "_start_background_openclaw_deploy", fake_start_background_openclaw_deploy)
+
+    resp = await client_with_auth.post(f"/api/v1/shells/openclaw/{instance_id}/deploy")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deploy_status"] == "configuring"
+    assert resp.json()["health"] == {"status": "queued"}
+    assert queued
+    assert str(queued[0][0]) == instance_id
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.deploy_status == "configuring"
+        assert reloaded.health == {"status": "queued"}
+
+
+@pytest.mark.asyncio
+async def test_deploy_endpoint_does_not_queue_duplicate_background_task(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    call_counter = {"count": 0}
+
+    def fake_start_background_openclaw_deploy(instance_id_arg: uuid.UUID, core_ws_url: str):
+        call_counter["count"] += 1
+
+    monkeypatch.setattr(shells_api, "_start_background_openclaw_deploy", fake_start_background_openclaw_deploy)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        instance.deploy_status = "deploying"
+        await db.commit()
+
+    resp = await client_with_auth.post(f"/api/v1/shells/openclaw/{instance_id}/deploy")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deploy_status"] == "deploying"
+    assert call_counter["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_background_deploy_marks_instance_failed_when_task_crashes(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        instance.deploy_status = "configuring"
+        await db.commit()
+
+    async def fake_deploy_instance(db, instance, core_ws_url):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(shells_api.deploy_service, "deploy_instance", fake_deploy_instance)
+
+    await shells_api._deploy_openclaw_instance_in_background(
+        uuid.UUID(instance_id),
+        "ws://core.example/api/v1/bridge/ws",
+    )
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.deploy_status == "failed"
+        assert reloaded.health == {"error": "Deploy task crashed: boom"}
