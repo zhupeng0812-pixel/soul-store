@@ -449,6 +449,68 @@ export interface DesktopRemoteAppSkillList {
   entries: DesktopRemoteAppSkillEntry[]
 }
 
+export interface DesktopRemoteRuntimeSkillPlatformSkill {
+  id: string
+  slug: string
+  displayName: string
+  description: string | null
+  category: string
+  isBuiltin: boolean
+  sourceType: string | null
+  visibility: string | null
+}
+
+export interface DesktopRemoteRuntimeSkillPlatformRelease {
+  id: string
+  version: string
+  releaseStatus: string
+}
+
+export interface DesktopRemoteRuntimeSkillPlatformInstall {
+  id: string
+  skillId: string
+  releaseId?: string | null
+  enabled: boolean
+  config: Record<string, unknown>
+  installState: string
+  runtimeStatus?: string | null
+  lastSyncedAt?: string | null
+  lastError?: string | null
+  installedAt: string
+  updatedAt: string
+  skill?: DesktopRemoteRuntimeSkillPlatformSkill | null
+  release?: DesktopRemoteRuntimeSkillPlatformRelease | null
+}
+
+export interface DesktopRemoteRuntimeSkillEntry {
+  slug: string
+  path: string
+  updatedAt?: string | null
+  enabled: boolean
+  config: Record<string, unknown>
+  platformInstall?: DesktopRemoteRuntimeSkillPlatformInstall | null
+}
+
+export interface DesktopRemoteRuntimeSkillMismatch {
+  slug: string
+  reason: string
+  enabled: boolean
+  config: Record<string, unknown>
+  platformInstall: DesktopRemoteRuntimeSkillPlatformInstall
+}
+
+export interface DesktopRemoteRuntimeSkillList {
+  root: string
+  rootExists: boolean
+  currentAgentId: string
+  configPath?: string | null
+  configExists: boolean
+  configLoaded: boolean
+  configError?: string | null
+  entries: DesktopRemoteRuntimeSkillEntry[]
+  mismatches: DesktopRemoteRuntimeSkillMismatch[]
+}
+
 export interface DesktopCloudEvent {
   channelId: string
   instanceId: string
@@ -648,6 +710,7 @@ export interface DesktopBridge {
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
     listAppSkills(instanceId: string): Promise<DesktopRemoteAppSkillList>
+    listRuntimeSkills(instanceId: string): Promise<DesktopRemoteRuntimeSkillList>
     listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>
     writeFile(instanceId: string, relativePath: string, content: string): Promise<{ ok: true }>

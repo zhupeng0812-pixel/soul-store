@@ -1037,6 +1037,111 @@ export async function listRemoteAppSkills(instanceId) {
   }
 }
 
+function mapRemoteRuntimeSkillPlatformSkill(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    slug: item.slug,
+    displayName: item.display_name,
+    description: item.description || null,
+    category: item.category,
+    isBuiltin: Boolean(item.is_builtin),
+    sourceType: item.source_type ?? null,
+    visibility: item.visibility ?? null,
+  }
+}
+
+function mapRemoteRuntimeSkillPlatformRelease(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    version: item.version,
+    releaseStatus: item.release_status,
+  }
+}
+
+function mapRemoteRuntimeSkillPlatformInstall(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    skillId: item.skill_id,
+    releaseId: item.release_id ?? null,
+    enabled: Boolean(item.enabled),
+    config: item.config || {},
+    installState: item.install_state,
+    runtimeStatus: item.runtime_status ?? null,
+    lastSyncedAt: item.last_synced_at ?? null,
+    lastError: item.last_error ?? null,
+    installedAt: item.installed_at,
+    updatedAt: item.updated_at,
+    skill: mapRemoteRuntimeSkillPlatformSkill(item.skill),
+    release: mapRemoteRuntimeSkillPlatformRelease(item.release),
+  }
+}
+
+function mapRemoteRuntimeSkillEntry(item) {
+  return {
+    slug: String(item?.slug || '').trim(),
+    path: String(item?.path || '').trim(),
+    updatedAt: item?.updated_at ?? null,
+    enabled: Boolean(item?.enabled),
+    config: item?.config || {},
+    platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
+  }
+}
+
+function mapRemoteRuntimeSkillMismatch(item) {
+  return {
+    slug: String(item?.slug || '').trim(),
+    reason: String(item?.reason || '').trim(),
+    enabled: Boolean(item?.enabled),
+    config: item?.config || {},
+    platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
+  }
+}
+
+export async function listRemoteRuntimeSkills(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(`/api/v1/openclaw/${normalizedInstanceId}/runtime-skills`)
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    if (response.status === 404) {
+      const auth = await getCloudAuthContext()
+      const serverUrl = normalizeServerUrl(auth.serverUrl || '')
+      throw new Error(
+        `当前服务端未部署 runtime-skills 接口：${serverUrl || '未知服务地址'}。请先升级 soulstore-core 后端，再使用新的技能中心视图。`,
+      )
+    }
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
+  }
+  return {
+    root: typeof data?.root === 'string' ? data.root : '/app/skills',
+    rootExists: Boolean(data?.root_exists),
+    currentAgentId: typeof data?.current_agent_id === 'string' && data.current_agent_id.trim()
+      ? data.current_agent_id.trim()
+      : 'main',
+    configPath: typeof data?.config_path === 'string' ? data.config_path : null,
+    configExists: Boolean(data?.config_exists),
+    configLoaded: Boolean(data?.config_loaded),
+    configError: typeof data?.config_error === 'string' ? data.config_error : null,
+    entries: Array.isArray(data?.entries)
+      ? data.entries
+          .map((item) => mapRemoteRuntimeSkillEntry(item))
+          .filter((item) => item.slug && item.path)
+      : [],
+    mismatches: Array.isArray(data?.mismatches)
+      ? data.mismatches
+          .map((item) => mapRemoteRuntimeSkillMismatch(item))
+          .filter((item) => item.slug && item.platformInstall)
+      : [],
+  }
+}
+
 export async function listRemoteFiles(instanceId, relativePath = '') {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const encoded = encodePath(relativePath)

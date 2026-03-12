@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
 from app.db.database import get_db
-from app.models.skill import InstanceSkill, Skill, SkillRelease
+from app.models.skill import InstanceSkill
 from app.models.user import User
 from app.schemas.openclaw_runtime import (
     OpenClawAppSkillListResponse,
