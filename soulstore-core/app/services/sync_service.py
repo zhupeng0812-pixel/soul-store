@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 
@@ -25,6 +26,7 @@ SYNC_POLICY: dict[str, str] = {
     "HEARTBEAT.md": "never",
 }
 DEFAULT_POLICY = "confirm"  # for unknown files
+logger = logging.getLogger(__name__)
 
 
 # Map from filename (e.g. "MEMORY.md") to Soul model attribute name
@@ -236,15 +238,37 @@ async def record_heartbeat(
         select(OpenClawInstance).where(OpenClawInstance.id == instance_id)
     )
     instance = result.scalar_one_or_none()
-    if instance:
-        instance.soul_agent_status = agent_status
-        instance.soul_agent_last_sync = datetime.now(timezone.utc)
-        await db.flush()
+    if instance is None:
+        logger.warning(
+            "Ignoring soul-agent heartbeat for missing instance %s (soul=%s)",
+            instance_id,
+            soul_id,
+        )
+        return {"status": "ignored", "reason": "instance_not_found"}
+
+    if instance.soul_id != soul_id:
+        logger.warning(
+            "Ignoring soul-agent heartbeat for instance %s with mismatched soul %s (expected %s)",
+            instance_id,
+            soul_id,
+            instance.soul_id,
+        )
+        return {"status": "ignored", "reason": "soul_mismatch"}
 
     # Fetch current core version for the soul
     soul_result = await db.execute(select(Soul).where(Soul.id == soul_id))
     soul = soul_result.scalar_one_or_none()
-    core_version = soul.version if soul else 0
+    if soul is None:
+        logger.warning(
+            "Ignoring soul-agent heartbeat for missing soul %s (instance=%s)",
+            soul_id,
+            instance_id,
+        )
+        return {"status": "ignored", "reason": "soul_not_found"}
+
+    instance.soul_agent_status = agent_status
+    instance.soul_agent_last_sync = datetime.now(timezone.utc)
+    await db.flush()
 
     event = SoulSyncEvent(
         soul_id=soul_id,
@@ -253,7 +277,7 @@ async def record_heartbeat(
         field=None,
         content=None,
         local_version=local_version,
-        core_version=core_version,
+        core_version=soul.version,
         status="ok",
         change_summary=f"heartbeat v={local_version} status={agent_status}",
     )
