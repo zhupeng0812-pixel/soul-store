@@ -33,6 +33,7 @@
       "backgroundColor": "#f3f8f3"
     },
     "plugins": [
+      "./plugins/withDingTalkAuth",
       [
         "expo-image-picker",
         {

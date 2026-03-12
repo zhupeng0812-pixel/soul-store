@@ -36,6 +36,7 @@ export default function LoginScreen() {
   const [dingtalkEnabled, setDingtalkEnabled] = useState(false);
   const [dingtalkOptions, setDingtalkOptions] = useState([]);
   const [selectedDingtalkOrgId, setSelectedDingtalkOrgId] = useState(null);
+  const [dingtalkConsent, setDingtalkConsent] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -162,6 +163,15 @@ export default function LoginScreen() {
       return;
     }
 
+    if (!dingtalkConsent) {
+      Toast.show({
+        type: 'error',
+        text1: '请先同意隐私说明',
+        text2: '发起钉钉登录前，请先确认你同意使用钉钉登录能力。',
+      });
+      return;
+    }
+
     await startDingtalkLogin(selectedDingtalkOrgId);
   };
 
@@ -241,7 +251,7 @@ export default function LoginScreen() {
               {isDingtalkLoading && <ActivityIndicator size="small" color={theme.colors.primary} />}
             </View>
             <Text style={styles.dingtalkSubtitle}>
-              授权完成后会自动回到 App，并在本页继续完成登录。
+              Android 端会优先尝试钉钉 SDK 登录，失败时自动回退到网页授权。
             </Text>
 
             {(dingtalkMessage || pendingDingtalkLogin) && (
@@ -284,12 +294,26 @@ export default function LoginScreen() {
             )}
 
             <TouchableOpacity
+              style={styles.consentRow}
+              onPress={() => setDingtalkConsent((value) => !value)}
+              activeOpacity={0.82}
+            >
+              <View style={[styles.consentCheck, dingtalkConsent && styles.consentCheckSelected]}>
+                {dingtalkConsent && <Text style={styles.consentCheckMark}>✓</Text>}
+              </View>
+              <Text style={styles.consentText}>
+                我已阅读并同意应用隐私说明，并授权使用钉钉登录能力。
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
               style={[
                 styles.dingtalkButton,
-                (isDingtalkLoading || isDingtalkActionLoading) && styles.loginButtonDisabled,
+                (isDingtalkLoading || isDingtalkActionLoading || !dingtalkConsent)
+                  && styles.loginButtonDisabled,
               ]}
               onPress={handleDingtalkLogin}
-              disabled={isDingtalkLoading || isDingtalkActionLoading}
+              disabled={isDingtalkLoading || isDingtalkActionLoading || !dingtalkConsent}
               activeOpacity={0.82}
             >
               {isDingtalkActionLoading ? (
@@ -435,6 +459,38 @@ const createStyles = (theme) => StyleSheet.create({
   dingtalkStatusText: {
     ...theme.typography.bodySmall,
     color: theme.colors.text,
+  },
+  consentRow: {
+    marginTop: theme.spacing.md,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+  },
+  consentCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.background,
+    marginTop: 1,
+  },
+  consentCheckSelected: {
+    borderColor: '#1278ff',
+    backgroundColor: '#1278ff',
+  },
+  consentCheckMark: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  consentText: {
+    flex: 1,
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    lineHeight: 20,
   },
   orgSection: {
     marginTop: theme.spacing.lg,

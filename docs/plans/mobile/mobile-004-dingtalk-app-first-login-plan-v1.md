@@ -1,6 +1,6 @@
 ---
 id: mobile-004
-title: Soul Mobile DingTalk App-First Login Plan
+title: Soul Mobile DingTalk SDK App-First Login Plan
 type: plan
 status: draft
 track: mobile
@@ -14,127 +14,205 @@ related_docs:
   - docs/summary/mobile-003-dingtalk-redirect-login-summary-20260312.md
 ---
 
-# Soul Mobile 钉钉 App 优先唤起登录实施计划
+# Soul Mobile 钉钉 SDK App-First 登录实施计划
 
-> 当前基线：`mobile-003` 已可用，真实设备人工验证通过。下一步不是重写登录闭环，而是在不破坏现有链路的前提下，把体验从 “H5 可用” 提升到 “App-first 更顺滑”。
+> 当前基线：`mobile-003` 已可用，真实设备人工验证通过。`mobile-004` 不再沿用“无 SDK App-first”路线，而是切到“钉钉官方登录 SDK 优先，H5 兜底”。
 
 ## 1. 目标
 
-1. 优先唤起钉钉 App 完成授权
-2. 授权完成后自动回跳 `soul-mobile`
-3. 无法唤端时平滑回退到现有 H5 链路
-4. 不在本阶段引入原生钉钉 SDK
+1. Android 优先接入钉钉官方登录 SDK
+2. SDK 成功时直接在 App 内完成 Soul 登录
+3. SDK 不可用或失败时自动回退到 `mobile-003` 的 H5 闭环
+4. iOS 作为第二阶段单独推进
 
-## 2. 核心策略
+## 2. 路线决策
 
-### 2.1 双通道策略
+### 2.1 为什么改成 SDK-first
 
-保留两条链路：
+原因很明确：
 
-1. 主链路：`App-first`
-2. 兜底链路：当前 `H5 redirect + callback bridge`
+1. 官方存在 Android / iOS 应用授权登录 SDK 文档，说明这是正式支持路线
+2. 对“原生 App 优先吊起钉钉”的目标而言，SDK 方案比纯 H5 更贴合
+3. 当前 `mobile-003` 已经把 fallback 链路做通，SDK 可以作为体验增强而不是成败单点
 
-这样做的原因：
+### 2.2 为什么 Android 先做
 
-1. 现有后端事务接口已经稳定，不需要重做
-2. 唤端能力受设备、钉钉版本和官方约束影响，不能把登录成功率压在单一路径上
-3. 回退到 H5 可以确保交付风险可控
+当前工程状态决定了优先级：
 
-### 2.2 优先验证官方支持能力
+1. `[soul-mobile/android](/Users/damon/works2/soul-store/soul-mobile/android)` 已存在，可直接集成原生能力
+2. `soul-mobile/ios` 当前不存在，iOS 接 SDK 前还需要先生成和维护原生工程
+3. Android 更适合作为 `mobile-004` 的首个落地点
 
-在真正开发前，先确认以下能力是否可稳定使用：
+### 2.3 保留 fallback 的原因
 
-1. 钉钉是否提供公开可用的 App 唤起授权方式
-2. 当前组织和应用配置是否允许该授权方式
-3. Android 与 iOS 的行为是否一致
+即使接了 SDK，也不能删掉 `mobile-003`：
 
-如果官方只支持通过 H5 或特定链接间接唤端，则按“可公开支持的方式”实现，不做私有或不可维护的 Hack。
+1. 未安装钉钉时仍需要可用登录路径
+2. SDK 集成初期稳定性需要真实设备验证
+3. Expo / 原生桥接问题不能影响线上登录成功率
 
-## 3. 改造范围
+## 3. 推荐架构
 
-### 3.1 soul-mobile
+### 3.1 主链路
 
-需要做的事情：
+```text
+Soul Mobile
+  -> JS 登录入口
+  -> RN 原生桥 / Expo 原生扩展
+  -> DingTalk Login SDK
+  -> 返回 authCode
+  -> soulstore-core 登录接口
+  -> 存储 token / 拉取 auth/me
+  -> 进入首页
+```
 
-1. 在点击“钉钉登录”后优先判断是否存在可用的钉钉 App 唤起路径
-2. 若存在，先走 App-first 链路
-3. 若不存在或唤起失败，自动切回当前 H5 链路
-4. 在 UI 上给出更明确的“正在打开钉钉 / 正在返回 App / 已回退到网页授权”提示
+### 3.2 兜底链路
 
-### 3.2 soul-ui
+```text
+Soul Mobile
+  -> SDK 不可用 / 调起失败 / 用户取消
+  -> 退回 mobile-003
+  -> POST /auth/dingtalk/mobile/start
+  -> H5 授权 + callback bridge
+  -> POST /auth/dingtalk/mobile/exchange
+  -> 进入首页
+```
 
-需要做的事情：
+## 4. 服务端策略
 
-1. 回调桥页优化自动返回体验
-2. 增加自动返回失败时的手动返回入口
-3. 记录最小必要日志，便于定位唤端失败和回跳失败
+推荐最小化后端改造。
 
-### 3.3 soulstore-core
+### 4.1 首选方案
 
-原则上不做大改，主要保持现有接口稳定：
+1. SDK 返回 `authCode`
+2. App 继续传 `org_id`
+3. 后端优先复用现有 `POST /api/v1/auth/dingtalk`
 
-1. 继续复用 `POST /api/v1/auth/dingtalk/mobile/start`
-2. 继续复用 `POST /api/v1/auth/dingtalk/mobile/exchange`
-3. 仅在确有必要时补字段或补日志
+### 4.2 何时补专用接口
 
-## 4. 分阶段实施
+仅在以下情况再新增专用接口：
 
-### Phase 0：能力确认
+1. 需要区分 `mobile_sdk` 与其他来源
+2. 需要单独记录审计或埋点
+3. 需要对 SDK 错误码做专门映射
 
-目标：确认“App-first”是否能以官方支持方式落地。
+## 5. 改造范围
+
+### 5.1 soul-mobile
+
+Android Phase 1 需要完成：
+
+1. 引入钉钉官方 Android 登录 SDK
+2. 增加 React Native 原生桥接层或 Expo 原生扩展
+3. 调整 Android 原生配置
+4. 在 JS 层封装 `startDingtalkSdkLogin`
+5. 登录页按“SDK 优先，H5 fallback”组织流程
+6. 完成成功、取消、失败、fallback 四类状态处理
+
+### 5.2 soulstore-core
+
+最小改造优先：
+
+1. 评估现有 `/auth/dingtalk` 是否足够承接 SDK `authCode`
+2. 若足够，则不新增接口
+3. 若不够，再补 `mobile sdk` 专用入口和日志
+
+### 5.3 soul-ui
+
+原则上不再承担主链路职责，只保留 fallback 支撑：
+
+1. 继续保留现有 callback bridge
+2. 保证 fallback 不回归
+3. 如有必要补更明确的失败提示
+
+### 5.4 iOS
+
+作为第二阶段准备项：
+
+1. 生成 `ios/` 工程
+2. 接入官方 iOS 登录 SDK
+3. 补 URL scheme / 回调处理
+4. 完成与 Android 对齐的 JS 接口
+
+## 6. 分阶段实施
+
+### Phase 0：原生接入方案设计
+
+目标：把 Android SDK 接入面梳理清楚。
 
 任务：
 
-1. 核对钉钉官方 OAuth / 登录文档和移动端唤端约束
-2. 在 Android 真机上验证可行的 DingTalk App 唤起方式
-3. 明确 iOS 是否同步支持，若不支持则分平台降级
+1. 确认采用“直接维护原生工程”还是“Expo config plugin + prebuild”方案
+2. 设计 JS API 形态，例如 `startDingtalkSdkLogin({ orgId })`
+3. 明确 Android 回调流转和错误码映射
+4. 明确 fallback 触发条件
 
 产出：
 
-1. 可实现的唤端方式清单
-2. Android / iOS 支持矩阵
-3. 最终实施分支判断规则
+1. Android 原生桥接设计
+2. JS 层接口定义
+3. fallback 状态机
 
-### Phase 1：移动端 App-first 发起
+### Phase 1：Android SDK 接入
 
-目标：登录按钮优先走钉钉 App。
-
-任务：
-
-1. 封装钉钉唤端探测和打开逻辑
-2. 保留 H5 回退
-3. 将当前状态提示从“等待授权”细分为“正在打开钉钉 / 正在网页授权 / 正在返回 App”
-
-### Phase 2：回调桥优化
-
-目标：从回调页更快、更稳地回到 `soul-mobile`。
+目标：跑通 Android 主链路。
 
 任务：
 
-1. 自动回跳逻辑和重试逻辑优化
-2. 增加手动返回按钮
-3. 增加失败态说明
+1. 集成官方 Android 登录 SDK
+2. 完成原生桥接
+3. 打通 App 内拿 `authCode`
+4. 接上 Soul 登录态恢复
+5. 保持现有用户名密码登录不回归
 
-### Phase 3：联调与质量收口
+### Phase 2：Fallback 与交互收口
 
-目标：确认 App-first 不影响现有登录成功率。
+目标：把失败分支做稳。
 
 任务：
 
-1. Android 真机登录成功验证
-2. Android 唤端失败后的 H5 fallback 验证
-3. 已安装钉钉 / 未安装钉钉 两类场景验证
-4. 现有用户名密码登录回归
+1. SDK 不可用时自动回退 H5
+2. 用户取消授权时给出明确提示
+3. 登录页状态文案区分“正在打开钉钉 / 正在网页登录 / 正在登录”
+4. 对关键链路补日志
 
-## 5. 风险
+### Phase 3：Android 真机回归
 
-1. 钉钉 App 唤端能力可能存在官方限制或租户配置依赖
-2. 不同 Android ROM 对外部 App 跳转处理不一致
-3. 即使成功唤起钉钉，也可能仍通过内置 H5 承载授权页
-4. 若回调桥页处理不当，容易出现“已授权但未回到 App”的体验问题
+目标：确认 Android 可交付。
 
-## 6. 建议的验收顺序
+任务：
 
-1. 先验证 Android App-first 是否能稳定落地
-2. 再补 iOS 适配或平台降级说明
-3. 最后再评估是否有必要进一步引入原生钉钉 SDK
+1. 已安装钉钉的主链路验证
+2. 未安装钉钉的 fallback 验证
+3. 异常中断和取消授权验证
+4. release 包构建与安装验证
+
+### Phase 4：iOS 规划或实施
+
+目标：决定 iOS 是进入实现还是保留后续。
+
+任务：
+
+1. 生成并整理 `ios/` 工程
+2. 评估 iOS SDK 接入成本
+3. 若条件允许，再进入 iOS 实施
+
+## 7. 关键风险
+
+1. Expo 项目接入原生 SDK 后，开发和打包链路复杂度会上升
+2. Android 回调与 Activity 配置若处理不当，容易出现登录完成但 App 收不到结果
+3. SDK 合规要求若处理不完整，后续存在上线风险
+4. iOS 当前没有原生工程，不能与 Android 同期承诺
+5. 如果过早删除 H5 fallback，会直接降低可用性
+
+## 8. 阶段门禁
+
+1. Android SDK 主链路未跑通前，不进入 iOS 开发
+2. Android SDK 主链路若稳定性不足，必须先保底 fallback，再考虑推广
+3. H5 fallback 未通过回归，不允许把 SDK 路线合入主干
+
+## 9. 官方来源
+
+1. Android 应用授权登录接入流程：<https://dingtalk.apifox.cn/doc-3522093>
+2. iOS 应用授权登录接入流程：<https://dingtalk.apifox.cn/doc-3522100>
+3. Android 登录 SDK 合规指南：<https://dingtalk.apifox.cn/doc-3527329>
