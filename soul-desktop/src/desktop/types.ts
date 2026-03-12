@@ -52,33 +52,6 @@ export type DesktopRemoteInstanceRequestStatus =
   | 'provisioning'
   | 'fulfilled'
   | 'failed'
-export type DesktopRuntimeEventType =
-  | 'run.created'
-  | 'run.state_changed'
-  | 'run.mode_selected'
-  | 'run.planning_started'
-  | 'run.plan_ready'
-  | 'step.started'
-  | 'step.completed'
-  | 'message.delta'
-  | 'message.completed'
-  | 'tool.proposed'
-  | 'tool.approved'
-  | 'tool.rejected'
-  | 'tool.started'
-  | 'tool.completed'
-  | 'tool.failed'
-  | 'artifact.created'
-  | 'run.completed'
-  | 'run.failed'
-export type DesktopCloudConnectionStatus = 'disconnected' | 'connected' | 'refreshing' | 'error'
-export type DesktopRemoteInstanceRequestStatus =
-  | 'pending_review'
-  | 'approved'
-  | 'rejected'
-  | 'provisioning'
-  | 'fulfilled'
-  | 'failed'
   | 'cancelled'
 
 export interface DesktopWorkspace {
@@ -332,6 +305,13 @@ export interface DesktopDingtalkDesktopLoginStatus {
   authorizedAt?: string | null
   exchangedAt?: string | null
   errorMessage?: string | null
+}
+
+export interface DesktopDingtalkDesktopLoginCompleteResult {
+  ok: boolean
+  loginId: string
+  status: string
+  redirect: string
 }
 
 export interface DesktopRemoteWorkspaceSummary {
@@ -704,6 +684,11 @@ export interface DesktopBridge {
       loginId: string
       pollToken: string
     }): Promise<DesktopDingtalkDesktopLoginStatus>
+    completeDingtalkDesktopLogin(payload: {
+      serverUrl: string
+      authCode: string
+      state: string
+    }): Promise<DesktopDingtalkDesktopLoginCompleteResult>
     exchangeDingtalkDesktopLogin(payload: {
       serverUrl: string
       loginId: string

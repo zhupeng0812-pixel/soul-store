@@ -12,6 +12,8 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
+from tests.utils import response_items
+
 BASE = "/api/v1"
 
 
@@ -26,7 +28,7 @@ async def test_create_generic_shell(client_with_auth: AsyncClient):
         json={"name": "test-generic-shell", "shell_type": "generic"},
     )
     assert r.status_code == 200
-    data = r.json()
+    data = response_items(r.json())
     assert data["shell_type"] == "generic"
     assert data["name"] == "test-generic-shell"
 
@@ -40,7 +42,7 @@ async def test_list_shells_filter_by_type(client_with_auth: AsyncClient):
     )
     r = await client_with_auth.get(f"{BASE}/shells", params={"shell_type": "generic"})
     assert r.status_code == 200
-    data = r.json()
+    data = response_items(r.json())
     assert all(s["shell_type"] == "generic" for s in data)
 
 
@@ -86,7 +88,7 @@ async def test_openclaw_instance_crud(client_with_auth: AsyncClient):
     # 列表
     r = await client_with_auth.get(f"{BASE}/shells/openclaw/list")
     assert r.status_code == 200
-    ids = [i["id"] for i in r.json()]
+    ids = [i["id"] for i in response_items(r.json())]
     assert instance_id in ids
 
     # 详情
@@ -105,7 +107,7 @@ async def test_openclaw_instance_crud(client_with_auth: AsyncClient):
     # 通过 Shell 通用列表也能看到
     r = await client_with_auth.get(f"{BASE}/shells", params={"shell_type": "openclaw"})
     assert r.status_code == 200
-    oc_shells = [s for s in r.json() if s["id"] == instance_id]
+    oc_shells = [s for s in response_items(r.json()) if s["id"] == instance_id]
     assert len(oc_shells) == 1
     assert oc_shells[0]["shell_type"] == "openclaw"
 

@@ -52,6 +52,7 @@ import {
   cloudLogin,
   cloudLoginWithDingtalk,
   cloudLogout,
+  completeDingtalkDesktopLogin,
   deleteRemoteChatSession,
   downloadRemoteFile,
   getCloudSession,
@@ -581,6 +582,9 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:get-dingtalk-desktop-login-status', (_event, payload) =>
     getDingtalkDesktopLoginStatus(payload),
   )
+  ipcMain.handle('desktop:cloud:complete-dingtalk-desktop-login', (_event, payload) =>
+    completeDingtalkDesktopLogin(payload),
+  )
   ipcMain.handle('desktop:cloud:exchange-dingtalk-desktop-login', (_event, payload) =>
     exchangeDingtalkDesktopLogin(payload),
   )
@@ -672,36 +676,6 @@ if (gotSingleInstanceLock) {
 app.on('before-quit', () => {
   markAppExitClean().catch(() => {})
   disposeOfficeSyncSessions().catch(() => {})
-})
-
-if (gotSingleInstanceLock) {
-  app.on('second-instance', () => {
-    focusMainWindow()
-  })
-
-  app.whenReady().then(async () => {
-    await markAppLaunch()
-    registerHandlers()
-    setRuntimeEventBroadcaster((event) => {
-      mainWindow?.webContents.send('desktop:runtime:event', event)
-    })
-    setCloudEventBroadcaster((event) => {
-      mainWindow?.webContents.send('desktop:cloud:event', event)
-    })
-    createMainWindow()
-
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createMainWindow()
-        return
-      }
-      focusMainWindow()
-    })
-  })
-}
-
-app.on('before-quit', () => {
-  markAppExitClean().catch(() => {})
 })
 
 app.on('window-all-closed', () => {

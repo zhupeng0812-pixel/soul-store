@@ -140,13 +140,15 @@ watch(sidebarCollapsed, (value) => {
         @toggle="toggleSidebar"
       />
       <main
-        class="min-h-0 flex-1"
+        class="flex min-h-0 min-w-0 flex-1 flex-col"
         :class="[
           lockMainScroll ? 'overflow-hidden' : 'overflow-auto',
           fullBleed ? '' : 'px-4 pb-4 pt-4',
         ]"
       >
-        <router-view />
+        <div class="min-h-0 min-w-0 flex-1 w-full">
+          <router-view />
+        </div>
       </main>
     </div>
   </div>

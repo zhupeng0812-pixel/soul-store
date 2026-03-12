@@ -35,14 +35,6 @@ import {
   resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
 } from '../utils/remote-chat.mjs'
-import {
-  findRemoteModelBinding,
-  formatRemoteModelLabel,
-  resolveDefaultRemoteModelBinding,
-  resolveRemoteModelBadge,
-  resolveRemoteModelBadgeRank,
-  resolveRemoteModelIndicator,
-} from '../utils/remote-model.mjs'
 
 const props = defineProps<{
   workspace: DesktopWorkspace
@@ -247,8 +239,6 @@ let dropzoneDepth = 0
 
 const mentionDirectoryCache = new Map<string, DesktopFileEntry[]>()
 
-const mentionDirectoryCache = new Map<string, DesktopFileEntry[]>()
-
 const currentLocalSession = computed(
   () =>
     localSessions.value.find((item) => item.backendSessionKey === currentSessionKey.value) || null,
@@ -263,19 +253,14 @@ const modelOptions = computed(() =>
   })),
 )
 
-const modelOptions = computed(() =>
-  remoteInstanceModels.value.map((item) => ({
-    label: formatRemoteModelLabel(item),
-    value: item.fullName,
-  })),
-)
-
-const selectedModelBinding = computed(() =>
-  findRemoteModelBinding(remoteInstanceModels.value, currentModelFullName.value),
-)
-
 const currentModelBinding = computed(() => {
-  return selectedModelBinding.value || resolveDefaultRemoteModelBinding(remoteInstanceModels.value)
+  if (!remoteInstanceModels.value.length) return null
+  return (
+    remoteInstanceModels.value.find((item) => item.fullName === currentModelFullName.value) ||
+    remoteInstanceModels.value.find((item) => item.isDefault) ||
+    remoteInstanceModels.value[0] ||
+    null
+  )
 })
 
 const currentModelSupportsImageInput = computed(() => {
@@ -286,16 +271,34 @@ const currentModelSupportsImageInput = computed(() => {
   return inputModalities.some((modality) => String(modality).trim().toLowerCase() === 'image')
 })
 
-// TODO(desktop-state): unify renderer workspace/chat/model state into a single source of truth
-// before restoring the current-model pill in the composer footer.
 const currentModelIndicator = computed(() => {
-  return resolveRemoteModelIndicator({
-    currentModelFullName: currentModelFullName.value,
-    remoteInstanceModels: remoteInstanceModels.value,
-    loadingModels: loadingModels.value,
-    remoteModelError: remoteModelError.value,
-    loggedIn: Boolean(cloudSession.value?.loggedIn),
-  })
+  const model = currentModelBinding.value
+  if (model) {
+    const provider = model.providerDisplayName?.trim()
+    return {
+      label: model.displayName,
+      title: provider ? `${model.displayName} · ${provider}` : model.fullName,
+    }
+  }
+  if (loadingModels.value) {
+    return {
+      label: '加载模型中',
+      title: '正在加载当前远程实例可用模型',
+    }
+  }
+  if (!cloudSession.value?.loggedIn) {
+    return null
+  }
+  if (remoteModelError.value || !modelOptions.value.length) {
+    return {
+      label: '服务端默认',
+      title: remoteModelError.value || '当前实例未绑定模型，将回退到服务端默认模型',
+    }
+  }
+  return {
+    label: '未选择模型',
+    title: '当前会话还未选择模型',
+  }
 })
 
 /* const attachmentUploadTitle = computed(() => {
@@ -393,7 +396,7 @@ const slashCommandCatalog = computed<SlashSuggestionOption[]>(() => {
       : item.fullName,
     insertText: `/model ${item.fullName}`,
     scope: 'model' as const,
-    badge: resolveRemoteModelBadge(item, currentModelFullName.value),
+    badge: item.isDefault ? '默认' : null,
   }))
 
   return [...builtins, ...modelCommands]
@@ -448,14 +451,6 @@ function persistCollaborateSidebarWidth() {
   context.persistWorkspaceState({
     collaborateSidebarWidth: collaborateSidebarWidth.value,
   })
-}
-
-function persistPreferredRemoteModel(modelFullName: string | null) {
-  const normalizedModelFullName = modelFullName || null
-  if (context.workspaceState.value?.preferredRemoteModel === normalizedModelFullName) {
-    return
-  }
-  context.persistWorkspaceState({ preferredRemoteModel: normalizedModelFullName })
 }
 
 function updateCollaborateSidebarWidth(clientX: number) {
@@ -846,11 +841,8 @@ function toSlashSuggestions(scope: SlashCommandScope, search: string) {
       )
     })
     .sort((left, right) => {
-      if (scope === 'model') {
-        const rankDiff =
-          resolveRemoteModelBadgeRank(left.badge) - resolveRemoteModelBadgeRank(right.badge)
-        if (rankDiff !== 0) return rankDiff
-      }
+      if (scope === 'model' && left.badge === '默认' && right.badge !== '默认') return -1
+      if (scope === 'model' && left.badge !== '默认' && right.badge === '默认') return 1
       return left.label.localeCompare(right.label, 'zh-Hans-CN')
     })
 }
@@ -1897,14 +1889,7 @@ async function sendMessage() {
   closeSlashSuggestions()
   closeHashSuggestions()
   closeMentionSuggestions()
-  const previousModelFullName = currentModelFullName.value
   try {
-    if (slashSelectedModel) {
-      // Persist the selection before awaiting the slash command response so quick route switches
-      // cannot remount the collaborate panel with a stale workspace-level model preference.
-      currentModelFullName.value = slashSelectedModel
-      persistPreferredRemoteModel(slashSelectedModel)
-    }
     const creatingSession = !currentSessionKey.value
     if (creatingSession) {
       setCurrentSessionKeySilently(sessionKey)
@@ -1929,6 +1914,9 @@ async function sendMessage() {
     })
     composer.value = ''
     pendingAttachments.value = []
+    if (slashSelectedModel) {
+      currentModelFullName.value = slashSelectedModel
+    }
     setCurrentSessionKeySilently(result.sessionKey)
     attachRemoteReplyPerfMessage(result.messageId)
     if (result.sessionKey !== sessionKey) {
@@ -1950,10 +1938,6 @@ async function sendMessage() {
       finishReplyWait()
     }
   } catch (error) {
-    if (slashSelectedModel) {
-      currentModelFullName.value = previousModelFullName
-      persistPreferredRemoteModel(previousModelFullName)
-    }
     finishReplyWait()
     message.error(error instanceof Error ? error.message : '发送失败')
   } finally {
@@ -2231,13 +2215,6 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     message.error(String(event.payload.message || '远程消息流异常'))
   }
 }
-
-watch(
-  () => composer.value,
-  () => {
-    scheduleComposerSuggestionRefresh()
-  },
-)
 
 watch(
   () => composer.value,
@@ -2537,8 +2514,10 @@ onBeforeUnmount(() => {
               class="mt-10"
             />
             <div
-              v-if="slashOpen"
-              class="absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] bg-white/95 shadow-[0_18px_48px_rgba(25,29,35,0.16)] backdrop-blur"
+              v-for="item in chatMessages"
+              :key="item.messageId"
+              class="mb-4"
+              :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
                 class="max-w-[88%] rounded-2xl px-3 py-3 text-sm sm:max-w-[78%]"
@@ -2580,6 +2559,7 @@ onBeforeUnmount(() => {
                     <div class="mt-2 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
                   </button>
                 </div>
+                <div class="mt-2 text-xs opacity-60">{{ formatTime(item.createdAt) }}</div>
               </div>
             </div>
             <div v-if="liveRemoteReply" class="mb-4">
@@ -2849,6 +2829,21 @@ onBeforeUnmount(() => {
                 <DesktopIcon name="paperclip" :size="15" />
               </template>
             </NButton>
+            <NTooltip v-if="currentModelIndicator" trigger="hover">
+              <template #trigger>
+                <div
+                  class="flex min-w-0 max-w-[280px] items-center gap-2 rounded-full border border-[var(--desktop-border)] bg-[var(--desktop-panel)] px-2.5 py-1 text-xs text-[var(--desktop-soft)]"
+                >
+                  <span class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.16em]">
+                    模型
+                  </span>
+                  <span class="truncate text-[var(--desktop-text)]">
+                    {{ currentModelIndicator.label }}
+                  </span>
+                </div>
+              </template>
+              {{ currentModelIndicator.title }}
+            </NTooltip>
             <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
               {{ composerStatusText }}
             </div>

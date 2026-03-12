@@ -83,6 +83,15 @@ let ignoreNextOrgWatch = false
 let dingtalkSdkPromise: Promise<void> | null = null
 let dingtalkExchangeInFlight = false
 
+function logDingtalkDesktopFlow(phase: string, payload: Record<string, unknown> = {}) {
+  if (!import.meta.env.DEV) return
+  console.warn('[desktop-dingtalk]', {
+    phase,
+    ts: new Date().toISOString(),
+    ...payload,
+  })
+}
+
 function normalizeRedirect(value: unknown) {
   return typeof value === 'string' && value.startsWith('/desktop')
     ? value
@@ -366,6 +375,10 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
   const login = dingtalkDesktopLogin.value
   if (!login || !login.loginId || !login.pollToken || dingtalkExchangeInFlight) return
 
+  logDingtalkDesktopFlow('exchange.start', {
+    flowToken,
+    loginId: login.loginId,
+  })
   dingtalkExchangeInFlight = true
   dingtalkLoading.value = true
   try {
@@ -376,11 +389,20 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
       pollToken: login.pollToken,
     })
     if (flowToken !== dingtalkFlowToken) return
+    logDingtalkDesktopFlow('exchange.success', {
+      flowToken,
+      loginId: login.loginId,
+    })
     form.password = ''
     resetDingtalkQrState(true)
     message.success('云端登录成功')
     await router.replace(normalizeRedirect(login.redirect || redirectTarget.value))
   } catch (error) {
+    logDingtalkDesktopFlow('exchange.error', {
+      flowToken,
+      loginId: login.loginId,
+      error: error instanceof Error ? error.message : String(error),
+    })
     const msg = error instanceof Error ? error.message : '桌面钉钉登录结果交换失败'
     if (flowToken === dingtalkFlowToken) {
       dingtalkStatusMessage.value = String(msg)
@@ -388,6 +410,63 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
     message.error(String(msg))
   } finally {
     dingtalkExchangeInFlight = false
+    dingtalkLoading.value = false
+  }
+}
+
+async function completeAndExchangeDingtalkDesktopLogin(payload: {
+  authCode: string
+  state: string
+  flowToken: number
+}) {
+  if (!currentServerUrl()) return false
+
+  logDingtalkDesktopFlow('complete.start', {
+    flowToken: payload.flowToken,
+    hasAuthCode: Boolean(payload.authCode),
+    hasState: Boolean(payload.state),
+  })
+  dingtalkLoading.value = true
+  dingtalkStatusMessage.value = '已收到扫码确认，正在确认授权结果...'
+
+  try {
+    const result = await desktopApi.cloud.completeDingtalkDesktopLogin({
+      serverUrl: currentServerUrl(),
+      authCode: payload.authCode,
+      state: payload.state,
+    })
+    if (payload.flowToken !== dingtalkFlowToken) return false
+    logDingtalkDesktopFlow('complete.success', {
+      flowToken: payload.flowToken,
+      loginId: result.loginId,
+      status: result.status,
+    })
+
+    if (result.status === 'authorized') {
+      await exchangeDingtalkDesktopLogin(payload.flowToken)
+      return true
+    }
+
+    if (result.status === 'exchanged') {
+      clearDingtalkStatusPollTimer()
+      dingtalkStatusMessage.value = '该登录结果已被消费，请刷新二维码后重试。'
+      return true
+    }
+
+    dingtalkStatusMessage.value = '已收到扫码确认，正在等待授权状态同步...'
+    scheduleDingtalkStatusPoll(payload.flowToken, 300)
+    return false
+  } catch (error) {
+    logDingtalkDesktopFlow('complete.error', {
+      flowToken: payload.flowToken,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    if (payload.flowToken !== dingtalkFlowToken) return false
+    const msg = error instanceof Error ? error.message : '确认钉钉扫码结果失败'
+    dingtalkStatusMessage.value = `已收到扫码确认，正在等待授权回调完成：${String(msg)}`
+    scheduleDingtalkStatusPoll(payload.flowToken, 300)
+    return false
+  } finally {
     dingtalkLoading.value = false
   }
 }
@@ -405,16 +484,29 @@ async function pollDingtalkDesktopStatus(flowToken: number) {
     if (!dingtalkDesktopLogin.value || flowToken !== dingtalkFlowToken) return
 
     if (status.status === 'authorized') {
+      logDingtalkDesktopFlow('status.authorized', {
+        flowToken,
+        loginId: login.loginId,
+      })
       await exchangeDingtalkDesktopLogin(flowToken)
       return
     }
 
     if (status.status === 'exchanged') {
+      logDingtalkDesktopFlow('status.exchanged', {
+        flowToken,
+        loginId: login.loginId,
+      })
       dingtalkStatusMessage.value = '该桌面登录结果已被消费，请刷新二维码后重试。'
       return
     }
 
     if (status.status === 'expired') {
+      logDingtalkDesktopFlow('status.expired', {
+        flowToken,
+        loginId: login.loginId,
+        errorMessage: status.errorMessage || null,
+      })
       clearDingtalkStatusPollTimer()
       dingtalkQrExpired.value = true
       dingtalkStatusMessage.value = status.errorMessage || '二维码已过期，请刷新后重试。'
@@ -426,6 +518,11 @@ async function pollDingtalkDesktopStatus(flowToken: number) {
     }
     scheduleDingtalkStatusPoll(flowToken)
   } catch (error) {
+    logDingtalkDesktopFlow('status.error', {
+      flowToken,
+      loginId: login.loginId,
+      error: error instanceof Error ? error.message : String(error),
+    })
     if (flowToken !== dingtalkFlowToken) return
     const msg = error instanceof Error ? error.message : '读取桌面钉钉登录状态失败'
     if (isLikelyQrExpiredMessage(msg)) {
@@ -468,6 +565,13 @@ async function initDingtalkQr() {
     }
     dingtalkDesktopLogin.value = login
     const isLegacyMode = login.mode === 'legacy'
+    logDingtalkDesktopFlow('qr.started', {
+      flowToken,
+      mode: login.mode,
+      loginId: login.loginId,
+      hasState: Boolean(login.state),
+      orgId: login.orgId || null,
+    })
     dingtalkStatusMessage.value = isLegacyMode
       ? '当前服务端未发布 desktop 钉钉事务接口，已回退到兼容登录模式。'
       : '扫码后请在浏览器中确认授权，桌面端会自动继续登录。'
@@ -493,6 +597,11 @@ async function initDingtalkQr() {
       },
       async (result) => {
         if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+        logDingtalkDesktopFlow('qr.callback.success', {
+          flowToken,
+          hasAuthCode: Boolean(result.authCode),
+          hasState: Boolean(result.state),
+        })
         if (isLegacyMode) {
           const parsedState = parseDingtalkState(result.state)
           await completeDingtalkLogin(
@@ -502,10 +611,31 @@ async function initDingtalkQr() {
           )
           return
         }
+        const stateToken =
+          (typeof result.state === 'string' && result.state.trim()) ||
+          (typeof login.state === 'string' && login.state.trim()) ||
+          ''
+        if (!stateToken) {
+          logDingtalkDesktopFlow('qr.callback.missing-state', {
+            flowToken,
+          })
+          dingtalkStatusMessage.value = '已收到扫码确认，等待网页回调完成授权...'
+          scheduleDingtalkStatusPoll(flowToken, 300)
+          return
+        }
+        return completeAndExchangeDingtalkDesktopLogin({
+          authCode: result.authCode,
+          state: stateToken,
+          flowToken,
+        })
         dingtalkStatusMessage.value = '已收到扫码确认，等待网页回调完成授权...'
       },
       (errorMsg) => {
         if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
+        logDingtalkDesktopFlow('qr.callback.error', {
+          flowToken,
+          error: String(errorMsg || 'unknown'),
+        })
         clearDingtalkQrStaleTimer()
         clearDingtalkStatusPollTimer()
         if (isLikelyQrExpiredMessage(errorMsg)) {
@@ -733,15 +863,7 @@ onBeforeUnmount(() => {
                 <NTabPane name="dingtalk" tab="钉钉扫码">
                   <NSpin :show="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading" description="登录中...">
                     <div class="desktop-dingtalk-pane">
-                      <div v-if="dingtalkOptions.length > 0" class="desktop-dingtalk-org-select">
-                        <NFormItem label="选择组织">
-                          <NSelect
-                            v-model:value="selectedDingtalkOrgId"
-                            :options="dingtalkOrgSelectOptions"
-                            placeholder="请选择要登录的组织"
-                          />
-                        </NFormItem>
-                      </div>
+                     
 
                       <NAlert v-if="needsOrgSelection" type="info" :show-icon="false">
                         当前存在多个启用钉钉登录的组织，请先选择目标组织。
@@ -807,11 +929,6 @@ onBeforeUnmount(() => {
                   </div>
                 </NForm>
               </template>
-
-              <div class="desktop-login-note">
-                支持直接输入 `127.0.0.1:8000` 这类地址，桌面端会自动补齐协议；钉钉桌面登录会走
-                `desktop/start -> web complete -> desktop/status -> desktop/exchange` 这条事务链路。
-              </div>
             </template>
           </div>
         </section>
@@ -821,21 +938,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.desktop-login-page { height: 100%; padding: 24px; }
-.desktop-login-spin, .desktop-login-spin :deep(.n-spin-container) { height: 100%; }
-.desktop-login-shell { display: flex; width: 100%; height: 100%; min-height: 0; }
+.desktop-login-page { display: flex; width: 100%; min-width: 0; min-height: 0; height: 100%; padding: 24px; }
+.desktop-login-spin { display: flex; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; }
+.desktop-login-spin :deep(.n-spin-container) { display: flex; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; }
+.desktop-login-spin :deep(.n-spin-content) { width: 100%; min-width: 0; }
+.desktop-login-shell { display: flex; flex: 1 1 auto; width: 100%; height: 100%; min-height: 0; }
 .desktop-login-card {
   display: flex;
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  min-height: 100%;
+  min-height: 0;
+  height: 100%;
   padding: 32px;
   align-items: center;
   justify-content: center;
   overflow: auto;
 }
-.desktop-login-card-inner { display: flex; width: min(460px, 100%); max-width: 100%; flex-direction: column; gap: 20px; }
+.desktop-login-card-inner { display: flex; width: 40%; min-width: 0; max-width: 100%; flex-direction: column; gap: 20px; }
 .desktop-login-note, .desktop-login-card-copy { color: var(--desktop-muted); line-height: 1.8; }
 .desktop-login-card-title { color: #0f172a; margin-top: 8px; font-size: 24px; font-weight: 600; letter-spacing: -.04em; }
 .desktop-login-card-head, .desktop-login-tag-group, .desktop-login-actions { display: flex; gap: 12px; }

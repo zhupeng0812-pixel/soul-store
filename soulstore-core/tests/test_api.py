@@ -7,6 +7,8 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
+from tests.utils import response_items
+
 
 BASE = "/api/v1"
 
@@ -287,7 +289,11 @@ async def test_users_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.get(f"{BASE}/users", headers=auth_headers)
     assert r.status_code == 200
-    assert isinstance(r.json(), list)
+    payload = r.json()
+    items = response_items(payload)
+    assert isinstance(payload, dict)
+    assert isinstance(payload["total"], int)
+    assert any(item["id"] == user_id for item in items)
 
     r = await client.get(f"{BASE}/users/{user_id}", headers=auth_headers)
     assert r.status_code == 200
@@ -396,7 +402,8 @@ async def test_souls_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.get(f"{BASE}/souls", headers=auth_headers)
     assert r.status_code == 200
-    assert isinstance(r.json(), list)
+    items = response_items(r.json())
+    assert any(item["id"] == soul_id for item in items)
 
     r = await client.get(f"{BASE}/souls/{soul_id}", headers=auth_headers)
     assert r.status_code == 200
@@ -521,7 +528,7 @@ async def test_admin_can_create_soul_for_normal_user(client: AsyncClient, auth_h
 
     listed = await client.get(f"{BASE}/souls", headers=normal_headers)
     assert listed.status_code == 200, listed.text
-    assert created_soul["id"] in {item["id"] for item in listed.json()}
+    assert created_soul["id"] in {item["id"] for item in response_items(listed.json())}
 
 
 @pytest.mark.asyncio
@@ -636,7 +643,8 @@ async def test_shells_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.get(f"{BASE}/shells", headers=auth_headers)
     assert r.status_code == 200
-    assert isinstance(r.json(), list)
+    items = response_items(r.json())
+    assert any(item["id"] == shell_id for item in items)
 
     r = await client.get(f"{BASE}/shells/{shell_id}", headers=auth_headers)
     assert r.status_code == 200

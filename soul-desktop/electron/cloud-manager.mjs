@@ -31,6 +31,14 @@ const remoteChatStreamReconnectTimers = new Map()
 const stoppedRemoteChatStreams = new Set()
 const MAX_REMOTE_CHAT_STREAM_RETRIES = 5
 
+function logDingtalkDesktopMain(phase, payload = {}) {
+  console.info('[desktop-dingtalk-main]', {
+    phase,
+    ts: new Date().toISOString(),
+    ...payload,
+  })
+}
+
 function createRemoteChatPerfId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
@@ -102,46 +110,6 @@ function scheduleRemoteChatStreamReconnect({
 
 function hasProtocol(value) {
   return /^[a-z][a-z\d+\-.]*:\/\//i.test(String(value || '').trim())
-}
-
-function inferProtocol(serverUrl) {
-  const host = String(serverUrl || '')
-    .trim()
-    .split('/')[0]
-    .replace(/:\d+$/, '')
-    .replace(/^\[|\]$/g, '')
-    .toLowerCase()
-
-  if (
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host === '::1' ||
-    host.endsWith('.local') ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-  ) {
-    return 'http'
-  }
-
-  return 'https'
-}
-
-function normalizeServerUrl(serverUrl) {
-  const trimmed = String(serverUrl || '').trim()
-  if (!trimmed) return ''
-
-  const candidate = hasProtocol(trimmed) ? trimmed : `${inferProtocol(trimmed)}://${trimmed}`
-
-  try {
-    const url = new URL(candidate)
-    url.hash = ''
-    url.search = ''
-    url.pathname = url.pathname.replace(/\/+$/, '')
-    return `${url.origin}${url.pathname}`.replace(/\/$/, '')
-  } catch {
-    return candidate.replace(/\/$/, '')
-  }
 }
 
 function inferProtocol(serverUrl) {
@@ -673,9 +641,23 @@ function mapDingtalkDesktopLoginStatus(data) {
   }
 }
 
+function mapDingtalkDesktopLoginComplete(data) {
+  return {
+    ok: data?.ok !== false,
+    loginId: String(data?.login_id || ''),
+    status: String(data?.status || 'pending'),
+    redirect: String(data?.redirect || '/desktop/workspaces'),
+  }
+}
+
 export async function startDingtalkDesktopLogin(payload) {
   const serverUrl = normalizeServerUrl(payload?.serverUrl)
   const redirect = String(payload?.redirect || '/desktop/workspaces')
+  logDingtalkDesktopMain('start.request', {
+    serverUrl,
+    orgId: payload?.orgId ?? null,
+    redirect,
+  })
   const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/start'), {
     method: 'POST',
     headers: {
@@ -688,11 +670,23 @@ export async function startDingtalkDesktopLogin(payload) {
   })
   const data = await readJsonResponse(response)
   if (response.ok) {
-    return mapDingtalkDesktopLoginStart(data)
+    const mapped = mapDingtalkDesktopLoginStart(data)
+    logDingtalkDesktopMain('start.success', {
+      loginId: mapped.loginId,
+      mode: mapped.mode,
+      orgId: mapped.orgId,
+      hasState: Boolean(mapped.state),
+    })
+    return mapped
   }
 
   if (response.status === 404 || response.status === 405) {
     const config = await getDingtalkConfig(serverUrl, payload?.orgId ?? null)
+    logDingtalkDesktopMain('start.legacy-fallback', {
+      serverUrl,
+      orgId: payload?.orgId ?? null,
+      redirect,
+    })
     return {
       mode: 'legacy',
       loginId: null,
@@ -722,11 +716,61 @@ export async function getDingtalkDesktopLoginStatus(payload) {
     serverUrl,
     `/api/v1/auth/dingtalk/desktop/status?login_id=${loginId}&poll_token=${pollToken}`,
   )
-  return mapDingtalkDesktopLoginStatus(data)
+  const mapped = mapDingtalkDesktopLoginStatus(data)
+  if (mapped.status !== 'pending') {
+    logDingtalkDesktopMain('status.result', {
+      loginId: mapped.loginId,
+      status: mapped.status,
+      errorMessage: mapped.errorMessage || null,
+    })
+  }
+  return mapped
+}
+
+export async function completeDingtalkDesktopLogin(payload) {
+  const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  logDingtalkDesktopMain('complete.request', {
+    serverUrl,
+    hasAuthCode: Boolean(payload?.authCode),
+    hasState: Boolean(payload?.state),
+  })
+  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/complete'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      auth_code: payload?.authCode,
+      state: payload?.state,
+    }),
+  })
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    logDingtalkDesktopMain('complete.error', {
+      status: response.status,
+      detail: data?.detail || data?.message || formatErrorDetail(data),
+    })
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
+  }
+  const mapped = mapDingtalkDesktopLoginComplete(data)
+  logDingtalkDesktopMain('complete.success', {
+    loginId: mapped.loginId,
+    status: mapped.status,
+  })
+  return mapped
 }
 
 export async function exchangeDingtalkDesktopLogin(payload) {
   const serverUrl = normalizeServerUrl(payload?.serverUrl)
+  logDingtalkDesktopMain('exchange.request', {
+    serverUrl,
+    loginId: payload?.loginId ?? null,
+  })
   const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/exchange'), {
     method: 'POST',
     headers: {
@@ -739,8 +783,16 @@ export async function exchangeDingtalkDesktopLogin(payload) {
   })
   const data = await response.json()
   if (!response.ok) {
+    logDingtalkDesktopMain('exchange.error', {
+      loginId: payload?.loginId ?? null,
+      status: response.status,
+      detail: data?.detail || null,
+    })
     throw new Error(mapHttpError(response.status, data?.detail))
   }
+  logDingtalkDesktopMain('exchange.success', {
+    loginId: payload?.loginId ?? null,
+  })
   return finalizeCloudLogin(serverUrl, data)
 }
 
@@ -1050,13 +1102,15 @@ export async function deleteRemoteWorkspace(instanceId) {
   return { ok: true }
 }
 
+/*
 export async function getRemoteLogSummary(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
-  const name = String(payload.name || '').trim()
-  const modelIds = Array.isArray(payload.modelIds)
-    ? payload.modelIds.map((item) => String(item || '').trim()).filter(Boolean)
-    : []
-  const defaultModelId = String(payload.defaultModelId || '').trim()
+  const logs = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/logs`)
+  return {
+    instanceId: normalizedInstanceId,
+    logs: logs.logs || '',
+  }
+}
 
 export async function listRemoteAppSkills(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
@@ -1551,6 +1605,329 @@ export async function listRemoteInstanceModels(instanceId) {
   return Array.isArray(data)
     ? data.map((item) => mapRemoteInstanceModelBinding(item))
     : []
+}
+
+*/
+
+export async function getRemoteLogSummary(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const logs = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/logs`)
+  return {
+    instanceId: normalizedInstanceId,
+    logs: logs.logs || '',
+  }
+}
+
+export async function listRemoteAppSkills(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/app-skills`)
+  return {
+    root: typeof data?.root === 'string' ? data.root : '/app/skills',
+    rootExists: Boolean(data?.root_exists),
+    entries: Array.isArray(data?.entries)
+      ? data.entries
+          .map((item) => ({
+            slug: String(item?.slug || '').trim(),
+            path: String(item?.path || '').trim(),
+            updatedAt: item?.updated_at ?? null,
+          }))
+          .filter((item) => item.slug && item.path)
+      : [],
+  }
+}
+
+function mapRemoteRuntimeSkillPlatformSkill(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    slug: item.slug,
+    displayName: item.display_name,
+    description: item.description || null,
+    category: item.category,
+    isBuiltin: Boolean(item.is_builtin),
+    sourceType: item.source_type ?? null,
+    visibility: item.visibility ?? null,
+  }
+}
+
+function mapRemoteRuntimeSkillPlatformRelease(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    version: item.version,
+    releaseStatus: item.release_status,
+  }
+}
+
+function mapRemoteRuntimeSkillPlatformInstall(item) {
+  if (!item) return null
+  return {
+    id: item.id,
+    skillId: item.skill_id,
+    releaseId: item.release_id ?? null,
+    enabled: Boolean(item.enabled),
+    config: item.config || {},
+    installState: item.install_state,
+    runtimeStatus: item.runtime_status ?? null,
+    lastSyncedAt: item.last_synced_at ?? null,
+    lastError: item.last_error ?? null,
+    installedAt: item.installed_at,
+    updatedAt: item.updated_at,
+    skill: mapRemoteRuntimeSkillPlatformSkill(item.skill),
+    release: mapRemoteRuntimeSkillPlatformRelease(item.release),
+  }
+}
+
+function mapRemoteRuntimeSkillEntry(item) {
+  return {
+    slug: String(item?.slug || '').trim(),
+    path: String(item?.path || '').trim(),
+    updatedAt: item?.updated_at ?? null,
+    enabled: Boolean(item?.enabled),
+    config: item?.config || {},
+    platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
+  }
+}
+
+function mapRemoteRuntimeSkillMismatch(item) {
+  return {
+    slug: String(item?.slug || '').trim(),
+    reason: String(item?.reason || '').trim(),
+    enabled: Boolean(item?.enabled),
+    config: item?.config || {},
+    platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
+  }
+}
+
+export async function listRemoteRuntimeSkills(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(`/api/v1/openclaw/${normalizedInstanceId}/runtime-skills`)
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    if (response.status === 404) {
+      const auth = await getCloudAuthContext()
+      const serverUrl = normalizeServerUrl(auth.serverUrl || '')
+      throw new Error(
+        `The connected backend at ${serverUrl || 'unknown server'} does not expose the runtime-skills endpoint yet. Upgrade soulstore-core and retry.`,
+      )
+    }
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
+  }
+  return {
+    root: typeof data?.root === 'string' ? data.root : '/app/skills',
+    rootExists: Boolean(data?.root_exists),
+    currentAgentId:
+      typeof data?.current_agent_id === 'string' && data.current_agent_id.trim()
+        ? data.current_agent_id.trim()
+        : 'main',
+    configPath: typeof data?.config_path === 'string' ? data.config_path : null,
+    configExists: Boolean(data?.config_exists),
+    configLoaded: Boolean(data?.config_loaded),
+    configError: typeof data?.config_error === 'string' ? data.config_error : null,
+    entries: Array.isArray(data?.entries)
+      ? data.entries
+          .map((item) => mapRemoteRuntimeSkillEntry(item))
+          .filter((item) => item.slug && item.path)
+      : [],
+    mismatches: Array.isArray(data?.mismatches)
+      ? data.mismatches
+          .map((item) => mapRemoteRuntimeSkillMismatch(item))
+          .filter((item) => item.slug && item.platformInstall)
+      : [],
+  }
+}
+
+export async function listRemoteFiles(instanceId, relativePath = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const encoded = encodePath(relativePath)
+  const endpoint = encoded
+    ? `/api/v1/openclaw/${normalizedInstanceId}/files/${encoded}`
+    : `/api/v1/openclaw/${normalizedInstanceId}/files/`
+  const data = await fetchJson(endpoint)
+  return normalizeRemoteFileEntries(data, relativePath)
+}
+
+export async function readRemoteFile(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
+  )
+  if (!response.ok) {
+    const detail = await readJsonResponse(response)
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  const contentType = response.headers.get('content-type') || 'text/plain'
+  const previewKind = guessPreviewKind(relativePath)
+  const resolvedBinaryKind = contentType.includes('application/pdf')
+    ? 'pdf'
+    : contentType.startsWith('image/') || previewKind === 'image'
+      ? 'image'
+      : previewKind === 'pdf'
+        ? 'pdf'
+        : null
+
+  if (resolvedBinaryKind) {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    const mimeType = inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)
+    return {
+      kind: resolvedBinaryKind,
+      size: buffer.length,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+    }
+  }
+  const text = await response.text()
+  return {
+    kind: previewKind,
+    size: text.length,
+    content: text,
+  }
+}
+
+export async function writeRemoteFile(instanceId, relativePath, content) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/plain',
+      },
+      body: content,
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_write_file',
+    summary: 'Remote file updated',
+    target: relativePath,
+    status: 'completed',
+  })
+  return { ok: true }
+}
+
+export async function mkdirRemoteFile(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
+    {
+      method: 'POST',
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  return { ok: true }
+}
+
+export async function renameRemoteFile(instanceId, fromRelativePath, toRelativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(fromRelativePath)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        new_path: toRelativePath,
+      }),
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  return { ok: true }
+}
+
+export async function deleteRemoteFile(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_delete_file',
+    summary: 'Remote file deleted',
+    target: relativePath,
+    status: 'completed',
+  })
+  return { ok: true }
+}
+
+export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const uploaded = []
+  for (const localPath of localPaths) {
+    const filename = path.basename(localPath)
+    const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
+    const buffer = await fs.readFile(localPath)
+    const response = await authorizedFetch(
+      `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(targetPath)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+        },
+        body: buffer,
+      },
+    )
+    const detail = await readJsonResponse(response)
+    if (!response.ok) {
+      throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+    }
+    uploaded.push(targetPath)
+  }
+  return { ok: true, uploaded }
+}
+
+export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
+  )
+  if (!response.ok) {
+    const detail = await readJsonResponse(response)
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  const buffer = Buffer.from(await response.arrayBuffer())
+  const outputPath = path.join(targetDir, path.basename(relativePath))
+  await fs.mkdir(targetDir, { recursive: true })
+  await fs.writeFile(outputPath, buffer)
+  return {
+    ok: true,
+    savedTo: outputPath,
+  }
+}
+
+export async function listRemoteInstanceModels(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(
+    `/api/v1/models/instances/${encodeURIComponent(normalizedInstanceId)}/models`,
+  )
+  return Array.isArray(data) ? data.map((item) => mapRemoteInstanceModelBinding(item)) : []
 }
 
 export async function listRemoteChatSessions(instanceId) {
