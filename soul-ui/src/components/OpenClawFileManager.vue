@@ -833,12 +833,12 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
       </template>
       <template v-else-if="agentOnline">
         <NTag type="success" size="small">
-          <span class="mr-1">●</span> soul-agent 在线
+          soul-agent 在线
         </NTag>
       </template>
       <template v-else>
         <NTag type="error" size="small">
-          <span class="mr-1">●</span> soul-agent 离线
+          soul-agent 离线
         </NTag>
       </template>
       <NButton size="small" :loading="loadingFiles" @click="loadRoots">刷新</NButton>

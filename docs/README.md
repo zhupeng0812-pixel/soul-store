@@ -61,6 +61,10 @@
 - 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
 - Soul UI Introduce 落地页需求：`docs/requirements/soul-ui/soul-ui-002-introduce-landing-page-requirement.md`
 - Soul UI Introduce 落地页计划：`docs/plans/soul-ui/soul-ui-002-introduce-landing-page-plan-v1.md`
+- Soul UI 聊天与文件管理体验增强需求：`docs/requirements/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-requirement.md`
+- Soul UI 聊天与文件管理体验增强计划：`docs/plans/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-plan-v1.md`
+- Soul UI 聊天与文件管理体验增强验收记录：`docs/tests/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-acceptance-log-20260312.md`
+- Soul UI 聊天与文件管理体验增强总结：`docs/summary/soul-ui-003-chat-and-file-experience-enhancement-summary-20260312.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
 - 桌面端 Alpha Baseline 总结：`docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md`
 - 桌面端 Rebaseline 执行计划：`docs/plans/desktop/desktop-001-soul-desktop-rebaseline-plan-v1.md`

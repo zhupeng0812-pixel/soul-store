@@ -196,6 +196,10 @@ describe('ChatView', () => {
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
     })))
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    })
     Element.prototype.scrollIntoView = vi.fn()
 
     mocks.getOpenClawInstance.mockResolvedValue({
@@ -266,5 +270,66 @@ describe('ChatView', () => {
     )
     expect(wrapper.text()).toContain('session-b-message-003')
     expect(wrapper.text()).not.toContain('session-a-message-100')
+  })
+
+  it('does not send on Enter while IME composition is active', async () => {
+    mocks.sendChatMessage.mockResolvedValue({
+      message_id: 'msg-new',
+      session_key: 'session-a',
+    })
+
+    const wrapper = await mountChatView()
+    const textarea = wrapper.find('textarea')
+    expect(textarea.exists()).toBe(true)
+
+    await textarea.setValue('你好')
+    await textarea.trigger('compositionstart')
+    await textarea.trigger('keydown', { key: 'Enter', isComposing: true })
+    await flushPromises()
+
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled()
+
+    await textarea.trigger('compositionend')
+    await textarea.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(mocks.sendChatMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instance_id: 'inst-1',
+        message: '你好',
+        session_key: 'session-a',
+      }),
+    )
+  })
+
+  it('supports selecting messages in share mode and copying them to clipboard', async () => {
+    const clipboardWriteText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText: clipboardWriteText },
+      configurable: true,
+    })
+
+    const wrapper = await mountChatView()
+
+    const shareButton = wrapper.findAll('button').find((button) => button.text().includes('分享'))
+    expect(shareButton).toBeTruthy()
+    await shareButton!.trigger('click')
+    await flushPromises()
+
+    const selectableCards = wrapper.findAll('[data-share-mode="true"]')
+    expect(selectableCards.length).toBeGreaterThan(0)
+    await selectableCards[0]!.trigger('click')
+    await flushPromises()
+
+    const selectButtons = wrapper.findAll('[aria-pressed]')
+    expect(selectButtons[0]?.attributes('aria-pressed')).toBe('true')
+
+    const copyButton = wrapper.findAll('button').find((button) => button.text().includes('复制到剪贴板'))
+    expect(copyButton).toBeTruthy()
+    await copyButton!.trigger('click')
+    await flushPromises()
+
+    expect(clipboardWriteText).toHaveBeenCalledTimes(1)
+    expect(clipboardWriteText.mock.calls[0]?.[0]).toContain('聊天分享：Instance One')
   })
 })

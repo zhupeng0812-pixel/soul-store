@@ -80,6 +80,16 @@ describe('exportChatAsMarkdown', () => {
     const result = exportChatAsMarkdown(msgs, { instanceName: 'T', sessionKey: 's' })
     expect(result).toBeDefined()
   })
+
+  it('supports exporting snippets without header metadata', () => {
+    const result = exportChatAsMarkdown(sampleMessages, {
+      instanceName: 'Test',
+      sessionKey: 'test',
+      includeHeader: false,
+    })
+    expect(result).not.toContain('# 对话记录：')
+    expect(result).toContain('**用户**')
+  })
 })
 
 describe('exportChatAsJson', () => {

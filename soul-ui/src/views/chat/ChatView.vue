@@ -40,6 +40,7 @@ import { exportChatAsMarkdown, exportChatAsJson, triggerBrowserDownload } from '
 import { useResponsive } from '../../composables/useResponsive'
 import { useAuthStore } from '../../stores/auth'
 import { isAdmin } from '../../utils/permission'
+import { buildSessionListItems, formatMessageForCopy, formatMessageForQuote } from './chatViewHelpers'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
@@ -77,6 +78,9 @@ const inputRef = ref<InstanceType<typeof NInput> | null>(null)
 const waitingReply = ref(false)
 const streamingBubble = ref('')
 const sseReconnecting = ref(false)
+const isComposing = ref(false)
+const shareMode = ref(false)
+const selectedMessageIds = ref<string[]>([])
 
 // C11: 失败消息重试
 interface FailedMessage {
@@ -118,6 +122,8 @@ const PAGE_SIZE = 50
 let sseCleanup: (() => void) | null = null
 let chatContextToken = 0
 let skipNextSessionReloadKey: string | null = null
+let streamBuffer = ''
+let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
 
 const breadcrumbItems = computed(() => [
   isAdmin(auth.user)
@@ -134,6 +140,17 @@ const breadcrumbItems = computed(() => [
 ].flat())
 
 const showSidebar = computed(() => !isMobile.value && !isTablet.value)
+const sessionListItems = computed(() => buildSessionListItems(sessions.value))
+const selectedMessages = computed(() =>
+  messages.value.filter((msg) => selectedMessageIds.value.includes(msg.id)),
+)
+const shareSelectionCount = computed(() => selectedMessageIds.value.length)
+const streamStatusText = computed(() => {
+  if (sseReconnecting.value) return '重连中…'
+  if (streamingBubble.value) return '正在回复…'
+  if (waitingReply.value) return '等待回复…'
+  return ''
+})
 
 // ===== Markdown 渲染（C5 代码复制 + C12 用户消息也渲染） =====
 function renderMarkdown(content: string): string {
@@ -152,6 +169,127 @@ function renderMarkdown(content: string): string {
 // C12: 用户消息是否包含 Markdown（代码块或链接等）
 function hasMarkdownSyntax(text: string): boolean {
   return /```|`[^`]+`|\[.+\]\(.+\)|^#{1,6}\s|^\*\*|^\- /m.test(text)
+}
+
+function clearStreamFlushTimer() {
+  if (streamFlushTimer) {
+    clearTimeout(streamFlushTimer)
+    streamFlushTimer = null
+  }
+}
+
+function flushStreamBuffer() {
+  if (!streamBuffer) {
+    clearStreamFlushTimer()
+    return
+  }
+
+  const chunkSize = Math.max(1, Math.min(24, Math.ceil(streamBuffer.length / 6)))
+  streamingBubble.value += streamBuffer.slice(0, chunkSize)
+  streamBuffer = streamBuffer.slice(chunkSize)
+  scrollToBottom()
+
+  if (streamBuffer) {
+    streamFlushTimer = setTimeout(flushStreamBuffer, 24)
+  } else {
+    clearStreamFlushTimer()
+  }
+}
+
+function queueStreamDelta(delta: string) {
+  if (!delta) return
+  streamBuffer += delta
+  if (!streamFlushTimer) {
+    streamFlushTimer = setTimeout(flushStreamBuffer, 16)
+  }
+}
+
+function clearShareSelection() {
+  shareMode.value = false
+  selectedMessageIds.value = []
+}
+
+function toggleShareMode() {
+  if (shareMode.value) {
+    clearShareSelection()
+  } else {
+    shareMode.value = true
+    selectedMessageIds.value = []
+  }
+}
+
+function toggleMessageSelection(messageId: string) {
+  if (!shareMode.value) return
+  if (selectedMessageIds.value.includes(messageId)) {
+    selectedMessageIds.value = selectedMessageIds.value.filter((id) => id !== messageId)
+  } else {
+    selectedMessageIds.value = [...selectedMessageIds.value, messageId]
+  }
+}
+
+function isMessageSelected(messageId: string): boolean {
+  return selectedMessageIds.value.includes(messageId)
+}
+
+function handleShareCardClick(messageId: string) {
+  if (!shareMode.value) return
+  toggleMessageSelection(messageId)
+}
+
+function handleShareCardKeydown(messageId: string, event: KeyboardEvent) {
+  if (!shareMode.value) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    toggleMessageSelection(messageId)
+  }
+}
+
+async function copyToClipboard(content: string, successText: string, failureText: string) {
+  try {
+    await window.navigator.clipboard.writeText(content)
+    message.success(successText)
+  } catch {
+    message.error(failureText)
+  }
+}
+
+async function handleCopyMessage(msg: ChatMessageResponse) {
+  await copyToClipboard(formatMessageForCopy(msg), '已复制消息', '复制失败')
+}
+
+function handleQuoteMessage(msg: ChatMessageResponse) {
+  const quoteText = formatMessageForQuote(msg)
+  inputText.value = inputText.value.trim()
+    ? `${inputText.value.trimEnd()}\n\n${quoteText}`
+    : quoteText
+  nextTick(() => inputRef.value?.focus())
+  message.success('已插入引用')
+}
+
+function buildShareMarkdown(): string {
+  const currentInstanceId = instanceId.value
+  const sessionKey = currentSessionKey.value ?? 'unknown'
+  return exportChatAsMarkdown(selectedMessages.value, {
+    instanceName: instance.value?.name ?? currentInstanceId,
+    sessionKey,
+    includeHeader: true,
+    title: `聊天分享：${instance.value?.name ?? currentInstanceId}`,
+  })
+}
+
+async function copySelectedMessages() {
+  if (selectedMessages.value.length === 0) return
+  await copyToClipboard(buildShareMarkdown(), '已复制所选消息', '复制失败')
+}
+
+function downloadSelectedMessages() {
+  if (selectedMessages.value.length === 0) return
+  const sessionKey = currentSessionKey.value ?? 'session'
+  triggerBrowserDownload(
+    buildShareMarkdown(),
+    `chat-share-${sessionKey}-${Date.now()}.md`,
+    'text/markdown',
+  )
 }
 
 // ===== C8: scrollToBottom 节流 =====
@@ -196,8 +334,12 @@ function stopSSE() {
   }
 }
 
-function resetStreamingState() {
-  waitingReply.value = false
+function resetStreamingState(options?: { preserveWaitingReply?: boolean }) {
+  if (!options?.preserveWaitingReply) {
+    waitingReply.value = false
+  }
+  clearStreamFlushTimer()
+  streamBuffer = ''
   streamingBubble.value = ''
   sseReconnecting.value = false
 }
@@ -331,16 +473,14 @@ function handleScroll(e: Event) {
   }
 }
 
-function startSSE(sessionKey: string, token = chatContextToken) {
+function startSSE(sessionKey: string, token = chatContextToken, preserveWaitingReply = false) {
   const id = instanceId.value
   stopSSE()
-  streamingBubble.value = ''
-  sseReconnecting.value = false
+  resetStreamingState({ preserveWaitingReply })
   sseCleanup = openChatStream(id, sessionKey, {
     onConnected() {
       if (!isActiveChatContext(token, sessionKey, id)) return
-      streamingBubble.value = ''
-      sseReconnecting.value = false
+      resetStreamingState({ preserveWaitingReply })
       if (messages.value.length === 0) {
         void loadMessages(sessionKey, token)
         return
@@ -349,11 +489,15 @@ function startSSE(sessionKey: string, token = chatContextToken) {
     },
     onToken(delta) {
       if (!isActiveChatContext(token, sessionKey, id)) return
-      streamingBubble.value += delta
-      scrollToBottom()
+      queueStreamDelta(delta)
     },
     onMessage(content) {
       if (!isActiveChatContext(token, sessionKey, id)) return
+      if (streamBuffer) {
+        streamingBubble.value += streamBuffer
+      }
+      clearStreamFlushTimer()
+      streamBuffer = ''
       const last = messages.value[messages.value.length - 1]
       if (!(last && last.role === 'assistant' && last.content === content)) {
         messages.value.push({
@@ -384,8 +528,7 @@ function startSSE(sessionKey: string, token = chatContextToken) {
       if (msg && msg !== 'AbortError') {
         message.warning(`SSE: ${msg}`)
       }
-      waitingReply.value = false
-      streamingBubble.value = ''
+      resetStreamingState()
     },
     onReconnecting(attempt) {
       if (!isActiveChatContext(token, sessionKey, id)) return
@@ -455,7 +598,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       const token = invalidateChatContext()
       skipNextSessionReloadKey = result.session_key
       currentSessionKey.value = result.session_key
-      startSSE(result.session_key, token)
+      startSSE(result.session_key, token, true)
     } else {
       const session = sessions.value.find((s) => s.session_key === result.session_key)
       if (session) {
@@ -513,6 +656,7 @@ function handleNewSession() {
   failedMessages.value.clear()
   loadingMore.value = false
   loading.value = false
+  clearShareSelection()
   stopSSE()
   resetStreamingState()
   showSessionDrawer.value = false
@@ -526,14 +670,24 @@ function selectSession(key: string) {
   }
   currentSessionKey.value = key
   failedMessages.value.clear()
+  clearShareSelection()
   showSessionDrawer.value = false
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (isComposing.value || e.isComposing || e.keyCode === 229) return
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     handleSend()
   }
+}
+
+function handleCompositionStart() {
+  isComposing.value = true
+}
+
+function handleCompositionEnd() {
+  isComposing.value = false
 }
 
 // ===== C13: 会话删除 =====
@@ -732,6 +886,7 @@ async function resetAndLoadChat() {
   sessions.value = []
   currentSessionKey.value = null
   resetStreamingState()
+  clearShareSelection()
   pendingAttachments.value = []
   failedMessages.value.clear()
   loadingMore.value = false
@@ -753,6 +908,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopSSE()
   if (scrollThrottleTimer) clearTimeout(scrollThrottleTimer)
+  clearStreamFlushTimer()
 })
 
 watch(instanceId, (nextId, prevId) => {
@@ -780,6 +936,7 @@ watch(currentSessionKey, (key, prevKey) => {
 
   const token = invalidateChatContext()
   failedMessages.value.clear()
+  clearShareSelection()
   loadingMore.value = false
   hasMoreMessages.value = true
   resetStreamingState()
@@ -809,42 +966,48 @@ watch(currentSessionKey, (key, prevKey) => {
           <NButton size="tiny" @click="handleNewSession">新建</NButton>
         </div>
         <div class="flex-1 overflow-auto">
-          <div
-            v-for="s in sessions"
-            :key="s.session_key"
-            class="group cursor-pointer border-b px-2.5 py-1.5 text-sm transition hover:bg-gray-50"
-            :class="{ 'bg-blue-50': s.session_key === currentSessionKey }"
-            @click="selectSession(s.session_key)"
-          >
+          <template v-for="item in sessionListItems" :key="item.key">
+            <div
+              v-if="item.type === 'divider'"
+              class="sticky top-0 z-10 border-b border-gray-200 bg-gray-50 px-2.5 py-1 text-center text-[11px] font-medium text-gray-400"
+            >
+              {{ item.label }}
+            </div>
+            <div
+              v-else
+              class="group cursor-pointer border-b px-2.5 py-1.5 text-sm transition hover:bg-gray-50"
+              :class="{ 'bg-blue-50': item.session.session_key === currentSessionKey }"
+              @click="selectSession(item.session.session_key)"
+            >
             <!-- C14: 编辑标题模式 -->
-            <template v-if="editingSessionKey === s.session_key">
+            <template v-if="editingSessionKey === item.session.session_key">
               <NInput
                 v-model:value="editingTitle"
                 size="tiny"
                 placeholder="输入会话标题"
-                @keydown.enter="saveTitle(s.session_key)"
+                @keydown.enter="saveTitle(item.session.session_key)"
                 @keydown.escape="cancelEditTitle"
                 @click.stop
               />
               <div class="mt-1 flex gap-1">
-                <NButton size="tiny" type="primary" @click.stop="saveTitle(s.session_key)">保存</NButton>
+                <NButton size="tiny" type="primary" @click.stop="saveTitle(item.session.session_key)">保存</NButton>
                 <NButton size="tiny" @click.stop="cancelEditTitle">取消</NButton>
               </div>
             </template>
             <template v-else>
               <div class="flex items-center justify-between">
-                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(s)">
-                  {{ sessionTitle(s) }}
+                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(item.session)">
+                  {{ sessionTitle(item.session) }}
                 </div>
                 <!-- 操作按钮：hover 显示 -->
                 <div class="hidden group-hover:flex items-center gap-0.5 shrink-0 ml-1">
                   <button
                     class="text-gray-400 hover:text-blue-500 text-xs px-1"
                     title="编辑标题"
-                    @click.stop="startEditTitle(s)"
+                    @click.stop="startEditTitle(item.session)"
                   >✎</button>
                   <NPopconfirm
-                    @positive-click="handleDeleteSession(s.session_key)"
+                    @positive-click="handleDeleteSession(item.session.session_key)"
                   >
                     <template #trigger>
                       <button
@@ -858,11 +1021,12 @@ watch(currentSessionKey, (key, prevKey) => {
                 </div>
               </div>
               <div class="text-xs text-gray-400">
-                {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
-                <span v-if="s.total_tokens > 0" class="ml-1" title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">~{{ fmtTokens(s.total_tokens) }} ctx</span>
+                {{ item.session.message_count }} 条 · {{ item.session.last_message_at ? formatDate(item.session.last_message_at) : '' }}
+                <span v-if="item.session.total_tokens > 0" class="ml-1" title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">~{{ fmtTokens(item.session.total_tokens) }} ctx</span>
               </div>
             </template>
-          </div>
+            </div>
+          </template>
           <NEmpty
             v-if="sessions.length === 0 && !loading"
             size="small"
@@ -893,6 +1057,15 @@ watch(currentSessionKey, (key, prevKey) => {
             </NTag>
           </NSpace>
           <NSpace :size="8">
+            <NButton size="small" @click="handleNewSession">新建会话</NButton>
+            <NButton
+              v-if="messages.length > 0"
+              size="small"
+              :type="shareMode ? 'primary' : 'default'"
+              @click="toggleShareMode"
+            >
+              {{ shareMode ? '退出分享' : '分享' }}
+            </NButton>
             <NTooltip v-if="messages.length > 0" trigger="hover">
               <template #trigger>
                 <NDropdown :options="exportOptions" @select="handleExport">
@@ -914,6 +1087,24 @@ watch(currentSessionKey, (key, prevKey) => {
               {{ splitLayout ? '退出分栏' : '切换布局' }}
             </NTooltip>
           </NSpace>
+        </div>
+
+        <div
+          v-if="shareMode"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-900"
+        >
+          <span>已选择 {{ shareSelectionCount }} 条消息</span>
+          <div class="flex items-center gap-2">
+            <NButton size="small" :disabled="shareSelectionCount === 0" @click="copySelectedMessages">
+              复制到剪贴板
+            </NButton>
+            <NButton size="small" :disabled="shareSelectionCount === 0" @click="downloadSelectedMessages">
+              下载 Markdown
+            </NButton>
+            <NButton size="small" quaternary @click="clearShareSelection">
+              取消
+            </NButton>
+          </div>
         </div>
 
         <!-- Offline banner -->
@@ -952,16 +1143,34 @@ watch(currentSessionKey, (key, prevKey) => {
             <div
               v-for="msg in messages"
               :key="msg.id"
-              class="mb-2"
-              :class="msg.role === 'user' ? 'flex justify-end' : ''"
+              class="mb-2 flex gap-2"
             >
+              <button
+                v-if="shareMode"
+                type="button"
+                class="share-select-indicator mt-1 shrink-0"
+                :aria-pressed="isMessageSelected(msg.id)"
+                @click="toggleMessageSelection(msg.id)"
+              >
+                <span
+                  class="share-select-mark"
+                  :class="isMessageSelected(msg.id) ? 'is-selected' : ''"
+                />
+              </button>
               <div
-                class="w-full rounded-lg px-2.5 py-1.5 text-sm"
+                class="message-card min-w-0 overflow-hidden rounded-lg px-2.5 py-1.5 text-sm"
                 :class="[
                   msg.role === 'user'
-                    ? failedMessages.has(msg.id) ? 'bg-red-100 text-red-800 border border-red-300' : 'bg-green-500 text-white'
+                    ? failedMessages.has(msg.id) ? 'border border-red-300 bg-red-100 text-red-800' : 'bg-green-500 text-white'
                     : 'bg-gray-100 text-gray-800',
+                  'w-full',
                 ]"
+                :data-share-mode="shareMode"
+                :data-role="msg.role"
+                :data-selected="shareMode ? isMessageSelected(msg.id) : false"
+                :tabindex="shareMode ? 0 : undefined"
+                @click="handleShareCardClick(msg.id)"
+                @keydown="handleShareCardKeydown(msg.id, $event)"
               >
                 <!-- C12: assistant 和包含 Markdown 的 user 消息都渲染 Markdown -->
                 <div
@@ -970,7 +1179,13 @@ watch(currentSessionKey, (key, prevKey) => {
                   :class="msg.role === 'user' ? 'prose-user' : ''"
                   v-html="renderMarkdown(msg.content)"
                 />
-                <template v-else>{{ msg.content }}</template>
+                <div
+                  v-else
+                  class="whitespace-pre-wrap break-words"
+                  style="overflow-wrap: anywhere; word-break: break-word"
+                >
+                  {{ msg.content }}
+                </div>
                 <!-- 附件展示 -->
                 <template v-if="msg.attachments && msg.attachments.length > 0">
                   <ChatFileCard
@@ -981,6 +1196,31 @@ watch(currentSessionKey, (key, prevKey) => {
                     :role="msg.role as 'user' | 'assistant'"
                   />
                 </template>
+                <div class="mt-2 flex items-center gap-2 text-xs">
+                  <div class="opacity-60">
+                    {{ formatDate(msg.created_at) }}
+                  </div>
+                  <div v-if="!shareMode" class="message-actions inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="message-text-btn"
+                      title="复制"
+                      aria-label="复制"
+                      @click="handleCopyMessage(msg)"
+                    >
+                      复制
+                    </button>
+                    <button
+                      type="button"
+                      class="message-text-btn"
+                      title="引用"
+                      aria-label="引用"
+                      @click="handleQuoteMessage(msg)"
+                    >
+                      引用
+                    </button>
+                  </div>
+                </div>
                 <!-- C11: 发送失败重试按钮 -->
                 <div v-if="failedMessages.has(msg.id)" class="mt-1 flex items-center gap-2">
                   <span class="text-xs text-red-600">发送失败</span>
@@ -988,18 +1228,12 @@ watch(currentSessionKey, (key, prevKey) => {
                     重试
                   </NButton>
                 </div>
-                <div
-                  v-else
-                  class="mt-1 text-xs opacity-60"
-                >
-                  {{ formatDate(msg.created_at) }}
-                </div>
               </div>
             </div>
             <!-- Streaming bubble / waiting indicator -->
-            <div v-if="streamingBubble || waitingReply" class="mb-2">
-              <div class="w-full rounded-lg px-2.5 py-1.5 text-sm bg-gray-100 text-gray-800">
-                <span
+            <div v-if="streamingBubble || waitingReply" class="mb-2 flex">
+              <div class="message-card inline-block max-w-full overflow-hidden rounded-lg bg-gray-100 px-2.5 py-1.5 text-sm text-gray-800 md:max-w-[85%]">
+                <div
                   v-if="streamingBubble"
                   class="prose prose-sm max-w-none"
                   v-html="renderMarkdown(streamingBubble + '▋')"
@@ -1008,7 +1242,7 @@ watch(currentSessionKey, (key, prevKey) => {
                   <span class="typing-dots">
                     <span></span><span></span><span></span>
                   </span>
-                  等待回复…
+                  {{ streamStatusText }}
                 </span>
               </div>
             </div>
@@ -1060,6 +1294,8 @@ watch(currentSessionKey, (key, prevKey) => {
               :disabled="sending || (instance !== null && !instance.bridge_connected)"
               @keydown="handleKeydown"
               @paste="handlePaste"
+              @compositionstart="handleCompositionStart"
+              @compositionend="handleCompositionEnd"
             />
             <NButton
               type="primary"
@@ -1083,10 +1319,10 @@ watch(currentSessionKey, (key, prevKey) => {
               <NSpin size="small" />
             </template>
             <template v-else-if="inlineFileManagerRef?.agentOnline">
-              <NTag type="success" size="small"><span class="mr-1">●</span> 在线</NTag>
+              <NTag type="success" size="small">在线</NTag>
             </template>
             <template v-else-if="inlineFileManagerRef?.agentOnline === false">
-              <NTag type="error" size="small"><span class="mr-1">●</span> 离线</NTag>
+              <NTag type="error" size="small">离线</NTag>
             </template>
             <NTooltip trigger="hover">
               <template #trigger>
@@ -1130,25 +1366,31 @@ watch(currentSessionKey, (key, prevKey) => {
             <NButton size="tiny" @click="handleNewSession">新建</NButton>
           </div>
           <div class="flex-1 overflow-auto">
-            <div
-              v-for="s in sessions"
-              :key="s.session_key"
-              class="group cursor-pointer border-b px-3 py-3 text-sm transition hover:bg-gray-50 rounded"
-              :class="{ 'bg-blue-50': s.session_key === currentSessionKey }"
-              @click="selectSession(s.session_key)"
-            >
+            <template v-for="item in sessionListItems" :key="item.key">
+              <div
+                v-if="item.type === 'divider'"
+                class="sticky top-0 z-10 border-b border-gray-200 bg-gray-50 px-3 py-1 text-center text-[11px] font-medium text-gray-400"
+              >
+                {{ item.label }}
+              </div>
+              <div
+                v-else
+                class="group cursor-pointer rounded border-b px-3 py-3 text-sm transition hover:bg-gray-50"
+                :class="{ 'bg-blue-50': item.session.session_key === currentSessionKey }"
+                @click="selectSession(item.session.session_key)"
+              >
               <div class="flex items-center justify-between">
-                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(s)">
-                  {{ sessionTitle(s) }}
+                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(item.session)">
+                  {{ sessionTitle(item.session) }}
                 </div>
                 <div class="hidden group-hover:flex items-center gap-0.5 shrink-0 ml-1">
                   <button
                     class="text-gray-400 hover:text-blue-500 text-xs px-1"
                     title="编辑标题"
-                    @click.stop="startEditTitle(s)"
+                    @click.stop="startEditTitle(item.session)"
                   >✎</button>
                   <NPopconfirm
-                    @positive-click="handleDeleteSession(s.session_key)"
+                    @positive-click="handleDeleteSession(item.session.session_key)"
                   >
                     <template #trigger>
                       <button
@@ -1162,14 +1404,15 @@ watch(currentSessionKey, (key, prevKey) => {
                 </div>
               </div>
               <div class="mt-0.5 text-xs text-gray-400">
-                {{ s.message_count }} 条 · {{ s.last_message_at ? formatDate(s.last_message_at) : '' }}
+                {{ item.session.message_count }} 条 · {{ item.session.last_message_at ? formatDate(item.session.last_message_at) : '' }}
               </div>
-              <div v-if="s.total_tokens > 0" class="mt-0.5 text-xs text-gray-400">
+              <div v-if="item.session.total_tokens > 0" class="mt-0.5 text-xs text-gray-400">
                 <span title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">
-                  ~{{ fmtTokens(s.total_tokens) }} ctx
+                  ~{{ fmtTokens(item.session.total_tokens) }} ctx
                 </span>
               </div>
-            </div>
+              </div>
+            </template>
             <NEmpty
               v-if="sessions.length === 0 && !loading"
               size="small"
@@ -1197,10 +1440,10 @@ watch(currentSessionKey, (key, prevKey) => {
               <NSpin size="small" />
             </template>
             <template v-else-if="fileManagerRef?.agentOnline">
-              <NTag type="success" size="small"><span class="mr-1">●</span> 在线</NTag>
+              <NTag type="success" size="small">在线</NTag>
             </template>
             <template v-else-if="fileManagerRef?.agentOnline === false">
-              <NTag type="error" size="small"><span class="mr-1">●</span> 离线</NTag>
+              <NTag type="error" size="small">离线</NTag>
             </template>
             <NTooltip trigger="hover">
               <template #trigger>
@@ -1256,6 +1499,13 @@ watch(currentSessionKey, (key, prevKey) => {
 }
 .prose :deep(p) {
   margin: 4px 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.prose :deep(li),
+.prose :deep(a) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* C12: 用户消息中的 Markdown 样式 */
@@ -1356,5 +1606,91 @@ watch(currentSessionKey, (key, prevKey) => {
 .split-panel-leave-to {
   opacity: 0;
   transform: translateX(20px);
+}
+
+.message-card {
+  min-width: 0;
+}
+
+.message-card[data-share-mode='true'] {
+  cursor: pointer;
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.message-card[data-share-mode='true']:hover {
+  box-shadow: inset 0 0 0 9999px rgba(59, 130, 246, 0.08);
+}
+
+.message-card[data-share-mode='true']:active {
+  box-shadow: inset 0 0 0 9999px rgba(59, 130, 246, 0.14);
+  transform: translateY(1px);
+}
+
+.message-card[data-share-mode='true'][data-selected='true'] {
+  box-shadow:
+    inset 0 0 0 9999px rgba(59, 130, 246, 0.14),
+    0 0 0 1px rgba(59, 130, 246, 0.35);
+}
+
+.message-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.message-card:hover .message-actions,
+.message-card:focus-within .message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.message-text-btn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #64748b;
+  cursor: pointer;
+  line-height: 1;
+  transition: color 0.2s ease;
+}
+
+.message-text-btn:hover {
+  color: #111827;
+}
+
+.message-card[data-role='user'] .message-text-btn {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.message-card[data-role='user'] .message-text-btn:hover {
+  color: #fff;
+}
+
+.share-select-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.share-select-mark {
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 0.28rem;
+  border: 1px solid #bfdbfe;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.share-select-mark.is-selected {
+  border-color: #2563eb;
+  background: #2563eb;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.92);
 }
 </style>
