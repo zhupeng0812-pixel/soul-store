@@ -6,11 +6,24 @@ export interface TokenUsageRecord {
   id: string
   instance_id?: string
   user_id?: string
+  org_id?: string
   session_key?: string
+  run_id?: string
+  source_request_id?: string
+  source_event_id?: string
+  provider?: string
+  provider_id?: string
   model: string
+  model_id?: string
+  source_type: string
+  record_status: string
   prompt_tokens: number
   completion_tokens: number
   total_tokens: number
+  charged_tokens?: number
+  cost_usd_snapshot?: number
+  quota_period_start?: string
+  quota_period_end?: string
   created_at: string
 }
 
@@ -19,7 +32,10 @@ export interface TokenUsageSummary {
   total_completion_tokens: number
   total_tokens: number
   call_count: number
+  provider_breakdown: Record<string, number>
   model_breakdown: Record<string, number>
+  source_breakdown: Record<string, number>
+  status_breakdown: Record<string, number>
   daily_usage: Array<{ date: string; total_tokens: number }>
   period_start: string
   period_end: string
@@ -39,8 +55,74 @@ export interface TokenUsageByUser {
   call_count: number
 }
 
+export interface TokenUsageByProvider {
+  provider: string
+  total_tokens: number
+  prompt_tokens: number
+  completion_tokens: number
+  call_count: number
+}
+
+export interface ReconciliationResult {
+  instance_id: string
+  session_key: string
+  provider?: string
+  model?: string
+  snapshot_total_tokens: number
+  ledger_total_tokens: number
+  diff_tokens: number
+  status: string
+  observed_at: string
+}
+
+export interface UserQuotaSummary {
+  user_id: string
+  org_id: string | null
+  monthly_budget_tokens: number | null
+  used_tokens: number
+  reserved_tokens: number
+  remaining_tokens: number | null
+  warning_threshold_ratio: number
+  hard_limit_enabled: boolean
+  is_unlimited: boolean
+  active: boolean
+  warning_reached: boolean
+  hard_limit_reached: boolean
+  default_chat_reservation_tokens: number | null
+  default_playground_reservation_tokens: number | null
+  notes: string | null
+  period_start: string
+  period_end: string
+}
+
+export interface UserQuotaListItem extends UserQuotaSummary {
+  username: string
+  display_name: string
+  status: string
+}
+
+export interface UserQuotaUpsertRequest {
+  monthly_budget_tokens: number
+  warning_threshold_ratio?: number
+  hard_limit_enabled?: boolean
+  default_chat_reservation_tokens?: number | null
+  default_playground_reservation_tokens?: number | null
+  active?: boolean
+  notes?: string
+}
+
+export interface ReconcileTokenUsageParams {
+  instance_id?: string
+  limit?: number
+  only_mismatched?: boolean
+}
+
 export const getMyTokenUsage = (limit = 50, offset = 0) =>
   apiClient.get<TokenUsageRecord[]>('/api/v1/token-usage/my', { params: { limit, offset } })
+    .then(r => r.data)
+
+export const getMyQuotaSummary = () =>
+  apiClient.get<UserQuotaSummary>('/api/v1/token-usage/me/quota-summary')
     .then(r => r.data)
 
 export const getTokenUsageSummary = (days = 7, instance_id?: string) =>
@@ -54,6 +136,26 @@ export const getTokenUsageByInstance = (days = 7) =>
 
 export const getTokenUsageByUser = (days = 7) =>
   apiClient.get<TokenUsageByUser[]>('/api/v1/token-usage/by-user', { params: { days } })
+    .then(r => r.data)
+
+export const getTokenUsageByProvider = (days = 7) =>
+  apiClient.get<TokenUsageByProvider[]>('/api/v1/token-usage/by-provider', { params: { days } })
+    .then(r => r.data)
+
+export const listUserQuotas = () =>
+  apiClient.get<UserQuotaListItem[]>('/api/v1/token-usage/quotas')
+    .then(r => r.data)
+
+export const upsertUserQuota = (userId: string, payload: UserQuotaUpsertRequest) =>
+  apiClient.put<UserQuotaSummary>(`/api/v1/token-usage/quotas/${userId}`, payload)
+    .then(r => r.data)
+
+export const deleteUserQuota = (userId: string) =>
+  apiClient.delete(`/api/v1/token-usage/quotas/${userId}`)
+    .then(r => r.data)
+
+export const reconcileTokenUsage = (params: ReconcileTokenUsageParams = {}) =>
+  apiClient.post<ReconciliationResult[]>('/api/v1/token-usage/reconcile', null, { params })
     .then(r => r.data)
 
 // ─── ECS 监控 ──────────────────────────────────────────────────────────────────
