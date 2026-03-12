@@ -733,15 +733,7 @@ onBeforeUnmount(() => {
                 <NTabPane name="dingtalk" tab="钉钉扫码">
                   <NSpin :show="dingtalkLoading || dingtalkDiscoveryLoading || dingtalkConfigLoading" description="登录中...">
                     <div class="desktop-dingtalk-pane">
-                      <div v-if="dingtalkOptions.length > 0" class="desktop-dingtalk-org-select">
-                        <NFormItem label="选择组织">
-                          <NSelect
-                            v-model:value="selectedDingtalkOrgId"
-                            :options="dingtalkOrgSelectOptions"
-                            placeholder="请选择要登录的组织"
-                          />
-                        </NFormItem>
-                      </div>
+                     
 
                       <NAlert v-if="needsOrgSelection" type="info" :show-icon="false">
                         当前存在多个启用钉钉登录的组织，请先选择目标组织。
@@ -807,11 +799,6 @@ onBeforeUnmount(() => {
                   </div>
                 </NForm>
               </template>
-
-              <div class="desktop-login-note">
-                支持直接输入 `127.0.0.1:8000` 这类地址，桌面端会自动补齐协议；钉钉桌面登录会走
-                `desktop/start -> web complete -> desktop/status -> desktop/exchange` 这条事务链路。
-              </div>
             </template>
           </div>
         </section>

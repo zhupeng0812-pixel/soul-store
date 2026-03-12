@@ -207,7 +207,7 @@ function formatDateTime(value: string | null | undefined) {
 function buildRuntimeSkillCard(entry: DesktopRemoteRuntimeSkillEntry): RuntimeSkillCardEntry {
   const platformInstall = entry.platformInstall ?? null
   const platformSkill = platformInstall?.skill ?? null
-  return {
+  const card: RuntimeSkillCardEntry = {
     key: `${entry.slug}:${entry.path}`,
     slug: entry.slug,
     displayName: platformSkill?.displayName ?? entry.slug,
@@ -237,11 +237,9 @@ function buildRuntimeSkillCard(entry: DesktopRemoteRuntimeSkillEntry): RuntimeSk
         ? null
         : '平台记录已存在，但当前 agent 尚未启用这个技能。'
       : '该技能只存在于 /app/skills，缺少平台安装记录，暂时无法在技能中心中启用或配置。',
-    managementHint:
-      platformInstall && !entry.enabled
-        ? '骞冲彴璁板綍宸插瓨鍦紝浣嗗綋鍓?agent 灏氭湭鍚敤杩欎釜鎶€鑳姐€?'
-        : null,
   }
+  card.managementHint = platformInstall && !entry.enabled ? card.managementHint : null
+  return card
 }
 
 function buildMismatchCard(item: DesktopRemoteRuntimeSkillMismatch): RuntimeSkillMismatchCard {
