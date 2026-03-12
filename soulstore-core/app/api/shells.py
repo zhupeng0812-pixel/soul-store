@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -5,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import is_admin, org_scope, owner_scope
 from app.auth.deps import get_current_user, require_permissions
-from app.db.database import get_db
+from app.db.database import async_session, get_db
 from app.models.user import User
 from app.schemas.shell import (
     OpenClawChannelSettingsResponse,
@@ -33,6 +35,55 @@ from app.services import shell_service as svc
 from app.services import soul_service as soul_svc
 
 router = APIRouter(prefix="/shells", tags=["shells"])
+logger = logging.getLogger(__name__)
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _track_background_task(task: asyncio.Task) -> None:
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def _deploy_openclaw_instance_in_background(
+    instance_id: uuid.UUID,
+    core_ws_url: str,
+) -> None:
+    try:
+        async with async_session() as db:
+            instance = await oc_svc.get_openclaw_instance(db, instance_id)
+            if not instance:
+                return
+            if instance.deploy_status not in {"configuring", "deploying"}:
+                logger.info(
+                    "[deploy] skip background deploy for %s with status=%s",
+                    instance_id,
+                    instance.deploy_status,
+                )
+                return
+            if instance.deploy_status == "configuring":
+                await oc_svc.update_deploy_status(db, instance, "deploying")
+                await db.commit()
+            ok = await deploy_service.deploy_instance(db, instance, core_ws_url)
+            await db.commit()
+            if not ok:
+                logger.warning("[deploy] background deploy failed for %s", instance_id)
+    except Exception as exc:
+        logger.exception("[deploy] background deploy crashed for %s", instance_id)
+        async with async_session() as db:
+            instance = await oc_svc.get_openclaw_instance(db, instance_id)
+            if not instance:
+                return
+            instance.deploy_status = "failed"
+            instance.health = {"error": f"Deploy task crashed: {str(exc)[:500]}"}
+            await db.commit()
+
+
+def _start_background_openclaw_deploy(
+    instance_id: uuid.UUID,
+    core_ws_url: str,
+) -> None:
+    task = asyncio.create_task(_deploy_openclaw_instance_in_background(instance_id, core_ws_url))
+    _track_background_task(task)
 
 
 def _resource_scopes(current_user: User) -> tuple[uuid.UUID | None, uuid.UUID | None]:
@@ -601,13 +652,15 @@ async def deploy_openclaw_instance(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     if not instance.ecs_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Instance has no ECS assigned")
+    if instance.deploy_status in {"configuring", "deploying"}:
+        return instance
 
     await oc_svc.update_deploy_status(db, instance, "configuring")
+    instance.health = {"status": "queued"}
 
     from app.config import settings
     core_ws_url = getattr(settings, "bridge_ws_url", "ws://localhost:8000/api/v1/bridge/ws")
-
-    ok = await deploy_service.deploy_instance(db, instance, core_ws_url)
+    await db.commit()
     instance = (
         await oc_svc.get_openclaw_instance(
             db,
@@ -617,13 +670,7 @@ async def deploy_openclaw_instance(
         )
         or instance
     )
-    if not ok:
-        error_msg = (instance.health or {}).get("error", "Deploy failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Deploy failed: {error_msg}",
-        )
-
+    _start_background_openclaw_deploy(instance.id, core_ws_url)
     return instance
 
 
