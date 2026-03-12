@@ -194,10 +194,16 @@ async def list_messages(
     session_key: str = Query(...),
     limit: int = Query(50, le=200),
     after_id: uuid.UUID | None = Query(None),
+    before_id: uuid.UUID | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """获取聊天消息历史。"""
+    if after_id and before_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="after_id and before_id are mutually exclusive",
+        )
     instance = await oc_svc.get_openclaw_instance(
         db,
         instance_id,
@@ -221,6 +227,7 @@ async def list_messages(
         session_key=session_key,
         limit=limit,
         after_id=after_id,
+        before_id=before_id,
     )
     return [ChatMessageResponse.from_orm_with_attachments(m) for m in messages]
 

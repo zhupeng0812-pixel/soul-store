@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, desc, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import AgentRun, ChatMessage, ChatSession
@@ -95,21 +95,49 @@ async def list_messages(
     session_key: str,
     limit: int = 50,
     after_id: uuid.UUID | None = None,
+    before_id: uuid.UUID | None = None,
 ) -> list[ChatMessage]:
-    q = (
-        select(ChatMessage)
-        .where(
-            ChatMessage.instance_id == instance_id,
-            ChatMessage.session_key == session_key,
-        )
-        .order_by(ChatMessage.created_at.asc())
+    base_query = select(ChatMessage).where(
+        ChatMessage.instance_id == instance_id,
+        ChatMessage.session_key == session_key,
     )
+
+    if after_id and before_id:
+        raise ValueError("after_id and before_id cannot be used together")
+
     if after_id:
-        sub = select(ChatMessage.created_at).where(ChatMessage.id == after_id).scalar_subquery()
-        q = q.where(ChatMessage.created_at > sub)
-    q = q.limit(limit)
-    result = await db.execute(q)
-    return list(result.scalars().all())
+        anchor_created_at = (
+            select(ChatMessage.created_at)
+            .where(ChatMessage.id == after_id)
+            .scalar_subquery()
+        )
+        query = (
+            base_query
+            .where(ChatMessage.created_at > anchor_created_at)
+            .order_by(ChatMessage.created_at.asc())
+            .limit(limit)
+        )
+        result = await db.execute(query)
+        return list(result.scalars().all())
+
+    if before_id:
+        anchor_created_at = (
+            select(ChatMessage.created_at)
+            .where(ChatMessage.id == before_id)
+            .scalar_subquery()
+        )
+        query = (
+            base_query
+            .where(ChatMessage.created_at < anchor_created_at)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(limit)
+        )
+        result = await db.execute(query)
+        return list(reversed(result.scalars().all()))
+
+    query = base_query.order_by(ChatMessage.created_at.desc()).limit(limit)
+    result = await db.execute(query)
+    return list(reversed(result.scalars().all()))
 
 
 async def list_sessions(

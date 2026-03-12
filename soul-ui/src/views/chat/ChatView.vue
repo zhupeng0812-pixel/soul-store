@@ -116,7 +116,8 @@ const hasMoreMessages = ref(true)
 const PAGE_SIZE = 50
 
 let sseCleanup: (() => void) | null = null
-let initialLoaded = false
+let chatContextToken = 0
+let skipNextSessionReloadKey: string | null = null
 
 const breadcrumbItems = computed(() => [
   isAdmin(auth.user)
@@ -177,44 +178,111 @@ function scrollToBottom(force = false) {
   }
 }
 
-async function loadInstance() {
+function invalidateChatContext(): number {
+  chatContextToken += 1
+  return chatContextToken
+}
+
+function isActiveChatContext(token: number, sessionKey?: string | null, id = instanceId.value): boolean {
+  if (token !== chatContextToken || id !== instanceId.value) return false
+  if (sessionKey === undefined) return true
+  return sessionKey === currentSessionKey.value
+}
+
+function stopSSE() {
+  if (sseCleanup) {
+    sseCleanup()
+    sseCleanup = null
+  }
+}
+
+function resetStreamingState() {
+  waitingReply.value = false
+  streamingBubble.value = ''
+  sseReconnecting.value = false
+}
+
+async function loadInstance(token = chatContextToken) {
   const id = instanceId.value
   if (!id) return
   try {
-    instance.value = await getOpenClawInstance(id)
+    const result = await getOpenClawInstance(id)
+    if (!isActiveChatContext(token, undefined, id)) return
+    instance.value = result
   } catch {
-    message.error('加载实例信息失败')
+    if (isActiveChatContext(token, undefined, id)) {
+      message.error('加载实例信息失败')
+    }
   }
 }
 
-async function loadSessions() {
+async function loadSessions(token = chatContextToken) {
   const id = instanceId.value
   if (!auth.user || !id) return
   try {
-    sessions.value = await listChatSessions({ instance_id: id })
-    const first = sessions.value[0]
-    if (first && !currentSessionKey.value) {
-      currentSessionKey.value = first.session_key
+    const result = await listChatSessions({ instance_id: id })
+    if (!isActiveChatContext(token, undefined, id)) return
+
+    sessions.value = result
+    const activeSessionExists = !!currentSessionKey.value && result.some((s) => s.session_key === currentSessionKey.value)
+    if (!activeSessionExists) {
+      currentSessionKey.value = result[0]?.session_key ?? null
+    }
+    if (result.length === 0) {
+      loading.value = false
     }
   } catch (err: unknown) {
     const ax = err as { response?: { status?: number; data?: { detail?: string } } }
-    if (ax.response?.status === 500 && ax.response?.data?.detail) {
+    if (isActiveChatContext(token, undefined, id) && ax.response?.status === 500 && ax.response?.data?.detail) {
       message.error(`加载会话列表失败: ${ax.response.data.detail}`)
+    }
+    if (isActiveChatContext(token, undefined, id)) {
+      loading.value = false
     }
   }
 }
 
-async function loadMessages() {
+async function loadMessages(sessionKey = currentSessionKey.value, token = chatContextToken) {
   const id = instanceId.value
-  if (!currentSessionKey.value) return
+  if (!sessionKey) return
   try {
     const result = await listChatMessages({
       instance_id: id,
-      session_key: currentSessionKey.value,
+      session_key: sessionKey,
       limit: PAGE_SIZE,
     })
+    if (!isActiveChatContext(token, sessionKey, id)) return
     messages.value = result
-    hasMoreMessages.value = result.length >= PAGE_SIZE
+    hasMoreMessages.value = result.length === PAGE_SIZE
+    scrollToBottom(true)
+  } catch {
+    // ignore
+  }
+}
+
+async function syncLatestMessages(sessionKey = currentSessionKey.value, token = chatContextToken) {
+  const id = instanceId.value
+  const lastMessageId = messages.value[messages.value.length - 1]?.id
+  if (!sessionKey) return
+  if (!lastMessageId) {
+    await loadMessages(sessionKey, token)
+    return
+  }
+
+  try {
+    const result = await listChatMessages({
+      instance_id: id,
+      session_key: sessionKey,
+      limit: PAGE_SIZE,
+      after_id: lastMessageId,
+    })
+    if (!isActiveChatContext(token, sessionKey, id) || result.length === 0) return
+
+    const existingIds = new Set(messages.value.map((msg) => msg.id))
+    messages.value = [
+      ...messages.value,
+      ...result.filter((msg) => !existingIds.has(msg.id)),
+    ]
     scrollToBottom(true)
   } catch {
     // ignore
@@ -224,26 +292,35 @@ async function loadMessages() {
 // C2: 加载更早消息
 async function loadOlderMessages() {
   const id = instanceId.value
-  if (!currentSessionKey.value || loadingMore.value || !hasMoreMessages.value) return
-  if (messages.value.length === 0) return
+  const sessionKey = currentSessionKey.value
+  const token = chatContextToken
+  const firstMessageId = messages.value[0]?.id
+  if (!sessionKey || !firstMessageId || loadingMore.value || !hasMoreMessages.value) return
 
   loadingMore.value = true
   try {
-    const all = await listChatMessages({
+    const older = await listChatMessages({
       instance_id: id,
-      session_key: currentSessionKey.value,
-      limit: messages.value.length + PAGE_SIZE,
+      session_key: sessionKey,
+      limit: PAGE_SIZE,
+      before_id: firstMessageId,
     })
-    if (all.length > messages.value.length) {
-      messages.value = all
-      hasMoreMessages.value = all.length >= messages.value.length + PAGE_SIZE
-    } else {
-      hasMoreMessages.value = false
+    if (!isActiveChatContext(token, sessionKey, id)) return
+
+    if (older.length > 0) {
+      const existingIds = new Set(messages.value.map((msg) => msg.id))
+      messages.value = [
+        ...older.filter((msg) => !existingIds.has(msg.id)),
+        ...messages.value,
+      ]
     }
+    hasMoreMessages.value = older.length === PAGE_SIZE
   } catch {
     // ignore
   } finally {
-    loadingMore.value = false
+    if (isActiveChatContext(token, sessionKey, id)) {
+      loadingMore.value = false
+    }
   }
 }
 
@@ -254,25 +331,29 @@ function handleScroll(e: Event) {
   }
 }
 
-function startSSE(sessionKey: string) {
+function startSSE(sessionKey: string, token = chatContextToken) {
   const id = instanceId.value
-  if (sseCleanup) {
-    sseCleanup()
-    sseCleanup = null
-  }
+  stopSSE()
   streamingBubble.value = ''
   sseReconnecting.value = false
   sseCleanup = openChatStream(id, sessionKey, {
     onConnected() {
+      if (!isActiveChatContext(token, sessionKey, id)) return
       streamingBubble.value = ''
       sseReconnecting.value = false
-      loadMessages()
+      if (messages.value.length === 0) {
+        void loadMessages(sessionKey, token)
+        return
+      }
+      void syncLatestMessages(sessionKey, token)
     },
     onToken(delta) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
       streamingBubble.value += delta
       scrollToBottom()
     },
     onMessage(content) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
       const last = messages.value[messages.value.length - 1]
       if (!(last && last.role === 'assistant' && last.content === content)) {
         messages.value.push({
@@ -299,6 +380,7 @@ function startSSE(sessionKey: string) {
       scrollToBottom(true)
     },
     onError(msg) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
       if (msg && msg !== 'AbortError') {
         message.warning(`SSE: ${msg}`)
       }
@@ -306,6 +388,7 @@ function startSSE(sessionKey: string) {
       streamingBubble.value = ''
     },
     onReconnecting(attempt) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
       sseReconnecting.value = true
       if (attempt >= 3) {
         message.warning(`SSE 正在重连… (第 ${attempt} 次)`)
@@ -316,6 +399,7 @@ function startSSE(sessionKey: string) {
 
 async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[], retryMsgId?: string) {
   const id = instanceId.value
+  const activeSessionKey = currentSessionKey.value
   const text = retryText ?? inputText.value.trim()
   const attachments = retryAttachments ?? [...pendingAttachments.value]
   if (!text && attachments.length === 0) return
@@ -325,7 +409,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
     const result = await sendChatMessage({
       instance_id: id,
       message: text || '（发送了附件）',
-      session_key: currentSessionKey.value || undefined,
+      session_key: activeSessionKey || undefined,
       attachments: attachments,
     })
 
@@ -340,28 +424,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       pendingAttachments.value = []
     }
 
-    if (!currentSessionKey.value) {
-      currentSessionKey.value = result.session_key
-      const newSession: ChatSessionResponse = {
-        session_key: result.session_key,
-        instance_id: id,
-        message_count: 1,
-        last_message_at: new Date().toISOString(),
-        first_message: text?.slice(0, 60) || null,
-        title: null,
-        total_tokens: 0,
-      }
-      sessions.value = [newSession, ...sessions.value]
-      startSSE(result.session_key)
-    } else {
-      const session = sessions.value.find((s) => s.session_key === result.session_key)
-      if (session) {
-        session.message_count += 1
-        session.last_message_at = new Date().toISOString()
-      }
-    }
-
-    messages.value.push({
+    const userMessage: ChatMessageResponse = {
       id: result.message_id,
       instance_id: id,
       session_key: result.session_key,
@@ -372,9 +435,37 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       parent_message_id: null,
       created_at: new Date().toISOString(),
       attachments: attachments,
-    })
-    scrollToBottom(true)
-    waitingReply.value = true
+    }
+
+    if (!activeSessionKey) {
+      const newSession: ChatSessionResponse = {
+        session_key: result.session_key,
+        instance_id: id,
+        message_count: 1,
+        last_message_at: new Date().toISOString(),
+        first_message: text?.slice(0, 60) || null,
+        title: null,
+        total_tokens: 0,
+      }
+      sessions.value = [newSession, ...sessions.value]
+      messages.value.push(userMessage)
+      waitingReply.value = true
+      scrollToBottom(true)
+
+      const token = invalidateChatContext()
+      skipNextSessionReloadKey = result.session_key
+      currentSessionKey.value = result.session_key
+      startSSE(result.session_key, token)
+    } else {
+      const session = sessions.value.find((s) => s.session_key === result.session_key)
+      if (session) {
+        session.message_count += 1
+        session.last_message_at = new Date().toISOString()
+      }
+      messages.value.push(userMessage)
+      scrollToBottom(true)
+      waitingReply.value = true
+    }
 
     nextTick(() => {
       inputRef.value?.focus()
@@ -414,21 +505,25 @@ function retryMessage(msgId: string) {
 }
 
 function handleNewSession() {
+  invalidateChatContext()
+  skipNextSessionReloadKey = null
   currentSessionKey.value = null
   messages.value = []
   hasMoreMessages.value = true
   failedMessages.value.clear()
-  if (sseCleanup) {
-    sseCleanup()
-    sseCleanup = null
-  }
-  streamingBubble.value = ''
-  sseReconnecting.value = false
+  loadingMore.value = false
+  loading.value = false
+  stopSSE()
+  resetStreamingState()
   showSessionDrawer.value = false
   nextTick(() => inputRef.value?.focus())
 }
 
 function selectSession(key: string) {
+  if (key === currentSessionKey.value) {
+    showSessionDrawer.value = false
+    return
+  }
   currentSessionKey.value = key
   failedMessages.value.clear()
   showSessionDrawer.value = false
@@ -629,33 +724,25 @@ function sessionTitle(s: ChatSessionResponse): string {
 }
 
 async function resetAndLoadChat() {
-  if (sseCleanup) {
-    sseCleanup()
-    sseCleanup = null
-  }
+  const token = invalidateChatContext()
+  stopSSE()
+  skipNextSessionReloadKey = null
   instance.value = null
   messages.value = []
   sessions.value = []
   currentSessionKey.value = null
-  waitingReply.value = false
-  streamingBubble.value = ''
-  sseReconnecting.value = false
+  resetStreamingState()
   pendingAttachments.value = []
   failedMessages.value.clear()
   loadingMore.value = false
   hasMoreMessages.value = true
-  initialLoaded = false
   loading.value = true
-  await loadInstance()
+  await loadInstance(token)
   if (auth.user) {
-    await loadSessions()
-    if (currentSessionKey.value) {
-      await loadMessages()
-      startSSE(currentSessionKey.value)
-      initialLoaded = true
-    }
+    await loadSessions(token)
+  } else {
+    loading.value = false
   }
-  loading.value = false
   nextTick(() => inputRef.value?.focus())
 }
 
@@ -664,7 +751,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  if (sseCleanup) sseCleanup()
+  stopSSE()
   if (scrollThrottleTimer) clearTimeout(scrollThrottleTimer)
 })
 
@@ -678,24 +765,35 @@ watch(
   () => auth.user,
   (user) => {
     if (user && instanceId.value) {
-      loadSessions().then(() => {
-        if (currentSessionKey.value && !initialLoaded) {
-          loadMessages()
-          startSSE(currentSessionKey.value)
-          initialLoaded = true
-        }
-      })
+      resetAndLoadChat()
     }
   },
   { immediate: false },
 )
 
-watch(currentSessionKey, (key) => {
-  if (key && initialLoaded) {
-    loadMessages()
-    startSSE(key)
+watch(currentSessionKey, (key, prevKey) => {
+  if (!key || key === prevKey) return
+  if (skipNextSessionReloadKey === key) {
+    skipNextSessionReloadKey = null
+    return
   }
-  if (!initialLoaded) initialLoaded = true
+
+  const token = invalidateChatContext()
+  failedMessages.value.clear()
+  loadingMore.value = false
+  hasMoreMessages.value = true
+  resetStreamingState()
+  loading.value = true
+  stopSSE()
+
+  void (async () => {
+    await loadMessages(key, token)
+    if (!isActiveChatContext(token, key)) return
+    startSSE(key, token)
+    if (isActiveChatContext(token, key)) {
+      loading.value = false
+    }
+  })()
 })
 </script>
 

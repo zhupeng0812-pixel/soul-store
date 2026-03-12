@@ -21,6 +21,7 @@ export async function listChatMessages(params: {
   session_key: string
   limit?: number
   after_id?: string
+  before_id?: string
 }): Promise<ChatMessageResponse[]> {
   const { data } = await apiClient.get<ChatMessageResponse[]>(
     '/api/v1/chat/messages',
