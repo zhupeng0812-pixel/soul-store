@@ -32,7 +32,43 @@ test('fileKindForPath maps common Sprint A preview types', () => {
   assert.equal(fileKindForPath('table.csv'), 'csv')
   assert.equal(fileKindForPath('report.pdf'), 'pdf')
   assert.equal(fileKindForPath('diagram.png'), 'image')
+  assert.equal(fileKindForPath('voice.mp3'), 'audio')
+  assert.equal(fileKindForPath('clip.mp4'), 'video')
   assert.equal(fileKindForPath('notes.txt'), 'text')
+})
+
+test('readWorkspaceFileFromDisk returns inline media preview for small audio/video files', async () => {
+  const root = await createTempWorkspace()
+  const audioBytes = Buffer.from('small-audio-preview')
+  const videoBytes = Buffer.from('small-video-preview')
+
+  await fs.writeFile(path.join(root, 'materials', 'voice.mp3'), audioBytes)
+  await fs.writeFile(path.join(root, 'materials', 'clip.mp4'), videoBytes)
+
+  const audio = await readWorkspaceFileFromDisk(root, 'materials/voice.mp3')
+  const video = await readWorkspaceFileFromDisk(root, 'materials/clip.mp4')
+
+  assert.equal(audio.kind, 'audio')
+  assert.equal(audio.previewState, 'ready')
+  assert.match(audio.dataUrl || '', /^data:audio\/mpeg;base64,/)
+
+  assert.equal(video.kind, 'video')
+  assert.equal(video.previewState, 'ready')
+  assert.match(video.dataUrl || '', /^data:video\/mp4;base64,/)
+})
+
+test('readWorkspaceFileFromDisk degrades oversized video previews', async () => {
+  const root = await createTempWorkspace()
+  const oversizedPath = path.join(root, 'materials', 'large.mp4')
+  await fs.writeFile(oversizedPath, '')
+  await fs.truncate(oversizedPath, 81 * 1024 * 1024)
+
+  const preview = await readWorkspaceFileFromDisk(root, 'materials/large.mp4')
+
+  assert.equal(preview.kind, 'video')
+  assert.equal(preview.previewState, 'too_large')
+  assert.equal(preview.dataUrl, undefined)
+  assert.match(preview.previewMessage || '', /80MB/)
 })
 
 test('workspace file helpers support list read write rename delete flow', async () => {

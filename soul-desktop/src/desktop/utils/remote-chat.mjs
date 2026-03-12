@@ -70,12 +70,14 @@ export function mergeRemoteChatMessages(fetchedMessages = [], localMessages = []
     fetchedMessages.map((message) => String(message?.messageId || '')).filter(Boolean),
   )
   const fetchedSignatureTimes = new Map()
+  let earliestFetchedAt = null
   let latestFetchedAt = null
 
   for (const message of fetchedMessages) {
     const signature = buildMessageSignature(message)
     const timestamp = toTimestamp(message.createdAt)
     if (timestamp != null) {
+      earliestFetchedAt = earliestFetchedAt == null ? timestamp : Math.min(earliestFetchedAt, timestamp)
       latestFetchedAt = latestFetchedAt == null ? timestamp : Math.max(latestFetchedAt, timestamp)
       const bucket = fetchedSignatureTimes.get(signature) || []
       bucket.push(timestamp)
@@ -103,7 +105,14 @@ export function mergeRemoteChatMessages(fetchedMessages = [], localMessages = []
       continue
     }
 
-    if (latestFetchedAt == null || localTimestamp == null || localTimestamp >= latestFetchedAt) {
+    const isOlderLoadedHistory =
+      earliestFetchedAt != null && localTimestamp != null && localTimestamp <= earliestFetchedAt
+    if (
+      latestFetchedAt == null ||
+      localTimestamp == null ||
+      localTimestamp >= latestFetchedAt ||
+      isOlderLoadedHistory
+    ) {
       preservedLocalMessages.push(message)
     }
   }

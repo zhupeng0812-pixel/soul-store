@@ -6,6 +6,7 @@ import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
+import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 import type { DesktopFileContent, DesktopFileEntry } from '../types'
 
 const props = defineProps<{
@@ -36,6 +37,10 @@ const current = ref<DesktopFileContent | null>(null)
 const draft = ref('')
 const saving = ref(false)
 const pdfViewerVisible = ref(false)
+const mediaPlayerRef = ref<{
+  requestFullscreen: () => Promise<void>
+  pause: () => void
+} | null>(null)
 const marked = new Marked()
 
 const isTextLike = computed(() => {
@@ -48,6 +53,8 @@ const isEditorOnlyTextDocument = computed(() =>
 )
 
 const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
+const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?.kind || ''))
+const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
 const isOfficeDocumentSelected = computed(() =>
   /\.(doc|docx)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
@@ -100,12 +107,28 @@ async function saveFile() {
   }
 }
 
-async function downloadFile() {
+async function downloadFile(openAfterDownload = false) {
   if (!props.entry || props.entry.isDir) return
   const targetDir = await desktopApi.app.selectDirectory()
   if (!targetDir) return
   const result = await desktopApi.cloud.downloadFile(props.instanceId, props.entry.relativePath, targetDir)
+  if (openAfterDownload) {
+    await desktopApi.app.openPath(result.savedTo)
+  }
   message.success(`文件已下载到 ${result.savedTo}`)
+}
+
+async function openExternalFile() {
+  await downloadFile(true)
+}
+
+async function openMediaFullscreen() {
+  if (!isVideoPreview.value) return
+  await mediaPlayerRef.value?.requestFullscreen()
+}
+
+function retryLoadFile() {
+  loadFile().catch(() => {})
 }
 
 watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
@@ -182,8 +205,10 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           ONLYOFFICE
         </NButton>
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
+        <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
-        <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="downloadFile">下载</NButton>
+        <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
+        <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="() => downloadFile()">下载</NButton>
       </div>
     </div>
     <div class="flex-1 min-h-0 overflow-hidden px-3 pt-3 pb-2">
@@ -215,7 +240,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           </div>
           <div class="flex gap-2">
             <NButton type="primary" @click="onOpenOfficeDocument?.()">重新打开</NButton>
-            <NButton secondary @click="downloadFile">下载副本</NButton>
+            <NButton secondary @click="() => downloadFile()">下载副本</NButton>
           </div>
         </div>
         <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
@@ -226,6 +251,18 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           class="h-full min-h-0 overflow-hidden rounded-2xl border border-[var(--desktop-border)] bg-white"
         >
           <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
+        </div>
+        <div v-else-if="isMediaPreview" class="h-full min-h-0">
+          <DesktopMediaPlayer
+            ref="mediaPlayerRef"
+            :key="`${entry?.relativePath || 'media'}:${current?.size || 0}:${current?.previewState || 'ready'}`"
+            :file="current!"
+            :file-name="entry?.name || ''"
+            :file-path="entry?.relativePath || ''"
+            source-label="远程文件"
+            :show-fullscreen-button="current?.kind === 'video' && Boolean(current?.dataUrl)"
+            @retry="retryLoadFile"
+          />
         </div>
         <div v-else-if="isTextLike" class="h-full min-h-0">
           <div v-if="isEditorOnlyTextDocument" class="h-full min-h-0">
@@ -258,7 +295,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed"
         >
           <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
-          <NButton @click="downloadFile">下载后用系统程序打开</NButton>
+          <NButton @click="() => downloadFile()">下载后用系统程序打开</NButton>
         </div>
       </NSpin>
     </div>
@@ -282,7 +319,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
       <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
         <span class="truncate">{{ entry?.relativePath || '' }}</span>
         <div class="flex gap-2">
-          <NButton size="small" secondary @click="downloadFile">下载</NButton>
+          <NButton size="small" secondary @click="() => downloadFile()">下载</NButton>
           <NButton size="small" @click="pdfViewerVisible = false">关闭</NButton>
         </div>
       </div>

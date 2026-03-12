@@ -11,7 +11,7 @@ describe('router dingtalk callback route', () => {
     expect(resolved.meta.redirectIfAuth).toBeUndefined()
   })
 
-  it('keeps desktop dingtalk callbacks on /login eligible for bridge handling', () => {
+  it('treats desktop dingtalk bridge callbacks as redirect-safe', () => {
     expect(
       isDingtalkBridgeCallbackQuery({
         code: 'desktop-code',
@@ -20,7 +20,7 @@ describe('router dingtalk callback route', () => {
     ).toBe(true)
   })
 
-  it('keeps mobile dingtalk callbacks on /login eligible for bridge handling', () => {
+  it('treats mobile dingtalk bridge callbacks as redirect-safe', () => {
     expect(
       isDingtalkBridgeCallbackQuery({
         authCode: 'mobile-code',

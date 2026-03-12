@@ -12,6 +12,9 @@ type IconName =
   | 'plus'
   | 'refresh'
   | 'handoff'
+  | 'download'
+  | 'copy'
+  | 'quote'
   | 'trash'
   | 'upload'
   | 'paperclip'
@@ -82,6 +85,22 @@ const paths = computed(() => {
         'M15 8h4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4',
         'M9 16l-4-4 4-4',
         'M5 12h11',
+      ]
+    case 'download':
+      return [
+        'M12 4v11',
+        'm7 10 5 5 5-5',
+        'M5 20h14',
+      ]
+    case 'copy':
+      return [
+        'M9 9a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z',
+        'M5 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1',
+      ]
+    case 'quote':
+      return [
+        'M9.5 9A2.5 2.5 0 0 0 7 11.5V15h4v-3H9.2A1.7 1.7 0 0 1 11 10.3V9z',
+        'M17.5 9A2.5 2.5 0 0 0 15 11.5V15h4v-3h-1.8A1.7 1.7 0 0 1 19 10.3V9z',
       ]
     case 'trash':
       return [

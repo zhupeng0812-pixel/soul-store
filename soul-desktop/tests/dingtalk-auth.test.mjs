@@ -30,7 +30,7 @@ test('parseDingtalkState rejects invalid payloads', () => {
 test('buildDingtalkAuthorizeUrl encodes redirect and state for browser auth flow', () => {
   const url = buildDingtalkAuthorizeUrl({
     appKey: 'ding-test-app',
-    redirectUri: 'https://soul.example.com/auth/dingtalk',
+    redirectUri: 'https://soul.example.com/login/callback',
     state: 'soulstore-desktop:test-state',
   })
   const parsed = new URL(url)
@@ -38,7 +38,7 @@ test('buildDingtalkAuthorizeUrl encodes redirect and state for browser auth flow
   assert.equal(parsed.origin, 'https://login.dingtalk.com')
   assert.equal(parsed.pathname, '/oauth2/auth')
   assert.equal(parsed.searchParams.get('client_id'), 'ding-test-app')
-  assert.equal(parsed.searchParams.get('redirect_uri'), 'https://soul.example.com/auth/dingtalk')
+  assert.equal(parsed.searchParams.get('redirect_uri'), 'https://soul.example.com/login/callback')
   assert.equal(parsed.searchParams.get('state'), 'soulstore-desktop:test-state')
   assert.equal(parsed.searchParams.get('scope'), 'openid')
   assert.equal(parsed.searchParams.get('response_type'), 'code')

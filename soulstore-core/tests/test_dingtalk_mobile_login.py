@@ -13,6 +13,7 @@ from app.models.user import User
 from app.services.org_dingtalk_service import ResolvedDingtalkLoginConfig
 
 BASE = "/api/v1"
+UNIFIED_CALLBACK_URL = "https://soul.example.com/login/callback"
 
 
 def make_runtime_config() -> ResolvedDingtalkLoginConfig:
@@ -20,7 +21,7 @@ def make_runtime_config() -> ResolvedDingtalkLoginConfig:
         org_id=None,
         app_key="mobile-app-key",
         app_secret="mobile-app-secret",
-        redirect_uri="https://soul.example.com/login",
+        redirect_uri=UNIFIED_CALLBACK_URL,
         login_policy="auto_create_within_org",
         source="env",
     )
@@ -46,7 +47,7 @@ async def test_mobile_dingtalk_start_returns_auth_url(client: AsyncClient):
     assert start_response.status_code == 200, start_response.text
     start_data = start_response.json()
     assert start_data["app_key"] == "mobile-app-key"
-    assert start_data["redirect_uri"] == "https://soul.example.com/login"
+    assert start_data["redirect_uri"] == UNIFIED_CALLBACK_URL
     assert start_data["state"].startswith("soulstore-mobile:")
     assert start_data["redirect"] == "soulmobile://auth/dingtalk"
     assert start_data["auth_url"].startswith("https://login.dingtalk.com/oauth2/auth?")
@@ -54,7 +55,7 @@ async def test_mobile_dingtalk_start_returns_auth_url(client: AsyncClient):
     parsed_url = urlparse(start_data["auth_url"])
     params = parse_qs(parsed_url.query)
     assert params["client_id"] == ["mobile-app-key"]
-    assert params["redirect_uri"] == ["https://soul.example.com/login"]
+    assert params["redirect_uri"] == [UNIFIED_CALLBACK_URL]
     assert params["scope"] == ["openid"]
     assert params["response_type"] == ["code"]
     assert params["state"] == [start_data["state"]]

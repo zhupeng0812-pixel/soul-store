@@ -151,6 +151,8 @@ export interface DesktopFileContent {
   dataUrl?: string
   mimeType?: string
   absolutePath?: string
+  previewState?: 'ready' | 'too_large'
+  previewMessage?: string
 }
 
 export interface DesktopEditorTab {
@@ -306,13 +308,6 @@ export interface DesktopDingtalkDesktopLoginStatus {
   authorizedAt?: string | null
   exchangedAt?: string | null
   errorMessage?: string | null
-}
-
-export interface DesktopDingtalkDesktopLoginCompleteResult {
-  ok: boolean
-  loginId: string
-  status: string
-  redirect: string
 }
 
 export interface DesktopRemoteWorkspaceSummary {
@@ -589,6 +584,11 @@ export interface DesktopBridge {
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
     saveClipboardImage(): Promise<string | null>
+    writeTextFile(
+      targetDir: string,
+      filename: string,
+      content: string,
+    ): Promise<{ ok: true; savedTo: string }>
     openPath(targetPath: string): Promise<string>
     openExternal(targetUrl: string): Promise<void>
     revealPath(targetPath: string): Promise<void>
@@ -693,11 +693,6 @@ export interface DesktopBridge {
       loginId: string
       pollToken: string
     }): Promise<DesktopDingtalkDesktopLoginStatus>
-    completeDingtalkDesktopLogin(payload: {
-      serverUrl: string
-      authCode: string
-      state: string
-    }): Promise<DesktopDingtalkDesktopLoginCompleteResult>
     exchangeDingtalkDesktopLogin(payload: {
       serverUrl: string
       loginId: string
@@ -753,8 +748,17 @@ export interface DesktopBridge {
       messageCount: number
       lastMessageAt: string | null
       firstMessage: string | null
+      totalTokens: number
     }>>
-    listChatMessages(instanceId: string, sessionKey: string): Promise<DesktopMessage[]>
+    listChatMessages(
+      instanceId: string,
+      sessionKey: string,
+      options?: {
+        limit?: number
+        beforeMessageId?: string | null
+        afterMessageId?: string | null
+      },
+    ): Promise<DesktopMessage[]>
     sendChatMessage(payload: {
       instanceId: string
       sessionKey?: string

@@ -141,6 +141,55 @@ test('mergeRemoteChatMessages drops local synthetic messages once fetched histor
   )
 })
 
+test('mergeRemoteChatMessages preserves paginated older messages outside the latest fetched window', () => {
+  const merged = mergeRemoteChatMessages(
+    [
+      {
+        messageId: 'remote-2',
+        role: 'user',
+        content: 'recent-1',
+        attachments: [],
+        createdAt: '2026-03-11T10:10:00.000Z',
+      },
+      {
+        messageId: 'remote-3',
+        role: 'assistant',
+        content: 'recent-2',
+        attachments: [],
+        createdAt: '2026-03-11T10:11:00.000Z',
+      },
+    ],
+    [
+      {
+        messageId: 'remote-1',
+        role: 'user',
+        content: 'older',
+        attachments: [],
+        createdAt: '2026-03-11T10:05:00.000Z',
+      },
+      {
+        messageId: 'remote-2',
+        role: 'user',
+        content: 'recent-1',
+        attachments: [],
+        createdAt: '2026-03-11T10:10:00.000Z',
+      },
+      {
+        messageId: 'remote-3',
+        role: 'assistant',
+        content: 'recent-2',
+        attachments: [],
+        createdAt: '2026-03-11T10:11:00.000Z',
+      },
+    ],
+  )
+
+  assert.deepEqual(
+    merged.map((item) => item.messageId),
+    ['remote-1', 'remote-2', 'remote-3'],
+  )
+})
+
 test('resolveRemoteChatMessagesForSession replaces stale messages after switching sessions', () => {
   const resolved = resolveRemoteChatMessagesForSession({
     incomingSessionKey: 'session-b',

@@ -922,7 +922,7 @@ onBeforeUnmount(() => {
                         </div>
                       </NFormItem>
                       <NFormItem label="Redirect URI">
-                        <NInput v-model:value="dingtalkForm.redirect_uri" placeholder="例如：https://your-domain.com/login" />
+                        <NInput v-model:value="dingtalkForm.redirect_uri" placeholder="https://soulstore.ciqtek.com/login/callback" />
                       </NFormItem>
                       <NFormItem label="登录策略">
                         <NSelect

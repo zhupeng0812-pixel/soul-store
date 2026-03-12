@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   NAlert,
   NButton,
+  NDropdown,
   NEmpty,
   NInput,
   NModal,
@@ -13,6 +14,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { Marked } from 'marked'
+import hljs from 'highlight.js'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
@@ -35,6 +37,19 @@ import {
   resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
 } from '../utils/remote-chat.mjs'
+import {
+  formatRemoteChatMessageForCopy,
+  formatRemoteChatMessageForQuote,
+} from '../utils/remote-chat-format.mjs'
+import {
+  buildRemoteChatExportFilename,
+  exportRemoteChatAsJson,
+  exportRemoteChatAsMarkdown,
+} from '../utils/remote-chat-export.mjs'
+import {
+  buildRemoteChatSessionListItems,
+  formatRemoteChatSessionTokens,
+} from '../utils/remote-chat-session-list.mjs'
 
 const props = defineProps<{
   workspace: DesktopWorkspace
@@ -101,7 +116,13 @@ interface ComposerAttachment {
   mimeType?: string | null
 }
 
+interface FailedRemoteMessage {
+  content: string
+  attachments: ComposerAttachment[]
+}
+
 type AttachmentPreviewKind = 'image' | 'pdf'
+type ChatExportFormat = 'markdown' | 'json'
 
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
@@ -124,6 +145,7 @@ const remoteSessions = ref<Array<{
   messageCount: number
   lastMessageAt: string | null
   firstMessage: string | null
+  totalTokens: number
 }>>([])
 const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
@@ -161,6 +183,8 @@ const composer = ref('')
 const deleteSessionVisible = ref(false)
 const renamingSession = ref(false)
 const deletingSession = ref(false)
+const loadingMore = ref(false)
+const hasMoreMessages = ref(true)
 const editingSessionKey = ref('')
 const editingSessionTitle = ref('')
 const messageViewportRef = ref<HTMLElement | null>(null)
@@ -201,6 +225,7 @@ const slashHighlightedIndex = ref(0)
 const slashSuggestions = ref<SlashSuggestionOption[]>([])
 const dropzoneActive = ref(false)
 const pendingAttachments = ref<ComposerAttachment[]>([])
+const failedMessages = ref<Map<string, FailedRemoteMessage>>(new Map())
 const attachmentPreview = ref<{
   visible: boolean
   loading: boolean
@@ -217,6 +242,11 @@ const attachmentPreview = ref<{
   kind: null,
 })
 const streamChannelId = crypto.randomUUID()
+const chatExportOptions = [
+  { label: '导出 Markdown', key: 'markdown' },
+  { label: '导出 JSON', key: 'json' },
+]
+const PAGE_SIZE = 50
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
 const PDF_ATTACHMENT_EXTENSIONS = new Set(['.pdf'])
 const IMAGE_ATTACHMENT_MIME_TYPES: Record<string, string> = {
@@ -243,6 +273,8 @@ const currentLocalSession = computed(
   () =>
     localSessions.value.find((item) => item.backendSessionKey === currentSessionKey.value) || null,
 )
+
+const sessionListItems = computed(() => buildRemoteChatSessionListItems(remoteSessions.value))
 
 const modelOptions = computed(() =>
   remoteInstanceModels.value.map((item) => ({
@@ -507,6 +539,7 @@ function toCachedRemoteSession(session: DesktopSession) {
     messageCount: 0,
     lastMessageAt: session.updatedAt || session.createdAt || null,
     firstMessage: null,
+    totalTokens: 0,
   }
 }
 
@@ -565,9 +598,30 @@ function getSessionDisplayTitle(session: {
   return session.title || session.firstMessage || session.sessionKey
 }
 
+function decodeHtmlEntities(value: string) {
+  const textarea = document.createElement('textarea')
+  textarea.innerHTML = value
+  return textarea.value
+}
+
+function highlightMarkdownCodeBlock(attrs: string, encodedCode: string) {
+  const languageMatch = attrs.match(/language-([a-z0-9_+-]+)/i)
+  const detectedLanguage = languageMatch?.[1]?.toLowerCase() || ''
+  const rawCode = decodeHtmlEntities(encodedCode)
+  const highlighted = detectedLanguage && hljs.getLanguage(detectedLanguage)
+    ? hljs.highlight(rawCode, { language: detectedLanguage }).value
+    : hljs.highlightAuto(rawCode).value
+  const codeClass = detectedLanguage ? `hljs language-${detectedLanguage}` : 'hljs'
+  return `<pre class="code-block-wrapper"><button type="button" class="code-copy-btn" data-copy-code="true">复制</button><code class="${codeClass}">${highlighted}</code></pre>`
+}
+
 function renderMarkdown(content: string) {
   try {
-    return marked.parse(content || '') as string
+    const html = marked.parse(content || '') as string
+    return html.replace(
+      /<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g,
+      (_match, attrs, code) => highlightMarkdownCodeBlock(attrs, code),
+    )
   } catch {
     return content
   }
@@ -588,6 +642,63 @@ function scrollToBottom(force = false) {
 
 function getComposerTextarea() {
   return composerFieldRef.value?.querySelector('textarea') || null
+}
+
+async function handleMessageViewportClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  const copyButton = target?.closest<HTMLButtonElement>('[data-copy-code="true"]')
+  if (!copyButton) return
+  event.preventDefault()
+  event.stopPropagation()
+  const code = copyButton.parentElement?.querySelector('code')?.textContent || ''
+  if (!code) return
+  if (!window.navigator?.clipboard?.writeText) {
+    message.error('当前环境不支持复制代码')
+    return
+  }
+  try {
+    await window.navigator.clipboard.writeText(code)
+    const originalLabel = copyButton.dataset.originalLabel || copyButton.textContent || '复制'
+    copyButton.dataset.originalLabel = originalLabel
+    copyButton.textContent = '已复制'
+    window.setTimeout(() => {
+      copyButton.textContent = copyButton.dataset.originalLabel || originalLabel
+    }, 1500)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '复制代码失败')
+  }
+}
+
+async function handleCopyMessage(item: DesktopMessage) {
+  if (!window.navigator?.clipboard?.writeText) {
+    message.error('当前环境不支持复制消息')
+    return
+  }
+  try {
+    await window.navigator.clipboard.writeText(formatRemoteChatMessageForCopy(item))
+    message.success('已复制消息')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '复制消息失败')
+  }
+}
+
+function handleQuoteMessage(item: DesktopMessage) {
+  const quoteText = formatRemoteChatMessageForQuote(item)
+  composer.value = composer.value.trim()
+    ? `${composer.value.trimEnd()}\n\n${quoteText}`
+    : quoteText
+  closeSlashSuggestions()
+  closeHashSuggestions()
+  closeMentionSuggestions()
+  nextTick(() => {
+    const textarea = getComposerTextarea()
+    if (!textarea) return
+    textarea.focus()
+    const cursor = textarea.value.length
+    textarea.setSelectionRange(cursor, cursor)
+    scheduleComposerSuggestionRefresh(cursor)
+  })
+  message.success('已插入引用')
 }
 
 function closeSlashSuggestions() {
@@ -1769,6 +1880,7 @@ function buildOptimisticRemoteMessage(params: {
   role: DesktopMessage['role']
   content: string
   attachments?: DesktopMessage['attachments']
+  status?: DesktopMessage['status']
 }): DesktopMessage {
   const lastMessage = chatMessages.value[chatMessages.value.length - 1]
   const now = new Date().toISOString()
@@ -1779,11 +1891,34 @@ function buildOptimisticRemoteMessage(params: {
     role: params.role,
     origin: 'remote',
     content: params.content,
-    status: 'completed',
+    status: params.status || 'completed',
     attachments: params.attachments || [],
     createdAt: now,
     updatedAt: now,
   }
+}
+
+function removeChatMessageById(messageId: string) {
+  chatMessages.value = chatMessages.value.filter((item) => item.messageId !== messageId)
+}
+
+function resetChatPaginationState() {
+  loadingMore.value = false
+  hasMoreMessages.value = true
+}
+
+function clearFailedMessages() {
+  failedMessages.value.clear()
+}
+
+function retryFailedMessage(messageId: string) {
+  const failed = failedMessages.value.get(messageId)
+  if (!failed) return
+  void sendMessage({
+    retryMessageId: messageId,
+    retryContent: failed.content,
+    retryAttachments: failed.attachments,
+  })
 }
 
 function beginReplyWait(messageId: string) {
@@ -2125,6 +2260,51 @@ async function confirmDeleteSession() {
   }
 }
 
+async function exportChatTranscript(format: ChatExportFormat) {
+  if (!chatMessages.value.length) {
+    message.error('当前没有可导出的聊天记录')
+    return
+  }
+
+  const targetDir = await desktopApi.app.selectDirectory()
+  if (!targetDir) return
+
+  const exportedAt = new Date()
+  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Chat'
+  const sessionKey = currentSessionKey.value || 'session'
+  const filename = buildRemoteChatExportFilename({
+    sessionKey,
+    exportedAt,
+    extension: format === 'markdown' ? 'md' : 'json',
+  })
+  const content =
+    format === 'markdown'
+      ? exportRemoteChatAsMarkdown(chatMessages.value, {
+          workspaceName,
+          sessionKey,
+          exportedAt,
+        })
+      : exportRemoteChatAsJson(chatMessages.value, {
+          workspaceId: props.workspace.workspaceId,
+          workspaceName,
+          remoteInstanceId: props.workspace.remoteInstanceId,
+          sessionKey,
+        })
+
+  try {
+    const result = await desktopApi.app.writeTextFile(targetDir, filename, content)
+    message.success(`聊天记录已导出到 ${result.savedTo}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '导出聊天记录失败')
+  }
+}
+
+function handleChatExportSelect(key: string | number) {
+  if (key === 'markdown' || key === 'json') {
+    void exportChatTranscript(key)
+  }
+}
+
 async function exportHandoff() {
   if (!currentLocalSession.value) {
     message.error('当前远程会话尚未同步到本地索引，先刷新一次消息')
@@ -2351,7 +2531,25 @@ onBeforeUnmount(() => {
           </NTag>
         </div>
       </div>
-      <div class="flex shrink-0 items-center">
+      <div class="flex shrink-0 items-center gap-1">
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="chatMessages.length === 0"
+                title="导出聊天记录"
+              >
+                <template #icon>
+                  <DesktopIcon name="download" :size="14" />
+                </template>
+              </NButton>
+            </NDropdown>
+          </template>
+          导出聊天记录
+        </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
             <NButton
@@ -2559,7 +2757,39 @@ onBeforeUnmount(() => {
                     <div class="mt-2 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
                   </button>
                 </div>
-                <div class="mt-2 text-xs opacity-60">{{ formatTime(item.createdAt) }}</div>
+                <div class="mt-2 flex items-center justify-between gap-3 text-xs">
+                  <div class="opacity-60">{{ formatTime(item.createdAt) }}</div>
+                  <div class="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
+                      :class="
+                        item.role === 'user'
+                          ? 'border-white/20 text-white/85 hover:bg-white/10 hover:text-white'
+                          : 'border-[var(--desktop-border)] text-[var(--desktop-soft)] hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]'
+                      "
+                      title="复制"
+                      aria-label="复制"
+                      @click="void handleCopyMessage(item)"
+                    >
+                      <DesktopIcon name="copy" :size="12" />
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
+                      :class="
+                        item.role === 'user'
+                          ? 'border-white/20 text-white/85 hover:bg-white/10 hover:text-white'
+                          : 'border-[var(--desktop-border)] text-[var(--desktop-soft)] hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]'
+                      "
+                      title="引用"
+                      aria-label="引用"
+                      @click="handleQuoteMessage(item)"
+                    >
+                      <DesktopIcon name="quote" :size="12" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
             <div v-if="liveRemoteReply" class="mb-4">

@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('desktop', {
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
     saveClipboardImage: () => ipcRenderer.invoke('desktop:app:save-clipboard-image'),
+    writeTextFile: (targetDir, filename, content) =>
+      ipcRenderer.invoke('desktop:app:write-text-file', targetDir, filename, content),
     openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
     openExternal: (targetUrl) => ipcRenderer.invoke('desktop:app:open-external', targetUrl),
     revealPath: (targetPath) => ipcRenderer.invoke('desktop:app:reveal-path', targetPath),
@@ -87,8 +89,6 @@ contextBridge.exposeInMainWorld('desktop', {
       ipcRenderer.invoke('desktop:cloud:start-dingtalk-desktop-login', payload),
     getDingtalkDesktopLoginStatus: (payload) =>
       ipcRenderer.invoke('desktop:cloud:get-dingtalk-desktop-login-status', payload),
-    completeDingtalkDesktopLogin: (payload) =>
-      ipcRenderer.invoke('desktop:cloud:complete-dingtalk-desktop-login', payload),
     exchangeDingtalkDesktopLogin: (payload) =>
       ipcRenderer.invoke('desktop:cloud:exchange-dingtalk-desktop-login', payload),
     requestRemoteInstance: (payload) => ipcRenderer.invoke('desktop:cloud:request-instance', payload),
@@ -119,7 +119,8 @@ contextBridge.exposeInMainWorld('desktop', {
     openOfficeDocument: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:open-office-document', instanceId, relativePath),
     listRemoteInstanceModels: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-models', instanceId),
     listChatSessions: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-chat-sessions', instanceId),
-    listChatMessages: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:list-chat-messages', instanceId, sessionKey),
+    listChatMessages: (instanceId, sessionKey, options) =>
+      ipcRenderer.invoke('desktop:cloud:list-chat-messages', instanceId, sessionKey, options),
     sendChatMessage: (payload) => ipcRenderer.invoke('desktop:cloud:send-chat-message', payload),
     renameChatSession: (instanceId, sessionKey, title) => ipcRenderer.invoke('desktop:cloud:rename-chat-session', instanceId, sessionKey, title),
     deleteChatSession: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:delete-chat-session', instanceId, sessionKey),

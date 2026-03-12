@@ -17,6 +17,7 @@ import {
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
+import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 
 const props = defineProps<{
   adapter: DesktopFileAdapter
@@ -38,6 +39,10 @@ const saving = ref(false)
 const confirmingClose = ref(false)
 const closingTabPath = ref<string | null>(null)
 const pdfViewerVisible = ref(false)
+const mediaPlayerRef = ref<{
+  requestFullscreen: () => Promise<void>
+  pause: () => void
+} | null>(null)
 const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
 
@@ -57,6 +62,9 @@ const isEditorOnlyTextDocument = computed(() =>
 )
 
 const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
+const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?.kind || ''))
+const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
+const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : 'Editor'))
 
 const markdownHtml = computed(() => {
   if (current.value?.kind !== 'markdown') return ''
@@ -135,6 +143,16 @@ async function openExternally() {
 async function revealExternally() {
   if (!activeTab.value || !current.value) return
   await props.adapter.reveal(activeTab.value.filePath, current.value)
+}
+
+async function openMediaFullscreen() {
+  if (!isVideoPreview.value) return
+  await mediaPlayerRef.value?.requestFullscreen()
+}
+
+function retryCurrentFile() {
+  if (!activeTab.value) return
+  loadFile(activeTab.value.filePath).catch(() => {})
 }
 
 async function activateTab(filePath: string | null) {
@@ -225,14 +243,15 @@ watch(
     <!-- 紧凑顶部工具栏 -->
     <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Editor</span>
+        <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
         <span class="truncate text-[12px] font-medium text-[var(--desktop-text)]">{{ activeTab?.title || '' }}</span>
         <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
+        <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
-        <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton>
+        <!-- <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton> -->
         <NButton v-if="current" size="small" tertiary @click="revealExternally">显示位置</NButton>
       </div>
     </div>
@@ -262,6 +281,18 @@ watch(
         </div>
         <div v-else-if="current?.kind === 'pdf' && current.dataUrl" class="h-full min-h-0 overflow-hidden rounded-2xl border border-[var(--desktop-border)] bg-white">
           <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
+        </div>
+        <div v-else-if="isMediaPreview" class="h-full min-h-0">
+          <DesktopMediaPlayer
+            ref="mediaPlayerRef"
+            :key="`${activeTab?.filePath || 'media'}:${current?.size || 0}:${current?.previewState || 'ready'}`"
+            :file="current!"
+            :file-name="activeTab?.title || ''"
+            :file-path="activeTab?.filePath || ''"
+            source-label="本地文件"
+            :show-fullscreen-button="current?.kind === 'video' && Boolean(current?.dataUrl)"
+            @retry="retryCurrentFile"
+          />
         </div>
         <div v-else-if="isTextLike" class="h-full min-h-0">
           <div v-if="isEditorOnlyTextDocument" class="h-full min-h-0">
@@ -322,7 +353,7 @@ watch(
       <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
         <span class="truncate">{{ activeTab?.filePath || '' }}</span>
         <div class="flex gap-2">
-          <NButton size="small" secondary @click="openExternally">外部打开</NButton>
+          <!-- <NButton size="small" secondary @click="openExternally">外部打开</NButton> -->
           <NButton size="small" @click="pdfViewerVisible = false">关闭</NButton>
         </div>
       </div>

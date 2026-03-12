@@ -421,63 +421,6 @@ async function exchangeDingtalkDesktopLogin(flowToken: number) {
   }
 }
 
-async function completeAndExchangeDingtalkDesktopLogin(payload: {
-  authCode: string
-  state: string
-  flowToken: number
-}) {
-  if (!currentServerUrl()) return false
-
-  logDingtalkDesktopFlow('complete.start', {
-    flowToken: payload.flowToken,
-    hasAuthCode: Boolean(payload.authCode),
-    hasState: Boolean(payload.state),
-  })
-  dingtalkLoading.value = true
-  dingtalkStatusMessage.value = '已收到扫码确认，正在确认授权结果...'
-
-  try {
-    const result = await desktopApi.cloud.completeDingtalkDesktopLogin({
-      serverUrl: currentServerUrl(),
-      authCode: payload.authCode,
-      state: payload.state,
-    })
-    if (payload.flowToken !== dingtalkFlowToken) return false
-    logDingtalkDesktopFlow('complete.success', {
-      flowToken: payload.flowToken,
-      loginId: result.loginId,
-      status: result.status,
-    })
-
-    if (result.status === 'authorized') {
-      await exchangeDingtalkDesktopLogin(payload.flowToken)
-      return true
-    }
-
-    if (result.status === 'exchanged') {
-      clearDingtalkStatusPollTimer()
-      dingtalkStatusMessage.value = '该登录结果已被消费，请刷新二维码后重试。'
-      return true
-    }
-
-    dingtalkStatusMessage.value = '已收到扫码确认，正在等待授权状态同步...'
-    scheduleDingtalkStatusPoll(payload.flowToken, 300)
-    return false
-  } catch (error) {
-    logDingtalkDesktopFlow('complete.error', {
-      flowToken: payload.flowToken,
-      error: error instanceof Error ? error.message : String(error),
-    })
-    if (payload.flowToken !== dingtalkFlowToken) return false
-    const msg = error instanceof Error ? error.message : '确认钉钉扫码结果失败'
-    dingtalkStatusMessage.value = `已收到扫码确认，正在等待授权回调完成：${String(msg)}`
-    scheduleDingtalkStatusPoll(payload.flowToken, 300)
-    return false
-  } finally {
-    dingtalkLoading.value = false
-  }
-}
-
 async function pollDingtalkDesktopStatus(flowToken: number) {
   const login = dingtalkDesktopLogin.value
   if (!login || !login.loginId || !login.pollToken || flowToken !== dingtalkFlowToken || !currentServerUrl()) return
@@ -633,73 +576,16 @@ async function renderLegacyDingtalkQr(
 async function initDingtalkQr(options: { forceNew?: boolean } = {}) {
   if (!dingtalkConfig.value?.enabled || needsOrgSelection.value || !currentServerUrl()) return
 
-  {
-    const existingLogin = dingtalkDesktopLogin.value
-    if (
-      !options.forceNew &&
-      existingLogin?.mode === 'desktop' &&
-      existingLogin.loginId &&
-      existingLogin.pollToken &&
-      !dingtalkQrExpired.value
-    ) {
-      scheduleDingtalkQrStaleHint()
-      scheduleDingtalkStatusPoll(dingtalkFlowToken, 300)
-      return
-    }
-
-    clearDingtalkQrContainer()
-    resetDingtalkQrState()
+  const existingLogin = dingtalkDesktopLogin.value
+  if (
+    !options.forceNew &&
+    existingLogin?.mode === 'desktop' &&
+    existingLogin.loginId &&
+    existingLogin.pollToken &&
+    !dingtalkQrExpired.value
+  ) {
     scheduleDingtalkQrStaleHint()
-    dingtalkQrGeneration += 1
-    const qrGeneration = dingtalkQrGeneration
-    const flowToken = dingtalkFlowToken
-
-    try {
-      dingtalkLoading.value = true
-      const login = await desktopApi.cloud.startDingtalkDesktopLogin({
-        serverUrl: currentServerUrl(),
-        orgId: selectedDingtalkOrgId.value,
-        redirect: redirectTarget.value,
-      })
-      if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) {
-        return
-      }
-
-      dingtalkDesktopLogin.value = login
-      logDingtalkDesktopFlow('qr.started', {
-        flowToken,
-        mode: login.mode,
-        loginId: login.loginId,
-        hasState: Boolean(login.state),
-        orgId: login.orgId || null,
-        hasAuthUrl: Boolean(login.authUrl),
-      })
-
-      if (login.mode === 'legacy') {
-        dingtalkStatusMessage.value =
-          '当前服务端未提供 desktop 钉钉事务接口，已回退到兼容二维码模式。'
-        await renderLegacyDingtalkQr(login, qrGeneration, flowToken)
-        return
-      }
-
-      dingtalkStatusMessage.value = '正在系统默认浏览器中打开钉钉授权...'
-      scheduleDingtalkStatusPoll(flowToken)
-      await openDingtalkBrowserLogin(login, flowToken)
-    } catch (error) {
-      if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
-      dingtalkQrErrorMessage.value = resolveErrorMessage(error, '初始化桌面钉钉登录失败')
-      message.error(String(dingtalkQrErrorMessage.value))
-    } finally {
-      dingtalkLoading.value = false
-    }
-
-    return
-  }
-
-  try {
-    await ensureDingtalkSdk()
-  } catch (error) {
-    message.error(resolveErrorMessage(error, '钉钉登录 SDK 加载失败'))
+    scheduleDingtalkStatusPoll(dingtalkFlowToken, 300)
     return
   }
 
@@ -720,93 +606,27 @@ async function initDingtalkQr(options: { forceNew?: boolean } = {}) {
     if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) {
       return
     }
+
     dingtalkDesktopLogin.value = login
-    const isLegacyMode = login.mode === 'legacy'
     logDingtalkDesktopFlow('qr.started', {
       flowToken,
       mode: login.mode,
       loginId: login.loginId,
       hasState: Boolean(login.state),
       orgId: login.orgId || null,
+      hasAuthUrl: Boolean(login.authUrl),
     })
-    dingtalkStatusMessage.value = isLegacyMode
-      ? '当前服务端未发布 desktop 钉钉事务接口，已回退到兼容登录模式。'
-      : '扫码后请在浏览器中确认授权，桌面端会自动继续登录。'
 
-    if (!isLegacyMode) {
-      scheduleDingtalkStatusPoll(flowToken)
+    if (login.mode === 'legacy') {
+      dingtalkStatusMessage.value =
+        '当前服务端未提供 desktop 钉钉事务接口，已回退到兼容二维码模式。'
+      await renderLegacyDingtalkQr(login, qrGeneration, flowToken)
+      return
     }
 
-    window.DTFrameLogin?.(
-      { id: 'dingtalk-qr-container', width: 300, height: 300 },
-      {
-        redirect_uri: encodeURIComponent(login.redirectUri),
-        client_id: login.appKey,
-        scope: 'openid',
-        response_type: 'code',
-        state: isLegacyMode
-          ? buildDingtalkState({
-              orgId: selectedDingtalkOrgId.value,
-              redirect: redirectTarget.value,
-            })
-          : String(login.state || ''),
-        prompt: 'consent',
-      },
-      async (result) => {
-        if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
-        logDingtalkDesktopFlow('qr.callback.success', {
-          flowToken,
-          hasAuthCode: Boolean(result.authCode),
-          hasState: Boolean(result.state),
-        })
-        if (isLegacyMode) {
-          const parsedState = parseDingtalkState(result.state)
-          await completeDingtalkLogin(
-            result.authCode,
-            parsedState?.orgId || selectedDingtalkOrgId.value,
-            parsedState?.redirect || redirectTarget.value,
-          )
-          return
-        }
-        const stateToken =
-          (typeof result.state === 'string' && result.state.trim()) ||
-          (typeof login.state === 'string' && login.state.trim()) ||
-          ''
-        if (!stateToken) {
-          logDingtalkDesktopFlow('qr.callback.missing-state', {
-            flowToken,
-          })
-          dingtalkStatusMessage.value = '已收到扫码确认，等待网页回调完成授权...'
-          scheduleDingtalkStatusPoll(flowToken, 300)
-          return
-        }
-        return completeAndExchangeDingtalkDesktopLogin({
-          authCode: result.authCode,
-          state: stateToken,
-          flowToken,
-        })
-        dingtalkStatusMessage.value = '已收到扫码确认，等待网页回调完成授权...'
-      },
-      (errorMsg) => {
-        if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
-        logDingtalkDesktopFlow('qr.callback.error', {
-          flowToken,
-          error: String(errorMsg || 'unknown'),
-        })
-        clearDingtalkQrStaleTimer()
-        clearDingtalkStatusPollTimer()
-        if (isLikelyQrExpiredMessage(errorMsg)) {
-          dingtalkQrExpired.value = true
-          dingtalkQrStale.value = false
-          dingtalkQrErrorMessage.value = ''
-          dingtalkStatusMessage.value = '二维码已过期，请刷新后重试。'
-          message.warning('钉钉二维码已过期，请手动刷新')
-          return
-        }
-        dingtalkQrErrorMessage.value = String(errorMsg || '未知错误')
-        message.error(`钉钉登录失败: ${String(errorMsg || '未知错误')}`)
-      },
-    )
+    dingtalkStatusMessage.value = '正在系统默认浏览器中打开钉钉授权...'
+    scheduleDingtalkStatusPoll(flowToken)
+    await openDingtalkBrowserLogin(login, flowToken)
   } catch (error) {
     if (qrGeneration !== dingtalkQrGeneration || flowToken !== dingtalkFlowToken) return
     dingtalkQrErrorMessage.value = resolveErrorMessage(error, '初始化桌面钉钉登录失败')

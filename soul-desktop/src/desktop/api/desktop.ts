@@ -44,6 +44,8 @@ export const desktopApi = {
     selectDirectory: () => bridge().app.selectDirectory(),
     selectFiles: () => bridge().app.selectFiles(),
     saveClipboardImage: () => bridge().app.saveClipboardImage(),
+    writeTextFile: (targetDir: string, filename: string, content: string) =>
+      bridge().app.writeTextFile(targetDir, filename, content),
     openPath: (targetPath: string) => bridge().app.openPath(targetPath),
     openExternal: (targetUrl: string) => bridge().app.openExternal(targetUrl),
     revealPath: (targetPath: string) => bridge().app.revealPath(targetPath),
@@ -192,11 +194,6 @@ export const desktopApi = {
       loginId: string
       pollToken: string
     }) => requireCloudMethod('getDingtalkDesktopLoginStatus')(toPlainJson(payload)),
-    completeDingtalkDesktopLogin: (payload: {
-      serverUrl: string
-      authCode: string
-      state: string
-    }) => requireCloudMethod('completeDingtalkDesktopLogin')(toPlainJson(payload)),
     exchangeDingtalkDesktopLogin: (payload: {
       serverUrl: string
       loginId: string
@@ -265,7 +262,15 @@ export const desktopApi = {
     listRemoteInstanceModels: (instanceId: string) =>
       requireCloudMethod('listRemoteInstanceModels')(instanceId),
     listChatSessions: (instanceId: string) => bridge().cloud.listChatSessions(instanceId),
-    listChatMessages: (instanceId: string, sessionKey: string) => bridge().cloud.listChatMessages(instanceId, sessionKey),
+    listChatMessages: (
+      instanceId: string,
+      sessionKey: string,
+      options?: {
+        limit?: number
+        beforeMessageId?: string | null
+        afterMessageId?: string | null
+      },
+    ) => bridge().cloud.listChatMessages(instanceId, sessionKey, options ? toPlainJson(options) : undefined),
     sendChatMessage: (payload: {
       instanceId: string
       sessionKey?: string

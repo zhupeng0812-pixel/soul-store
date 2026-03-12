@@ -13,7 +13,7 @@ from app.models.user import User
 from app.services.org_dingtalk_service import ResolvedDingtalkLoginConfig
 
 BASE = "/api/v1"
-DESKTOP_CALLBACK_URL = "https://soul.example.com/api/v1/auth/dingtalk/desktop/callback"
+UNIFIED_CALLBACK_URL = "https://soul.example.com/login/callback"
 
 
 def make_runtime_config() -> ResolvedDingtalkLoginConfig:
@@ -21,7 +21,7 @@ def make_runtime_config() -> ResolvedDingtalkLoginConfig:
         org_id=None,
         app_key="desktop-app-key",
         app_secret="desktop-app-secret",
-        redirect_uri="https://soul.example.com/login",
+        redirect_uri=UNIFIED_CALLBACK_URL,
         login_policy="auto_create_within_org",
         source="env",
     )
@@ -47,12 +47,12 @@ async def test_desktop_dingtalk_start_and_status(client: AsyncClient):
     assert start_response.status_code == 200, start_response.text
     start_data = start_response.json()
     assert start_data["app_key"] == "desktop-app-key"
-    assert start_data["redirect_uri"] == DESKTOP_CALLBACK_URL
+    assert start_data["redirect_uri"] == UNIFIED_CALLBACK_URL
     assert start_data["state"].startswith("soulstore-desktop:")
     assert start_data["poll_token"]
     parsed_auth_url = urlparse(start_data["auth_url"])
     params = parse_qs(parsed_auth_url.query)
-    assert params["redirect_uri"] == [DESKTOP_CALLBACK_URL]
+    assert params["redirect_uri"] == [UNIFIED_CALLBACK_URL]
     assert params["state"] == [start_data["state"]]
 
     status_response = await client.get(

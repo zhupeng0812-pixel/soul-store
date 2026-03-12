@@ -6,6 +6,12 @@ const TEXT_EXTENSIONS = new Set([
   '.js', '.ts', '.tsx', '.jsx', '.py', '.java', '.go', '.rs', '.css',
   '.html', '.xml', '.ini', '.toml', '.sql', '.sh', '.bat',
 ])
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.amr'])
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi', '.flv', '.wmv'])
+const MEDIA_PREVIEW_LIMITS = {
+  audio: 25 * 1024 * 1024,
+  video: 80 * 1024 * 1024,
+}
 
 function sanitizeRelativePath(targetPath) {
   return String(targetPath || '')
@@ -32,8 +38,56 @@ export function fileKindForPath(filePath) {
   if (ext === '.csv' || ext === '.tsv') return 'csv'
   if (ext === '.pdf') return 'pdf'
   if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) return 'image'
+  if (AUDIO_EXTENSIONS.has(ext)) return 'audio'
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video'
   if (TEXT_EXTENSIONS.has(ext)) return 'text'
   return 'binary'
+}
+
+function inferMimeType(filePath, kind) {
+  const ext = path.extname(filePath).toLowerCase()
+  if (kind === 'pdf') return 'application/pdf'
+  if (kind === 'image') {
+    if (ext === '.svg') return 'image/svg+xml'
+    if (ext === '.png') return 'image/png'
+    if (ext === '.webp') return 'image/webp'
+    if (ext === '.gif') return 'image/gif'
+    return 'image/jpeg'
+  }
+  if (kind === 'audio') {
+    if (ext === '.wav') return 'audio/wav'
+    if (ext === '.m4a') return 'audio/mp4'
+    if (ext === '.aac') return 'audio/aac'
+    if (ext === '.ogg') return 'audio/ogg'
+    if (ext === '.amr') return 'audio/amr'
+    return 'audio/mpeg'
+  }
+  if (kind === 'video') {
+    if (ext === '.webm') return 'video/webm'
+    if (ext === '.mov') return 'video/quicktime'
+    if (ext === '.mkv') return 'video/x-matroska'
+    if (ext === '.avi') return 'video/x-msvideo'
+    if (ext === '.flv') return 'video/x-flv'
+    if (ext === '.wmv') return 'video/x-ms-wmv'
+    return 'video/mp4'
+  }
+  return 'application/octet-stream'
+}
+
+function formatPreviewLimit(limitInBytes) {
+  return `${Math.round(limitInBytes / (1024 * 1024))}MB`
+}
+
+function createTooLargePreview(kind, size, filePath, absolutePath) {
+  const limit = MEDIA_PREVIEW_LIMITS[kind]
+  return {
+    kind,
+    size,
+    mimeType: inferMimeType(filePath, kind),
+    absolutePath,
+    previewState: 'too_large',
+    previewMessage: `文件超过 ${formatPreviewLimit(limit)} 预览上限，请使用系统播放器打开。`,
+  }
 }
 
 function toRelativePath(parentRelativePath, entryName) {
@@ -69,21 +123,19 @@ export async function readWorkspaceFileFromDisk(localRootPath, relativePath) {
   const target = resolveWorkspacePath(localRootPath, relativePath)
   const stat = await fs.stat(target)
   const kind = fileKindForPath(target)
-  if (kind === 'image' || kind === 'pdf') {
+  if (kind === 'image' || kind === 'pdf' || kind === 'audio' || kind === 'video') {
+    if ((kind === 'audio' || kind === 'video') && stat.size > MEDIA_PREVIEW_LIMITS[kind]) {
+      return createTooLargePreview(kind, stat.size, target, target)
+    }
     const buffer = await fs.readFile(target)
-    const mimeType = kind === 'pdf'
-      ? 'application/pdf'
-      : target.endsWith('.svg')
-        ? 'image/svg+xml'
-        : target.endsWith('.png')
-          ? 'image/png'
-          : 'image/jpeg'
+    const mimeType = inferMimeType(target, kind)
     return {
       kind,
       size: stat.size,
       mimeType,
       dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
       absolutePath: target,
+      previewState: 'ready',
     }
   }
   if (kind === 'binary') {

@@ -13,6 +13,7 @@ from app.models.user import User
 
 BASE = "/api/v1"
 TEST_PASSWORD = "Passw0rd!123"
+UNIFIED_CALLBACK_URL = "https://example.com/login/callback"
 
 
 async def _bootstrap_org_admin(
@@ -94,7 +95,7 @@ async def test_org_admin_can_save_verify_and_list_dingtalk_config(
             "enabled": True,
             "app_key": "ding-test-app",
             "app_secret": "secret-value",
-            "redirect_uri": "https://example.com/login",
+            "redirect_uri": UNIFIED_CALLBACK_URL,
             "login_policy": "synced_only",
         },
     )
@@ -145,7 +146,7 @@ async def test_org_scoped_dingtalk_login_auto_creates_pending_sync_user(
             "enabled": True,
             "app_key": "ding-test-app",
             "app_secret": "secret-value",
-            "redirect_uri": "https://example.com/login",
+            "redirect_uri": UNIFIED_CALLBACK_URL,
             "login_policy": "auto_create_within_org",
         },
     )
@@ -164,7 +165,7 @@ async def test_org_scoped_dingtalk_login_auto_creates_pending_sync_user(
                 "unionId": f"union-auto-create-{suffix}",
                 "openId": f"open-auto-create-{suffix}",
                 "userId": f"user-auto-create-{suffix}",
-                "nick": "张三",
+                "nick": "Zhang San",
                 "email": f"zhangsan-auto-{suffix}@example.com",
             },
         ),
@@ -202,7 +203,7 @@ async def test_org_scoped_dingtalk_login_synced_only_rejects_unknown_user(
             "enabled": True,
             "app_key": "ding-test-app",
             "app_secret": "secret-value",
-            "redirect_uri": "https://example.com/login",
+            "redirect_uri": UNIFIED_CALLBACK_URL,
             "login_policy": "synced_only",
         },
     )
@@ -221,7 +222,7 @@ async def test_org_scoped_dingtalk_login_synced_only_rejects_unknown_user(
                 "unionId": "union-sync-only-1",
                 "openId": "open-sync-only-1",
                 "userId": "user-sync-only-1",
-                "nick": "李四",
+                "nick": "Li Si",
             },
         ),
     ):
@@ -230,7 +231,7 @@ async def test_org_scoped_dingtalk_login_synced_only_rejects_unknown_user(
             json={"auth_code": "valid-code", "org_id": org_id},
         )
     assert login_response.status_code == 403
-    assert "未绑定" in login_response.json()["detail"]
+    assert "not linked to a local user" in login_response.json()["detail"].lower()
 
 
 @pytest.mark.anyio
@@ -250,7 +251,7 @@ async def test_manual_dingtalk_sync_creates_department_tree_and_users(
             "enabled": True,
             "app_key": "ding-test-app",
             "app_secret": "secret-value",
-            "redirect_uri": "https://example.com/login",
+            "redirect_uri": UNIFIED_CALLBACK_URL,
             "login_policy": "synced_only",
         },
     )
@@ -259,11 +260,11 @@ async def test_manual_dingtalk_sync_creates_department_tree_and_users(
     async def _mock_list_department_children(access_token: str, dept_id: int | str = 1):
         if int(dept_id) == 1:
             return [
-                {"dept_id": 10, "name": "研发部", "order": 10},
-                {"dept_id": 11, "name": "产品部", "order": 20},
+                {"dept_id": 10, "name": "Engineering", "order": 10},
+                {"dept_id": 11, "name": "Product", "order": 20},
             ]
         if int(dept_id) == 10:
-            return [{"dept_id": 12, "name": "算法组", "order": 1}]
+            return [{"dept_id": 12, "name": "Algorithms", "order": 1}]
         return []
 
     async def _mock_list_department_users(access_token: str, dept_id: int | str):
@@ -276,9 +277,9 @@ async def test_manual_dingtalk_sync_creates_department_tree_and_users(
 
     async def _mock_get_user_by_userid(access_token: str, user_id: str):
         mapping = {
-            "u1": {"userId": "u1", "unionId": f"union-u1-{suffix}", "name": "张三", "email": f"u1-{suffix}@example.com"},
-            "u2": {"userId": "u2", "unionId": f"union-u2-{suffix}", "name": "李四", "email": f"u2-{suffix}@example.com"},
-            "u3": {"userId": "u3", "unionId": f"union-u3-{suffix}", "name": "王五", "email": f"u3-{suffix}@example.com"},
+            "u1": {"userId": "u1", "unionId": f"union-u1-{suffix}", "name": "Zhang San", "email": f"u1-{suffix}@example.com"},
+            "u2": {"userId": "u2", "unionId": f"union-u2-{suffix}", "name": "Li Si", "email": f"u2-{suffix}@example.com"},
+            "u3": {"userId": "u3", "unionId": f"union-u3-{suffix}", "name": "Wang Wu", "email": f"u3-{suffix}@example.com"},
         }
         return mapping[user_id]
 
@@ -360,7 +361,7 @@ async def test_manual_dingtalk_sync_includes_root_department_members(
             "enabled": True,
             "app_key": "ding-test-app",
             "app_secret": "secret-value",
-            "redirect_uri": "https://example.com/login",
+            "redirect_uri": UNIFIED_CALLBACK_URL,
             "login_policy": "synced_only",
         },
     )
@@ -379,7 +380,7 @@ async def test_manual_dingtalk_sync_includes_root_department_members(
         return {
             "userId": "root-u1",
             "unionId": f"union-root-{suffix}",
-            "name": "根部门员工",
+            "name": "Root Member",
             "email": f"root-{suffix}@example.com",
         }
 

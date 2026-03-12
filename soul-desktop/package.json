@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "codemirror-editor-vue3": "^2.8.0",
+    "highlight.js": "^11.11.1",
     "marked": "^17.0.3",
     "naive-ui": "^2.43.2",
     "vue": "^3.5.25",

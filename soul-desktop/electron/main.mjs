@@ -52,7 +52,6 @@ import {
   cloudLogin,
   cloudLoginWithDingtalk,
   cloudLogout,
-  completeDingtalkDesktopLogin,
   deleteRemoteChatSession,
   downloadRemoteFile,
   getCloudSession,
@@ -456,6 +455,21 @@ function createMainWindow() {
   })
 }
 
+function sanitizeExportFilename(filename) {
+  const rawName = path.basename(String(filename || '').trim() || 'export.txt')
+  const parsed = path.parse(rawName)
+  const safeBase =
+    parsed.name
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, '-')
+      .slice(0, 80) || 'export'
+  const safeExt =
+    parsed.ext
+      .replace(/[\\/:*?"<>|]+/g, '')
+      .slice(0, 16) || '.txt'
+  return `${safeBase}${safeExt}`
+}
+
 function registerHandlers() {
   ipcMain.handle('desktop:app:get-version', () => app.getVersion())
   ipcMain.handle('desktop:app:get-launch-state', () => getLaunchState())
@@ -494,6 +508,20 @@ function registerHandlers() {
     )
     await fs.writeFile(targetPath, image.toPNG())
     return targetPath
+  })
+  ipcMain.handle('desktop:app:write-text-file', async (_event, targetDir, filename, content) => {
+    const resolvedDir = path.resolve(String(targetDir || ''))
+    if (!resolvedDir) {
+      throw new Error('导出目录无效')
+    }
+    const safeFilename = sanitizeExportFilename(filename)
+    await fs.mkdir(resolvedDir, { recursive: true })
+    const targetPath = path.join(resolvedDir, safeFilename)
+    await fs.writeFile(targetPath, String(content ?? ''), 'utf-8')
+    return {
+      ok: true,
+      savedTo: targetPath,
+    }
   })
   ipcMain.handle('desktop:app:open-path', async (_event, targetPath) => shell.openPath(targetPath))
   ipcMain.handle('desktop:app:open-external', async (_event, targetUrl) => shell.openExternal(targetUrl))
@@ -584,9 +612,6 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:get-dingtalk-desktop-login-status', (_event, payload) =>
     getDingtalkDesktopLoginStatus(payload),
   )
-  ipcMain.handle('desktop:cloud:complete-dingtalk-desktop-login', (_event, payload) =>
-    completeDingtalkDesktopLogin(payload),
-  )
   ipcMain.handle('desktop:cloud:exchange-dingtalk-desktop-login', (_event, payload) =>
     exchangeDingtalkDesktopLogin(payload),
   )
@@ -623,7 +648,9 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:list-instance-models', (_event, instanceId) => listRemoteInstanceModels(instanceId))
   ipcMain.handle('desktop:cloud:list-chat-sessions', (_event, instanceId) => listRemoteChatSessions(instanceId))
-  ipcMain.handle('desktop:cloud:list-chat-messages', (_event, instanceId, sessionKey) => listRemoteChatMessages(instanceId, sessionKey))
+  ipcMain.handle('desktop:cloud:list-chat-messages', (_event, instanceId, sessionKey, options) =>
+    listRemoteChatMessages(instanceId, sessionKey, options),
+  )
   ipcMain.handle('desktop:cloud:send-chat-message', (_event, payload) => sendRemoteChatMessage(payload))
   ipcMain.handle('desktop:cloud:rename-chat-session', (_event, instanceId, sessionKey, title) => renameRemoteChatSession(instanceId, sessionKey, title))
   ipcMain.handle('desktop:cloud:delete-chat-session', (_event, instanceId, sessionKey) => deleteRemoteChatSession(instanceId, sessionKey))

@@ -31,6 +31,12 @@ const remoteChatStreamPerf = new Map()
 const remoteChatStreamReconnectTimers = new Map()
 const stoppedRemoteChatStreams = new Set()
 const MAX_REMOTE_CHAT_STREAM_RETRIES = 5
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.amr'])
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi', '.flv', '.wmv'])
+const MEDIA_PREVIEW_LIMITS = {
+  audio: 25 * 1024 * 1024,
+  video: 80 * 1024 * 1024,
+}
 
 function logDingtalkDesktopMain(phase, payload = {}) {
   console.info('[desktop-dingtalk-main]', {
@@ -387,6 +393,8 @@ function guessPreviewKind(name) {
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
   if (lower.endsWith('.pdf')) return 'pdf'
   if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
+  if (AUDIO_EXTENSIONS.has(path.extname(lower))) return 'audio'
+  if (VIDEO_EXTENSIONS.has(path.extname(lower))) return 'video'
   if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
     return 'text'
   }
@@ -402,17 +410,64 @@ function inferBinaryPreviewMimeType(name, kind, contentType = '') {
     if (normalizedContentType.includes('application/pdf')) return normalizedContentType
     return 'application/pdf'
   }
-  if (normalizedContentType.startsWith('image/')) {
+  if (kind === 'image' && normalizedContentType.startsWith('image/')) {
+    return normalizedContentType
+  }
+  if (kind === 'audio' && normalizedContentType.startsWith('audio/')) {
+    return normalizedContentType
+  }
+  if (kind === 'video' && normalizedContentType.startsWith('video/')) {
     return normalizedContentType
   }
 
   const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.mp3')) return 'audio/mpeg'
+  if (lower.endsWith('.wav')) return 'audio/wav'
+  if (lower.endsWith('.m4a')) return 'audio/mp4'
+  if (lower.endsWith('.aac')) return 'audio/aac'
+  if (lower.endsWith('.ogg')) return 'audio/ogg'
+  if (lower.endsWith('.amr')) return 'audio/amr'
+  if (lower.endsWith('.mp4')) return 'video/mp4'
+  if (lower.endsWith('.webm')) return 'video/webm'
+  if (lower.endsWith('.mov')) return 'video/quicktime'
+  if (lower.endsWith('.mkv')) return 'video/x-matroska'
+  if (lower.endsWith('.avi')) return 'video/x-msvideo'
+  if (lower.endsWith('.flv')) return 'video/x-flv'
+  if (lower.endsWith('.wmv')) return 'video/x-ms-wmv'
   if (lower.endsWith('.png')) return 'image/png'
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
   if (lower.endsWith('.webp')) return 'image/webp'
   if (lower.endsWith('.gif')) return 'image/gif'
   if (lower.endsWith('.svg')) return 'image/svg+xml'
   return normalizedContentType || 'application/octet-stream'
+}
+
+function resolveBinaryPreviewKind(previewKind, contentType = '') {
+  const normalizedContentType = String(contentType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+  if (normalizedContentType.includes('application/pdf')) return 'pdf'
+  if (normalizedContentType.startsWith('image/') || previewKind === 'image') return 'image'
+  if (normalizedContentType.startsWith('audio/') || previewKind === 'audio') return 'audio'
+  if (normalizedContentType.startsWith('video/') || previewKind === 'video') return 'video'
+  if (previewKind === 'pdf') return 'pdf'
+  return null
+}
+
+function formatPreviewLimit(limitInBytes) {
+  return `${Math.round(limitInBytes / (1024 * 1024))}MB`
+}
+
+function createTooLargePreview(kind, size, relativePath, contentType = '') {
+  const limit = MEDIA_PREVIEW_LIMITS[kind]
+  return {
+    kind,
+    size,
+    mimeType: inferBinaryPreviewMimeType(relativePath, kind, contentType),
+    previewState: 'too_large',
+    previewMessage: `文件超过 ${formatPreviewLimit(limit)} 预览上限，请下载后使用系统播放器打开。`,
+  }
 }
 
 function encodePath(targetPath) {
@@ -653,15 +708,6 @@ function mapDingtalkDesktopLoginStatus(data) {
   }
 }
 
-function mapDingtalkDesktopLoginComplete(data) {
-  return {
-    ok: data?.ok !== false,
-    loginId: String(data?.login_id || ''),
-    status: String(data?.status || 'pending'),
-    redirect: String(data?.redirect || '/desktop/workspaces'),
-  }
-}
-
 export async function startDingtalkDesktopLogin(payload) {
   const serverUrl = normalizeServerUrl(payload?.serverUrl)
   const redirect = String(payload?.redirect || '/desktop/workspaces')
@@ -737,44 +783,6 @@ export async function getDingtalkDesktopLoginStatus(payload) {
       errorMessage: mapped.errorMessage || null,
     })
   }
-  return mapped
-}
-
-export async function completeDingtalkDesktopLogin(payload) {
-  const serverUrl = normalizeServerUrl(payload?.serverUrl)
-  logDingtalkDesktopMain('complete.request', {
-    serverUrl,
-    hasAuthCode: Boolean(payload?.authCode),
-    hasState: Boolean(payload?.state),
-  })
-  const response = await fetch(buildUrl(serverUrl, '/api/v1/auth/dingtalk/desktop/complete'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      auth_code: payload?.authCode,
-      state: payload?.state,
-    }),
-  })
-  const data = await readJsonResponse(response)
-  if (!response.ok) {
-    logDingtalkDesktopMain('complete.error', {
-      status: response.status,
-      detail: data?.detail || data?.message || formatErrorDetail(data),
-    })
-    throw new Error(
-      mapHttpError(
-        response.status,
-        data?.detail || data?.message || formatErrorDetail(data),
-      ),
-    )
-  }
-  const mapped = mapDingtalkDesktopLoginComplete(data)
-  logDingtalkDesktopMain('complete.success', {
-    loginId: mapped.loginId,
-    status: mapped.status,
-  })
   return mapped
 }
 
@@ -1271,21 +1279,30 @@ export async function readRemoteFile(instanceId, relativePath) {
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
   const previewKind = guessPreviewKind(relativePath)
-  const resolvedBinaryKind = contentType.includes('application/pdf')
-    ? 'pdf'
-    : contentType.startsWith('image/') || previewKind === 'image'
-      ? 'image'
-      : previewKind === 'pdf'
-        ? 'pdf'
-        : null
+  const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
 
   if (resolvedBinaryKind) {
+    const declaredSize = Number(response.headers.get('content-length') || 0)
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      declaredSize > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, declaredSize, relativePath, contentType)
+    }
     const buffer = Buffer.from(await response.arrayBuffer())
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      buffer.length > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, buffer.length, relativePath, contentType)
+    }
+    const mimeType = inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)
     return {
       kind: resolvedBinaryKind,
       size: buffer.length,
-      mimeType: inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType),
-      dataUrl: `data:${inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)};base64,${buffer.toString('base64')}`,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      previewState: 'ready',
     }
   }
   const text = await response.text()
@@ -1443,27 +1460,36 @@ export async function readRemoteFile(instanceId, relativePath) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
-  if (contentType.includes('application/pdf')) {
-    const buffer = Buffer.from(await response.arrayBuffer())
-    return {
-      kind: 'pdf',
-      size: buffer.length,
-      mimeType: contentType,
-      dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
+  const previewKind = guessPreviewKind(relativePath)
+  const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
+
+  if (resolvedBinaryKind) {
+    const declaredSize = Number(response.headers.get('content-length') || 0)
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      declaredSize > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, declaredSize, relativePath, contentType)
     }
-  }
-  if (contentType.startsWith('image/')) {
     const buffer = Buffer.from(await response.arrayBuffer())
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      buffer.length > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, buffer.length, relativePath, contentType)
+    }
+    const mimeType = inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)
     return {
-      kind: 'image',
+      kind: resolvedBinaryKind,
       size: buffer.length,
-      mimeType: contentType,
-      dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      previewState: 'ready',
     }
   }
   const text = await response.text()
   return {
-    kind: guessPreviewKind(relativePath),
+    kind: previewKind,
     size: text.length,
     content: text,
   }
@@ -1780,22 +1806,30 @@ export async function readRemoteFile(instanceId, relativePath) {
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
   const previewKind = guessPreviewKind(relativePath)
-  const resolvedBinaryKind = contentType.includes('application/pdf')
-    ? 'pdf'
-    : contentType.startsWith('image/') || previewKind === 'image'
-      ? 'image'
-      : previewKind === 'pdf'
-        ? 'pdf'
-        : null
+  const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
 
   if (resolvedBinaryKind) {
+    const declaredSize = Number(response.headers.get('content-length') || 0)
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      declaredSize > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, declaredSize, relativePath, contentType)
+    }
     const buffer = Buffer.from(await response.arrayBuffer())
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      buffer.length > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, buffer.length, relativePath, contentType)
+    }
     const mimeType = inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)
     return {
       kind: resolvedBinaryKind,
       size: buffer.length,
       mimeType,
       dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      previewState: 'ready',
     }
   }
   const text = await response.text()
@@ -1967,10 +2001,11 @@ export async function listRemoteChatSessions(instanceId) {
     messageCount: item.message_count || 0,
     lastMessageAt: item.last_message_at || null,
     firstMessage: item.first_message || null,
+    totalTokens: item.total_tokens || 0,
   }))
 }
 
-export async function listRemoteChatMessages(instanceId, sessionKey) {
+export async function listRemoteChatMessages(instanceId, sessionKey, options = {}) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const perfId = createRemoteChatPerfId()
   const perfStartedAt = Date.now()
@@ -1995,9 +2030,18 @@ export async function listRemoteChatMessages(instanceId, sessionKey) {
       mode: 'ask',
     }))
 
-  const data = await fetchJson(
-    `/api/v1/chat/messages?instance_id=${encodeURIComponent(normalizedInstanceId)}&session_key=${encodeURIComponent(sessionKey)}`,
-  )
+  const searchParams = new URLSearchParams({
+    instance_id: normalizedInstanceId,
+    session_key: sessionKey,
+    limit: String(options.limit || 50),
+  })
+  if (options.beforeMessageId) {
+    searchParams.set('before_id', String(options.beforeMessageId))
+  }
+  if (options.afterMessageId) {
+    searchParams.set('after_id', String(options.afterMessageId))
+  }
+  const data = await fetchJson(`/api/v1/chat/messages?${searchParams.toString()}`)
   const mapped = data.map((item) => ({
     messageId: item.id,
     sessionId: session.sessionId,
