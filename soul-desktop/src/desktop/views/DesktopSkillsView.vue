@@ -237,22 +237,24 @@ function buildRuntimeSkillCard(
   const platformInstall = entry.platformInstall ?? null
   const platformSkill = platformInstall?.skill ?? catalogMatch?.skill ?? null
   const installDisabledReason = buildInstallDisabledReason(catalogMatch)
+  const effectiveEnabled =
+    platformInstall?.enabled !== undefined ? Boolean(platformInstall.enabled) : entry.enabled
   const description =
     platformSkill?.description ??
     (platformInstall
       ? '已合并平台安装记录和当前 agent 的启用状态。'
       : catalogMatch
-        ? '已在当前实例目录中发现，可安装为平台技能记录。'
+        ? '已在当前实例目录中发现，安装后会自动启用给本地 agent。'
         : '当前只在 /app/skills 中发现，平台目录中没有对应记录。')
   const managementHint =
-    platformInstall && !entry.enabled ? '平台记录已存在，但当前 agent 尚未启用这个技能。' : null
+    platformInstall && !effectiveEnabled ? '平台记录已存在，但当前 agent 尚未启用这个技能。' : null
   return {
     key: `${entry.slug}:${entry.path}`,
     slug: entry.slug,
     displayName: platformSkill?.displayName ?? entry.slug,
     description,
     category: platformSkill?.category ?? '',
-    enabled: entry.enabled,
+    enabled: effectiveEnabled,
     path: entry.path,
     updatedAt: entry.updatedAt ?? null,
     config: entry.config || {},
@@ -580,7 +582,7 @@ async function handleInstallSkill(item: RuntimeSkillCardEntry) {
       skillId: item.catalogSkillId ?? undefined,
     })
     await loadTargetSkills(selectedInstanceId.value)
-    message.success('技能已安装并启用')
+    message.success('技能已安装并启用，本地 agent 可使用')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '安装技能失败')
   } finally {
@@ -975,16 +977,6 @@ onBeforeUnmount(() => {
                                 {{ runtimeLabel[item.runtimeStatus] ?? item.runtimeStatus }}
                               </NTag>
                               <NTag v-if="item.isBuiltin" size="small" type="info">内置</NTag>
-                              <NTag
-                                v-if="!item.platformInstall && item.catalogMatch"
-                                size="small"
-                                :type="item.installable ? 'info' : 'warning'"
-                              >
-                                {{ item.installable ? '可安装' : '待补环境' }}
-                              </NTag>
-                              <NTag v-else-if="!item.platformInstall" size="small" type="warning">
-                                平台未收录
-                              </NTag>
                             </div>
 
                             <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
