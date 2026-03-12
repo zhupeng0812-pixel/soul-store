@@ -37,6 +37,7 @@ export default function LoginScreen() {
   const [dingtalkOptions, setDingtalkOptions] = useState([]);
   const [selectedDingtalkOrgId, setSelectedDingtalkOrgId] = useState(null);
   const [dingtalkConsent, setDingtalkConsent] = useState(false);
+  const [loginMethod, setLoginMethod] = useState(null);
 
   useEffect(() => {
     let mounted = true;
@@ -45,6 +46,7 @@ export default function LoginScreen() {
       if (Platform.OS === 'web') {
         if (mounted) {
           setDingtalkEnabled(false);
+          setLoginMethod('password');
           setIsDingtalkLoading(false);
         }
         return;
@@ -61,6 +63,7 @@ export default function LoginScreen() {
         setDingtalkOptions(organizations);
         if (organizations.length > 0) {
           setDingtalkEnabled(true);
+          setLoginMethod('dingtalk');
           if (organizations.length === 1) {
             setSelectedDingtalkOrgId(organizations[0].org_id);
           }
@@ -71,7 +74,10 @@ export default function LoginScreen() {
         if (!mounted) {
           return;
         }
-        setDingtalkEnabled(Boolean(config?.enabled));
+
+        const enabled = Boolean(config?.enabled);
+        setDingtalkEnabled(enabled);
+        setLoginMethod(enabled ? 'dingtalk' : 'password');
       } catch (error) {
         if (!mounted) {
           return;
@@ -80,12 +86,15 @@ export default function LoginScreen() {
         try {
           const config = await getDingtalkConfig();
           if (mounted) {
-            setDingtalkEnabled(Boolean(config?.enabled));
+            const enabled = Boolean(config?.enabled);
+            setDingtalkEnabled(enabled);
+            setLoginMethod(enabled ? 'dingtalk' : 'password');
           }
         } catch {
           if (mounted) {
             setDingtalkEnabled(false);
             setDingtalkOptions([]);
+            setLoginMethod('password');
           }
         }
       } finally {
@@ -104,10 +113,12 @@ export default function LoginScreen() {
 
   const requiresOrgSelection = dingtalkOptions.length > 1;
   const showDingtalkSection = Platform.OS !== 'web' && dingtalkEnabled;
+  const isCheckingLoginMethods = Platform.OS !== 'web' && isDingtalkLoading;
   const isDingtalkActionLoading =
     dingtalkStatus === 'starting' || dingtalkStatus === 'processing';
   const dingtalkButtonLabel =
     dingtalkStatus === 'waiting' || pendingDingtalkLogin ? '重新打开钉钉' : '钉钉登录';
+  const isPasswordLoginMode = !showDingtalkSection || loginMethod !== 'dingtalk';
   const styles = createStyles(theme);
 
   const dingtalkStatusCardStyle =
@@ -116,6 +127,36 @@ export default function LoginScreen() {
       : (dingtalkStatus === 'waiting' || dingtalkStatus === 'processing' || pendingDingtalkLogin)
           ? styles.dingtalkStatusInfo
           : styles.dingtalkStatusNeutral;
+
+  useEffect(() => {
+    if (isCheckingLoginMethods) {
+      return;
+    }
+
+    if (!showDingtalkSection && loginMethod !== 'password') {
+      setLoginMethod('password');
+      return;
+    }
+
+    if (showDingtalkSection && !loginMethod) {
+      setLoginMethod('dingtalk');
+      return;
+    }
+
+    if (
+      showDingtalkSection &&
+      (pendingDingtalkLogin || dingtalkStatus !== 'idle') &&
+      loginMethod !== 'dingtalk'
+    ) {
+      setLoginMethod('dingtalk');
+    }
+  }, [
+    isCheckingLoginMethods,
+    showDingtalkSection,
+    loginMethod,
+    pendingDingtalkLogin,
+    dingtalkStatus,
+  ]);
 
   const handleLogin = async () => {
     if (!username.trim() || !password) {
@@ -202,128 +243,180 @@ export default function LoginScreen() {
         </View>
 
         <View style={styles.formCard}>
-          <View style={styles.inputContainer}>
-            <Text style={styles.inputLabel}>用户名</Text>
-            <TextInput
-              style={styles.input}
-              value={username}
-              onChangeText={setUsername}
-              placeholder="请输入用户名"
-              placeholderTextColor={theme.colors.textTertiary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!isLoading}
-            />
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Text style={styles.inputLabel}>密码</Text>
-            <TextInput
-              style={styles.input}
-              value={password}
-              onChangeText={setPassword}
-              placeholder="请输入密码"
-              placeholderTextColor={theme.colors.textTertiary}
-              secureTextEntry
-              editable={!isLoading}
-              onSubmitEditing={handleLogin}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
-            onPress={handleLogin}
-            disabled={isLoading}
-            activeOpacity={0.82}
-          >
-            {isLoading ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.loginButtonText}>登录</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {showDingtalkSection && (
-          <View style={[styles.formCard, styles.dingtalkCard]}>
-            <View style={styles.dingtalkHeader}>
-              <Text style={styles.dingtalkTitle}>钉钉登录</Text>
-              {isDingtalkLoading && <ActivityIndicator size="small" color={theme.colors.primary} />}
-            </View>
-            <Text style={styles.dingtalkSubtitle}>
-              Android 端会优先尝试钉钉 SDK 登录，失败时自动回退到网页授权。
-            </Text>
-
-            {(dingtalkMessage || pendingDingtalkLogin) && (
-              <View style={[styles.dingtalkStatusCard, dingtalkStatusCardStyle]}>
-                <Text style={styles.dingtalkStatusText}>
-                  {dingtalkMessage || '等待钉钉授权完成。'}
-                </Text>
-              </View>
-            )}
-
-            {requiresOrgSelection && (
-              <View style={styles.orgSection}>
-                <Text style={styles.inputLabel}>选择组织</Text>
-                <View style={styles.orgList}>
-                  {dingtalkOptions.map((item) => {
-                    const selected = selectedDingtalkOrgId === item.org_id;
-                    return (
-                      <TouchableOpacity
-                        key={item.org_id}
-                        style={[
-                          styles.orgChip,
-                          selected && styles.orgChipSelected,
-                        ]}
-                        onPress={() => setSelectedDingtalkOrgId(item.org_id)}
-                        activeOpacity={0.82}
-                      >
-                        <Text
-                          style={[
-                            styles.orgChipText,
-                            selected && styles.orgChipTextSelected,
-                          ]}
-                        >
-                          {item.org_name}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
-
-            <TouchableOpacity
-              style={styles.consentRow}
-              onPress={() => setDingtalkConsent((value) => !value)}
-              activeOpacity={0.82}
-            >
-              <View style={[styles.consentCheck, dingtalkConsent && styles.consentCheckSelected]}>
-                {dingtalkConsent && <Text style={styles.consentCheckMark}>✓</Text>}
-              </View>
-              <Text style={styles.consentText}>
-                我已阅读并同意应用隐私说明，并授权使用钉钉登录能力。
+          {isCheckingLoginMethods ? (
+            <View style={styles.loginModeLoading}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <Text style={styles.loginModeLoadingTitle}>正在检测可用登录方式</Text>
+              <Text style={styles.loginModeLoadingText}>
+                请稍候，系统会根据当前环境决定是否启用钉钉登录。
               </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.dingtalkButton,
-                (isDingtalkLoading || isDingtalkActionLoading || !dingtalkConsent)
-                  && styles.loginButtonDisabled,
-              ]}
-              onPress={handleDingtalkLogin}
-              disabled={isDingtalkLoading || isDingtalkActionLoading || !dingtalkConsent}
-              activeOpacity={0.82}
-            >
-              {isDingtalkActionLoading ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.loginButtonText}>{dingtalkButtonLabel}</Text>
+            </View>
+          ) : (
+            <>
+              {showDingtalkSection && (
+                <View style={styles.segmentedWrap}>
+                  <View style={styles.segmentedControl}>
+                    <TouchableOpacity
+                      style={[
+                        styles.segmentedOption,
+                        isPasswordLoginMode && styles.segmentedOptionActive,
+                      ]}
+                      onPress={() => setLoginMethod('password')}
+                      activeOpacity={0.88}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentedOptionText,
+                          isPasswordLoginMode && styles.segmentedOptionTextActive,
+                        ]}
+                      >
+                        账号登录
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.segmentedOption,
+                        !isPasswordLoginMode && styles.segmentedOptionActive,
+                      ]}
+                      onPress={() => setLoginMethod('dingtalk')}
+                      activeOpacity={0.88}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentedOptionText,
+                          !isPasswordLoginMode && styles.segmentedOptionTextActive,
+                        ]}
+                      >
+                        钉钉登录
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
               )}
-            </TouchableOpacity>
-          </View>
-        )}
+
+              {isPasswordLoginMode ? (
+                <View>
+                  <View style={styles.inputContainer}>
+                    <Text style={styles.inputLabel}>用户名</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={username}
+                      onChangeText={setUsername}
+                      placeholder="请输入用户名"
+                      placeholderTextColor={theme.colors.textTertiary}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      editable={!isLoading}
+                    />
+                  </View>
+
+                  <View style={styles.inputContainer}>
+                    <Text style={styles.inputLabel}>密码</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={password}
+                      onChangeText={setPassword}
+                      placeholder="请输入密码"
+                      placeholderTextColor={theme.colors.textTertiary}
+                      secureTextEntry
+                      editable={!isLoading}
+                      onSubmitEditing={handleLogin}
+                    />
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
+                    onPress={handleLogin}
+                    disabled={isLoading}
+                    activeOpacity={0.82}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.loginButtonText}>登录</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View>
+                  <View style={styles.dingtalkHeader}>
+                    <Text style={styles.dingtalkTitle}>钉钉登录</Text>
+                  </View>
+
+                  {(dingtalkMessage || pendingDingtalkLogin) && (
+                    <View style={[styles.dingtalkStatusCard, dingtalkStatusCardStyle]}>
+                      <Text style={styles.dingtalkStatusText}>
+                        {dingtalkMessage || '等待钉钉授权完成。'}
+                      </Text>
+                    </View>
+                  )}
+
+                  {requiresOrgSelection && (
+                    <View style={styles.orgSection}>
+                      <Text style={styles.inputLabel}>选择组织</Text>
+                      <View style={styles.orgList}>
+                        {dingtalkOptions.map((item) => {
+                          const selected = selectedDingtalkOrgId === item.org_id;
+                          return (
+                            <TouchableOpacity
+                              key={item.org_id}
+                              style={[
+                                styles.orgChip,
+                                selected && styles.orgChipSelected,
+                              ]}
+                              onPress={() => setSelectedDingtalkOrgId(item.org_id)}
+                              activeOpacity={0.82}
+                            >
+                              <Text
+                                style={[
+                                  styles.orgChipText,
+                                  selected && styles.orgChipTextSelected,
+                                ]}
+                              >
+                                {item.org_name}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    style={styles.consentRow}
+                    onPress={() => setDingtalkConsent((value) => !value)}
+                    activeOpacity={0.82}
+                  >
+                    <View
+                      style={[styles.consentCheck, dingtalkConsent && styles.consentCheckSelected]}
+                    >
+                      {dingtalkConsent && <Text style={styles.consentCheckMark}>✓</Text>}
+                    </View>
+                    <Text style={styles.consentText}>
+                      我已阅读并同意应用隐私说明，并授权使用钉钉登录能力。
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.dingtalkButton,
+                      (isDingtalkActionLoading || !dingtalkConsent) && styles.loginButtonDisabled,
+                    ]}
+                    onPress={handleDingtalkLogin}
+                    disabled={isDingtalkActionLoading || !dingtalkConsent}
+                    activeOpacity={0.82}
+                  >
+                    {isDingtalkActionLoading ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.loginButtonText}>{dingtalkButtonLabel}</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
+          )}
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -371,8 +464,59 @@ const createStyles = (theme) => StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  dingtalkCard: {
-    marginTop: theme.spacing.lg,
+  loginModeLoading: {
+    minHeight: 240,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.lg,
+  },
+  loginModeLoadingTitle: {
+    ...theme.typography.h3,
+    color: theme.colors.text,
+    marginTop: theme.spacing.md,
+  },
+  loginModeLoadingText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.sm,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  segmentedWrap: {
+    marginBottom: theme.spacing.lg,
+  },
+  segmentedControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 4,
+    borderRadius: theme.borderRadius.lg,
+    backgroundColor: theme.colors.background,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  segmentedOption: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: theme.borderRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.md,
+  },
+  segmentedOptionActive: {
+    backgroundColor: theme.colors.surface,
+    shadowColor: '#1278ff',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  segmentedOptionText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
+  },
+  segmentedOptionTextActive: {
+    color: theme.colors.text,
   },
   inputContainer: {
     marginBottom: theme.spacing.lg,
@@ -433,13 +577,8 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.h3,
     color: theme.colors.text,
   },
-  dingtalkSubtitle: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.textSecondary,
-    marginTop: theme.spacing.xs,
-  },
   dingtalkStatusCard: {
-    marginTop: theme.spacing.md,
+    marginTop: theme.spacing.sm,
     borderRadius: theme.borderRadius.md,
     padding: theme.spacing.md,
     borderWidth: 1,
