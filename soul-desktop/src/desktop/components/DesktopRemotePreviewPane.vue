@@ -158,10 +158,10 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
-    <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2">
+    <div class="flex items-center border-b border-[var(--desktop-border)] px-2.5 py-1.5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Preview</span>
-        <span class="truncate text-[12px] font-medium text-[var(--desktop-text)]">{{ entry?.name || '' }}</span>
+        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Preview</span>
+        <span class="truncate text-[11px] font-medium text-[var(--desktop-text)]">{{ entry?.name || '' }}</span>
         <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
@@ -233,12 +233,12 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="() => downloadFile()">下载</NButton>
       </div>
     </div>
-    <div class="flex-1 min-h-0 overflow-hidden px-3 pt-3 pb-2">
+    <div class="flex-1 min-h-0 overflow-hidden px-2.5 pb-2 pt-2.5">
       <NSpin :show="loading" class="h-full">
         <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
         <div
           v-else-if="isOfficeDocumentSelected"
-          class="desktop-panel-muted flex h-full flex-col justify-center gap-4 border-dashed px-6"
+          class="desktop-panel-muted flex h-full flex-col justify-center gap-3 border-dashed px-5"
         >
           <div>
             <div class="text-base font-semibold text-[var(--desktop-text)]">
@@ -248,7 +248,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               当前文档使用本地副本编辑，保存后会自动回传到远程工作区。
             </div>
           </div>
-          <div class="rounded-2xl bg-white/80 px-4 py-3 text-xs leading-6 text-[var(--desktop-muted)]">
+          <div class="rounded-[18px] bg-white/80 px-3 py-2.5 text-xs leading-5 text-[var(--desktop-muted)]">
             <div>状态：{{ props.officeSyncState?.phase || 'opening' }}</div>
             <div v-if="props.officeSyncState?.syncedAt">
               最近同步：{{ props.officeSyncState?.syncedAt }}
@@ -270,7 +270,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         </div>
         <div
           v-else-if="current?.kind === 'pdf' && current.dataUrl"
-          class="h-full min-h-0 overflow-hidden rounded-2xl border border-[var(--desktop-border)] bg-white"
+          class="h-full min-h-0 overflow-hidden rounded-[18px] border border-[var(--desktop-border)] bg-white"
         >
           <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
         </div>
@@ -296,7 +296,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               @update:model-value="handleDraftUpdate"
             />
           </div>
-          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-3 xl:grid-cols-2">
+          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-2 xl:grid-cols-2">
             <div class="min-h-0">
               <DesktopCodeEditor
                 fill-height
@@ -306,7 +306,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
                 @update:model-value="handleDraftUpdate"
               />
             </div>
-            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4" @click="handleMarkdownPreviewClick">
+            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-3" @click="handleMarkdownPreviewClick">
               <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
             </div>
@@ -314,7 +314,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         </div>
         <div
           v-else
-          class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed"
+          class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed"
         >
           <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
           <NButton @click="() => downloadFile()">下载后用系统程序打开</NButton>

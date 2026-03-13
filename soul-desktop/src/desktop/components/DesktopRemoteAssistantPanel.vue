@@ -136,8 +136,8 @@ const context = useDesktopWorkspaceContext()
 const router = useRouter()
 const message = useMessage()
 const marked = new Marked()
-const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 220
-const MIN_COLLABORATE_SIDEBAR_WIDTH = 168
+const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 196
+const MIN_COLLABORATE_SIDEBAR_WIDTH = 156
 const MIN_COLLABORATE_MAIN_WIDTH = 560
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
 const remoteSessions = ref<Array<{
@@ -2915,20 +2915,20 @@ defineExpose({
         class="flex shrink-0 flex-col bg-[rgba(246,241,234,0.65)]"
         :style="{ width: `${collaborateSidebarWidth}px` }"
       >
-        <div class="flex items-center justify-between px-3 py-3">
-          <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">任务</div>
+        <div class="flex items-center justify-between px-2.5 py-2">
+          <div class="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--desktop-soft)]">任务</div>
         </div>
-        <div class="desktop-scrollbar flex-1 overflow-y-auto px-2 pb-2">
+        <div class="desktop-scrollbar flex-1 overflow-y-auto px-1.5 pb-1.5">
           <template v-for="item in sessionListItems" :key="item.key">
             <div
               v-if="item.type === 'divider'"
-              class="sticky top-0 z-10 mb-2 rounded-full bg-[rgba(244,239,229,0.96)] px-3 py-1 text-center text-[11px] font-medium text-[var(--desktop-soft)] backdrop-blur"
+              class="sticky top-0 z-10 mb-1.5 rounded-full bg-[rgba(244,239,229,0.96)] px-2.5 py-1 text-center text-[10px] font-medium text-[var(--desktop-soft)] backdrop-blur"
             >
               {{ item.label }}
             </div>
             <div
               v-else
-              class="mb-2 cursor-pointer rounded-2xl border px-3 py-2 text-sm transition"
+              class="mb-1.5 cursor-pointer rounded-[18px] border px-2.5 py-1.5 text-[13px] transition"
               :class="
                 item.session.sessionKey === currentSessionKey
                   ? 'border-[var(--desktop-border-strong)] bg-white shadow-[0_8px_20px_rgba(39,30,23,0.08)]'
@@ -2943,7 +2943,7 @@ defineExpose({
                   v-model="editingSessionTitle"
                   type="text"
                   data-inline-session-rename="true"
-                  class="min-w-0 flex-1 rounded-lg border border-[var(--desktop-border-strong)] bg-white px-2 py-1 text-[13px] font-medium text-[var(--desktop-text)] outline-none"
+                  class="min-w-0 flex-1 rounded-lg border border-[var(--desktop-border-strong)] bg-white px-2 py-1 text-[12px] font-medium text-[var(--desktop-text)] outline-none"
                   :disabled="renamingSession"
                   @click.stop
                   @dblclick.stop
@@ -2960,14 +2960,14 @@ defineExpose({
                 <button
                   v-if="item.session.sessionKey === currentSessionKey"
                   type="button"
-                  class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
+                  class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
                   title="删除任务"
                   @click.stop="openDeleteSession(item.session.sessionKey)"
                 >
                   <DesktopIcon name="trash" :size="14" />
                 </button>
               </div>
-              <div class="mt-1 text-xs text-[var(--desktop-soft)]">
+              <div class="mt-0.5 text-[11px] text-[var(--desktop-soft)]">
                 {{ item.session.messageCount }} 条 · {{ formatTime(item.session.lastMessageAt) }}
                 <span v-if="item.session.totalTokens > 0" class="ml-1">
                   {{ formatRemoteChatSessionTokens(item.session.totalTokens) }}
@@ -2977,7 +2977,7 @@ defineExpose({
           </template>
           <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程任务" />
         </div>
-        <div class="flex items-center gap-1 border-t border-[var(--desktop-border)] px-3 py-2">
+        <div class="flex items-center gap-1 border-t border-[var(--desktop-border)] px-2.5 py-1.5">
           <NTooltip trigger="hover">
             <template #trigger>
               <NButton
@@ -3017,8 +3017,7 @@ defineExpose({
       </div>
 
       <div
-        class="group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
-        :class="resizingCollaborateSidebar ? 'bg-[rgba(36,31,28,0.04)]' : ''"
+        class="group relative w-3 shrink-0 cursor-col-resize touch-none select-none bg-[#F7F5F1]"
         role="separator"
         aria-orientation="vertical"
         tabindex="0"
@@ -3027,20 +3026,12 @@ defineExpose({
         @keydown.left.prevent="nudgeCollaborateSidebarWidth(-16)"
         @keydown.right.prevent="nudgeCollaborateSidebarWidth(16)"
       >
-        <div
-          class="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 rounded-full transition"
-          :class="
-            resizingCollaborateSidebar
-              ? 'bg-[rgba(36,31,28,0.4)]'
-              : 'bg-[var(--desktop-border)] group-hover:bg-[rgba(36,31,28,0.32)]'
-          "
-        />
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           ref="messageViewportRef"
-          class="desktop-scrollbar flex-1 overflow-y-auto px-4 py-4"
+          class="desktop-scrollbar flex-1 overflow-y-auto px-3 py-3"
           @scroll="handleMessageViewportScroll"
           @click="handleMessageViewportClick"
         >
@@ -3064,11 +3055,11 @@ defineExpose({
             <div
               v-for="item in chatMessages"
               :key="item.messageId"
-              class="mb-4"
+               class="mb-3"
               :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="relative max-w-[88%] rounded-2xl px-3 py-3 text-sm sm:max-w-[78%]"
+                class="relative max-w-[92%] rounded-[18px] px-3 py-2.5 text-[13px] sm:max-w-[82%]"
                 :class="
                   item.role === 'user'
                     ? item.status === 'failed'
@@ -3104,13 +3095,13 @@ defineExpose({
                 />
                 <div
                   v-if="item.attachments?.length"
-                  class="mt-3 flex flex-col gap-2"
+                  class="mt-2.5 flex flex-col gap-1.5"
                 >
                   <button
                     v-for="attachment in item.attachments"
                     :key="`${item.messageId}:${attachment.path}`"
                     type="button"
-                    class="rounded-xl border border-current/10 px-3 py-2 text-left text-xs opacity-90 transition hover:opacity-100"
+                    class="rounded-xl border border-current/10 px-2.5 py-1.5 text-left text-[11px] opacity-90 transition hover:opacity-100"
                     @click="shareMode ? toggleMessageSelection(item.messageId) : void handleAttachmentClick(attachment)"
                   >
                     <div class="flex items-center justify-between gap-3">
@@ -3129,7 +3120,7 @@ defineExpose({
                     <div class="mt-2 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
                   </button>
                 </div>
-                <div class="mt-2 flex items-center justify-between gap-3 text-xs">
+                <div class="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
                   <div class="opacity-60">{{ formatTime(item.createdAt) }}</div>
                   <div v-if="!shareMode" class="inline-flex items-center gap-1.5">
                     <button
@@ -3162,7 +3153,7 @@ defineExpose({
                     </button>
                   </div>
                 </div>
-                <div v-if="item.status === 'failed' && !shareMode" class="mt-2 flex items-center gap-2 text-xs">
+                <div v-if="item.status === 'failed' && !shareMode" class="mt-1.5 flex items-center gap-2 text-[11px]">
                   <span class="text-rose-600">发送失败</span>
                   <NButton size="tiny" type="error" ghost @click="retryFailedMessage(item.messageId)">
                     重试
@@ -3171,7 +3162,7 @@ defineExpose({
               </div>
             </div>
             <div v-if="liveRemoteReply" class="mb-4">
-              <div class="max-w-[88%] rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-[var(--desktop-text)] sm:max-w-[78%]">
+              <div class="max-w-[92%] rounded-[18px] border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[13px] text-[var(--desktop-text)] sm:max-w-[82%]">
                 <div class="prose prose-sm max-w-none" v-html="renderMarkdown(liveRemoteReply)" />
               </div>
             </div>
@@ -3180,7 +3171,7 @@ defineExpose({
         </div>
 
         <div
-          class="relative border-t border-[var(--desktop-border)] px-4 py-3"
+          class="relative border-t border-[var(--desktop-border)] px-3 py-2.5"
           @dragenter="handleComposerDragEnter"
           @dragover="handleComposerDragOver"
           @dragleave="handleComposerDragLeave"
@@ -3202,7 +3193,7 @@ defineExpose({
           >
             这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
           </NAlert>
-          <div v-if="pendingAttachments.length" class="mb-3 flex flex-wrap gap-2">
+          <div v-if="pendingAttachments.length" class="mb-2.5 flex flex-wrap gap-1.5">
             <NTag
               v-for="attachment in pendingAttachments"
               :key="attachment.path"
@@ -3423,7 +3414,7 @@ defineExpose({
               @focus="handleComposerCursorChange"
             />
           </div>
-          <div class="mt-3 flex flex-wrap items-center gap-2">
+          <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
             <NButton
               size="small"
               quaternary

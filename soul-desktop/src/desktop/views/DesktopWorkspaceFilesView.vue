@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
   <div v-if="workspace" class="flex h-full min-h-0 flex-col overflow-hidden">
     <div
       v-if="context.isRemoteWorkspace.value"
-      class="grid min-h-0 flex-1 grid-cols-[244px_minmax(0,1fr)] gap-2"
+      class="grid min-h-0 flex-1 grid-cols-[224px_minmax(0,1fr)] gap-1.5"
     >
       <DesktopRemoteFileTree
         ref="fileTreeRef"
@@ -297,7 +297,7 @@ onBeforeUnmount(() => {
 
     <div
       v-else-if="adapter"
-      class="grid min-h-0 flex-1 grid-cols-[244px_minmax(0,1fr)] gap-2"
+      class="grid min-h-0 flex-1 grid-cols-[224px_minmax(0,1fr)] gap-1.5"
     >
       <DesktopFileTree
         ref="fileTreeRef"

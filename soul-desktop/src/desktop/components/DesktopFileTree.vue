@@ -198,12 +198,12 @@ defineExpose({ refresh: loadRoot, focusTree })
 
 <template>
   <div ref="treeShellRef" class="desktop-panel-strong flex h-full min-h-0 flex-col" tabindex="0">
-    <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2.5">
+    <div class="flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex-1 min-w-0">
-        <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Files</div>
+        <div class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Files</div>
       </div>
     </div>
-    <div class="flex-1 overflow-auto px-1.5 py-2">
+    <div class="flex-1 overflow-auto px-1.5 py-1.5">
       <NSpin :show="loading">
         <NAlert v-if="errorMessage" type="error" :show-icon="false">{{ errorMessage }}</NAlert>
         <NEmpty v-else-if="treeData.length === 0" description="当前工作区暂无文件" />
@@ -224,9 +224,9 @@ defineExpose({ refresh: loadRoot, focusTree })
 
 <style scoped>
 :deep(.n-tree-node-content) {
-  border-radius: 14px;
-  min-height: 34px;
-  padding-inline: 8px;
+  border-radius: 12px;
+  min-height: 30px;
+  padding-inline: 6px;
 }
 
 :deep(.n-tree-node-content:hover) {

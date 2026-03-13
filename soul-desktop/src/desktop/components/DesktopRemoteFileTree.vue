@@ -694,11 +694,11 @@ defineExpose({
     tabindex="0"
     @contextmenu="openBlankContextMenu($event)"
   >
-    <div class="border-b border-[var(--desktop-border)] px-3 py-2">
+    <div class="border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>
+        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Files</span>
       </div>
-      <div v-if="creatingEntryMode !== null" class="mt-3 flex items-center gap-2">
+      <div v-if="creatingEntryMode !== null" class="mt-2 flex items-center gap-2">
         <NInput
           v-model:value="newEntryName"
           size="small"
@@ -714,7 +714,7 @@ defineExpose({
         </NButton>
       </div>
     </div>
-    <div class="flex-1 overflow-auto px-2 py-3">
+    <div class="flex-1 overflow-auto px-1.5 py-1.5">
       <NSpin :show="loading">
         <NAlert v-if="props.bridgeConnected === false" type="warning" :show-icon="false" class="mb-3">
           远程实例离线，文件树暂时不可用。请先点击上方“刷新远程”确认状态，必要时重启实例。
@@ -846,9 +846,9 @@ defineExpose({
 }
 
 :deep(.n-tree-node-content) {
-  border-radius: 14px;
-  min-height: 34px;
-  padding-inline: 8px;
+  border-radius: 12px;
+  min-height: 30px;
+  padding-inline: 6px;
 }
 
 :deep(.n-tree-node-content:hover) {

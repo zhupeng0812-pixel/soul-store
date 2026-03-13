@@ -46,8 +46,8 @@ const emit = defineEmits<{
 
 const context = useDesktopWorkspaceContext()
 const message = useMessage()
-const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 148
-const MIN_COLLABORATE_SIDEBAR_WIDTH = 120
+const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 136
+const MIN_COLLABORATE_SIDEBAR_WIDTH = 112
 const MIN_COLLABORATE_MAIN_WIDTH = 560
 const settings = ref<DesktopSettings | null>(null)
 const sessions = ref<DesktopSession[]>([])
@@ -624,9 +624,9 @@ defineExpose({
       class="flex shrink-0 flex-col bg-[#f5f0e9]/80"
       :style="{ width: `${collaborateSidebarWidth}px` }"
     >
-      <div class="border-b border-[var(--desktop-border)] px-2.5 py-2">
+      <div class="border-b border-[var(--desktop-border)] px-2 py-1.5">
         <div class="flex items-center gap-1.5">
-          <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Tasks</span>
+          <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Tasks</span>
           <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">+</NButton>
         </div>
         <NInput
@@ -634,16 +634,16 @@ defineExpose({
           size="tiny"
           placeholder="搜索…"
           clearable
-          class="mt-1.5"
+          class="mt-1"
         />
       </div>
       <NScrollbar class="flex-1">
-        <div class="space-y-1 p-2">
+        <div class="space-y-1 p-1.5">
           <button
             v-for="session in filteredSessions"
             :key="session.sessionId"
             type="button"
-            class="w-full rounded-[14px] border px-2.5 py-2 text-left transition"
+            class="w-full rounded-[12px] border px-2 py-1.5 text-left transition"
             :class="
               session.sessionId === currentSessionId
                 ? 'border-[#1d2630] bg-[#1d2630] text-white shadow-[0_8px_18px_rgba(22,29,37,0.14)]'
@@ -651,8 +651,8 @@ defineExpose({
             "
             @click="currentSessionId = session.sessionId"
           >
-            <div class="line-clamp-2 text-[12px] font-medium leading-5">{{ session.title }}</div>
-            <div class="mt-1 flex items-center justify-between text-[10px] opacity-70">
+            <div class="line-clamp-2 text-[11px] font-medium leading-[1.45]">{{ session.title }}</div>
+            <div class="mt-0.5 flex items-center justify-between text-[10px] opacity-70">
               <span>{{ session.mode }}</span>
               <span>{{ formatTime(session.updatedAt) }}</span>
             </div>
@@ -686,12 +686,12 @@ defineExpose({
     <!-- 右侧：任务详情 + 消息流 -->
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- 工具栏 -->
-      <div class="border-b border-[var(--desktop-border)] px-3 py-2">
+        <div class="border-b border-[var(--desktop-border)] px-2.5 py-1.5">
         <!-- 任务标题与状态行 -->
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
-              <span class="truncate text-[12px] font-semibold text-stone-800">
+              <span class="truncate text-[11px] font-semibold text-stone-800">
                 {{ currentSession?.title || '新任务' }}
               </span>
               <NTag size="small" :bordered="false" type="info">{{ selectedMode }}</NTag>
@@ -699,7 +699,7 @@ defineExpose({
                 {{ currentResolvedModel.model.displayName }}
               </NTag>
             </div>
-            <div v-if="currentRun?.latestSummary" class="mt-0.5 truncate text-[11px] text-[var(--desktop-muted)]">
+            <div v-if="currentRun?.latestSummary" class="mt-0.5 truncate text-[10px] text-[var(--desktop-muted)]">
               {{ currentRun.latestSummary }}
             </div>
           </div>
@@ -710,7 +710,7 @@ defineExpose({
         </div>
 
         <!-- 模型 + 模式选择 -->
-        <div class="mt-2 flex items-center gap-1.5">
+        <div class="mt-1.5 flex items-center gap-1">
           <NSelect
             v-model:value="selectedModelId"
             :options="modelOptions"
@@ -719,7 +719,7 @@ defineExpose({
             class="flex-1"
           />
           <!-- 模式选择器 -->
-          <div class="flex gap-0.5 rounded-[12px] bg-[#ede8e1] px-1 py-1 shrink-0">
+          <div class="flex shrink-0 gap-0.5 rounded-[10px] bg-[#ede8e1] px-1 py-1">
             <NButton
               size="small"
               quaternary
@@ -752,7 +752,7 @@ defineExpose({
         </div>
 
         <!-- 上下文标签 -->
-        <div v-if="contextRefs.length" class="mt-1.5 flex flex-wrap gap-1">
+        <div v-if="contextRefs.length" class="mt-1 flex flex-wrap gap-1">
           <NTag
             v-for="refPath in contextRefs"
             :key="refPath"
@@ -774,8 +774,8 @@ defineExpose({
 
       <!-- 消息流区域 -->
       <div class="flex min-h-0 flex-1 flex-col">
-        <div class="desktop-scrollbar flex-1 overflow-y-auto px-3 py-3">
-          <div class="space-y-3">
+          <div class="desktop-scrollbar flex-1 overflow-y-auto px-2.5 py-2.5">
+          <div class="space-y-2.5">
             <NEmpty
               v-if="!sessionMessages.length && !liveAssistantMessage && !loading"
               :description="currentSession ? '继续当前任务' : '从当前工作区开始一个新任务'"
@@ -787,7 +787,7 @@ defineExpose({
               :class="item.role === 'user' ? 'justify-end' : 'justify-start'"
             >
               <div
-                class="max-w-[92%] rounded-[18px] px-3.5 py-2.5 text-[13px] leading-[1.65] shadow-sm"
+                class="max-w-[94%] rounded-[16px] px-3 py-2 text-[12px] leading-[1.55] shadow-sm"
                 :class="
                   item.role === 'user'
                     ? 'bg-[#1d2630] text-white'
@@ -799,7 +799,7 @@ defineExpose({
                 <div class="whitespace-pre-wrap break-words">{{ item.content }}</div>
                 <div
                   v-if="item.attachments?.length"
-                  class="mt-2 flex flex-wrap gap-1.5 border-t border-black/8 pt-2 text-xs opacity-80"
+                  class="mt-1.5 flex flex-wrap gap-1 border-t border-black/8 pt-1.5 text-[11px] opacity-80"
                 >
                   <NTag
                     v-for="attachment in item.attachments"
@@ -810,13 +810,13 @@ defineExpose({
                     {{ attachment.name }}
                   </NTag>
                 </div>
-                <div class="mt-1.5 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
+                <div class="mt-1 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
               </div>
             </div>
 
             <!-- 实时流式消息 -->
             <div v-if="liveAssistantMessage" class="flex justify-start">
-              <div class="max-w-[92%] rounded-[18px] border border-[var(--desktop-border)] bg-white px-3.5 py-2.5 text-[13px] leading-[1.65] text-stone-700 shadow-sm">
+              <div class="max-w-[94%] rounded-[16px] border border-[var(--desktop-border)] bg-white px-3 py-2 text-[12px] leading-[1.55] text-stone-700 shadow-sm">
                 <div class="whitespace-pre-wrap break-words">{{ liveAssistantMessage }}</div>
                 <div class="mt-1.5 text-[10px] text-stone-400">生成中…</div>
               </div>
@@ -825,28 +825,28 @@ defineExpose({
         </div>
 
         <!-- 待确认文件改动 -->
-        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-3 py-2.5">
-          <div class="rounded-[16px] border border-amber-200 bg-white p-3.5">
+        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-2.5 py-2">
+          <div class="rounded-[14px] border border-amber-200 bg-white p-3">
             <div class="text-[13px] font-medium text-stone-800">待确认文件改动</div>
-            <div class="mt-1.5 text-[13px] leading-6 text-stone-600">{{ pendingTool.summary }}</div>
-            <div class="mt-2.5 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div class="mt-1 text-[12px] leading-5 text-stone-600">{{ pendingTool.summary }}</div>
+            <div class="mt-2 grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div>
                 <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">目标路径</div>
                 <NInput v-model:value="pendingToolTarget" size="small" />
-                <div v-if="pendingTool.overwrite" class="mt-1.5 text-xs text-amber-700">
+                <div v-if="pendingTool.overwrite" class="mt-1 text-xs text-amber-700">
                   目标文件已存在，批准后会覆盖。
                 </div>
               </div>
               <div>
                 <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">内容预览</div>
-                <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2.5 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
+               <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
               </div>
             </div>
-            <div v-if="pendingTool.existingPreview" class="mt-2.5">
+            <div v-if="pendingTool.existingPreview" class="mt-2">
               <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">现有内容</div>
-              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2.5 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
+              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
             </div>
-            <div class="mt-3 flex justify-end gap-2">
+            <div class="mt-2.5 flex justify-end gap-2">
               <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
               <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
             </div>
@@ -854,28 +854,28 @@ defineExpose({
         </div>
 
         <!-- 待确认文件改动 -->
-        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-3 py-2.5">
-          <div class="rounded-[16px] border border-amber-200 bg-white p-3.5">
+        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-2.5 py-2">
+          <div class="rounded-[14px] border border-amber-200 bg-white p-3">
             <div class="text-[13px] font-medium text-stone-800">待确认文件改动</div>
-            <div class="mt-1.5 text-[13px] leading-6 text-stone-600">{{ pendingTool.summary }}</div>
-            <div class="mt-2.5 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div class="mt-1 text-[12px] leading-5 text-stone-600">{{ pendingTool.summary }}</div>
+            <div class="mt-2 grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div>
                 <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">目标路径</div>
                 <NInput v-model:value="pendingToolTarget" size="small" />
-                <div v-if="pendingTool.overwrite" class="mt-1.5 text-xs text-amber-700">
+                <div v-if="pendingTool.overwrite" class="mt-1 text-xs text-amber-700">
                   目标文件已存在，批准后会覆盖。
                 </div>
               </div>
               <div>
                 <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">内容预览</div>
-                <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2.5 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
+                <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
               </div>
             </div>
-            <div v-if="pendingTool.existingPreview" class="mt-2.5">
+            <div v-if="pendingTool.existingPreview" class="mt-2">
               <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">现有内容</div>
-              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2.5 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
+              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
             </div>
-            <div class="mt-3 flex justify-end gap-2">
+            <div class="mt-2.5 flex justify-end gap-2">
               <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
               <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
             </div>
@@ -883,14 +883,14 @@ defineExpose({
         </div>
 
         <!-- 活动面板：运行活动 / 产物 / 审批 -->
-        <div class="border-t border-[var(--desktop-border)] px-3 py-2">
+        <div class="border-t border-[var(--desktop-border)] px-2.5 py-1.5">
           <NTabs v-model:value="activityTab" type="line" size="small">
             <NTabPane name="activity" tab="活动">
-              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
+              <div class="max-h-32 space-y-1 overflow-auto pr-1">
                 <div
                   v-for="event in sortedEvents.slice(-10)"
                   :key="event.eventId"
-                  class="rounded-[12px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2.5 py-1.5 text-xs leading-5 text-stone-600"
+                   class="rounded-[10px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2 py-1.5 text-[11px] leading-[1.35] text-stone-600"
                 >
                   <div class="font-medium text-stone-700">{{ formatEventLabel(event) }}</div>
                   <div class="text-[10px] text-stone-400">{{ formatTime(event.createdAt) }}</div>
@@ -899,11 +899,11 @@ defineExpose({
               </div>
             </NTabPane>
             <NTabPane name="artifacts" tab="产物">
-              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
+              <div class="max-h-32 space-y-1 overflow-auto pr-1">
                 <div
                   v-for="artifact in sessionArtifacts"
                   :key="artifact.artifactId"
-                  class="rounded-[12px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2.5 py-1.5 text-xs leading-5 text-stone-600"
+                   class="rounded-[10px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2 py-1.5 text-[11px] leading-[1.35] text-stone-600"
                 >
                   <div class="flex items-center justify-between gap-2">
                     <div class="font-medium text-stone-700">{{ artifact.title }}</div>
@@ -932,11 +932,11 @@ defineExpose({
               </div>
             </NTabPane>
             <NTabPane name="actions" tab="审批">
-              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
+              <div class="max-h-32 space-y-1 overflow-auto pr-1">
                 <div
                   v-for="action in workspaceActions"
                   :key="action.actionId"
-                  class="rounded-[12px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2.5 py-1.5 text-xs leading-5 text-stone-600"
+                   class="rounded-[10px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2 py-1.5 text-[11px] leading-[1.35] text-stone-600"
                 >
                   <div class="flex items-center gap-1.5">
                     <div class="font-medium text-stone-700">{{ action.summary }}</div>
@@ -951,7 +951,7 @@ defineExpose({
         </div>
 
         <!-- 输入区 -->
-      <div class="border-t border-[var(--desktop-border)] px-3 py-2.5">
+      <div class="border-t border-[var(--desktop-border)] px-2.5 py-2">
           <div ref="composerFieldRef">
             <NInput
               v-model:value="composer"
@@ -961,8 +961,8 @@ defineExpose({
               @keydown="handleComposerKeydown"
             />
           </div>
-          <div class="mt-2 flex items-center justify-between gap-2">
-            <div class="text-[11px] text-[var(--desktop-soft)]">Enter 发送</div>
+          <div class="mt-1.5 flex items-center justify-between gap-2">
+            <div class="text-[10px] text-[var(--desktop-soft)]">Enter 发送</div>
             <NSpace :size="6">
               <NButton v-if="canCancelRun" size="small" tertiary :loading="cancelling" @click="cancelRun">取消</NButton>
               <NButton

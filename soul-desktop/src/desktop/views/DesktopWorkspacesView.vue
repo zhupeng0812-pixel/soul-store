@@ -187,15 +187,15 @@ async function loadRemoteRequests() {
     remoteRequests.value = nextRequests
     const fulfilled = nextRequests.filter(
       (item) =>
-        item.status === 'fulfilled' &&
-        previousStatuses.has(item.id) &&
-        previousStatuses.get(item.id) === 'provisioning',
+        item.status === 'fulfilled'
+        && previousStatuses.has(item.id)
+        && previousStatuses.get(item.id) === 'provisioning',
     )
     const failed = nextRequests.filter(
       (item) =>
-        item.status === 'failed' &&
-        previousStatuses.has(item.id) &&
-        isRequestActive(previousStatuses.get(item.id) || 'pending_review'),
+        item.status === 'failed'
+        && previousStatuses.has(item.id)
+        && isRequestActive(previousStatuses.get(item.id) || 'pending_review'),
     )
     const latestFulfilled = fulfilled[0]
     if (latestFulfilled) {
@@ -394,22 +394,38 @@ onBeforeUnmount(() => {
 <template>
   <div class="desktop-page">
     <NSpin :show="loading" class="min-h-0 flex flex-1 flex-col">
-      <section class="desktop-panel-strong flex min-h-0 flex-1 flex-col gap-4 p-4">
-        <div class="desktop-page-header shrink-0">
-          <div class="desktop-section-title">远程工作区</div>
-          <div class="desktop-section-copy mt-0.5">远程申请和远程实例统一展示在这一个列表里</div>
+      <section class="workspaces-shell desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-3.5">
+        <div class="workspaces-header shrink-0">
+          <div class="desktop-page-header min-w-0">
+            <div class="desktop-section-title">远程工作区</div>
+            <div class="desktop-section-copy mt-0.5">远程申请和远程实例统一展示在这一个列表里</div>
+          </div>
+
+          <div v-if="cloudSession?.loggedIn" class="workspaces-stats flex shrink-0 flex-wrap gap-1.5">
+            <div class="density-stat">
+              <span class="density-stat-label">Entries</span>
+              <span class="density-stat-value">{{ remoteEntries.length }}</span>
+            </div>
+            <div class="density-stat">
+              <span class="density-stat-label">Requests</span>
+              <span class="density-stat-value">{{ remoteRequests.length }}</span>
+            </div>
+            <div class="density-stat">
+              <span class="density-stat-label">Instances</span>
+              <span class="density-stat-value">{{ remoteWorkspaces.length }}</span>
+            </div>
+          </div>
         </div>
 
-        <div v-if="cloudSession?.loggedIn" class="flex shrink-0 flex-wrap gap-2">
-          <div class="desktop-inline-stat">Entries {{ remoteEntries.length }}</div>
-          <div class="desktop-inline-stat">Requests {{ remoteRequests.length }}</div>
-          <div class="desktop-inline-stat">Instances {{ remoteWorkspaces.length }}</div>
-        </div>
-
-        <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="shrink-0 rounded-2xl">
+        <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="workspaces-alert shrink-0 rounded-2xl">
           {{ remoteErrorMessage }}
         </NAlert>
-        <NAlert v-if="remoteRequestErrorMessage" type="error" :show-icon="false" class="shrink-0 rounded-2xl">
+        <NAlert
+          v-if="remoteRequestErrorMessage"
+          type="error"
+          :show-icon="false"
+          class="workspaces-alert shrink-0 rounded-2xl"
+        >
           {{ remoteRequestErrorMessage }}
         </NAlert>
 
@@ -420,7 +436,7 @@ onBeforeUnmount(() => {
         <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
           <div v-if="remoteEntries.length" class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
             <div
-              class="grid auto-rows-[minmax(248px,1fr)] items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]"
+              class="remote-entry-grid grid auto-rows-[minmax(214px,1fr)] items-stretch gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(286px,1fr))]"
             >
               <template v-for="entry in remoteEntries" :key="entry.key">
                 <DesktopRemoteRequestCard
@@ -486,3 +502,66 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.workspaces-shell {
+  backdrop-filter: blur(20px);
+}
+
+.workspaces-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 2px;
+}
+
+.workspaces-stats {
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.density-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--desktop-muted);
+}
+
+.density-stat-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--desktop-soft);
+}
+
+.density-stat-value {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--desktop-text);
+}
+
+.workspaces-alert {
+  --n-padding: 10px 14px;
+}
+
+.remote-entry-grid {
+  align-content: start;
+}
+
+@media (max-width: 960px) {
+  .workspaces-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .workspaces-stats {
+    justify-content: flex-start;
+  }
+}
+</style>

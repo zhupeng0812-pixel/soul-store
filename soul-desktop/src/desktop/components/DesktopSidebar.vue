@@ -176,28 +176,28 @@ watch(
     class="desktop-sidebar flex h-full shrink-0 flex-col border-r border-[var(--desktop-border)] transition-[width] duration-200"
     :class="props.collapsed ? 'w-[78px]' : 'w-[236px]'"
   >
-    <div class="border-b border-[var(--desktop-border)] px-3 py-3">
+    <div class="px-3 pb-2 pt-4">
       <div
-        class="flex items-center rounded-[18px]"
-        :class="props.collapsed ? 'justify-center' : 'gap-3 px-3.5'"
+        class="sidebar-header-panel flex items-center rounded-[18px] border px-3 py-3"
+        :class="props.collapsed ? 'justify-center' : 'gap-3'"
       >
-        <span v-if="!props.collapsed" aria-hidden="true" class="h-9 w-9 shrink-0" />
+        <button
+          type="button"
+          class="sidebar-header-trigger flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border"
+          :title="toggleTitle"
+          :aria-label="toggleTitle"
+          @click="emit('toggle')"
+        >
+          <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="15" />
+        </button>
         <div v-if="!props.collapsed" class="min-w-0">
           <div class="sidebar-label">Workbench</div>
           <div class="sidebar-heading">导航</div>
         </div>
-        <button
-          type="button"
-          class="sidebar-toggle flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-          :title="toggleTitle"
-          @click="emit('toggle')"
-        >
-          <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
-        </button>
       </div>
     </div>
 
-    <nav class="desktop-scrollbar flex flex-1 flex-col gap-2 overflow-auto px-3 py-4">
+    <nav class="desktop-scrollbar flex flex-1 flex-col gap-2 overflow-auto px-3 pb-4 pt-2">
       <button
         v-for="item in navItems"
         :key="item.key"
@@ -277,6 +277,29 @@ watch(
   color: var(--desktop-soft);
 }
 
+.sidebar-header-panel {
+  border-color: var(--desktop-border);
+  background: var(--desktop-sidebar-footer-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.sidebar-header-trigger {
+  border-color: rgba(24, 155, 87, 0.14);
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.18), rgba(24, 155, 87, 0.08));
+  color: var(--desktop-brand-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.sidebar-header-trigger:hover {
+  background: var(--desktop-sidebar-hover-bg);
+  border-color: var(--desktop-border-strong);
+  color: var(--desktop-text);
+}
+
 .sidebar-heading {
   margin-top: 4px;
   font-size: 13px;
@@ -328,27 +351,6 @@ watch(
 
 :root[data-desktop-theme='dark'] .sidebar-item-icon-idle {
   background: rgba(15, 23, 42, 0.46);
-}
-
-.sidebar-toggle {
-  border: 1px solid var(--desktop-border);
-  background: rgba(255, 255, 255, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  color: var(--desktop-sidebar-text);
-  transition:
-    background 0.18s ease,
-    color 0.18s ease,
-    border-color 0.18s ease;
-}
-
-:root[data-desktop-theme='dark'] .sidebar-toggle {
-  background: rgba(15, 23, 42, 0.42);
-}
-
-.sidebar-toggle:hover {
-  background: var(--desktop-sidebar-hover-bg);
-  border-color: var(--desktop-border-strong);
-  color: var(--desktop-text);
 }
 
 .sidebar-footer {
