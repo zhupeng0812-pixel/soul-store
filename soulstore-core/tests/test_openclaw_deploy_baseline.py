@@ -388,6 +388,35 @@ async def test_deploy_endpoint_queues_background_task(
 
 
 @pytest.mark.asyncio
+async def test_patch_browser_enabled_persists_into_generated_openclaw_config(
+    client_with_auth: AsyncClient,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    resp = await client_with_auth.patch(
+        f"/api/v1/shells/openclaw/{instance_id}",
+        json={"browser_enabled": True},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provision"]["openclaw_settings"]["agent_defaults"]["browser_enabled"] is True
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.provision["openclaw_settings"]["agent_defaults"]["browser_enabled"] is True
+
+        config = deploy_service.generate_openclaw_config(
+            reloaded,
+            "ws://core.example/api/v1/bridge/ws",
+            instance_models=None,
+        )
+
+    assert config["browser"]["enabled"] is True
+
+
+@pytest.mark.asyncio
 async def test_deploy_endpoint_does_not_queue_duplicate_background_task(
     client_with_auth: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
