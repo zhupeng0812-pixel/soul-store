@@ -1,21 +1,31 @@
-ARG OPENCLAW_RUNTIME_DEVTOOLS_IMAGE=ghcr.io/openclaw/openclaw:latest
-FROM ${OPENCLAW_RUNTIME_DEVTOOLS_IMAGE}
+FROM ghcr.io/openclaw/openclaw:latest
 
 USER root
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        bash \
+        ca-certificates \
+        curl \
         chromium \
         fonts-liberation \
         fonts-noto-cjk \
         fonts-noto-color-emoji \
+        git \
         libasound2 \
         libatk-bridge2.0-0 \
         libgbm1 \
         libgtk-3-0 \
         libnss3 \
         libxss1 \
+        jq \
+        procps \
+        python3 \
+        python3-pip \
+        ripgrep \
+        unzip \
         xdg-utils \
+        zip \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \

@@ -25,16 +25,18 @@ def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
 
 def test_devtools_dockerfile_installs_required_binaries():
     content = _read(DOCKER_ROOT / "devtools" / "Dockerfile")
+    assert "FROM ghcr.io/openclaw/openclaw:latest" in content
     for package in ("git", "curl", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
         assert package in content
-    assert "ARG OPENCLAW_RUNTIME_BASE_IMAGE=" in content
 
 
 def test_browser_dockerfile_installs_chromium_and_fonts():
     content = _read(DOCKER_ROOT / "browser" / "Dockerfile")
+    assert "FROM ghcr.io/openclaw/openclaw:latest" in content
     for package in ("chromium", "fonts-noto-cjk", "fonts-noto-color-emoji", "fonts-liberation"):
         assert package in content
-    assert "ARG OPENCLAW_RUNTIME_DEVTOOLS_IMAGE=" in content
+    for package in ("git", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
+        assert package in content
 
 
 def test_smoke_scripts_exist():

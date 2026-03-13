@@ -1,5 +1,4 @@
-ARG OPENCLAW_RUNTIME_BASE_IMAGE=ghcr.io/openclaw/openclaw:latest
-FROM ${OPENCLAW_RUNTIME_BASE_IMAGE}
+FROM ghcr.io/openclaw/openclaw:latest
 
 USER root
 

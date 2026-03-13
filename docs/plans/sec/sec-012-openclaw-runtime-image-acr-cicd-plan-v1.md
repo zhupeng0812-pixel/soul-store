@@ -115,6 +115,7 @@ docker/
 2. `browser` 基于 `devtools`
 3. `ocr` 基于 `devtools`
 4. 当前 canary 先落地 `base/devtools/browser`，`ocr` 目录预留但不阻塞首次打通 ACR 链路
+5. 当前 ACR 控制台构建路径不依赖在 `FROM` 中解析自定义构建参数，`devtools` 和 `browser` 先保持独立可构建
 
 ### 4.3 发布链路
 
