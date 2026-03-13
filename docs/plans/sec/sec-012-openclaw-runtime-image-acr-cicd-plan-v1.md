@@ -234,6 +234,13 @@ Git 仓库
 3. OpenClaw 实例重部署后，实际运行的是指定 ACR 镜像
 4. 回滚到上一版 tag 可成功恢复
 
+### 6.4 当前 Canary 待验证项
+
+1. `openclaw-runtime-browser` 当前镜像已内置 `chromium`、字体和系统库，但未额外增加 Playwright 专项安装步骤
+2. 需要在测试实例中实际验证 `browser status`、`browser start`、页面打开、`snapshot/screenshot` 等能力是否完整可用
+3. 如果运行中出现 `Playwright is not available in this gateway build` 或高级浏览器动作不可用，应补一版带完整 Playwright 能力的浏览器镜像
+4. ACR 私有镜像当前仍依赖目标 ECS 预先手工 `docker login`；后续应补一组受控环境变量保存 ACR 登录名与密码，并在部署前自动完成 registry 登录
+
 ## 7. 风险与缓解
 
 ### 7.1 主要风险
