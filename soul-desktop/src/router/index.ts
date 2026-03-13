@@ -3,6 +3,15 @@ import { desktopApi } from '../desktop/api/desktop'
 import DesktopLayout from '../desktop/components/DesktopLayout.vue'
 
 const defaultDesktopRoute = '/desktop/home'
+const defaultDesktopLoginRoute = '/desktop/login'
+
+async function resolveCloudSession() {
+  try {
+    return await desktopApi.cloud.getSession()
+  } catch {
+    return null
+  }
+}
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -27,6 +36,7 @@ const router = createRouter({
             title: '云端登录',
             hideSidebar: true,
             fullBleed: true,
+            allowLoggedOut: true,
           },
         },
         {
@@ -94,11 +104,31 @@ const router = createRouter({
           path: 'settings',
           name: 'DesktopSettings',
           component: () => import('../desktop/views/DesktopSettingsView.vue'),
-          meta: { title: '设置' },
+          meta: {
+            title: '设置',
+            allowLoggedOut: true,
+          },
         },
       ],
     },
   ],
+})
+
+router.beforeEach(async (to) => {
+  if (to.meta.allowLoggedOut) {
+    return true
+  }
+
+  const session = await resolveCloudSession()
+  if (session?.loggedIn) {
+    return true
+  }
+
+  return {
+    path: defaultDesktopLoginRoute,
+    query: { redirect: to.fullPath },
+    replace: true,
+  }
 })
 
 export default router

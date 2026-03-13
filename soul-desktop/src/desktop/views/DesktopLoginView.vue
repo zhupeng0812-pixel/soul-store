@@ -969,41 +969,293 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.desktop-login-page { display: flex; width: 100%; min-width: 0; min-height: 0; height: 100%; padding: 24px; }
-.desktop-login-spin { display: flex; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; }
-.desktop-login-spin :deep(.n-spin-container) { display: flex; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; }
-.desktop-login-spin :deep(.n-spin-content) { width: 100%; min-width: 0; }
-.desktop-login-shell { display: flex; flex: 1 1 auto; width: 100%; height: 100%; min-height: 0; }
-.desktop-login-card {
+.desktop-login-page {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 24px;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.desktop-login-page::before,
+.desktop-login-page::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.desktop-login-page::before {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)),
+    url('/bg.webp') center center / cover no-repeat;
+  transform: scale(1.04);
+  filter: saturate(0.92) contrast(1.02);
+}
+
+.desktop-login-page::after {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(16, 185, 129, 0.18), transparent 28%),
+    radial-gradient(circle at 84% 18%, rgba(255, 255, 255, 0.16), transparent 26%),
+    linear-gradient(112deg, rgba(9, 14, 24, 0.76) 0%, rgba(9, 14, 24, 0.42) 34%, rgba(9, 14, 24, 0.62) 100%);
+}
+
+.desktop-login-spin,
+.desktop-login-shell {
+  position: relative;
+  z-index: 1;
+}
+
+.desktop-login-spin {
   display: flex;
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   min-height: 0;
+}
+
+.desktop-login-spin :deep(.n-spin-container) {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.desktop-login-spin :deep(.n-spin-content) {
+  width: 100%;
+  min-width: 0;
+}
+
+.desktop-login-shell {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
   height: 100%;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.desktop-login-card {
+  position: relative;
+  display: flex;
+  flex: 0 1 580px;
+  width: min(580px, 100%);
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
   padding: 32px;
   align-items: center;
   justify-content: center;
   overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.68));
+  box-shadow:
+    0 26px 72px rgba(15, 23, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  backdrop-filter: blur(24px) saturate(1.08);
 }
-.desktop-login-card-inner { display: flex; width: 40%; min-width: 0; max-width: 100%; flex-direction: column; gap: 20px; }
-.desktop-login-note, .desktop-login-card-copy { color: var(--desktop-muted); line-height: 1.8; }
-.desktop-login-card-title { color: #0f172a; margin-top: 8px; font-size: 24px; font-weight: 600; letter-spacing: -.04em; }
-.desktop-login-card-head, .desktop-login-tag-group, .desktop-login-actions { display: flex; gap: 12px; }
-.desktop-login-card-head { align-items: flex-start; justify-content: space-between; }
-.desktop-login-tag-group, .desktop-login-actions { flex-wrap: wrap; }
-.desktop-login-status { border: 1px solid rgba(24,160,88,.14); border-radius: 20px; background: linear-gradient(180deg, rgba(24,160,88,.08), rgba(255,255,255,.92)); padding: 18px; }
-.desktop-login-form { display: flex; flex-direction: column; }
-.desktop-login-inline-note { border: 1px solid rgba(15,23,42,.08); border-radius: 16px; background: rgba(248,250,252,.8); color: var(--desktop-muted); font-size: 12px; line-height: 1.7; padding: 12px 14px; }
-.desktop-dingtalk-pane { display: flex; flex-direction: column; gap: 10px; }
-.desktop-dingtalk-qr-container { min-height: 320px; display: flex; align-items: center; justify-content: center; border-radius: 20px; border: 1px solid rgba(148,163,184,.16); background: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 14px 32px rgba(15,23,42,.06); }
-.desktop-dingtalk-browser-card { display: flex; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: 20px; border: 1px solid rgba(148,163,184,.16); background: linear-gradient(180deg, rgba(248,250,252,.96), rgba(255,255,255,.98)); box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 14px 32px rgba(15,23,42,.06); padding: 28px 24px; }
-.desktop-dingtalk-browser-title { color: #0f172a; font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
-.desktop-dingtalk-hint { margin: 0; text-align: center; color: #64748b; font-size: 13px; }
-.desktop-dingtalk-actions { display: flex; justify-content: center; }
+
+.desktop-login-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 24%),
+    radial-gradient(circle at top right, rgba(16, 185, 129, 0.12), transparent 36%);
+  pointer-events: none;
+}
+
+.desktop-login-card-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.desktop-login-note,
+.desktop-login-card-copy {
+  color: rgba(15, 23, 42, 0.72);
+  line-height: 1.8;
+}
+
+.desktop-login-card-title {
+  color: #0f172a;
+  margin-top: 8px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+
+.desktop-login-card-head,
+.desktop-login-tag-group,
+.desktop-login-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.desktop-login-card-head {
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.desktop-login-tag-group,
+.desktop-login-actions {
+  flex-wrap: wrap;
+}
+
+.desktop-login-status {
+  border: 1px solid rgba(24, 160, 88, 0.16);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(236, 253, 245, 0.82), rgba(255, 255, 255, 0.64));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  padding: 18px;
+}
+
+.desktop-login-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.desktop-login-inline-note {
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 16px;
+  background: rgba(248, 250, 252, 0.42);
+  color: rgba(15, 23, 42, 0.68);
+  font-size: 12px;
+  line-height: 1.7;
+  padding: 12px 14px;
+  backdrop-filter: blur(14px);
+}
+
+.desktop-dingtalk-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.desktop-dingtalk-qr-container {
+  min-height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.54);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    0 14px 32px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(18px);
+}
+
+.desktop-dingtalk-browser-card {
+  display: flex;
+  min-height: 220px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.62), rgba(255, 255, 255, 0.5));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 14px 32px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(18px);
+  padding: 28px 24px;
+}
+
+.desktop-dingtalk-browser-title {
+  color: #0f172a;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.desktop-dingtalk-hint {
+  margin: 0;
+  text-align: center;
+  color: rgba(51, 65, 85, 0.86);
+  font-size: 13px;
+}
+
+.desktop-dingtalk-actions {
+  display: flex;
+  justify-content: center;
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-page::before {
+  filter: saturate(0.88) brightness(0.74) contrast(1.04);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-page::after {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(52, 211, 153, 0.18), transparent 28%),
+    radial-gradient(circle at 84% 18%, rgba(59, 130, 246, 0.12), transparent 26%),
+    linear-gradient(112deg, rgba(2, 6, 23, 0.82) 0%, rgba(2, 6, 23, 0.5) 34%, rgba(2, 6, 23, 0.72) 100%);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-card {
+  border-color: rgba(148, 163, 184, 0.18);
+  background: linear-gradient(180deg, rgba(9, 14, 24, 0.8), rgba(9, 14, 24, 0.72));
+  box-shadow:
+    0 28px 72px rgba(2, 6, 23, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-card::before {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 24%),
+    radial-gradient(circle at top right, rgba(52, 211, 153, 0.12), transparent 36%);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-card-title {
+  color: var(--desktop-text);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-note,
+:global(:root[data-desktop-theme='dark']) .desktop-login-card-copy,
+:global(:root[data-desktop-theme='dark']) .desktop-login-inline-note,
+:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-hint {
+  color: rgba(226, 232, 240, 0.76);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-status {
+  border-color: rgba(52, 211, 153, 0.18);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.16), rgba(15, 23, 42, 0.22));
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-inline-note,
+:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-qr-container,
+:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-browser-card {
+  border-color: rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.42);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-browser-title {
+  color: var(--desktop-text);
+}
+
 @media (max-width: 960px) {
-  .desktop-login-page { padding: 16px; }
-  .desktop-login-card { padding: 24px; }
-  .desktop-login-card-inner { width: 100%; }
+  .desktop-login-page {
+    padding: 16px;
+  }
+
+  .desktop-login-shell {
+    justify-content: center;
+  }
+
+  .desktop-login-card {
+    padding: 24px;
+  }
 }
 </style>

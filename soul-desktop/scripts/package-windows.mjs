@@ -107,6 +107,11 @@ async function cleanupWindowsArtifacts() {
   }
 }
 
+async function generateWindowsIcon() {
+  const scriptPath = path.join(projectRoot, 'scripts', 'generate-windows-icon.ps1')
+  await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath])
+}
+
 async function getAuthenticodeStatus(filePath) {
   const script = [
     '$signature = Get-AuthenticodeSignature -FilePath',
@@ -188,6 +193,9 @@ async function main() {
     console.warn('No Windows signing environment detected. A successful build may still be blocked by Smart App Control.')
   }
 
+  if (isWindows) {
+    await generateWindowsIcon()
+  }
   await run(npmCmd, ['run', 'build'])
   if (isWindows) {
     await cleanupWindowsArtifacts()
