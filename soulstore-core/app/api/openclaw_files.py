@@ -30,7 +30,9 @@ from app.services.bridge_connection_pool import bridge_pool
 from app.services import openclaw_service as oc_svc
 from app.services import ssh_service
 from app.services.deploy_service import (
+    RUNTIME_ENV_NAME,
     SSH_PATH_PREFIX,
+    _parse_env_file,
     _resolve_base_dir,
     _short_id,
     _sidecar_host_port,
@@ -361,6 +363,30 @@ async def _read_remote_openclaw_config(
     return config_path, True, True, None, config_data
 
 
+async def _read_remote_runtime_env(
+    db: AsyncSession,
+    instance,
+) -> dict[str, str]:
+    if not instance.ecs_id:
+        return {}
+
+    base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    runtime_env_path = f"{base_dir}/{instance.id}/{RUNTIME_ENV_NAME}"
+    command = (
+        f"{SSH_PATH_PREFIX} && "
+        f'if test -f {shlex.quote(runtime_env_path)}; then cat {shlex.quote(runtime_env_path)}; fi'
+    )
+    result = await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        command,
+        timeout=20,
+    )
+    if result.exit_code != 0:
+        return {}
+    return _parse_env_file(result.stdout or "")
+
+
 async def _load_remote_openclaw_config(
     db: AsyncSession,
     instance,
@@ -585,7 +611,13 @@ async def update_instance_runtime_skill(
         enabled=body.enabled,
         config=body.config,
     )
-    remote_path, remote_error = await sync_effective_openclaw_config_to_remote(db, instance, config_data)
+    remote_runtime_env = await _read_remote_runtime_env(db, instance)
+    remote_path, remote_error = await sync_effective_openclaw_config_to_remote(
+        db,
+        instance,
+        config_data,
+        seed_runtime_env=remote_runtime_env,
+    )
     if remote_error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=remote_error)
     if not remote_path:

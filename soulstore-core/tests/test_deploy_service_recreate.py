@@ -137,3 +137,44 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
     assert "--force-recreate --remove-orphans" in start_cmd
     assert f"openclaw-{str(instance_id).split('-')[0]}" in start_cmd
     assert f"soul-agent-{str(instance_id).replace('-', '')[:12]}" in start_cmd
+
+
+@pytest.mark.asyncio
+async def test_restart_instance_force_recreates_openclaw_service(monkeypatch: pytest.MonkeyPatch):
+    instance_id = uuid.uuid4()
+    ecs_id = uuid.uuid4()
+    instance = SimpleNamespace(
+        id=instance_id,
+        ecs_id=ecs_id,
+        health={},
+        deploy_status="online",
+        bridge_connected=True,
+    )
+    commands: list[str] = []
+
+    async def fake_create_deploy_log(*args, **kwargs):
+        return SimpleNamespace(id=uuid.uuid4())
+
+    async def fake_finish_deploy_log(*args, **kwargs):
+        return None
+
+    async def fake_find_compose_file(*args, **kwargs):
+        return "/opt/soulstore/instances/docker-compose-test.yml"
+
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+        assert target_ecs_id == ecs_id
+        commands.append(command)
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy_service, "_create_deploy_log", fake_create_deploy_log)
+    monkeypatch.setattr(deploy_service, "_finish_deploy_log", fake_finish_deploy_log)
+    monkeypatch.setattr(deploy_service, "_find_compose_file", fake_find_compose_file)
+    monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+
+    ok = await deploy_service.restart_instance(_FakeDB(), instance)
+
+    assert ok is True
+    restart_cmd = commands[-1]
+    assert "docker compose -f /opt/soulstore/instances/docker-compose-test.yml up -d" in restart_cmd
+    assert "--force-recreate --no-deps" in restart_cmd
+    assert f"openclaw-{str(instance_id).split('-')[0]}" in restart_cmd
