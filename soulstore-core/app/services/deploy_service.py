@@ -736,7 +736,6 @@ def generate_openclaw_config(
     gateway_token = decrypt_credential(instance.gateway_token or "")
     inst_short = _short_id(instance.id)
     from app.config import settings
-    builtin_env = _collect_openclaw_builtin_env(instance, instance_models)
 
     config: dict = {
         "models": {"mode": "merge", "providers": {}},
@@ -747,8 +746,30 @@ def generate_openclaw_config(
                 "compaction": {"mode": "safeguard"},
                 "maxConcurrent": 4,
                 "subagents": {"maxConcurrent": 8},
+                "timeoutSeconds": 300,
+                "sandbox": {"mode": "off"},
             },
             "list": [{"id": "main", "default": True, "subagents": {"allowAgents": ["*"]}}],
+        },
+        "session": {
+            "reset": {"mode": "idle", "idleMinutes": 120},
+            "maintenance": {"mode": "enforce", "pruneAfter": "7d", "maxEntries": 200},
+        },
+        "tools": {
+            "loopDetection": {
+                "enabled": True,
+                "warningThreshold": 10,
+                "criticalThreshold": 20,
+                "globalCircuitBreakerThreshold": 30,
+            },
+        },
+        "browser": {
+            "enabled": (
+                (instance.provision or {})
+                .get("openclaw_settings", {})
+                .get("agent_defaults", {})
+                .get("browser_enabled", False)
+            ),
         },
         "gateway": {
             "port": 18789,
@@ -756,8 +777,10 @@ def generate_openclaw_config(
             "bind": "loopback",
             "auth": {"mode": "token", "token": gateway_token},
             "reload": {"mode": "off", "debounceMs": 300},
+            "controlUi": {"enabled": False},
         },
         "plugins": {
+            "allow": ["soul-bridge"],
             "load": {"paths": ["/app/plugins/soul-bridge"]},
             "entries": {
                 "soul-bridge": {
@@ -779,16 +802,14 @@ def generate_openclaw_config(
         },
         "commands": {"native": "auto", "nativeSkills": "auto"},
     }
-    if builtin_env:
-        config["env"] = builtin_env
 
     diagnostics_enabled = (
         settings.openclaw_diagnostics_enabled
         and bool(settings.openclaw_diagnostics_otlp_endpoint.strip())
     )
     if diagnostics_enabled:
-        plugins = config.setdefault("plugins", {})
-        allow = plugins.setdefault("allow", [])
+        plugins = config["plugins"]
+        allow = plugins["allow"]
         if "diagnostics-otel" not in allow:
             allow.append("diagnostics-otel")
         entries = plugins.setdefault("entries", {})
@@ -811,6 +832,7 @@ def generate_openclaw_config(
         # New multi-provider multi-model format
         providers_map: dict[str, dict] = {}
         default_full_name: str | None = None
+        fallback_names: list[str] = []
 
         for runtime_ref in derive_instance_runtime_model_refs(instance_models):
             im = runtime_ref.binding
@@ -866,10 +888,14 @@ def generate_openclaw_config(
 
             if im.is_default:
                 default_full_name = runtime_ref.full_name
+            else:
+                fallback_names.append(runtime_ref.full_name)
 
         config["models"]["providers"] = providers_map
         if default_full_name:
             config["agents"]["defaults"]["model"]["primary"] = default_full_name
+        if fallback_names:
+            config["agents"]["defaults"]["model"]["fallbacks"] = fallback_names
 
     else:
         # Legacy single-provider fallback

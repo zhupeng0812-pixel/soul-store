@@ -52,7 +52,7 @@ def test_generate_openclaw_config_uses_loopback_and_omits_control_ui():
     )
 
     assert config["gateway"]["bind"] == "loopback"
-    assert "controlUi" not in config["gateway"]
+    assert config["gateway"]["controlUi"] == {"enabled": False}
 
 
 def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():

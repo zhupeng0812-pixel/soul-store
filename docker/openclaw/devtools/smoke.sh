@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+git --version >/dev/null
+curl --version >/dev/null
+jq --version >/dev/null
+rg --version >/dev/null
+python3 --version >/dev/null
+zip -v >/dev/null
+unzip -v >/dev/null
+test "$(id -un)" = "node"

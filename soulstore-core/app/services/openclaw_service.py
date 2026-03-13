@@ -201,6 +201,12 @@ async def patch_openclaw_instance(
         eps = instance.endpoints or {}
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
+    if "browser_enabled" in fields_set and data.browser_enabled is not None:
+        provision = instance.provision or {}
+        settings = provision.setdefault("openclaw_settings", {})
+        agent_defaults = settings.setdefault("agent_defaults", {})
+        agent_defaults["browser_enabled"] = data.browser_enabled
+        instance.provision = provision
     if owner_id is not None:
         instance.owner_id = owner_id
     await db.flush()
