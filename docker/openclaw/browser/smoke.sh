@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if command -v chromium >/dev/null 2>&1; then
+  chromium --version >/dev/null
+elif command -v chromium-browser >/dev/null 2>&1; then
+  chromium-browser --version >/dev/null
+else
+  echo "chromium binary not found" >&2
+  exit 1
+fi
+
+python3 --version >/dev/null
+rg --version >/dev/null
+test "$(id -un)" = "node"
