@@ -343,7 +343,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-else class="min-h-0 flex-1 overflow-hidden px-3 pb-3">
+    <div v-else class="min-h-0 flex-1 overflow-hidden">
       <router-view />
     </div>
   </div>

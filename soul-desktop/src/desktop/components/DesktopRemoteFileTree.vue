@@ -690,15 +690,15 @@ defineExpose({
 <template>
   <div
     ref="treeShellRef"
-    class="desktop-panel-strong flex h-full min-h-0 flex-col"
+    class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden"
     tabindex="0"
     @contextmenu="openBlankContextMenu($event)"
   >
-    <div class="border-b border-[var(--desktop-border)] px-2.5 py-2">
+    <div class="desktop-remote-file-tree-header border-b border-[var(--desktop-border)] px-3 py-2.5">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Files</span>
       </div>
-      <div v-if="creatingEntryMode !== null" class="mt-2 flex items-center gap-2">
+      <div v-if="creatingEntryMode !== null" class="mt-2.5 flex items-center gap-2">
         <NInput
           v-model:value="newEntryName"
           size="small"
@@ -714,7 +714,7 @@ defineExpose({
         </NButton>
       </div>
     </div>
-    <div class="flex-1 overflow-auto px-1.5 py-1.5">
+    <div class="desktop-remote-file-tree-body flex-1 overflow-auto px-2 py-2">
       <NSpin :show="loading">
         <NAlert v-if="props.bridgeConnected === false" type="warning" :show-icon="false" class="mb-3">
           远程实例离线，文件树暂时不可用。请先点击上方“刷新远程”确认状态，必要时重启实例。
@@ -786,15 +786,23 @@ defineExpose({
 </template>
 
 <style scoped>
+.desktop-remote-file-tree-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.18));
+}
+
+.desktop-remote-file-tree-body {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 18%);
+}
+
 .remote-files-context-menu {
   position: fixed;
   z-index: 80;
   min-width: 220px;
   border: 1px solid var(--desktop-border);
-  background: rgba(255, 255, 255, 0.96);
-  border-radius: 18px;
-  padding: 10px;
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
+  background: var(--desktop-panel-strong);
+  border-radius: 20px;
+  padding: 12px;
+  box-shadow: var(--desktop-shadow-strong);
   backdrop-filter: blur(14px);
 }
 
@@ -808,7 +816,7 @@ defineExpose({
 
 .remote-files-context-path {
   margin-top: 4px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   font-size: 12px;
   color: var(--desktop-muted);
   word-break: break-all;
@@ -822,7 +830,7 @@ defineExpose({
   border: 0;
   background: transparent;
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: 9px 10px;
   color: var(--desktop-text);
   cursor: pointer;
   transition:
@@ -831,13 +839,13 @@ defineExpose({
 }
 
 .remote-files-context-item:hover {
-  background: rgba(24, 160, 88, 0.1);
+  background: var(--desktop-highlight);
   color: var(--desktop-brand-strong);
 }
 
 .remote-files-context-item-danger:hover {
   background: rgba(244, 63, 94, 0.1);
-  color: #be123c;
+  color: rgb(190, 24, 93);
 }
 
 .remote-files-context-divider {
@@ -846,16 +854,17 @@ defineExpose({
 }
 
 :deep(.n-tree-node-content) {
-  border-radius: 12px;
-  min-height: 30px;
-  padding-inline: 6px;
+  border-radius: 14px;
+  min-height: 32px;
+  padding-inline: 10px;
 }
 
 :deep(.n-tree-node-content:hover) {
-  background: rgba(36, 31, 28, 0.05);
+  background: var(--desktop-highlight);
 }
 
 :deep(.n-tree-node--selected > .n-tree-node-content) {
-  background: rgba(29, 38, 48, 0.1);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 84%, white 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 12%, transparent);
 }
 </style>

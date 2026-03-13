@@ -98,20 +98,7 @@ useDesktopTitlebarActions(() => {
   }
 
   return [
-    {
-      id: 'request-remote-instance',
-      label: '申请实例',
-      emphasis: 'primary',
-      onClick: openRemoteWorkspaceRequestModal,
-    },
-    {
-      id: 'refresh-remote-workspaces',
-      label: '刷新',
-      loading: remoteLoading.value,
-      onClick: () => {
-        void refreshRemoteSection()
-      },
-    },
+    
   ]
 })
 

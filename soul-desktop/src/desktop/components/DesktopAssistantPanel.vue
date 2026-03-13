@@ -619,12 +619,11 @@ defineExpose({
     ref="collaborateSplitRef"
     class="desktop-panel-strong flex h-full min-h-0 overflow-hidden"
   >
-    <!-- 左侧任务列表 -->
     <div
-      class="flex shrink-0 flex-col bg-[#f5f0e9]/80"
+      class="desktop-local-chat-sidebar flex shrink-0 flex-col"
       :style="{ width: `${collaborateSidebarWidth}px` }"
     >
-      <div class="border-b border-[var(--desktop-border)] px-2 py-1.5">
+      <div class="desktop-local-chat-sidebar-header border-b border-[var(--desktop-border)] px-3 py-2.5">
         <div class="flex items-center gap-1.5">
           <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Tasks</span>
           <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">+</NButton>
@@ -634,25 +633,25 @@ defineExpose({
           size="tiny"
           placeholder="搜索…"
           clearable
-          class="mt-1"
+          class="mt-2"
         />
       </div>
       <NScrollbar class="flex-1">
-        <div class="space-y-1 p-1.5">
+        <div class="space-y-1.5 p-2">
           <button
             v-for="session in filteredSessions"
             :key="session.sessionId"
             type="button"
-            class="w-full rounded-[12px] border px-2 py-1.5 text-left transition"
+            class="desktop-local-chat-session-card w-full rounded-[16px] border px-3 py-2 text-left transition"
             :class="
               session.sessionId === currentSessionId
-                ? 'border-[#1d2630] bg-[#1d2630] text-white shadow-[0_8px_18px_rgba(22,29,37,0.14)]'
-                : 'border-[var(--desktop-border)] bg-white/80 text-stone-700 hover:bg-white'
+                ? 'desktop-local-chat-session-card-active'
+                : 'desktop-local-chat-session-card-idle'
             "
             @click="currentSessionId = session.sessionId"
           >
             <div class="line-clamp-2 text-[11px] font-medium leading-[1.45]">{{ session.title }}</div>
-            <div class="mt-0.5 flex items-center justify-between text-[10px] opacity-70">
+            <div class="mt-1 flex items-center justify-between text-[10px] opacity-70">
               <span>{{ session.mode }}</span>
               <span>{{ formatTime(session.updatedAt) }}</span>
             </div>
@@ -663,8 +662,8 @@ defineExpose({
     </div>
 
     <div
-      class="group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
-      :class="resizingCollaborateSidebar ? 'bg-[#1d2630]/[0.04]' : ''"
+      class="desktop-local-chat-resizer group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
+      :class="resizingCollaborateSidebar ? 'desktop-local-chat-resizer-active' : ''"
       role="separator"
       aria-orientation="vertical"
       tabindex="0"
@@ -673,25 +672,15 @@ defineExpose({
       @keydown.left.prevent="nudgeCollaborateSidebarWidth(-16)"
       @keydown.right.prevent="nudgeCollaborateSidebarWidth(16)"
     >
-      <div
-        class="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 rounded-full transition"
-        :class="
-          resizingCollaborateSidebar
-            ? 'bg-[#1d2630]/45'
-            : 'bg-[var(--desktop-border)] group-hover:bg-[#1d2630]/35'
-        "
-      />
+      <div class="desktop-local-chat-resizer-line absolute inset-y-3 left-1/2 w-px -translate-x-1/2 rounded-full transition" />
     </div>
 
-    <!-- 右侧：任务详情 + 消息流 -->
     <div class="flex min-w-0 flex-1 flex-col">
-      <!-- 工具栏 -->
-        <div class="border-b border-[var(--desktop-border)] px-2.5 py-1.5">
-        <!-- 任务标题与状态行 -->
+      <div class="desktop-local-chat-toolbar border-b border-[var(--desktop-border)] px-3.5 py-2.5">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
-              <span class="truncate text-[11px] font-semibold text-stone-800">
+              <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">
                 {{ currentSession?.title || '新任务' }}
               </span>
               <NTag size="small" :bordered="false" type="info">{{ selectedMode }}</NTag>
@@ -699,7 +688,7 @@ defineExpose({
                 {{ currentResolvedModel.model.displayName }}
               </NTag>
             </div>
-            <div v-if="currentRun?.latestSummary" class="mt-0.5 truncate text-[10px] text-[var(--desktop-muted)]">
+            <div v-if="currentRun?.latestSummary" class="mt-1 truncate text-[10px] text-[var(--desktop-muted)]">
               {{ currentRun.latestSummary }}
             </div>
           </div>
@@ -709,8 +698,7 @@ defineExpose({
           </div>
         </div>
 
-        <!-- 模型 + 模式选择 -->
-        <div class="mt-1.5 flex items-center gap-1">
+        <div class="mt-2 flex items-center gap-2">
           <NSelect
             v-model:value="selectedModelId"
             :options="modelOptions"
@@ -718,8 +706,7 @@ defineExpose({
             size="small"
             class="flex-1"
           />
-          <!-- 模式选择器 -->
-          <div class="flex shrink-0 gap-0.5 rounded-[10px] bg-[#ede8e1] px-1 py-1">
+          <div class="desktop-local-chat-mode-strip flex shrink-0 gap-1 rounded-[14px] px-1 py-1">
             <NButton
               size="small"
               quaternary
@@ -751,8 +738,7 @@ defineExpose({
           </NButton>
         </div>
 
-        <!-- 上下文标签 -->
-        <div v-if="contextRefs.length" class="mt-1 flex flex-wrap gap-1">
+        <div v-if="contextRefs.length" class="mt-2 flex flex-wrap gap-1.5">
           <NTag
             v-for="refPath in contextRefs"
             :key="refPath"
@@ -772,10 +758,9 @@ defineExpose({
         </NAlert>
       </div>
 
-      <!-- 消息流区域 -->
       <div class="flex min-h-0 flex-1 flex-col">
-          <div class="desktop-scrollbar flex-1 overflow-y-auto px-2.5 py-2.5">
-          <div class="space-y-2.5">
+        <div class="desktop-scrollbar desktop-local-chat-messages flex-1 overflow-y-auto px-3.5 py-3.5">
+          <div class="space-y-3">
             <NEmpty
               v-if="!sessionMessages.length && !liveAssistantMessage && !loading"
               :description="currentSession ? '继续当前任务' : '从当前工作区开始一个新任务'"
@@ -787,19 +772,19 @@ defineExpose({
               :class="item.role === 'user' ? 'justify-end' : 'justify-start'"
             >
               <div
-                class="max-w-[94%] rounded-[16px] px-3 py-2 text-[12px] leading-[1.55] shadow-sm"
+                class="desktop-local-chat-bubble max-w-[94%] rounded-[18px] px-3.5 py-2.5 text-[12px] leading-[1.6]"
                 :class="
                   item.role === 'user'
-                    ? 'bg-[#1d2630] text-white'
+                    ? 'desktop-local-chat-bubble-user'
                     : item.role === 'system'
-                      ? 'border border-[var(--desktop-border)] bg-[#f4efe8] text-stone-600'
-                      : 'border border-[var(--desktop-border)] bg-white text-stone-700'
+                      ? 'desktop-local-chat-bubble-system'
+                      : 'desktop-local-chat-bubble-assistant'
                 "
               >
                 <div class="whitespace-pre-wrap break-words">{{ item.content }}</div>
                 <div
                   v-if="item.attachments?.length"
-                  class="mt-1.5 flex flex-wrap gap-1 border-t border-black/8 pt-1.5 text-[11px] opacity-80"
+                  class="desktop-local-chat-bubble-attachments mt-2 flex flex-wrap gap-1.5 border-t pt-2 text-[11px] opacity-80"
                 >
                   <NTag
                     v-for="attachment in item.attachments"
@@ -810,103 +795,71 @@ defineExpose({
                     {{ attachment.name }}
                   </NTag>
                 </div>
-                <div class="mt-1 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
+                <div class="mt-1.5 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
               </div>
             </div>
 
-            <!-- 实时流式消息 -->
             <div v-if="liveAssistantMessage" class="flex justify-start">
-              <div class="max-w-[94%] rounded-[16px] border border-[var(--desktop-border)] bg-white px-3 py-2 text-[12px] leading-[1.55] text-stone-700 shadow-sm">
+              <div class="desktop-local-chat-bubble desktop-local-chat-bubble-stream max-w-[94%] rounded-[18px] px-3.5 py-2.5 text-[12px] leading-[1.6]">
                 <div class="whitespace-pre-wrap break-words">{{ liveAssistantMessage }}</div>
-                <div class="mt-1.5 text-[10px] text-stone-400">生成中…</div>
+                <div class="mt-1.5 text-[10px] text-[var(--desktop-soft)]">生成中…</div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 待确认文件改动 -->
-        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-2.5 py-2">
-          <div class="rounded-[14px] border border-amber-200 bg-white p-3">
-            <div class="text-[13px] font-medium text-stone-800">待确认文件改动</div>
-            <div class="mt-1 text-[12px] leading-5 text-stone-600">{{ pendingTool.summary }}</div>
-            <div class="mt-2 grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div v-if="pendingTool" class="desktop-local-chat-approval-strip border-t border-[var(--desktop-border)] px-3.5 py-3">
+          <div class="desktop-local-chat-approval-card rounded-[18px] border p-3.5">
+            <div class="text-[13px] font-medium text-[var(--desktop-text)]">待确认文件改动</div>
+            <div class="mt-1 text-[12px] leading-5 text-[var(--desktop-muted)]">{{ pendingTool.summary }}</div>
+            <div class="mt-3 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div>
-                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">目标路径</div>
+                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--desktop-soft)]">目标路径</div>
                 <NInput v-model:value="pendingToolTarget" size="small" />
-                <div v-if="pendingTool.overwrite" class="mt-1 text-xs text-amber-700">
+                <div v-if="pendingTool.overwrite" class="mt-1 text-xs text-[var(--desktop-brand-strong)]">
                   目标文件已存在，批准后会覆盖。
                 </div>
               </div>
               <div>
-                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">内容预览</div>
-               <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
+                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--desktop-soft)]">内容预览</div>
+                <pre class="desktop-local-chat-code-preview max-h-36 overflow-auto rounded-[14px] p-2.5 text-xs">{{ pendingTool.contentPreview }}</pre>
               </div>
             </div>
-            <div v-if="pendingTool.existingPreview" class="mt-2">
-              <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">现有内容</div>
-              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
+            <div v-if="pendingTool.existingPreview" class="mt-2.5">
+              <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--desktop-soft)]">现有内容</div>
+              <pre class="desktop-local-chat-existing-preview max-h-28 overflow-auto rounded-[14px] p-2.5 text-xs">{{ pendingTool.existingPreview }}</pre>
             </div>
-            <div class="mt-2.5 flex justify-end gap-2">
+            <div class="mt-3 flex justify-end gap-2">
               <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
               <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
             </div>
           </div>
         </div>
 
-        <!-- 待确认文件改动 -->
-        <div v-if="pendingTool" class="border-t border-[var(--desktop-border)] bg-amber-50/60 px-2.5 py-2">
-          <div class="rounded-[14px] border border-amber-200 bg-white p-3">
-            <div class="text-[13px] font-medium text-stone-800">待确认文件改动</div>
-            <div class="mt-1 text-[12px] leading-5 text-stone-600">{{ pendingTool.summary }}</div>
-            <div class="mt-2 grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-              <div>
-                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">目标路径</div>
-                <NInput v-model:value="pendingToolTarget" size="small" />
-                <div v-if="pendingTool.overwrite" class="mt-1 text-xs text-amber-700">
-                  目标文件已存在，批准后会覆盖。
-                </div>
-              </div>
-              <div>
-                <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">内容预览</div>
-                <pre class="max-h-36 overflow-auto rounded-[12px] bg-stone-950/90 p-2 text-xs text-stone-100">{{ pendingTool.contentPreview }}</pre>
-              </div>
-            </div>
-            <div v-if="pendingTool.existingPreview" class="mt-2">
-              <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">现有内容</div>
-              <pre class="max-h-28 overflow-auto rounded-[12px] bg-stone-100 p-2 text-xs text-stone-700">{{ pendingTool.existingPreview }}</pre>
-            </div>
-            <div class="mt-2.5 flex justify-end gap-2">
-              <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
-              <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
-            </div>
-          </div>
-        </div>
-
-        <!-- 活动面板：运行活动 / 产物 / 审批 -->
-        <div class="border-t border-[var(--desktop-border)] px-2.5 py-1.5">
+        <div class="desktop-local-chat-activity border-t border-[var(--desktop-border)] px-3.5 py-2.5">
           <NTabs v-model:value="activityTab" type="line" size="small">
             <NTabPane name="activity" tab="活动">
-              <div class="max-h-32 space-y-1 overflow-auto pr-1">
+              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
                 <div
                   v-for="event in sortedEvents.slice(-10)"
                   :key="event.eventId"
-                   class="rounded-[10px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2 py-1.5 text-[11px] leading-[1.35] text-stone-600"
+                  class="desktop-local-chat-activity-card rounded-[14px] border px-2.5 py-2 text-[11px] leading-[1.35]"
                 >
-                  <div class="font-medium text-stone-700">{{ formatEventLabel(event) }}</div>
-                  <div class="text-[10px] text-stone-400">{{ formatTime(event.createdAt) }}</div>
+                  <div class="font-medium text-[var(--desktop-text)]">{{ formatEventLabel(event) }}</div>
+                  <div class="text-[10px] text-[var(--desktop-soft)]">{{ formatTime(event.createdAt) }}</div>
                 </div>
                 <NEmpty v-if="!sortedEvents.length" description="还没有运行事件" />
               </div>
             </NTabPane>
             <NTabPane name="artifacts" tab="产物">
-              <div class="max-h-32 space-y-1 overflow-auto pr-1">
+              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
                 <div
                   v-for="artifact in sessionArtifacts"
                   :key="artifact.artifactId"
-                   class="rounded-[10px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2 py-1.5 text-[11px] leading-[1.35] text-stone-600"
+                  class="desktop-local-chat-activity-card rounded-[14px] border px-2.5 py-2 text-[11px] leading-[1.35]"
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <div class="font-medium text-stone-700">{{ artifact.title }}</div>
+                    <div class="font-medium text-[var(--desktop-text)]">{{ artifact.title }}</div>
                     <div class="flex gap-1">
                       <NButton
                         size="tiny"
@@ -926,23 +879,23 @@ defineExpose({
                       </NButton>
                     </div>
                   </div>
-                  <div class="text-[10px] text-stone-400">{{ artifact.pathOrRef }}</div>
+                  <div class="text-[10px] text-[var(--desktop-soft)]">{{ artifact.pathOrRef }}</div>
                 </div>
                 <NEmpty v-if="!sessionArtifacts.length" description="还没有产物" />
               </div>
             </NTabPane>
             <NTabPane name="actions" tab="审批">
-              <div class="max-h-32 space-y-1 overflow-auto pr-1">
+              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
                 <div
                   v-for="action in workspaceActions"
                   :key="action.actionId"
-                   class="rounded-[10px] border border-[var(--desktop-border)] bg-[#f7f3ee] px-2 py-1.5 text-[11px] leading-[1.35] text-stone-600"
+                  class="desktop-local-chat-activity-card rounded-[14px] border px-2.5 py-2 text-[11px] leading-[1.35]"
                 >
                   <div class="flex items-center gap-1.5">
-                    <div class="font-medium text-stone-700">{{ action.summary }}</div>
+                    <div class="font-medium text-[var(--desktop-text)]">{{ action.summary }}</div>
                     <NTag size="small" :bordered="false">{{ action.status }}</NTag>
                   </div>
-                  <div class="text-[10px] text-stone-400">{{ action.target || '无目标路径' }}</div>
+                  <div class="text-[10px] text-[var(--desktop-soft)]">{{ action.target || '无目标路径' }}</div>
                 </div>
                 <NEmpty v-if="!workspaceActions.length" description="还没有审批记录" />
               </div>
@@ -950,8 +903,7 @@ defineExpose({
           </NTabs>
         </div>
 
-        <!-- 输入区 -->
-      <div class="border-t border-[var(--desktop-border)] px-2.5 py-2">
+        <div class="desktop-local-chat-composer border-t border-[var(--desktop-border)] px-3.5 py-3">
           <div ref="composerFieldRef">
             <NInput
               v-model:value="composer"
@@ -961,7 +913,7 @@ defineExpose({
               @keydown="handleComposerKeydown"
             />
           </div>
-          <div class="mt-1.5 flex items-center justify-between gap-2">
+          <div class="mt-2 flex items-center justify-between gap-2">
             <div class="text-[10px] text-[var(--desktop-soft)]">Enter 发送</div>
             <NSpace :size="6">
               <NButton v-if="canCancelRun" size="small" tertiary :loading="cancelling" @click="cancelRun">取消</NButton>
@@ -1009,8 +961,138 @@ defineExpose({
 </template>
 
 <style scoped>
+.desktop-local-chat-sidebar {
+  border-right: 1px solid color-mix(in srgb, var(--desktop-border) 88%, transparent);
+  background: linear-gradient(180deg, rgba(249, 251, 249, 0.94), rgba(242, 246, 242, 0.84));
+}
+
+.desktop-local-chat-sidebar-header {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.desktop-local-chat-session-card {
+  backdrop-filter: blur(12px);
+}
+
+.desktop-local-chat-session-card-idle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--desktop-muted);
+}
+
+.desktop-local-chat-session-card-idle:hover {
+  border-color: color-mix(in srgb, var(--desktop-border) 86%, transparent);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.desktop-local-chat-session-card-active {
+  border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.12), rgba(255, 255, 255, 0.92));
+  color: var(--desktop-text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 12px 24px rgba(15, 23, 42, 0.06);
+}
+
+.desktop-local-chat-resizer {
+  transition: background 0.18s ease;
+}
+
+.desktop-local-chat-resizer-active {
+  background: rgba(24, 155, 87, 0.06);
+}
+
+.desktop-local-chat-resizer-line {
+  background: color-mix(in srgb, var(--desktop-border) 92%, transparent);
+}
+
+.desktop-local-chat-resizer:hover .desktop-local-chat-resizer-line,
+.desktop-local-chat-resizer-active .desktop-local-chat-resizer-line {
+  background: color-mix(in srgb, var(--desktop-brand) 36%, var(--desktop-border));
+}
+
+.desktop-local-chat-toolbar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.16));
+}
+
+.desktop-local-chat-mode-strip {
+  border: 1px solid color-mix(in srgb, var(--desktop-border) 84%, transparent);
+  background: rgba(255, 255, 255, 0.54);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.desktop-local-chat-messages {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 18%);
+}
+
+.desktop-local-chat-bubble {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.desktop-local-chat-bubble-user {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 94%, white 6%), var(--desktop-brand));
+  color: #fff;
+  box-shadow: 0 12px 24px rgba(24, 155, 87, 0.18);
+}
+
+.desktop-local-chat-bubble-assistant {
+  border: 1px solid color-mix(in srgb, var(--desktop-border) 84%, transparent);
+  background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-muted-bg) 100%);
+  color: var(--desktop-text);
+}
+
+.desktop-local-chat-bubble-system {
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.08), rgba(255, 255, 255, 0.74));
+  color: var(--desktop-muted);
+}
+
+.desktop-local-chat-bubble-stream {
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.08), rgba(255, 255, 255, 0.88));
+  color: var(--desktop-text);
+}
+
+.desktop-local-chat-bubble-attachments {
+  border-top-color: color-mix(in srgb, var(--desktop-border) 72%, transparent);
+}
+
+.desktop-local-chat-approval-strip {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(24, 155, 87, 0.04));
+}
+
+.desktop-local-chat-approval-card {
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 249, 246, 0.9));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.desktop-local-chat-code-preview {
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+}
+
+.desktop-local-chat-existing-preview {
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 86%, white 14%);
+  color: var(--desktop-muted);
+}
+
+.desktop-local-chat-activity {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.desktop-local-chat-activity-card {
+  border-color: color-mix(in srgb, var(--desktop-border) 84%, transparent);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(246, 249, 246, 0.86));
+  color: var(--desktop-muted);
+}
+
+.desktop-local-chat-composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.16));
+}
+
 :deep(.n-tabs-nav) {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 :deep(.n-tabs-tab) {
@@ -1018,6 +1100,6 @@ defineExpose({
 }
 
 :deep(.n-input textarea) {
-  line-height: 1.7;
+  line-height: 1.65;
 }
 </style>

@@ -491,20 +491,20 @@ const unifiedCurrentViewEmptyDescription = computed(() =>
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
 
 useDesktopTitlebarActions(() => [
-  {
-    id: 'skills-focus-search',
-    label: '搜索',
-    onClick: focusSearchInput,
-  },
-  {
-    id: 'skills-refresh',
-    label: '刷新',
-    loading: loading.value || targetLoading.value,
-    disabled: !isLoggedIn.value,
-    onClick: () => {
-      void refreshSkills()
-    },
-  },
+  // {
+  //   id: 'skills-focus-search',
+  //   label: '搜索',
+  //   onClick: focusSearchInput,
+  // },
+  // {
+  //   id: 'skills-refresh',
+  //   label: '刷新',
+  //   loading: loading.value || targetLoading.value,
+  //   disabled: !isLoggedIn.value,
+  //   onClick: () => {
+  //     void refreshSkills()
+  //   },
+  // },
 ])
 
 function resetRuntimeState() {
