@@ -51,7 +51,7 @@ const modeTitle: Record<DesktopCommandPaletteMode, string> = {
 
 const modeDescription: Record<DesktopCommandPaletteMode, string> = {
   commands: '输入命令名称，快速执行桌面动作',
-  'quick-open': '输入页面、工作区或最近会话名称',
+  'quick-open': '输入页面、工作区或最近任务名称',
   search: '当前首版把搜索入口落到技能中心和导航跳转',
   help: '查看已注册命令和预设快捷键',
 }
@@ -91,7 +91,7 @@ const routeItems = computed<PaletteItem[]>(() => [
     key: 'route-settings',
     kind: 'route',
     title: '设置',
-    subtitle: '桌面配置、账号、Runtime 和诊断信息',
+    subtitle: '桌面配置、账号与诊断信息',
     badge: '页面',
     shortcut: formatShortcutLabel('Mod+,', commandService.getExecutionContext().platform),
     action: async () => {
@@ -144,9 +144,9 @@ const sessionItems = computed<PaletteItem[]>(() =>
   recentSessions.value.map((session) => ({
     key: `session-${session.sessionId}`,
     kind: 'session',
-    title: session.title || `会话 ${session.sessionId.slice(0, 8)}`,
-    subtitle: `最近会话 · ${session.updatedAt || session.createdAt || '无时间'}`,
-    badge: '会话',
+    title: session.title || `任务 ${session.sessionId.slice(0, 8)}`,
+    subtitle: `最近任务 · ${session.updatedAt || session.createdAt || '无时间'}`,
+    badge: '任务',
     action: async () => {
       const workspaceId = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : ''
       if (!workspaceId) return
@@ -210,6 +210,35 @@ const searchItems = computed<PaletteItem[]>(() => {
       action: () => {
         commandService.openPalette('help', normalizedQuery)
       },
+    },
+  ]
+})
+
+const helpOverviewTips = computed(() => {
+  const platform = commandService.getExecutionContext().platform
+  return [
+    {
+      key: 'commands',
+      label: '命令面板',
+      shortcut: [
+        formatShortcutLabel('Mod+Shift+P', platform),
+        formatShortcutLabel('Mod+K', platform),
+      ].join(' / '),
+    },
+    {
+      key: 'quick-open',
+      label: '快速打开',
+      shortcut: formatShortcutLabel('Mod+P', platform),
+    },
+    {
+      key: 'search',
+      label: '搜索入口',
+      shortcut: formatShortcutLabel('Mod+Shift+F', platform),
+    },
+    {
+      key: 'settings',
+      label: '设置',
+      shortcut: formatShortcutLabel('Mod+,', platform),
     },
   ]
 })
@@ -368,7 +397,7 @@ watch(
           clearable
           :placeholder="
             commandService.palette.mode === 'quick-open'
-              ? '输入页面、工作区或会话名称'
+              ? '输入页面、工作区或任务名称'
               : commandService.palette.mode === 'search'
                 ? '输入技能关键词'
                 : commandService.palette.mode === 'help'
@@ -379,10 +408,21 @@ watch(
         />
       </div>
 
+      <div v-if="commandService.palette.mode === 'help'" class="command-palette-help-strip">
+        <div
+          v-for="tip in helpOverviewTips"
+          :key="tip.key"
+          class="command-palette-help-chip"
+        >
+          <span>{{ tip.label }}</span>
+          <span>{{ tip.shortcut }}</span>
+        </div>
+      </div>
+
       <div class="command-palette-body">
         <div v-if="quickOpenLoading" class="command-palette-loading">
           <NSpin size="small" />
-          <span>正在加载最近工作区和最近会话</span>
+          <span>正在加载最近工作区和最近任务</span>
         </div>
 
         <div v-else-if="!currentItems.length" class="command-palette-empty">
@@ -474,6 +514,33 @@ watch(
 
 .command-palette-search {
   padding: 16px 20px 12px;
+}
+
+.command-palette-help-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 20px 14px;
+}
+
+.command-palette-help-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  color: rgba(51, 65, 85, 0.92);
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+:root[data-desktop-theme='dark'] .command-palette-help-chip {
+  border-color: rgba(148, 163, 184, 0.16);
+  background: rgba(30, 41, 59, 0.88);
+  color: rgba(226, 232, 240, 0.92);
 }
 
 .command-palette-body {

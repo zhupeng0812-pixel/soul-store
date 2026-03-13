@@ -137,7 +137,7 @@ related_docs:
 3. 打开命令面板兼容入口：`Cmd/Ctrl+K`
 4. 快速打开：`Cmd/Ctrl+P`
 5. 新建工作区：`Cmd/Ctrl+Shift+N`
-6. 侧边栏显隐：`Cmd/Ctrl+Shift+A`
+6. 侧边栏显隐：`Cmd/Ctrl+B`
 7. 搜索入口：`Cmd/Ctrl+Shift+F`
 8. 帮助 / 快捷键说明入口：待分配到帮助命令，无需首版单独系统级热键
 

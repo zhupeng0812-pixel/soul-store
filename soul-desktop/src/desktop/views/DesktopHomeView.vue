@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
 import { normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
@@ -147,7 +148,7 @@ async function load() {
 async function completeOnboarding() {
   await desktopApi.settings.set({ onboardingCompleted: true })
   onboardingCompleted.value = true
-  message.success('已完成桌面端引导')
+  message.success(desktopFeedbackCopy.home.onboardingCompleted)
 }
 
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
@@ -169,9 +170,9 @@ async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
     remoteWorkspaceSummaries.value = remoteWorkspaceSummaries.value.map((item) =>
       normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId ? nextSummary : item,
     )
-    message.success('远程实例已提交重启')
+    message.success(desktopFeedbackCopy.home.remoteRestarted)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '重启远程实例失败')
+    message.error(resolveDesktopFeedbackMessage(error, desktopFeedbackCopy.home.remoteRestartFailed))
   } finally {
     restartingRemoteWorkspaceId.value = null
   }
@@ -184,10 +185,10 @@ async function removeRemoteWorkspace() {
   try {
     await desktopApi.cloud.deleteRemoteWorkspace(instanceId)
     deletingRemoteWorkspace.value = null
-    message.success('远程实例已删除')
+    message.success(desktopFeedbackCopy.home.remoteDeleted)
     await load()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '删除远程实例失败')
+    message.error(resolveDesktopFeedbackMessage(error, desktopFeedbackCopy.home.remoteDeleteFailed))
   } finally {
     deletingRemoteWorkspaceId.value = null
   }
@@ -237,7 +238,7 @@ onMounted(() => {
         <div>
           <div class="text-sm font-semibold text-amber-950">首次使用引导</div>
           <div class="mt-2 space-y-1 text-xs leading-6 text-amber-900">
-            <div>• 远程工作区：在云端实例里统一管理会话、文件和模型。</div>
+            <div>• 远程工作区：在云端实例里统一管理任务、文件和模型。</div>
             <div>• 工作区列表：查看远程申请进度、打开远程实例、执行远程运维。</div>
             <div>• 设置页：继续配置模型、账户和桌面端行为。</div>
           </div>
@@ -256,7 +257,7 @@ onMounted(() => {
             让远程工作区成为桌面端的唯一主入口
           </h1>
           <p class="mt-3 max-w-xl text-[13px] leading-7 text-[var(--desktop-muted)]">
-            在桌面端里统一管理远程实例、会话、文件和模型入口。本地工作区入口已隐藏，首页和列表都只保留远程协作流。
+            在桌面端里统一管理远程实例、任务、文件和模型入口。本地工作区入口已隐藏，首页和列表都只保留远程协作流。
           </p>
           <div class="mt-5 flex flex-wrap gap-2">
             <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="router.push('/desktop/workspaces')">
@@ -307,7 +308,7 @@ onMounted(() => {
                 class="home-quick-link"
                 @click="router.push('/desktop/settings')"
               >
-                设置与模型配置
+                设置
               </button>
             </div>
           </div>
@@ -338,7 +339,10 @@ onMounted(() => {
       </div>
 
       <NSpin :show="loading">
-        <NEmpty v-if="recentWorkspaces.length === 0" description="还没有远程工作区，先去工作区列表申请或打开一个。" />
+        <NEmpty
+          v-if="recentWorkspaces.length === 0"
+          :description="desktopFeedbackCopy.home.recentWorkspacesEmpty"
+        />
         <div
           v-else
           class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]"
@@ -359,7 +363,7 @@ onMounted(() => {
     <DesktopConfirmModal
       :show="!!deletingRemoteWorkspace"
       title="删除远程实例"
-      message="这会删除云端远程实例，并移除桌面端保存的远程工作区索引。"
+      :message="desktopFeedbackCopy.home.remoteDeleteMessage"
       confirm-text="确认删除"
       danger
       @update:show="(value) => { if (!value) deletingRemoteWorkspace = null }"

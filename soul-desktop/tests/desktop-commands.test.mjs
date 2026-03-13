@@ -1,0 +1,115 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { matchesShortcut, parseShortcut } from '../src/desktop/commands/keymap.ts'
+
+function createKeyboardEvent({
+  key,
+  ctrlKey = false,
+  metaKey = false,
+  shiftKey = false,
+  altKey = false,
+}) {
+  return {
+    key,
+    ctrlKey,
+    metaKey,
+    shiftKey,
+    altKey,
+  }
+}
+
+test('toggle sidebar command uses Mod+B as the default shortcut', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  const source = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/default-commands.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    source,
+    /id:\s*'app\.toggle-sidebar'[\s\S]*?defaultShortcut:\s*'Mod\+B'/,
+  )
+})
+
+test('toggle sidebar shortcut matches Ctrl/Cmd+B and rejects the legacy Shift+A binding', () => {
+  const shortcut = parseShortcut('Mod+B')
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'b',
+        ctrlKey: true,
+      }),
+      shortcut,
+      'windows',
+    ),
+    true,
+  )
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'b',
+        metaKey: true,
+      }),
+      shortcut,
+      'mac',
+    ),
+    true,
+  )
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'A',
+        ctrlKey: true,
+        shiftKey: true,
+      }),
+      shortcut,
+      'windows',
+    ),
+    false,
+  )
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'A',
+        metaKey: true,
+        shiftKey: true,
+      }),
+      shortcut,
+      'mac',
+    ),
+    false,
+  )
+})
+
+test('global default shortcuts are blocked while a text input has focus', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  const source = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/default-commands.ts'),
+    'utf8',
+  )
+  const blockedIds = [
+    'app.open-settings',
+    'app.open-command-palette',
+    'app.open-quick-open',
+    'app.open-search-entry',
+    'app.request-remote-workspace',
+  ]
+
+  assert.match(source, /const whenNotTextInput = \(\{ isTextInput \}:[^)]*\) => !isTextInput/)
+
+  for (const id of blockedIds) {
+    assert.match(
+      source,
+      new RegExp(`id:\\s*'${id.replace('.', '\\.')}'[\\s\\S]*?when:\\s*whenNotTextInput`),
+      `${id} should be guarded by whenNotTextInput`,
+    )
+  }
+})

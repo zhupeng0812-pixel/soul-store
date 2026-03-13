@@ -357,7 +357,7 @@ related_docs:
 2. `Cmd/Ctrl+Shift+P` 打开命令面板
 3. `Cmd/Ctrl+P` 快速打开
 4. `Cmd/Ctrl+Shift+N` 新建工作区
-5. `Cmd/Ctrl+Shift+A` 侧边栏显隐
+5. `Cmd/Ctrl+B` 侧边栏显隐
 6. `Cmd/Ctrl+Shift+F` 全局搜索或全局查找入口
 
 实现建议：

@@ -66,7 +66,7 @@ related_docs:
    - `Cmd/Ctrl+Shift+P`
    - `Cmd/Ctrl+P`
    - `Cmd/Ctrl+Shift+F`
-   - `Cmd/Ctrl+Shift+A`
+   - `Cmd/Ctrl+B`
    - `Cmd/Ctrl+Shift+N`
 4. 手工验证工作区快捷键：
    - `Cmd/Ctrl+1 / 2 / 3`

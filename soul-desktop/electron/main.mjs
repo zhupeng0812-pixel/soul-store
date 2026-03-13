@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isAllowedInAppNavigation, normalizeSafeExternalUrl } from '../shared/external-links.mjs'
 import {
   createSession,
   createWorkspace,
@@ -266,6 +267,62 @@ async function showStartupFailurePage(window, error) {
   await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 }
 
+function openExternalSafely(targetUrl, metadata = {}) {
+  const safeUrl = normalizeSafeExternalUrl(targetUrl)
+  if (!safeUrl) {
+    void appendStartupLog('blocked-external-url', {
+      targetUrl,
+      ...metadata,
+    })
+    return false
+  }
+
+  void shell.openExternal(safeUrl).catch((error) => {
+    void appendStartupLog('open-external-failed', {
+      targetUrl: safeUrl,
+      ...metadata,
+      error,
+    })
+  })
+  return true
+}
+
+function registerNavigationGuards(window) {
+  const appEntryUrl = getMainWindowTarget().value
+
+  window.webContents.on('will-navigate', (event, targetUrl) => {
+    if (isAllowedInAppNavigation(targetUrl, appEntryUrl)) {
+      return
+    }
+
+    event.preventDefault()
+    const openedExternally = openExternalSafely(targetUrl, {
+      source: 'will-navigate',
+      currentUrl: window.webContents.getURL(),
+    })
+    void appendStartupLog('blocked-navigation', {
+      source: 'will-navigate',
+      currentUrl: window.webContents.getURL(),
+      targetUrl,
+      openedExternally,
+    })
+  })
+
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    const openedExternally = openExternalSafely(url, {
+      source: 'window-open',
+      currentUrl: window.webContents.getURL(),
+    })
+    void appendStartupLog('blocked-window-open', {
+      source: 'window-open',
+      currentUrl: window.webContents.getURL(),
+      targetUrl: url,
+      openedExternally,
+    })
+    return { action: 'deny' }
+  })
+}
+
 function focusMainWindow() {
   const existingWindow =
     mainWindow && !mainWindow.isDestroyed()
@@ -456,6 +513,7 @@ function createMainWindow() {
   })
 
   mainWindow = window
+  registerNavigationGuards(window)
   registerWindowDiagnostics(window)
   void appendStartupLog('window-created', {
     isDev,
@@ -550,7 +608,13 @@ function registerHandlers() {
     }
   })
   ipcMain.handle('desktop:app:open-path', async (_event, targetPath) => shell.openPath(targetPath))
-  ipcMain.handle('desktop:app:open-external', async (_event, targetUrl) => shell.openExternal(targetUrl))
+  ipcMain.handle('desktop:app:open-external', async (_event, targetUrl) => {
+    const safeUrl = normalizeSafeExternalUrl(targetUrl)
+    if (!safeUrl) {
+      throw new Error('只允许打开 http / https 外部链接')
+    }
+    await shell.openExternal(safeUrl)
+  })
   ipcMain.handle('desktop:app:reveal-path', async (_event, targetPath) => shell.showItemInFolder(targetPath))
   ipcMain.handle('desktop:app:export-diagnostics', () => exportDiagnostics())
   ipcMain.handle('desktop:app:window-minimize', () => {

@@ -308,7 +308,7 @@ async function createSession() {
   try {
     const session = await desktopApi.sessions.create({
       workspaceId: props.workspace.workspaceId,
-      title: `新会话 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
+      title: `新任务 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
       mode: selectedMode.value,
       modelId: selectedModelId.value || null,
       contextRefs: contextRefs.value,
@@ -409,6 +409,14 @@ async function submitRun() {
 async function submitCurrentMessage() {
   if (!canSubmit.value) return
   await submitRun()
+}
+
+function handleComposerKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    void submitRun()
+  }
 }
 
 async function cancelRun() {
@@ -543,7 +551,13 @@ watch(currentSessionId, async (nextSessionId) => {
   liveAssistantMessage.value = ''
   liveEvents.value = []
   pendingTool.value = null
-  if (!nextSessionId) return
+  if (!nextSessionId) {
+    sessionMessages.value = []
+    sessionRuns.value = []
+    sessionArtifacts.value = []
+    runtimeEvents.value = []
+    return
+  }
   const session = sessions.value.find((item) => item.sessionId === nextSessionId)
   if (session) {
     selectedMode.value = session.mode
@@ -605,14 +619,14 @@ defineExpose({
     ref="collaborateSplitRef"
     class="desktop-panel-strong flex h-full min-h-0 overflow-hidden"
   >
-    <!-- 左侧会话列表 -->
+    <!-- 左侧任务列表 -->
     <div
       class="flex shrink-0 flex-col bg-[#f5f0e9]/80"
       :style="{ width: `${collaborateSidebarWidth}px` }"
     >
       <div class="border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex items-center gap-1.5">
-          <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Sessions</span>
+          <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Tasks</span>
           <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">+</NButton>
         </div>
         <NInput
@@ -643,7 +657,7 @@ defineExpose({
               <span>{{ formatTime(session.updatedAt) }}</span>
             </div>
           </button>
-          <NEmpty v-if="!filteredSessions.length" description="还没有会话" />
+          <NEmpty v-if="!filteredSessions.length" description="还没有任务" />
         </div>
       </NScrollbar>
     </div>
@@ -669,16 +683,16 @@ defineExpose({
       />
     </div>
 
-    <!-- 右侧：会话详情 + 消息流 -->
+    <!-- 右侧：任务详情 + 消息流 -->
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- 工具栏 -->
       <div class="border-b border-[var(--desktop-border)] px-3 py-2">
-        <!-- 会话标题与状态行 -->
+        <!-- 任务标题与状态行 -->
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
               <span class="truncate text-[12px] font-semibold text-stone-800">
-                {{ currentSession?.title || '本地智能体' }}
+                {{ currentSession?.title || '新任务' }}
               </span>
               <NTag size="small" :bordered="false" type="info">{{ selectedMode }}</NTag>
               <NTag v-if="currentResolvedModel" size="small" :bordered="false">
@@ -751,7 +765,7 @@ defineExpose({
         </div>
 
         <NAlert v-if="!modelCount" type="warning" class="mt-2" :show-icon="false">
-          当前无可用模型，请先到设置页配置 Provider 和模型。
+          当前没有可用的本地模型入口，请优先改用远程工作区任务流。
         </NAlert>
         <NAlert v-else-if="modelTestResult" :type="modelTestResult.ok ? 'success' : 'error'" class="mt-2" :show-icon="false">
           {{ modelTestResult.detail }}
@@ -764,7 +778,7 @@ defineExpose({
           <div class="space-y-3">
             <NEmpty
               v-if="!sessionMessages.length && !liveAssistantMessage && !loading"
-              description="从当前工作区开始一次共创会话"
+              :description="currentSession ? '继续当前任务' : '从当前工作区开始一个新任务'"
             />
             <div
               v-for="item in sessionMessages"
@@ -937,19 +951,18 @@ defineExpose({
         </div>
 
         <!-- 输入区 -->
-        <div class="border-t border-[var(--desktop-border)] px-3 py-2.5">
+      <div class="border-t border-[var(--desktop-border)] px-3 py-2.5">
           <div ref="composerFieldRef">
             <NInput
               v-model:value="composer"
               type="textarea"
-              :autosize="{ minRows: 2, maxRows: 6 }"
+              :autosize="{ minRows: 1, maxRows: 1 }"
               :placeholder="composerPlaceholder"
-              @keydown.meta.enter.prevent="submitRun"
-              @keydown.ctrl.enter.prevent="submitRun"
+              @keydown="handleComposerKeydown"
             />
           </div>
           <div class="mt-2 flex items-center justify-between gap-2">
-            <div class="text-[11px] text-[var(--desktop-soft)]">⌘↵ 发送</div>
+            <div class="text-[11px] text-[var(--desktop-soft)]">Enter 发送</div>
             <NSpace :size="6">
               <NButton v-if="canCancelRun" size="small" tertiary :loading="cancelling" @click="cancelRun">取消</NButton>
               <NButton
@@ -973,9 +986,9 @@ defineExpose({
       v-model:show="renameSessionVisible"
       preset="card"
       :style="{ width: '440px', maxWidth: 'calc(100vw - 32px)' }"
-      title="重命名会话"
+      title="重命名任务"
     >
-      <NInput v-model:value="renameSessionTitle" placeholder="输入新的会话名称" />
+      <NInput v-model:value="renameSessionTitle" placeholder="输入新的任务名称" />
       <template #footer>
         <div class="flex justify-end gap-2">
           <NButton @click="renameSessionVisible = false">取消</NButton>
@@ -986,8 +999,8 @@ defineExpose({
 
     <DesktopConfirmModal
       v-model:show="deleteSessionVisible"
-      title="删除当前会话"
-      message="会话消息、运行记录和产物索引都会被移除。"
+      title="删除当前任务"
+      message="任务消息、运行记录和产物索引都会被移除。"
       confirm-text="确认删除"
       danger
       @confirm="confirmDeleteSession"

@@ -952,7 +952,7 @@ Level 4 - 全屏错误（严重）：
 Cmd+,          打开设置
 Cmd+Shift+P    命令面板
 Cmd+K Cmd+S    快捷键设置
-Cmd+Shift+A    切换侧边栏可见性
+Cmd+B          切换侧边栏可见性
 Cmd+\\         切换右侧面板可见性
 Cmd+J          切换底部面板可见性
 Cmd+Shift+F    全局搜索

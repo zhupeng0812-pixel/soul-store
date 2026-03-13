@@ -50,6 +50,7 @@ import {
   buildRemoteChatSessionListItems,
   formatRemoteChatSessionTokens,
 } from '../utils/remote-chat-session-list.mjs'
+import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 
 const props = defineProps<{
   workspace: DesktopWorkspace
@@ -150,6 +151,7 @@ const remoteSessions = ref<Array<{
 const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
+const draftingNewSession = ref(false)
 const loadedMessageSessionKey = ref('')
 const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
@@ -335,7 +337,7 @@ const currentModelIndicator = computed(() => {
   }
   return {
     label: '未选择模型',
-    title: '当前会话还未选择模型',
+    title: '当前任务还未选择模型',
   }
 })
 
@@ -550,7 +552,15 @@ function toCachedRemoteSession(session: DesktopSession) {
 }
 
 function setCurrentSessionKeySilently(sessionKey: string) {
-  if (currentSessionKey.value === sessionKey) return
+  if (currentSessionKey.value === sessionKey) {
+    if (sessionKey) {
+      draftingNewSession.value = false
+    }
+    return
+  }
+  if (sessionKey) {
+    draftingNewSession.value = false
+  }
   ignoreNextSessionWatch = true
   currentSessionKey.value = sessionKey
 }
@@ -567,9 +577,11 @@ async function hydrateFromLocalCache() {
 
   const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, cachedSessions)
   const currentExists = cachedSessions.some((item) => item.backendSessionKey === currentSessionKey.value)
-  const nextSessionKey =
-    (currentExists ? currentSessionKey.value : restoredKey || cachedSessions[0]?.backendSessionKey || '') ||
-    ''
+  const nextSessionKey = draftingNewSession.value
+    ? ''
+    : currentExists
+      ? currentSessionKey.value
+      : restoredKey || cachedSessions[0]?.backendSessionKey || ''
 
   setCurrentSessionKeySilently(nextSessionKey)
 
@@ -667,25 +679,44 @@ function focusComposer() {
 async function handleMessageViewportClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
   const copyButton = target?.closest<HTMLButtonElement>('[data-copy-code="true"]')
-  if (!copyButton) return
-  event.preventDefault()
-  event.stopPropagation()
-  const code = copyButton.parentElement?.querySelector('code')?.textContent || ''
-  if (!code) return
-  if (!window.navigator?.clipboard?.writeText) {
-    message.error('当前环境不支持复制代码')
+  if (copyButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    const code = copyButton.parentElement?.querySelector('code')?.textContent || ''
+    if (!code) return
+    if (!window.navigator?.clipboard?.writeText) {
+      message.error('当前环境不支持复制代码')
+      return
+    }
+    try {
+      await window.navigator.clipboard.writeText(code)
+      const originalLabel = copyButton.dataset.originalLabel || copyButton.textContent || '复制'
+      copyButton.dataset.originalLabel = originalLabel
+      copyButton.textContent = '已复制'
+      window.setTimeout(() => {
+        copyButton.textContent = copyButton.dataset.originalLabel || originalLabel
+      }, 1500)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '复制代码失败')
+    }
     return
   }
+
+  const anchor = target?.closest<HTMLAnchorElement>('a[href]')
+  if (!anchor) return
+
+  event.preventDefault()
+  event.stopPropagation()
+  const targetUrl = normalizeSafeExternalUrl(anchor.getAttribute('href'), window.location.href)
+  if (!targetUrl) {
+    message.warning('只允许打开 http / https 外部链接')
+    return
+  }
+
   try {
-    await window.navigator.clipboard.writeText(code)
-    const originalLabel = copyButton.dataset.originalLabel || copyButton.textContent || '复制'
-    copyButton.dataset.originalLabel = originalLabel
-    copyButton.textContent = '已复制'
-    window.setTimeout(() => {
-      copyButton.textContent = copyButton.dataset.originalLabel || originalLabel
-    }, 1500)
+    await desktopApi.app.openExternal(targetUrl)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '复制代码失败')
+    message.error(error instanceof Error ? error.message : '打开外部链接失败')
   }
 }
 
@@ -1295,6 +1326,9 @@ function moveSlashHighlight(offset: number) {
 }
 
 function handleComposerKeydown(event: KeyboardEvent) {
+  if (event.isComposing) {
+    return
+  }
   if (slashOpen.value) {
     if (event.key === 'ArrowDown' && slashSuggestions.value.length) {
       skipNextMentionCursorSync = true
@@ -1707,12 +1741,14 @@ async function loadRemoteSessions() {
 
   const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, localSessions.value)
   const remoteSessionKeys = remoteSessions.value.map((item) => item.sessionKey)
-  const nextSessionKey = resolveRemoteSessionKeyAfterRefresh({
-    currentSessionKey: currentSessionKey.value,
-    restoredSessionKey: restoredKey,
-    remoteSessionKeys,
-    preserveMissingCurrentSession: shouldPreserveCurrentSessionOnRefresh(remoteSessionKeys),
-  })
+  const nextSessionKey = draftingNewSession.value
+    ? ''
+    : resolveRemoteSessionKeyAfterRefresh({
+        currentSessionKey: currentSessionKey.value,
+        restoredSessionKey: restoredKey,
+        remoteSessionKeys,
+        preserveMissingCurrentSession: shouldPreserveCurrentSessionOnRefresh(remoteSessionKeys),
+      })
   if (nextSessionKey !== currentSessionKey.value) {
     setCurrentSessionKeySilently(nextSessionKey)
   }
@@ -2181,6 +2217,7 @@ async function sendMessage(options?: {
     if (slashSelectedModel) {
       currentModelFullName.value = slashSelectedModel
     }
+    draftingNewSession.value = false
     setCurrentSessionKeySilently(result.sessionKey)
     attachRemoteReplyPerfMessage(result.messageId)
     if (result.sessionKey !== sessionKey) {
@@ -2226,6 +2263,7 @@ async function sendMessage(options?: {
 }
 
 function startNewSession() {
+  draftingNewSession.value = true
   finishReplyWait()
   remoteReplyPerfTrace = null
   setCurrentSessionKeySilently('')
@@ -2267,6 +2305,7 @@ async function openSession(sessionId: string | null) {
   }
 
   if (!nextSessionKey) return
+  draftingNewSession.value = false
   currentSessionKey.value = nextSessionKey
 }
 
@@ -2410,9 +2449,9 @@ async function submitInlineRename() {
     )
     await loadRemoteSessions()
     cancelInlineRename()
-    message.success('远程会话标题已更新')
+    message.success('远程任务标题已更新')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '更新远程会话标题失败')
+    message.error(error instanceof Error ? error.message : '更新远程任务标题失败')
   } finally {
     renamingSession.value = false
   }
@@ -2427,11 +2466,11 @@ async function confirmDeleteSession() {
       currentSessionKey.value,
     )
     deleteSessionVisible.value = false
-    startNewSession()
-    await loadRemoteSessions()
-    message.success('远程会话已删除')
+    draftingNewSession.value = false
+    await refresh()
+    message.success('远程任务已删除')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '删除远程会话失败')
+    message.error(error instanceof Error ? error.message : '删除远程任务失败')
   } finally {
     deletingSession.value = false
   }
@@ -2447,7 +2486,7 @@ async function exportChatTranscript(format: ChatExportFormat) {
   if (!targetDir) return
 
   const exportedAt = new Date()
-  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Chat'
+  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Tasks'
   const sessionKey = currentSessionKey.value || 'session'
   const filename = buildRemoteChatExportFilename({
     sessionKey,
@@ -2470,9 +2509,9 @@ async function exportChatTranscript(format: ChatExportFormat) {
 
   try {
     const result = await desktopApi.app.writeTextFile(targetDir, filename, content)
-    message.success(`聊天记录已导出到 ${result.savedTo}`)
+    message.success(`任务记录已导出到 ${result.savedTo}`)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '导出聊天记录失败')
+    message.error(error instanceof Error ? error.message : '导出任务记录失败')
   }
 }
 
@@ -2483,12 +2522,12 @@ function handleChatExportSelect(key: string | number) {
 }
 
 function buildSelectedMessagesMarkdown() {
-  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Chat'
+  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Tasks'
   const sessionKey = currentSessionKey.value || 'session'
   return exportRemoteChatAsMarkdown(selectedMessages.value, {
     workspaceName,
     sessionKey,
-    title: `聊天分享：${workspaceName}`,
+    title: `任务分享：${workspaceName}`,
   })
 }
 
@@ -2515,7 +2554,7 @@ async function downloadSelectedMessages() {
     sessionKey: currentSessionKey.value || 'session',
     exportedAt,
     extension: 'md',
-  }).replace(/^chat-/, 'chat-share-')
+  }).replace(/^task-/, 'task-share-')
 
   try {
     const result = await desktopApi.app.writeTextFile(
@@ -2531,22 +2570,22 @@ async function downloadSelectedMessages() {
 
 async function exportHandoff() {
   if (!currentLocalSession.value) {
-    message.error('当前远程会话尚未同步到本地索引，先刷新一次消息')
+    message.error('当前远程任务尚未同步到本地索引，先刷新一次消息')
     return
   }
   const summary =
     chatMessages.value
       .filter((item) => item.role === 'assistant')
-      .slice(-1)[0]?.content || '远程会话交接摘要'
+      .slice(-1)[0]?.content || '远程任务交接摘要'
   const result = await desktopApi.handoff.export({
     workspaceId: props.workspace.workspaceId,
     sessionId: currentLocalSession.value.sessionId,
-    title: currentLocalSession.value.title || '远程会话交接',
+    title: currentLocalSession.value.title || '远程任务交接',
     summary,
     nextSteps: [
       '确认远程实例当前状态是否稳定。',
-      '检查本次会话涉及的远程文件是否已保存。',
-      '如需继续执行，请在同一远程会话中继续。',
+      '检查本次任务涉及的远程文件是否已保存。',
+      '如需继续执行，请在同一远程任务中继续。',
     ],
     messageIds: chatMessages.value.map((item) => item.messageId),
     artifactIds: [],
@@ -2632,6 +2671,9 @@ watch(
   (sessionKey) => {
     if (ignoreNextSessionWatch) {
       ignoreNextSessionWatch = false
+      if (sessionKey) {
+        draftingNewSession.value = false
+      }
       syncSelectedSession()
       if (!sessionKey) {
         finishReplyWait()
@@ -2645,6 +2687,9 @@ watch(
         desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
       }
       return
+    }
+    if (sessionKey) {
+      draftingNewSession.value = false
     }
     syncSelectedSession()
     if (editingSessionKey.value && editingSessionKey.value !== sessionKey) {
@@ -2689,6 +2734,7 @@ watch(
 watch(
   () => props.workspace.workspaceId,
   () => {
+    draftingNewSession.value = false
     setCurrentSessionKeySilently('')
     remoteSessions.value = []
     localSessions.value = []
@@ -2768,7 +2814,7 @@ defineExpose({
     <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5">
-          <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Chat</span>
+          <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Tasks</span>
           <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">{{ workspace.shellName || workspace.name }}</span>
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
@@ -2800,7 +2846,7 @@ defineExpose({
                 quaternary
                 circle
                 :disabled="chatMessages.length === 0"
-                title="导出聊天记录"
+                title="导出任务记录"
               >
                 <template #icon>
                   <DesktopIcon name="download" :size="14" />
@@ -2808,7 +2854,7 @@ defineExpose({
               </NButton>
             </NDropdown>
           </template>
-          导出聊天记录
+          导出任务记录
         </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
@@ -2870,7 +2916,7 @@ defineExpose({
         :style="{ width: `${collaborateSidebarWidth}px` }"
       >
         <div class="flex items-center justify-between px-3 py-3">
-          <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">会话</div>
+          <div class="text-xs font-medium uppercase tracking-[0.22em] text-[var(--desktop-soft)]">任务</div>
         </div>
         <div class="desktop-scrollbar flex-1 overflow-y-auto px-2 pb-2">
           <template v-for="item in sessionListItems" :key="item.key">
@@ -2915,7 +2961,7 @@ defineExpose({
                   v-if="item.session.sessionKey === currentSessionKey"
                   type="button"
                   class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition hover:bg-rose-50 hover:text-rose-600"
-                  title="删除会话"
+                  title="删除任务"
                   @click.stop="openDeleteSession(item.session.sessionKey)"
                 >
                   <DesktopIcon name="trash" :size="14" />
@@ -2929,7 +2975,7 @@ defineExpose({
               </div>
             </div>
           </template>
-          <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程会话" />
+          <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程任务" />
         </div>
         <div class="flex items-center gap-1 border-t border-[var(--desktop-border)] px-3 py-2">
           <NTooltip trigger="hover">
@@ -2939,7 +2985,7 @@ defineExpose({
                 quaternary
                 circle
                 :disabled="!cloudSession?.loggedIn"
-                title="新建会话"
+                title="新建任务"
                 @click="startNewSession"
               >
                 <template #icon>
@@ -2947,7 +2993,7 @@ defineExpose({
                 </template>
               </NButton>
             </template>
-            新建会话
+            新建任务
           </NTooltip>
           <NTooltip trigger="hover">
             <template #trigger>
@@ -2957,7 +3003,7 @@ defineExpose({
                 circle
                 :disabled="!cloudSession?.loggedIn"
                 :loading="refreshing || loading"
-                title="刷新会话"
+                title="刷新任务"
                 @click="refresh"
               >
                 <template #icon>
@@ -2965,7 +3011,7 @@ defineExpose({
                 </template>
               </NButton>
             </template>
-            刷新会话
+            刷新任务
           </NTooltip>
         </div>
       </div>
@@ -3012,7 +3058,7 @@ defineExpose({
             </div>
             <NEmpty
               v-if="!chatMessages.length && !liveRemoteReply"
-              description="发送一条消息开始远程协作"
+              :description="currentSessionKey ? '继续当前任务' : '发送一条消息开始新任务'"
               class="mt-10"
             />
             <div
@@ -3173,7 +3219,7 @@ defineExpose({
             >
               <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
                 <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                  Slash Commands
+                  Task Commands
                 </div>
                 <div class="text-xs text-[var(--desktop-soft)]">
                   {{ slashScope === 'model' ? '当前实例模型' : '当前远程实例' }}
@@ -3368,7 +3414,7 @@ defineExpose({
             <NInput
               v-model:value="composer"
               type="textarea"
-              :autosize="{ minRows: 2, maxRows: 5 }"
+              :autosize="{ minRows: 1, maxRows: 1 }"
               placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
               @keydown="handleComposerKeydown"
               @keyup="handleComposerCursorChange"
@@ -3422,8 +3468,8 @@ defineExpose({
 
     <DesktopConfirmModal
       v-model:show="deleteSessionVisible"
-      title="删除远程会话"
-      message="删除后将移除当前远程会话索引，无法在桌面端继续恢复。"
+      title="删除远程任务"
+      message="删除后将移除当前远程任务索引，无法在桌面端继续恢复。"
       confirm-text="确认删除"
       danger
       @confirm="confirmDeleteSession"

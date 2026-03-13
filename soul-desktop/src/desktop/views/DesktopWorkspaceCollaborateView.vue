@@ -128,8 +128,8 @@ onMounted(() => {
     },
     {
       id: 'workspace.start-session',
-      title: '开始新会话',
-      description: '创建或切换到新的会话',
+      title: '开始新任务',
+      description: '创建或切换到新的任务',
       scope: 'workspace',
       when: ({ routeName }) => routeName === 'DesktopWorkspace' && Boolean(assistantPanelRef.value),
       run: async () => {
@@ -139,7 +139,7 @@ onMounted(() => {
     {
       id: 'workspace.refresh-collaborate-view',
       title: '刷新协作区',
-      description: '刷新当前协作区会话和消息状态',
+      description: '刷新当前协作区任务和消息状态',
       scope: 'workspace',
       defaultShortcut: 'F5',
       when: ({ routeName, isTextInput }) =>

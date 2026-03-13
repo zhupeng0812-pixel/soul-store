@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NAlert, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { desktopFeedbackCopy } from '../copy/feedback'
 import { useDesktopCommands } from '../commands/command-context'
 import { DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST } from '../commands/command-events'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
@@ -169,7 +170,8 @@ async function loadRemoteWorkspaces() {
     remoteWorkspaces.value = await desktopApi.cloud.listRemoteWorkspaces()
   } catch (error) {
     remoteWorkspaces.value = []
-    remoteErrorMessage.value = normalizeDesktopErrorMessage(error) || '加载远程工作区失败'
+    remoteErrorMessage.value =
+      normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.remoteListLoadFailed
   } finally {
     remoteLoading.value = false
   }
@@ -197,18 +199,21 @@ async function loadRemoteRequests() {
     )
     const latestFulfilled = fulfilled[0]
     if (latestFulfilled) {
-      message.success(`远程实例已创建完成：${latestFulfilled.name}`)
+      message.success(desktopFeedbackCopy.workspaces.requestCreatedDone(latestFulfilled.name))
     }
     const latestFailed = failed[0]
     if (latestFailed) {
-      message.error(latestFailed.failureReason || `远程实例创建失败：${latestFailed.name}`)
+      message.error(
+        latestFailed.failureReason
+          || desktopFeedbackCopy.workspaces.requestCreatedFailed(latestFailed.name),
+      )
     }
   } catch (error) {
     remoteRequests.value = []
     const detail = normalizeDesktopErrorMessage(error)
     remoteRequestErrorMessage.value = isRecoverableRemoteRequestListError(detail)
       ? ''
-      : detail || '加载远程申请记录失败'
+      : detail || desktopFeedbackCopy.workspaces.remoteRequestListLoadFailed
   } finally {
     scheduleRemoteRequestPolling()
   }
@@ -253,7 +258,7 @@ function consumePendingRemoteWorkspaceRequest() {
 function handleRemoteRequestCreated(request: DesktopRemoteInstanceRequest) {
   requestRemoteWorkspaceVisible.value = false
   remoteRequests.value = [request, ...remoteRequests.value.filter((item) => item.id !== request.id)].slice(0, 8)
-  message.success('已提交远程实例申请')
+  message.success(desktopFeedbackCopy.workspaces.requestCreated)
   void refreshRemoteSection()
 }
 
@@ -289,10 +294,10 @@ async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
         ? nextSummary
         : item,
     )
-    message.success('远程实例已提交重启')
+    message.success(desktopFeedbackCopy.workspaces.remoteRestarted)
     await refreshRemoteSection()
   } catch (error) {
-    message.error(normalizeDesktopErrorMessage(error) || '重启远程实例失败')
+    message.error(normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.remoteRestartFailed)
   } finally {
     restartingRemoteWorkspaceId.value = null
   }
@@ -308,11 +313,11 @@ async function removeRemoteWorkspace() {
     remoteWorkspaces.value = remoteWorkspaces.value.filter(
       (item) => normalizeRemoteInstanceId(item.workspace.remoteInstanceId) !== normalizedInstanceId,
     )
-    message.success('远程实例已删除')
+    message.success(desktopFeedbackCopy.workspaces.remoteDeleted)
     deletingRemoteWorkspace.value = null
     await refreshRemoteSection()
   } catch (error) {
-    message.error(normalizeDesktopErrorMessage(error) || '删除远程实例失败')
+    message.error(normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.remoteDeleteFailed)
   } finally {
     deletingRemoteWorkspaceId.value = null
   }
@@ -323,10 +328,10 @@ async function retryRemoteRequest(request: DesktopRemoteInstanceRequest) {
   try {
     const nextRequest = await desktopApi.cloud.retryRemoteInstanceRequest(request.id)
     remoteRequests.value = [nextRequest, ...remoteRequests.value.filter((item) => item.id !== request.id)].slice(0, 8)
-    message.info('已重新提交远程实例申请')
+    message.info(desktopFeedbackCopy.workspaces.requestRetried)
     await refreshRemoteSection()
   } catch (error) {
-    message.error(normalizeDesktopErrorMessage(error) || '重新申请远程实例失败')
+    message.error(normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.requestRetryFailed)
   } finally {
     retryingRemoteRequestId.value = null
   }
@@ -344,11 +349,11 @@ async function removeRemoteRequest() {
         (item) => normalizeRemoteInstanceId(item.workspace.remoteInstanceId) !== normalizedInstanceId,
       )
     }
-    message.success('已删除远程实例申请')
+    message.success(desktopFeedbackCopy.workspaces.requestDeleted)
     deletingRemoteRequest.value = null
     await refreshRemoteSection()
   } catch (error) {
-    message.error(normalizeDesktopErrorMessage(error) || '删除远程实例申请失败')
+    message.error(normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.requestDeleteFailed)
   } finally {
     deletingRemoteRequestId.value = null
   }
@@ -409,7 +414,7 @@ onBeforeUnmount(() => {
         </NAlert>
 
         <div v-if="!cloudSession?.loggedIn" class="flex min-h-0 flex-1 items-center justify-center">
-          <NEmpty description="登录云端账号后，这里会展示远程申请进度和可用的远程工作区。" />
+          <NEmpty :description="desktopFeedbackCopy.workspaces.loggedOutEmpty" />
         </div>
 
         <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
@@ -444,7 +449,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-else class="flex min-h-0 flex-1 items-center justify-center">
-            <NEmpty description="当前账号还没有远程申请或可用的远程工作区。" />
+            <NEmpty :description="desktopFeedbackCopy.workspaces.noEntriesEmpty" />
           </div>
         </NSpin>
       </section>
@@ -464,7 +469,7 @@ onBeforeUnmount(() => {
     <DesktopConfirmModal
       :show="!!deletingRemoteRequest"
       title="删除远程申请"
-      message="删除后会清理这次失败/取消的申请记录，并尝试移除它关联的半成品远程实例。"
+      :message="desktopFeedbackCopy.workspaces.requestDeleteMessage"
       confirm-text="确认删除"
       danger
       @update:show="(value) => { if (!value) deletingRemoteRequest = null }"
@@ -473,7 +478,7 @@ onBeforeUnmount(() => {
     <DesktopConfirmModal
       :show="!!deletingRemoteWorkspace"
       title="删除远程实例"
-      message="这会删除云端远程实例，并移除桌面端保存的远程工作区索引。"
+      :message="desktopFeedbackCopy.workspaces.remoteDeleteMessage"
       confirm-text="确认删除"
       danger
       @update:show="(value) => { if (!value) deletingRemoteWorkspace = null }"

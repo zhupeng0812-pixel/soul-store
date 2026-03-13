@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Marked } from 'marked'
 import { NButton, NEmpty, NModal, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
@@ -129,6 +130,27 @@ async function openMediaFullscreen() {
 
 function retryLoadFile() {
   loadFile().catch(() => {})
+}
+
+async function handleMarkdownPreviewClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  const anchor = target?.closest<HTMLAnchorElement>('a[href]')
+  if (!anchor) return
+
+  event.preventDefault()
+  event.stopPropagation()
+
+  const targetUrl = normalizeSafeExternalUrl(anchor.getAttribute('href'), window.location.href)
+  if (!targetUrl) {
+    message.warning('只允许打开 http / https 外部链接')
+    return
+  }
+
+  try {
+    await desktopApi.app.openExternal(targetUrl)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '打开外部链接失败')
+  }
 }
 
 watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
@@ -284,7 +306,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
                 @update:model-value="handleDraftUpdate"
               />
             </div>
-            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
+            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4" @click="handleMarkdownPreviewClick">
               <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
             </div>

@@ -22,17 +22,17 @@ export function exportRemoteChatAsMarkdown(
   options = {},
 ) {
   const {
-    workspaceName = 'Remote Chat',
+    workspaceName = 'Remote Tasks',
     sessionKey = 'session',
     exportedAt = new Date(),
     includeHeader = true,
-    title = `对话记录：${workspaceName}`,
+    title = `任务记录：${workspaceName}`,
   } = options
 
   const parts = []
   if (includeHeader) {
     parts.push(`# ${title}`)
-    parts.push(`会话：${sessionKey}`)
+    parts.push(`任务：${sessionKey}`)
     parts.push(`导出时间：${formatTime(exportedAt, 'full')}`)
     parts.push('')
     parts.push('---')
@@ -69,7 +69,7 @@ export function exportRemoteChatAsJson(
 ) {
   const payload = {
     workspace_id: options.workspaceId ?? null,
-    workspace_name: options.workspaceName ?? 'Remote Chat',
+    workspace_name: options.workspaceName ?? 'Remote Tasks',
     remote_instance_id: options.remoteInstanceId ?? null,
     session_key: options.sessionKey ?? null,
     exported_at: new Date().toISOString(),
@@ -93,5 +93,5 @@ export function buildRemoteChatExportFilename({
     .replace(/\s+/g, '-')
     .slice(0, 80) || 'session'
   const normalizedExtension = String(extension || 'txt').replace(/^\.+/, '') || 'txt'
-  return `chat-${normalizedSession}-${stamp}.${normalizedExtension}`
+  return `task-${normalizedSession}-${stamp}.${normalizedExtension}`
 }

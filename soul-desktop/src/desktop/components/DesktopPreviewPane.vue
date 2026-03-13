@@ -2,6 +2,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NEmpty, NModal, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { Marked } from 'marked'
+import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
+import { desktopApi } from '../api/desktop'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopEditorTab, DesktopFileContent, DesktopFileEntry, DesktopWorkspaceViewState } from '../types'
 import {
@@ -148,6 +150,27 @@ async function revealExternally() {
 async function openMediaFullscreen() {
   if (!isVideoPreview.value) return
   await mediaPlayerRef.value?.requestFullscreen()
+}
+
+async function handleMarkdownPreviewClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  const anchor = target?.closest<HTMLAnchorElement>('a[href]')
+  if (!anchor) return
+
+  event.preventDefault()
+  event.stopPropagation()
+
+  const targetUrl = normalizeSafeExternalUrl(anchor.getAttribute('href'), window.location.href)
+  if (!targetUrl) {
+    message.warning('只允许打开 http / https 外部链接')
+    return
+  }
+
+  try {
+    await desktopApi.app.openExternal(targetUrl)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '打开外部链接失败')
+  }
 }
 
 function retryCurrentFile() {
@@ -314,7 +337,7 @@ watch(
                 @update:model-value="handleDraftChange"
               />
             </div>
-            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4">
+            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-4" @click="handleMarkdownPreviewClick">
               <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ activeTab?.draft }}</pre>
             </div>

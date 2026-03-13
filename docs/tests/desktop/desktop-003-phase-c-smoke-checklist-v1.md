@@ -53,7 +53,7 @@ related_docs:
 ### 2.4 全局快捷键
 - [ ] `Cmd/Ctrl+,` 打开设置页
 - [ ] `Cmd/Ctrl+Shift+F` 打开搜索入口
-- [ ] `Cmd/Ctrl+Shift+A` 切换侧边栏显隐
+- [ ] `Cmd/Ctrl+B` 切换侧边栏显隐
 - [ ] `Cmd/Ctrl+Shift+N` 可触发远程实例申请入口
 
 ### 2.5 工作区面板切换

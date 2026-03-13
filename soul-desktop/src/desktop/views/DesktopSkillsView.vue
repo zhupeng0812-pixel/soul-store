@@ -13,6 +13,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import { useDesktopCommands } from '../commands/command-context'
 import {
   DESKTOP_SKILLS_SEARCH_REQUEST,
@@ -86,6 +87,7 @@ const pendingSkillsSearchStorageKey = 'soul-desktop.skills.pending-search-query'
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
+const skillsFeedback = desktopFeedbackCopy.skills
 
 const categoryLabel: Record<string, string> = {
   tool: '工具',
@@ -462,6 +464,30 @@ const currentViewEmptyDescription = computed(() =>
     : catalogEmptyDescription.value,
 )
 
+const unifiedCatalogEmptyDescription = computed(() => {
+  if (!selectedWorkspaceSummary.value) return desktopFeedbackCopy.skills.catalogNeedTarget
+  if (!runtimeSnapshot.value?.rootExists) return desktopFeedbackCopy.skills.rootMissing(runtimeRoot.value)
+  if (!filteredCatalogEntries.value.length && (searchQuery.value || selectedCategory.value)) {
+    return desktopFeedbackCopy.skills.filterNoCatalog
+  }
+  return desktopFeedbackCopy.skills.emptyCatalog
+})
+
+const unifiedInstalledEmptyDescription = computed(() => {
+  if (!selectedWorkspaceSummary.value) return desktopFeedbackCopy.skills.installedNeedTarget
+  if (!runtimeSnapshot.value?.rootExists) return desktopFeedbackCopy.skills.rootMissing(runtimeRoot.value)
+  if (!filteredInstalledEntries.value.length && (searchQuery.value || selectedCategory.value)) {
+    return desktopFeedbackCopy.skills.filterNoInstalled
+  }
+  return desktopFeedbackCopy.skills.emptyInstalled
+})
+
+const unifiedCurrentViewEmptyDescription = computed(() =>
+  activeView.value === 'installed'
+    ? unifiedInstalledEmptyDescription.value
+    : unifiedCatalogEmptyDescription.value,
+)
+
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
 
 useDesktopTitlebarActions(() => [
@@ -546,7 +572,7 @@ async function load() {
       instanceSkillCatalog.value = []
     }
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '加载技能中心失败')
+    message.error(resolveDesktopFeedbackMessage(error, skillsFeedback.loadFailed))
   } finally {
     ready.value = true
     loading.value = false
@@ -614,9 +640,9 @@ async function handleToggleEnabled(item: RuntimeSkillCardEntry) {
       { enabled: nextEnabled },
     )
     await loadTargetSkills(selectedInstanceId.value)
-    message.success(nextEnabled ? '配置已写入，需重启实例才能确保生效' : '停用配置已写入，需重启实例才能确保生效')
+    message.success(nextEnabled ? skillsFeedback.toggleEnabledApplied : skillsFeedback.toggleDisabledApplied)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '更新技能状态失败')
+    message.error(resolveDesktopFeedbackMessage(error, skillsFeedback.toggleFailed))
   } finally {
     togglingSkillKey.value = null
   }
@@ -625,7 +651,7 @@ async function handleToggleEnabled(item: RuntimeSkillCardEntry) {
 async function handleInstallSkill(item: RuntimeSkillCardEntry) {
   if (item.platformInstall || item.enabled) return
   if (!runtimeSnapshot.value?.configLoaded) {
-    message.warning(runtimeSnapshot.value?.configError || 'openclaw.json 未就绪，暂时无法启用技能')
+    message.warning(runtimeSnapshot.value?.configError || skillsFeedback.runtimeConfigNotReady)
     return
   }
   if (!selectedInstanceId.value) return
@@ -635,11 +661,11 @@ async function handleInstallSkill(item: RuntimeSkillCardEntry) {
       enabled: true,
     })
     await loadTargetSkills(selectedInstanceId.value)
-    message.success('配置已写入，需重启实例才能确保生效')
+    message.success(skillsFeedback.toggleEnabledApplied)
   } catch (error) {
-    const detail = error instanceof Error ? error.message : '启用技能失败'
+    const detail = resolveDesktopFeedbackMessage(error, skillsFeedback.installFailed)
     if (detail.includes("No handler registered for 'desktop:cloud:update-runtime-skill'")) {
-      message.error('当前 Electron 主进程还是旧版本，请重启桌面应用后再试')
+      message.error(skillsFeedback.legacyElectron)
     } else {
       message.error(detail)
     }
@@ -662,7 +688,7 @@ async function saveConfig() {
   try {
     nextConfig = JSON.parse(editingConfig.value || '{}')
   } catch {
-    message.error('JSON 解析失败，请检查格式')
+    message.error(skillsFeedback.jsonParseFailed)
     return
   }
 
@@ -672,10 +698,10 @@ async function saveConfig() {
       config: nextConfig,
     })
     await loadTargetSkills(selectedInstanceId.value)
-    message.success('配置已保存')
+    message.success(skillsFeedback.configSaved)
     editingSkill.value = null
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '保存配置失败')
+    message.error(resolveDesktopFeedbackMessage(error, skillsFeedback.configSaveFailed))
   } finally {
     savingConfigSkillId.value = null
   }
@@ -700,10 +726,10 @@ async function confirmUninstall() {
       uninstallingSkill.value.install.skillId,
     )
     await loadTargetSkills(selectedInstanceId.value)
-    message.success('平台安装记录已移除')
+    message.success(skillsFeedback.platformRecordRemoved)
     uninstallingSkill.value = null
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '移除平台安装记录失败')
+    message.error(resolveDesktopFeedbackMessage(error, skillsFeedback.platformRecordRemoveFailed))
   }
 }
 
@@ -714,7 +740,7 @@ watch(selectedInstanceId, async (value, oldValue) => {
   try {
     await loadTargetSkills(normalized)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '加载实例技能失败')
+    message.error(resolveDesktopFeedbackMessage(error, skillsFeedback.loadInstanceFailed))
   }
 })
 
@@ -927,14 +953,13 @@ onBeforeUnmount(() => {
               <NSpin :show="loading || targetLoading" class="skills-list-spin block h-full">
                 <div v-if="!isLoggedIn" class="flex h-full min-h-[360px] items-center justify-center">
                   <div class="desktop-panel-muted max-w-[520px] px-6 py-8 text-center">
-                    <div class="text-[34px] opacity-60">🔐</div>
-                    <div class="mt-3 text-[18px] font-semibold text-slate-900">登录后查看实例技能</div>
+                    <div class="text-[34px] opacity-60">馃攼</div>
+                    <div class="mt-3 text-[18px] font-semibold text-slate-900">{{ skillsFeedback.loginTitle }}</div>
                     <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
-                      登录后可以直接查看远程实例 <code>/app/skills</code> 中的全部技能；技能目录存在
-                      即视为已安装，是否启用按当前配置展示。
+                      {{ skillsFeedback.loginDescription }}
                     </div>
                     <NButton class="mt-5" type="primary" strong @click="router.push('/desktop/login')">
-                      去登录
+                      {{ skillsFeedback.loginAction }}
                     </NButton>
                   </div>
                 </div>
@@ -1010,7 +1035,7 @@ onBeforeUnmount(() => {
                   <NEmpty
                     v-if="currentViewEntries.length === 0 && filteredMismatches.length === 0"
                     class="mt-14"
-                    :description="currentViewEmptyDescription"
+                    :description="unifiedCurrentViewEmptyDescription"
                   />
 
                   <div

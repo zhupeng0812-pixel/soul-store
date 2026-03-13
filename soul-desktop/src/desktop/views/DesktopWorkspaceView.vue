@@ -5,6 +5,7 @@ import { NAlert, NButton, NEmpty, NSpin } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
+import { desktopFeedbackCopy } from '../copy/feedback'
 import type {
   DesktopFileEntry,
   DesktopRemoteWorkspaceSummary,
@@ -144,7 +145,8 @@ async function hydrateRemoteWorkspaceSummary(
   } catch (error) {
     if (requestToken !== loadWorkspaceToken) return
     if (workspace.value?.workspaceId !== targetWorkspace.workspaceId) return
-    const detail = normalizeDesktopErrorMessage(error) || '远程工作区校验失败'
+    const detail =
+      normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspace.remoteValidateFailed
     if (isFatalRemoteWorkspaceError(detail)) {
       remoteFatalError.value = detail
     } else {
@@ -198,7 +200,8 @@ async function refreshRemoteWorkspace() {
     remoteFatalError.value = matched ? null : '远程资源不存在或当前账号不可见'
     remoteWarning.value = null
   } catch (error) {
-    const detail = normalizeDesktopErrorMessage(error) || '刷新远程工作区失败'
+    const detail =
+      normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspace.remoteRefreshFailed
     if (isFatalRemoteWorkspaceError(detail)) {
       remoteFatalError.value = detail
     } else {
@@ -307,7 +310,7 @@ onBeforeUnmount(() => {
     v-if="loading && !workspace"
     class="flex h-full min-h-0 items-center justify-center"
   >
-    <NSpin size="large" />
+    <NSpin size="large" :description="desktopFeedbackCopy.workspace.loading" />
   </div>
 
   <div v-else-if="workspace" class="flex h-full min-h-0 flex-col overflow-hidden">
@@ -320,18 +323,22 @@ onBeforeUnmount(() => {
       class="desktop-panel-strong mx-4 mb-4 flex min-h-0 flex-1 flex-col items-start justify-center gap-4 p-6"
     >
       <div class="desktop-kicker">Runtime Access</div>
-      <div class="text-lg font-semibold tracking-[-0.03em]">当前工作区运行时不可访问</div>
+      <div class="text-lg font-semibold tracking-[-0.03em]">
+        {{ desktopFeedbackCopy.workspace.remoteAccessUnavailable }}
+      </div>
       <div class="max-w-xl text-sm leading-7 text-[var(--desktop-muted)]">
         {{ remoteFatalError }}
       </div>
       <div class="flex gap-2">
-        <NButton tertiary @click="router.push('/desktop/workspaces')">返回工作区列表</NButton>
+        <NButton tertiary @click="router.push('/desktop/workspaces')">
+          {{ desktopFeedbackCopy.workspace.backToList }}
+        </NButton>
         <NButton
           type="primary"
           strong
           @click="router.push({ path: '/desktop/login', query: { redirect: route.fullPath } })"
         >
-          去登录页
+          {{ desktopFeedbackCopy.workspace.goToLogin }}
         </NButton>
       </div>
     </div>
@@ -342,6 +349,6 @@ onBeforeUnmount(() => {
   </div>
 
   <div v-else class="flex h-full min-h-0 items-center justify-center">
-    <NEmpty description="工作区不存在或已被移除" />
+    <NEmpty :description="desktopFeedbackCopy.workspace.missing" />
   </div>
 </template>

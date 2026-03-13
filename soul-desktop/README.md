@@ -1,49 +1,144 @@
 # Soul Desktop
 
-独立的桌面端客户端项目，不再依赖 `soul-ui` 的应用壳。
+Soul Desktop 是独立的 Electron 桌面端客户端，当前主线已经收口为一套可用的 workbench：
 
-## 开发
+- `Home`：最近工作区、快捷入口、状态概览
+- `Workspaces`：远程实例申请、远程工作区列表、实例管理
+- `Workspace`：协作、文件、运行时三块主面板
+- `Skills`：查看远程实例 `/app/skills` 并执行启用、安装、配置
+- `Settings`：账号与云端、本地工作区、Runtime / 模型、诊断与更新、关于
+
+## 开发启动
 
 ```bash
 cd soul-desktop
 npm install
+```
+
+常规开发：
+
+```bash
 npm run desktop:dev
 ```
 
-Windows 开发环境更稳定的方式是走下面这个启动脚本。它会等到 Vite 页面真正可访问后再启动 Electron，并把日志写到 `soul-desktop/.logs`。
+Windows 下更推荐使用启动脚本，它会等待 Vite 可访问后再拉起 Electron，并把日志写入 `soul-desktop/.logs`：
 
 ```bash
-cd soul-desktop
 npm run desktop:dev:windows
 ```
 
-## 构建
+如果需要自动打开 DevTools：
 
 ```bash
-cd soul-desktop
+npm run desktop:dev:inspect
+# 或
+npm run desktop:dev:windows:inspect
+```
+
+## 页面与主链路
+
+### 登录
+
+- 云端登录仍然是远程工作区、远程会话和实例技能的前置条件。
+- 未登录时，`Workspaces`、`Skills`、`Settings` 会给出明确引导入口。
+
+### 工作区
+
+- `Workspaces` 页支持发起远程实例申请、查看远程工作区、重试失败申请、删除失败记录。
+- 进入具体工作区后，当前主面板分为：
+  - `Collaborate`
+  - `Files`
+  - `Runtime`
+- 文件页已接入远程文件树、创建/重命名/删除/刷新等高频动作。
+- 协作页已接入会话区、输入区和发送动作。
+
+### 技能中心
+
+- `Skills` 页基于远程实例 `/app/skills` 数据展示目录和已安装技能。
+- 已支持搜索、分类筛选、启用/停用、安装、配置保存、卸载平台记录。
+
+### 设置
+
+- `Settings` 已重构为桌面工作台结构，而不是长表单。
+- 当前分区：
+  - `账号与云端`
+  - `本地工作区`
+  - `Runtime / 模型`
+  - `诊断与更新`
+  - `关于`
+- `About` 区块内已经收口了帮助入口，可直接打开快捷键帮助、命令面板、快速打开和搜索入口。
+
+## 命令与快捷键
+
+当前已经稳定接入的全局快捷键：
+
+| 动作 | 快捷键 |
+| --- | --- |
+| 打开命令面板 | `Cmd/Ctrl+Shift+P` 或 `Cmd/Ctrl+K` |
+| 快速打开 | `Cmd/Ctrl+P` |
+| 打开搜索入口 | `Cmd/Ctrl+Shift+F` |
+| 打开设置 | `Cmd/Ctrl+,` |
+| 切换侧边栏 | `Cmd/Ctrl+B` |
+| 新建远程工作区入口 | `Cmd/Ctrl+Shift+N` |
+
+说明：
+
+- 页面级和工作区级命令会按当前路由动态注册。
+- 已注册命令和对应快捷键可以通过命令面板的 `快捷键帮助` 视图查看。
+- `Settings -> 关于 -> 帮助入口` 也可以进入同一套帮助入口。
+
+## 构建与打包
+
+仅构建 renderer：
+
+```bash
 npm run build
+```
+
+构建 unpacked Electron 目录：
+
+```bash
 npm run desktop:build
 ```
 
-Windows 打安装包默认走签名校验：
+输出目录默认在：
+
+- `soul-desktop/release/win-unpacked/`
+
+Windows 打包：
 
 ```bash
-cd soul-desktop
 npm run desktop:pack
 ```
 
-如果产物未签名，脚本会直接失败，因为这类安装包经常会被 Windows Smart App Control / SmartScreen 拦截。只在本机临时验证时，才使用 unsigned 打包：
+本地未签名验证包：
 
 ```bash
-cd soul-desktop
 npm run desktop:pack:unsigned
 ```
 
-要让安装包在默认 Windows 机器上可正常安装运行，仍然需要受信任的 Windows 代码签名。
+说明：
 
-## 目录
+- `desktop:pack` 走 Windows 打包脚本，产物输出到 `soul-desktop/release/`
+- `desktop:pack:unsigned` 只用于本机验证，不适合作为正式发布包
+- Windows 图标生成脚本：
 
-- `src/desktop`: 桌面端 renderer
-- `electron`: Electron 主进程、preload、本地 runtime、云端适配
-- `runtime-python`: 仅供 `soul-desktop` 使用的本地 Python runtime daemon，承载 ask / plan / agent
-- `src/router`: 独立桌面路由入口
+```bash
+npm run desktop:icon:win
+```
+
+## 文档与回归
+
+当前可直接参考的文档：
+
+- 首轮人工冒烟清单：`docs/tests/desktop/desktop-003-phase-c-smoke-checklist-v1.md`
+- 首轮人工冒烟结果：`docs/tests/desktop/desktop-003-phase-c-smoke-results-20260313.md`
+- 桌面端体验回归清单：`docs/tests/desktop/desktop-003-desktop-experience-checklist-v1.md`
+
+## 当前已知限制
+
+以下问题在 2026-03-13 仍未完全收口，README 不把它们当成稳定能力：
+
+- 侧边栏切换快捷键已改为 `Cmd/Ctrl+B`，避免与常见截图工具对 `Cmd/Ctrl+Shift+A` 的占用冲突。
+- 工作区级快捷键仍在继续补充人工回归，不在 README 中列为稳定默认键位。
+- 打包产物虽然已经支持写入自定义图标，但正式发布仍需要可信 Windows 代码签名。

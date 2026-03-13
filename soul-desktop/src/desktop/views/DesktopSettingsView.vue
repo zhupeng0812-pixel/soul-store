@@ -17,6 +17,8 @@ import {
   useMessage,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { useDesktopCommands } from '../commands/command-context'
+import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import type {
   DesktopAppPaths,
   DesktopModelApiType,
@@ -38,6 +40,7 @@ interface SettingsSectionItem {
 
 const router = useRouter()
 const message = useMessage()
+const desktopCommands = useDesktopCommands()
 const showServerUrlDetails = import.meta.env.DEV
 const loading = ref(false)
 const exporting = ref(false)
@@ -170,6 +173,7 @@ const settingsSections = computed<SettingsSectionItem[]>(() => [
 const activeSettingsSectionMeta = computed<SettingsSectionItem>(
   () => settingsSections.value.find((item) => item.id === activeSettingsSection.value) || settingsSections.value[0]!,
 )
+const settingsFeedback = desktopFeedbackCopy.settings
 
 function createProviderDraft(): DesktopModelProvider {
   return {
@@ -235,7 +239,9 @@ async function saveGeneralSettings() {
       account: settings.value.account,
       workspace: settings.value.workspace,
     })
-    message.success('设置已保存')
+    message.success(settingsFeedback.settingsSaved)
+  } catch (error) {
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.settingsSaveFailed))
   } finally {
     loading.value = false
   }
@@ -256,13 +262,13 @@ async function handleThemeChange(theme: string) {
   } catch (error) {
     settings.value.theme = previousTheme
     emitSettingsPreview({ ...settings.value, theme: previousTheme })
-    message.error(error instanceof Error ? error.message : '主题切换失败')
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.themeSwitchFailed))
   } finally {
     savingTheme.value = false
   }
 }
 
-async function persistModelCatalog(successMessage = '模型目录已保存') {
+async function persistModelCatalog(successMessage: string = settingsFeedback.modelCatalogSaved) {
   if (!settings.value) return
   savingModels.value = true
   try {
@@ -281,7 +287,7 @@ async function persistModelCatalog(successMessage = '模型目录已保存') {
     settings.value = nextSettings
     message.success(successMessage)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '模型目录保存失败')
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.modelCatalogSaveFailed))
     throw error
   } finally {
     savingModels.value = false
@@ -289,14 +295,16 @@ async function persistModelCatalog(successMessage = '模型目录已保存') {
 }
 
 async function saveModelCatalog() {
-  await persistModelCatalog('模型目录已保存')
+  await persistModelCatalog(settingsFeedback.modelCatalogSaved)
 }
 
 async function exportDiagnostics() {
   exporting.value = true
   try {
     const target = await desktopApi.app.exportDiagnostics()
-    message.success(`诊断信息已导出到 ${target}`)
+    message.success(settingsFeedback.diagnosticsExported(target))
+  } catch (error) {
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.diagnosticsExportFailed))
   } finally {
     exporting.value = false
   }
@@ -326,9 +334,9 @@ async function logoutCloud() {
   try {
     await desktopApi.cloud.logout()
     cloudSession.value = await desktopApi.cloud.getSession()
-    message.success('已退出云端账号')
+    message.success(settingsFeedback.cloudLoggedOut)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '退出云端失败')
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.cloudLogoutFailed))
   } finally {
     loggingOutCloud.value = false
   }
@@ -363,7 +371,7 @@ function openEditProvider(provider: DesktopModelProvider) {
 async function submitProvider() {
   if (!settings.value) return
   if (!providerForm.name.trim() || !providerForm.displayName.trim() || !providerForm.baseUrl.trim()) {
-    message.warning('请填写 Provider 的必填字段')
+    message.warning(settingsFeedback.providerRequired)
     return
   }
   savingProvider.value = true
@@ -390,7 +398,9 @@ async function submitProvider() {
     expandedProviders.value = [...expandedProviders.value, nextProvider.providerId]
   }
   try {
-    await persistModelCatalog(editingProviderId.value ? 'Provider 已更新' : 'Provider 已保存')
+    await persistModelCatalog(
+      editingProviderId.value ? settingsFeedback.providerUpdated : settingsFeedback.providerSaved,
+    )
     providerModalVisible.value = false
   } finally {
     savingProvider.value = false
@@ -437,7 +447,7 @@ function openEditModel(model: DesktopModelConfig) {
 async function submitModel() {
   if (!settings.value) return
   if (!modelForm.providerId || !modelForm.name.trim() || !modelForm.displayName.trim()) {
-    message.warning('请填写模型必填字段')
+    message.warning(settingsFeedback.modelRequired)
     return
   }
   savingModel.value = true
@@ -462,7 +472,9 @@ async function submitModel() {
     settings.value.models = [...settings.value.models, nextModel]
   }
   try {
-    await persistModelCatalog(editingModelId.value ? '模型已更新' : '模型已保存')
+    await persistModelCatalog(
+      editingModelId.value ? settingsFeedback.modelUpdated : settingsFeedback.modelSaved,
+    )
     modelModalVisible.value = false
   } finally {
     savingModel.value = false
@@ -477,19 +489,19 @@ function removeModel(modelId: string) {
 async function testProvider(provider: DesktopModelProvider) {
   const providerModels = modelsByProvider.value.get(provider.providerId) || []
   if (!providerModels.length) {
-    message.warning('请先给这个 Provider 添加至少一个模型，再进行连通测试')
+    message.warning(settingsFeedback.modelNeedProvider)
     return
   }
   testingProviderId.value = provider.providerId
   try {
     const result = await desktopApi.runtime.testProvider(provider.providerId)
     if (result.ok) {
-      message.success(`${provider.displayName} 连通成功`)
+      message.success(settingsFeedback.providerConnected(provider.displayName))
     } else {
-      message.error(result.detail || 'Provider 连通失败')
+      message.error(resolveDesktopFeedbackMessage(result.detail, settingsFeedback.providerConnectFailed))
     }
   } catch (error) {
-    message.error(error instanceof Error ? error.message : 'Provider 连通失败')
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.providerConnectFailed))
   } finally {
     testingProviderId.value = null
   }
@@ -500,12 +512,12 @@ async function testModel(model: DesktopModelConfig) {
   try {
     const result = await desktopApi.runtime.testModel(model.modelId)
     if (result.ok) {
-      message.success(`${model.displayName} 连通成功`)
+      message.success(settingsFeedback.modelConnected(model.displayName))
     } else {
-      message.error(result.detail || '模型连通失败')
+      message.error(resolveDesktopFeedbackMessage(result.detail, settingsFeedback.modelConnectFailed))
     }
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '模型连通失败')
+    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.modelConnectFailed))
   } finally {
     testingModelId.value = null
   }
@@ -654,7 +666,7 @@ onMounted(() => {
           <div class="min-h-0 flex-1 overflow-auto pr-1">
             <NEmpty
               v-if="providers.length === 0"
-              description="还没有可用 Provider。先添加 OpenAI 兼容接口或 Ollama。"
+              :description="settingsFeedback.providersEmpty"
             />
             <NCollapse v-else v-model:expanded-names="expandedProviders">
               <NCollapseItem
@@ -800,18 +812,18 @@ onMounted(() => {
               <div class="desktop-panel-muted px-4 py-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div class="text-sm font-medium text-stone-800">未连接云端账号</div>
+                    <div class="text-sm font-medium text-stone-800">{{ settingsFeedback.cloudDisconnectedTitle }}</div>
                     <div class="mt-0.5 text-xs text-stone-500">
-                      远端工作区、远端会话和实例技能依赖登录态。
+                      {{ settingsFeedback.cloudDisconnectedDescription }}
                     </div>
                   </div>
-                  <NTag size="small" type="warning" :bordered="false">未登录</NTag>
+                  <NTag size="small" type="warning" :bordered="false">{{ settingsFeedback.notLoggedInTag }}</NTag>
                 </div>
                 <div
                   v-if="showServerUrlDetails && settings?.account?.serverUrl"
                   class="mt-2 break-all text-xs text-stone-400"
                 >
-                  上次服务地址：{{ settings.account.serverUrl }}
+                  {{ settingsFeedback.lastServerUrlPrefix }}{{ settings.account.serverUrl }}
                 </div>
               </div>
               <div class="mt-auto flex flex-wrap gap-2 pt-4">
@@ -821,9 +833,9 @@ onMounted(() => {
                   strong
                   @click="router.push({ path: '/desktop/login', query: { redirect: '/desktop/settings' } })"
                 >
-                  前往登录页
+                  {{ settingsFeedback.goToLogin }}
                 </NButton>
-                <NButton size="small" tertiary @click="load">刷新状态</NButton>
+                <NButton size="small" tertiary @click="load">{{ settingsFeedback.refreshStateAction }}</NButton>
               </div>
             </template>
           </div>
@@ -901,6 +913,18 @@ onMounted(() => {
               <div class="h-px bg-[var(--desktop-border)]" />
               <div class="text-xs leading-6 text-stone-500">
                 <span class="text-stone-400">数据目录：</span>{{ localPaths?.desktopHome || '加载中' }}
+              </div>
+            </div>
+            <div class="desktop-panel-muted px-4 py-4">
+              <div class="text-sm font-semibold text-[var(--desktop-text)]">帮助入口</div>
+              <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
+                把命令面板、快捷键帮助、快速打开和搜索入口收口到固定位置，减少来回找入口的成本。
+              </div>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <NButton size="small" tertiary @click="desktopCommands.openPalette('help')">查看快捷键帮助</NButton>
+                <NButton size="small" tertiary @click="desktopCommands.openPalette('commands')">打开命令面板</NButton>
+                <NButton size="small" tertiary @click="desktopCommands.openPalette('quick-open')">快速打开</NButton>
+                <NButton size="small" tertiary @click="desktopCommands.openPalette('search')">搜索入口</NButton>
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
