@@ -989,28 +989,10 @@ onBeforeUnmount(() => {
   isolation: isolate;
 }
 
-.desktop-login-page::before,
-.desktop-login-page::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
 
-.desktop-login-page::before {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)),
-    url('/bg.webp') center center / cover no-repeat;
-  transform: scale(1.04);
-  filter: saturate(0.92) contrast(1.02);
-}
 
-.desktop-login-page::after {
-  background:
-    radial-gradient(circle at 18% 22%, rgba(16, 185, 129, 0.18), transparent 28%),
-    radial-gradient(circle at 84% 18%, rgba(255, 255, 255, 0.16), transparent 26%),
-    linear-gradient(112deg, rgba(9, 14, 24, 0.76) 0%, rgba(9, 14, 24, 0.42) 34%, rgba(9, 14, 24, 0.62) 100%);
-}
+
+
 
 .desktop-login-spin,
 .desktop-login-shell {
@@ -1069,15 +1051,7 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(24px) saturate(1.08);
 }
 
-.desktop-login-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 24%),
-    radial-gradient(circle at top right, rgba(16, 185, 129, 0.12), transparent 36%);
-  pointer-events: none;
-}
+
 
 .desktop-login-card-inner {
   position: relative;
@@ -1201,16 +1175,8 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
-:global(:root[data-desktop-theme='dark']) .desktop-login-page::before {
-  filter: saturate(0.88) brightness(0.74) contrast(1.04);
-}
 
-:global(:root[data-desktop-theme='dark']) .desktop-login-page::after {
-  background:
-    radial-gradient(circle at 18% 22%, rgba(52, 211, 153, 0.18), transparent 28%),
-    radial-gradient(circle at 84% 18%, rgba(59, 130, 246, 0.12), transparent 26%),
-    linear-gradient(112deg, rgba(2, 6, 23, 0.82) 0%, rgba(2, 6, 23, 0.5) 34%, rgba(2, 6, 23, 0.72) 100%);
-}
+
 
 :global(:root[data-desktop-theme='dark']) .desktop-login-card {
   border-color: rgba(148, 163, 184, 0.18);
@@ -1220,11 +1186,7 @@ onBeforeUnmount(() => {
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
-:global(:root[data-desktop-theme='dark']) .desktop-login-card::before {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 24%),
-    radial-gradient(circle at top right, rgba(52, 211, 153, 0.12), transparent 36%);
-}
+
 
 :global(:root[data-desktop-theme='dark']) .desktop-login-card-title {
   color: var(--desktop-text);

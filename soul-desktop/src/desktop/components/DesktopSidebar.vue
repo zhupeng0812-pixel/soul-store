@@ -178,16 +178,17 @@ watch(
   >
     <div class="border-b border-[var(--desktop-border)] px-3 py-3">
       <div
-        class="flex items-center"
-        :class="props.collapsed ? 'justify-center' : 'justify-between gap-3'"
+        class="flex items-center rounded-[18px]"
+        :class="props.collapsed ? 'justify-center' : 'gap-3 px-3.5'"
       >
+        <span v-if="!props.collapsed" aria-hidden="true" class="h-9 w-9 shrink-0" />
         <div v-if="!props.collapsed" class="min-w-0">
           <div class="sidebar-label">Workbench</div>
           <div class="sidebar-heading">导航</div>
         </div>
         <button
           type="button"
-          class="sidebar-toggle flex h-9 w-9 items-center justify-center rounded-xl"
+          class="sidebar-toggle flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           :title="toggleTitle"
           @click="emit('toggle')"
         >
@@ -289,21 +290,7 @@ watch(
   border: 1px solid transparent;
 }
 
-.sidebar-item::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 999px;
-  background: var(--desktop-brand);
-  opacity: 0;
-  transform: scaleY(0.35);
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
+
 
 .sidebar-item-active {
   border-color: rgba(24, 155, 87, 0.14);
@@ -312,10 +299,6 @@ watch(
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
-.sidebar-item-active::before {
-  opacity: 1;
-  transform: scaleY(1);
-}
 
 .sidebar-item-idle {
   color: var(--desktop-sidebar-text);

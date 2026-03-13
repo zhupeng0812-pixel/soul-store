@@ -3,11 +3,14 @@ import { computed } from 'vue'
 
 type IconName =
   | 'app'
+  | 'command'
   | 'home'
+  | 'keyboard'
   | 'workspaces'
   | 'primary'
   | 'skills'
   | 'cloud'
+  | 'quick-open'
   | 'settings'
   | 'plus'
   | 'refresh'
@@ -46,10 +49,30 @@ const paths = computed(() => {
         'M5 13h6v6H5z',
         'M13 13h6v6h-6z',
       ]
+    case 'command':
+      return [
+        'M4 6h16v12H4z',
+        'm8 10 2 2-2 2',
+        'M13 14h3.5',
+      ]
     case 'home':
       return [
         'M3 10.5 12 3l9 7.5',
         'M5.5 9.5V20h13V9.5',
+      ]
+    case 'keyboard':
+      return [
+        'M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+        'M7 11h2',
+        'M11 11h2',
+        'M15 11h2',
+        'M7 15h10',
+      ]
+    case 'quick-open':
+      return [
+        'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z',
+        'M13 11h5',
+        'm15 9 3 2-3 2',
       ]
     case 'workspaces':
       return [

@@ -13,7 +13,6 @@ import DesktopSidebar from './DesktopSidebar.vue'
 
 const route = useRoute()
 const desktopCommands = useDesktopCommands()
-const title = computed(() => String(route.meta.title || 'Soul Desktop'))
 const hideSidebar = computed(() => Boolean(route.meta.hideSidebar))
 const fullBleed = computed(() => Boolean(route.meta.fullBleed))
 const lockMainScroll = computed(() =>
@@ -101,13 +100,46 @@ watch(sidebarCollapsed, (value) => {
         <span class="desktop-titlebar-badge">
           Soul
         </span>
-        <div class="desktop-titlebar-meta min-w-0">
-          <div class="desktop-titlebar-title truncate text-[13px] font-semibold tracking-[-0.015em] text-[var(--desktop-text)]">
-            {{ title }}
-          </div>
-          <div class="desktop-titlebar-subtitle truncate text-[10px] text-[var(--desktop-soft)]">
-            SoulStore Workbench
-          </div>
+        <div
+          class="desktop-titlebar-tools flex shrink-0 items-center gap-2"
+          style="-webkit-app-region: no-drag"
+        >
+          <NButton
+            size="small"
+            quaternary
+            circle
+            title="命令面板"
+            aria-label="命令面板"
+            @click="openCommandPalette"
+          >
+            <template #icon>
+              <DesktopIcon name="command" :size="15" />
+            </template>
+          </NButton>
+          <NButton
+            size="small"
+            quaternary
+            circle
+            title="快速打开"
+            aria-label="快速打开"
+            @click="openQuickOpen"
+          >
+            <template #icon>
+              <DesktopIcon name="quick-open" :size="15" />
+            </template>
+          </NButton>
+          <NButton
+            size="small"
+            quaternary
+            circle
+            title="快捷键"
+            aria-label="快捷键"
+            @click="openShortcutHelp"
+          >
+            <template #icon>
+              <DesktopIcon name="keyboard" :size="15" />
+            </template>
+          </NButton>
         </div>
       </div>
 
@@ -115,20 +147,6 @@ watch(sidebarCollapsed, (value) => {
         class="desktop-titlebar-actions-shell mx-4 flex min-w-0 flex-1 items-center justify-center"
         style="-webkit-app-region: drag"
       >
-        <div
-          class="desktop-titlebar-tools flex shrink-0 items-center gap-2"
-          style="-webkit-app-region: no-drag"
-        >
-          <NButton size="small" tertiary @click="openCommandPalette">
-            命令面板
-          </NButton>
-          <NButton size="small" tertiary @click="openQuickOpen">
-            快速打开
-          </NButton>
-          <NButton size="small" tertiary @click="openShortcutHelp">
-            快捷键
-          </NButton>
-        </div>
         <div
           v-if="titlebarActions.length"
           class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 flex-1 items-center justify-center gap-2 overflow-x-auto py-1"
@@ -221,21 +239,6 @@ watch(sidebarCollapsed, (value) => {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
-.desktop-titlebar-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.desktop-titlebar-title {
-  line-height: 1.05;
-}
-
-.desktop-titlebar-subtitle {
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
 .desktop-titlebar-actions {
   border: 1px solid var(--desktop-border);
   border-radius: 16px;
@@ -255,10 +258,6 @@ watch(sidebarCollapsed, (value) => {
   box-shadow: none;
 }
 
-.desktop-titlebar-tools {
-  margin-right: 14px;
-}
-
 .desktop-titlebar-tools :deep(.n-button) {
   --n-height: 30px;
   --n-border-radius: 12px;
@@ -270,20 +269,7 @@ watch(sidebarCollapsed, (value) => {
   isolation: isolate;
 }
 
-.desktop-shell-main::before {
-  content: "";
-  position: absolute;
-  inset: 8px 10px 10px 0;
-  border: 1px solid var(--desktop-border);
-  border-radius: 26px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));
-  pointer-events: none;
-  opacity: 0.92;
-}
 
-:root[data-desktop-theme='dark'] .desktop-shell-main::before {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0));
-}
 
 .desktop-shell-stage {
   position: relative;
