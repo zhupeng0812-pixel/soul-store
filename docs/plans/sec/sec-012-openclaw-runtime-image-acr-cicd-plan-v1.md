@@ -190,6 +190,7 @@ Git 仓库
 2. 至少通知构建成功/失败
 3. 条件允许时，补接镜像扫描状态通知
 4. 建立最小发布记录
+5. 当前实现优先使用 ACR 事件通知推送到 SoulStore Core 的 HTTPS 接口，由 Core 记录事件并自动登记/更新 `registry` 类型 OpenClaw 镜像
 
 ### 5.6 阶段 F：SoulStore 集成
 
@@ -198,6 +199,7 @@ Git 仓库
 3. 把 `openclaw-runtime-devtools` 设为推荐默认镜像
 4. 用测试实例完成一次切镜像和重部署验证
 5. `openclaw-runtime-ocr` 待镜像补齐后追加登记
+6. 当前自动化增强项：ACR 事件通知可直接调用 Core `/api/v1/integrations/acr/events`，在 `BuildCompleted` 成功或 `PushCompleted` 到达时自动 upsert 镜像记录
 
 ### 5.7 阶段 G：推广与回滚
 
@@ -241,6 +243,24 @@ Git 仓库
 3. 如果运行中出现 `Playwright is not available in this gateway build` 或高级浏览器动作不可用，应补一版带完整 Playwright 能力的浏览器镜像
 4. ACR 私有镜像当前仍依赖目标 ECS 预先手工 `docker login`；后续应补一组受控环境变量保存 ACR 登录名与密码，并在部署前自动完成 registry 登录
 
+### 6.5 当前 ACR 事件自动化口径
+
+1. ACR 事件通知使用 HTTPS 目标，指向 SoulStore Core `/api/v1/integrations/acr/events`
+2. Core 需配置 `SOULSTORE_ACR_OPENCLAW_REGISTRY_HOST` 与 `SOULSTORE_ACR_OPENCLAW_REGISTRY_NAMESPACE`
+3. 当前实现不要求额外 header token，事件通知可直接投递到该接口
+4. `BuildCompleted` 成功事件会先以 tag 形式自动登记镜像
+5. 若后续收到同 tag 的 `PushCompleted` 且带 digest，Core 会把同名镜像记录更新为 digest 引用
+6. 当前口径优先打通链路而非来源鉴权；若部署到公网，后续应尽快补充最小来源收口（如 Nginx 白名单、共享密钥或 EventBridge token）
+
+### 6.6 当前 ACR 自动登录口径
+
+1. Core 支持通过环境变量配置 ACR 登录信息：
+   - `SOULSTORE_ACR_OPENCLAW_REGISTRY_HOST`
+   - `SOULSTORE_ACR_OPENCLAW_REGISTRY_USERNAME`
+   - `SOULSTORE_ACR_OPENCLAW_REGISTRY_PASSWORD`
+2. 当 OpenClaw 实例选择的 `registry` 镜像命中上述 ACR host 时，部署前会自动执行一次 `docker login`
+3. 当前实现仍按 host 精确匹配，不会对其它外部 registry 自动登录
+
 ## 7. 风险与缓解
 
 ### 7.1 主要风险
@@ -249,6 +269,7 @@ Git 仓库
 2. ACR 与 ECS 网络未打通时，构建成功不代表部署可拉取
 3. 若仍允许生产直接用 `latest`，版本治理会继续失效
 4. 镜像越多，维护和测试成本越高
+5. 当前 ACR 事件接收接口为“先打通链路”的无鉴权模式，若直接公网暴露，存在被伪造事件写入镜像记录的风险
 
 ### 7.2 缓解策略
 
@@ -256,6 +277,8 @@ Git 仓库
 2. 部署必须优先使用明确 tag 或 digest
 3. 先做测试实例验证，再扩大使用范围
 4. 保留旧镜像版本，确保可回滚
+5. ACR 自动登录仅对受控 host 生效，避免误对其它 registry 注入凭证
+6. ACR 事件接收在生产收口前应至少增加网络白名单或共享密钥
 
 ## 8. 最小可交付版本
 

@@ -120,6 +120,66 @@ def _resolve_instance_image_ref(instance: OpenClawInstance) -> str:
     return instance.image.image_ref if instance.image and instance.image.image_ref else IMAGE
 
 
+def _extract_registry_host(image_ref: str) -> str | None:
+    ref = (image_ref or "").strip()
+    if not ref:
+        return None
+    first = ref.split("/", 1)[0]
+    if "." in first or ":" in first or first == "localhost":
+        return first
+    return None
+
+
+def _should_auto_login_registry(image_ref: str) -> bool:
+    from app.config import settings as app_settings
+
+    configured_host = app_settings.acr_openclaw_registry_host.strip()
+    if not configured_host:
+        return False
+    registry_host = _extract_registry_host(image_ref)
+    if registry_host != configured_host:
+        return False
+    return bool(
+        app_settings.acr_openclaw_registry_username.strip()
+        and app_settings.acr_openclaw_registry_password.strip()
+    )
+
+
+async def _ensure_registry_login_on_ecs(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    image_ref: str,
+) -> None:
+    from app.config import settings as app_settings
+
+    if not _should_auto_login_registry(image_ref):
+        return
+
+    registry_host = _extract_registry_host(image_ref)
+    if not registry_host:
+        return
+
+    username = app_settings.acr_openclaw_registry_username.strip()
+    password = app_settings.acr_openclaw_registry_password
+    quoted_host = shlex.quote(registry_host)
+    quoted_user = shlex.quote(username)
+    quoted_password = shlex.quote(password)
+
+    login_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"printf '%s' {quoted_password} | "
+        f"docker login {quoted_host} --username {quoted_user} --password-stdin"
+    )
+    result = await ssh_service.execute_command(
+        db,
+        ecs_id,
+        login_cmd,
+        timeout=60,
+    )
+    if result.exit_code != 0:
+        raise RuntimeError(f"docker login failed: {result.stderr[-300:]}")
+
+
 def _bridge_url_requires_external_access(url: str) -> bool:
     """Whether a bridge URL points at a host-local address unusable from Linux containers."""
     try:
@@ -1419,6 +1479,8 @@ async def deploy_instance(
 
         # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
         try:
+            runtime_image_ref = _resolve_instance_image_ref(instance)
+            await _ensure_registry_login_on_ecs(db, instance.ecs_id, runtime_image_ref)
             await _ensure_openclaw_image_on_ecs(db, instance.ecs_id, instance.image)
         except Exception as e:
             logger.error(f"[deploy] openclaw image prepare failed: {e}")

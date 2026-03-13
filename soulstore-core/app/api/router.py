@@ -15,6 +15,7 @@ from app.api.skills import router as skills_router
 from app.api.token_usage import router as token_usage_router
 from app.api.departments import router as departments_router
 from app.api.graph import router as graph_router
+from app.api.integrations import router as integrations_router
 from app.api.ecs import router as ecs_router
 from app.api.openclaw_files import router as openclaw_files_router
 from app.api.openclaw_images import router as openclaw_images_router
@@ -56,3 +57,4 @@ api.include_router(models_router)
 api.include_router(playground_router)
 api.include_router(system_prompts_router)
 api.include_router(graph_router)
+api.include_router(integrations_router)

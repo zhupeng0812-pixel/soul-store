@@ -90,6 +90,12 @@ class Settings(BaseSettings):
     dingtalk_redirect_uri: str = ""      # 钉钉授权回调 URI
     dingtalk_auto_register: bool = True  # 扫码时自动注册新用户
 
+    # ACR / EventBridge webhook ingest
+    acr_openclaw_registry_host: str = ""
+    acr_openclaw_registry_namespace: str = "soulstore-openclaw"
+    acr_openclaw_registry_username: str = ""
+    acr_openclaw_registry_password: str = ""
+
     model_config = {"env_prefix": "SOULSTORE_"}
 
 
