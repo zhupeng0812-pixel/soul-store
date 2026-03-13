@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createSession,
   createWorkspace,
@@ -126,6 +126,10 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function getAppIconPath() {
+  return path.join(app.getAppPath(), 'public', 'favicon.ico')
+}
+
 function serializeForLog(value) {
   if (value instanceof Error) {
     return {
@@ -177,10 +181,10 @@ function getMainWindowTarget() {
       value: `${devServerUrl}/#${initialDesktopHash}`,
     }
   }
+  const fileUrl = pathToFileURL(path.join(__dirname, '../dist/index.html'))
   return {
-    kind: 'file',
-    value: path.join(__dirname, '../dist/index.html'),
-    hash: initialDesktopHash,
+    kind: 'url',
+    value: fileUrl.toString(),
   }
 }
 
@@ -353,7 +357,17 @@ async function loadMainWindow(window) {
     try {
       await new Promise((resolve, reject) => {
         let settled = false
+        let failTimer = null
+        let pendingFailure = null
+        const loadTimeout = setTimeout(() => {
+          finish(reject, new Error(`Timed out loading ${target.value}`))
+        }, 8_000)
         const cleanup = () => {
+          clearTimeout(loadTimeout)
+          if (failTimer) {
+            clearTimeout(failTimer)
+            failTimer = null
+          }
           window.webContents.removeListener('did-fail-load', handleFail)
           window.webContents.removeListener('did-finish-load', handleFinish)
         }
@@ -368,24 +382,35 @@ async function loadMainWindow(window) {
         }
         const handleFail = (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
           if (!isMainFrame || errorCode === -3) return
-          finish(
-            reject,
-            new Error(
-              `Failed to load ${validatedURL || target.value}: ${errorDescription} (${errorCode})`,
-            ),
+          pendingFailure = new Error(
+            `Failed to load ${validatedURL || target.value}: ${errorDescription} (${errorCode})`,
           )
+          const shouldDeferFailure =
+            errorCode === -6 &&
+            typeof validatedURL === 'string' &&
+            validatedURL.startsWith('file:///') &&
+            validatedURL.includes('.html#')
+          if (!shouldDeferFailure) {
+            finish(reject, pendingFailure)
+            return
+          }
+          if (failTimer) {
+            clearTimeout(failTimer)
+          }
+          failTimer = setTimeout(() => {
+            finish(reject, pendingFailure)
+          }, 400)
         }
 
         window.webContents.on('did-fail-load', handleFail)
         window.webContents.once('did-finish-load', handleFinish)
 
-        const loadTask =
-          target.kind === 'url'
-            ? window.loadURL(target.value)
-            : window.loadFile(target.value, { hash: target.hash })
-
-        Promise.resolve(loadTask).catch((error) => {
-          finish(reject, error)
+        void window.loadURL(target.value).catch((error) => {
+          void appendStartupLog('load-task-rejected', {
+            attempt,
+            target,
+            error,
+          })
         })
       })
 
@@ -416,6 +441,7 @@ function createMainWindow() {
     height: 960,
     minWidth: 1200,
     minHeight: 760,
+    icon: getAppIconPath(),
     backgroundColor: '#f4efe5',
     frame: !isWindows,
     autoHideMenuBar: isWindows,

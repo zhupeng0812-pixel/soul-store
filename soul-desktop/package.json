@@ -15,7 +15,9 @@
     "desktop:dev:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\start-windows-electron.ps1",
     "desktop:dev:windows:inspect": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\start-windows-electron.ps1 -OpenDevTools",
     "desktop:build": "vue-tsc -b && vite build && electron-builder --dir",
-    "desktop:pack": "vue-tsc -b && vite build && electron-builder"
+    "desktop:pack:raw": "electron-builder",
+    "desktop:pack": "node ./scripts/package-windows.mjs",
+    "desktop:pack:unsigned": "cross-env SOUL_ALLOW_UNSIGNED=1 node ./scripts/package-windows.mjs"
   },
   "dependencies": {
     "codemirror-editor-vue3": "^2.8.0",
@@ -44,11 +46,15 @@
     "wait-on": "^9.0.3"
   },
   "build": {
+    "directories": {
+      "output": "release"
+    },
     "files": [
       "**/*",
       "!runtime-python/.venv{,/**/*}"
     ],
     "win": {
+      "icon": "public/favicon.ico",
       "signAndEditExecutable": false
     }
   }

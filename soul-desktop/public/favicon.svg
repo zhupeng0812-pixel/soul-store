@@ -1,0 +1,7 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="soulstore-title soulstore-desc">
+  <title id="soulstore-title">SoulStore</title>
+  <desc id="soulstore-desc">SoulStore logo: minimal leaf shape in green, left half dark green, right half mint green, within a circular outline.</desc>
+  <circle cx="256" cy="256" r="200" fill="none" stroke="#9CA3AF" stroke-width="8"/>
+  <path d="M256 72 Q 72 256 140 424 L256 424 Z" fill="#15803D"/>
+  <path d="M256 72 Q 440 256 372 424 L256 424 Z" fill="#86EFAC"/>
+</svg>

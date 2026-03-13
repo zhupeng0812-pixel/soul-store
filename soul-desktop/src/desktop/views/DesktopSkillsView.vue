@@ -813,16 +813,6 @@ onBeforeUnmount(() => {
                 <div class="flex justify-end gap-2">
                   <NButton
                     size="small"
-                    type="primary"
-                    strong
-                    class="desktop-elevated-button"
-                    :disabled="!selectedWorkspaceSummary"
-                    @click="showRuntimeSkillEnableDialog = true"
-                  >
-                    启用技能
-                  </NButton>
-                  <NButton
-                    size="small"
                     secondary
                     :loading="loading || targetLoading"
                     :disabled="!selectedWorkspaceSummary"
@@ -964,12 +954,10 @@ onBeforeUnmount(() => {
                               </div>
                               <NTag
                                 size="small"
-                                :type="item.enabled ? 'success' : item.installed ? 'info' : 'default'"
+                                :type=" item.installed ? 'info' : 'default'"
                               >
                                 {{
-                                  item.enabled
-                                    ? '已启用'
-                                    : item.installed
+                                  item.installed
                                       ? '已安装'
                                       : '未安装'
                                 }}
@@ -1082,16 +1070,6 @@ onBeforeUnmount(() => {
                           </template>
 
                           <template v-else>
-                            <NButton
-                              size="small"
-                              type="primary"
-                              strong
-                              :loading="installingSkillKey === item.key"
-                              :disabled="!item.installable"
-                              @click="handleInstallSkill(item)"
-                            >
-                              启用
-                            </NButton>
                             <div
                               v-if="item.installDisabledReason"
                               class="skills-card-callout rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"

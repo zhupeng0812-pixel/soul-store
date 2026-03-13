@@ -25,6 +25,22 @@ npm run build
 npm run desktop:build
 ```
 
+Windows 打安装包默认走签名校验：
+
+```bash
+cd soul-desktop
+npm run desktop:pack
+```
+
+如果产物未签名，脚本会直接失败，因为这类安装包经常会被 Windows Smart App Control / SmartScreen 拦截。只在本机临时验证时，才使用 unsigned 打包：
+
+```bash
+cd soul-desktop
+npm run desktop:pack:unsigned
+```
+
+要让安装包在默认 Windows 机器上可正常安装运行，仍然需要受信任的 Windows 代码签名。
+
 ## 目录
 
 - `src/desktop`: 桌面端 renderer

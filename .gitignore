@@ -50,3 +50,4 @@ openclaw-local/data/
 *.swo
 *~
 soul-desktop/.logs/*
+soul-desktop/release/*
