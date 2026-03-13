@@ -1264,16 +1264,50 @@ async def _is_local_ecs(db: AsyncSession, ecs_id: uuid.UUID) -> bool:
     return (ecs.ssh_host or "").lower() in LOCAL_HOSTS if ecs else False
 
 
+def _resolve_local_plugin_build_dir() -> Path | None:
+    from app.config import settings as app_settings
+
+    plugin_dir = Path(app_settings.plugin_dir)
+    if not plugin_dir.is_dir():
+        return None
+    if not (plugin_dir / "index.js").exists():
+        return None
+    if not (plugin_dir / "openclaw.plugin.json").exists():
+        return None
+    return plugin_dir
+
+
+async def _sync_remote_plugin_dir(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    local_plugin_dir: Path,
+) -> str:
+    remote_parent = DEFAULT_PLUGIN_DIR
+    remote_dir = f"{remote_parent}/{local_plugin_dir.name}"
+    sync_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"mkdir -p {shlex.quote(remote_parent)} && "
+        f"rm -rf {shlex.quote(remote_dir)}"
+    )
+    await ssh_service.execute_command(db, ecs_id, sync_cmd, timeout=30)
+    await ssh_service.upload_directory(db, ecs_id, str(local_plugin_dir), remote_parent)
+    logger.info("[deploy] refreshed remote plugin dir %s from %s", remote_dir, local_plugin_dir)
+    return remote_dir
+
+
 async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: bool) -> str:
     """Resolve plugin directory on the target ECS.
 
     For local ECS: use settings.plugin_dir (host path mounted via Docker Desktop).
-    For remote ECS: probe well-known paths; if not found, upload the plugin.
+    For remote ECS: always refresh the staged plugin build when available so
+    redeploys pick up the latest bridge-plugin code; otherwise fall back to an
+    existing well-known path.
     """
-    from app.config import settings as app_settings
-
-    if is_local and app_settings.plugin_dir:
-        return app_settings.plugin_dir
+    local_plugin_dir = _resolve_local_plugin_build_dir()
+    if is_local and local_plugin_dir is not None:
+        return str(local_plugin_dir)
+    if not is_local and local_plugin_dir is not None:
+        return await _sync_remote_plugin_dir(db, ecs_id, local_plugin_dir)
 
     candidates = [
         DEFAULT_PLUGIN_DIR,
@@ -1289,18 +1323,6 @@ async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: boo
         )
         if probe.exit_code == 0 and probe.stdout.strip():
             return probe.stdout.strip()
-
-    if not is_local and app_settings.plugin_dir:
-        import pathlib
-        local_plugin = pathlib.Path(app_settings.plugin_dir)
-        if local_plugin.is_dir() and (local_plugin / "index.js").exists():
-            remote_parent = DEFAULT_PLUGIN_DIR
-            upload_cmd = f"{SSH_PATH_PREFIX} && mkdir -p {remote_parent}"
-            await ssh_service.execute_command(db, ecs_id, upload_cmd, timeout=10)
-            await ssh_service.upload_directory(db, ecs_id, str(local_plugin), remote_parent)
-            actual_dir = f"{remote_parent}/{local_plugin.name}"
-            logger.info(f"[deploy] uploaded plugin to {actual_dir}")
-            return actual_dir
 
     return DEFAULT_PLUGIN_DIR
 
