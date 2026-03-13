@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NButton, NEmpty, NSpin } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
+import { useDesktopCommands } from '../commands/command-context'
 import type {
   DesktopFileEntry,
   DesktopRemoteWorkspaceSummary,
@@ -22,6 +23,7 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const desktopCommands = useDesktopCommands()
 
 const workspace = ref<DesktopWorkspace | null>(null)
 const workspaceState = ref<DesktopWorkspaceViewState | null>(null)
@@ -40,6 +42,7 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null
 let pendingPersistWorkspaceId: string | null = null
 let pendingPersistState: DesktopWorkspaceViewState | null = null
 let loadWorkspaceToken = 0
+let unregisterCommands: (() => void) | null = null
 
 const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
@@ -251,10 +254,51 @@ watch(
 
 onMounted(() => {
   loadWorkspace().catch(() => {})
+  unregisterCommands = desktopCommands.registerCommands([
+    {
+      id: 'workspace.open-collaborate',
+      title: '切换到协作面板',
+      description: '打开当前工作区协作视图',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+1',
+      when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
+      run: async () => {
+        if (!workspaceId.value) return
+        await router.push(`/desktop/workspaces/${workspaceId.value}`)
+      },
+    },
+    {
+      id: 'workspace.open-files',
+      title: '切换到文件面板',
+      description: '打开当前工作区文件视图',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+2',
+      when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
+      run: async () => {
+        if (!workspaceId.value) return
+        await router.push(`/desktop/workspaces/${workspaceId.value}/files`)
+      },
+    },
+    {
+      id: 'workspace.open-runtime',
+      title: '切换到运行时面板',
+      description: '打开当前工作区运行时视图',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+3',
+      when: ({ workspaceId: activeWorkspaceId }) =>
+        Boolean(activeWorkspaceId) && workspace.value?.workspaceType !== 'remote_shell',
+      run: async () => {
+        if (!workspaceId.value || workspace.value?.workspaceType === 'remote_shell') return
+        await router.push(`/desktop/workspaces/${workspaceId.value}/runtime`)
+      },
+    },
+  ])
 })
 
 onBeforeUnmount(() => {
   void flushPendingWorkspaceState()
+  unregisterCommands?.()
+  unregisterCommands = null
 })
 </script>
 
@@ -292,7 +336,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-else class="min-h-0 flex-1 overflow-hidden px-4 pb-4">
+    <div v-else class="min-h-0 flex-1 overflow-hidden px-3 pb-3">
       <router-view />
     </div>
   </div>

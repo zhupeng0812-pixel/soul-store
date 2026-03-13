@@ -24,7 +24,7 @@ const statusType = computed(() => {
 })
 
 const statusLabel = computed(() => {
-  if (props.request.status === 'pending_review') return '待审批'
+  if (props.request.status === 'pending_review') return '待审核'
   if (props.request.status === 'approved') return '已同意'
   if (props.request.status === 'provisioning') return '创建中'
   if (props.request.status === 'fulfilled') return '已完成'
@@ -44,19 +44,17 @@ const canDelete = computed(() =>
 </script>
 
 <template>
-  <div class="desktop-panel-muted h-full rounded-[24px] px-4 py-4">
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0">
-        <div class="desktop-kicker">Remote Request</div>
-        <div class="mt-1 flex flex-wrap items-center gap-2">
-          <h3 class="truncate text-[16px] font-semibold tracking-[-0.03em] text-slate-900">
-            {{ request.name }}
-          </h3>
-          <NTag size="small" type="info" :bordered="false">远程申请</NTag>
-          <NTag size="small" :type="statusType" :bordered="false">
-            {{ statusLabel }}
-          </NTag>
-        </div>
+  <div class="desktop-panel-muted flex h-full flex-col rounded-[20px] px-4 py-4">
+    <div class="min-w-0">
+      <div class="desktop-kicker">Remote Request</div>
+      <div class="mt-1 flex flex-wrap items-center gap-2">
+        <h3 class="truncate text-[15px] font-semibold tracking-[-0.03em] text-slate-900">
+          {{ request.name }}
+        </h3>
+        <NTag size="small" type="info" :bordered="false">远程申请</NTag>
+        <NTag size="small" :type="statusType" :bordered="false">
+          {{ statusLabel }}
+        </NTag>
       </div>
     </div>
 
@@ -64,23 +62,43 @@ const canDelete = computed(() =>
       {{ request.reason }}
     </div>
 
-    <div class="mt-3 flex flex-wrap gap-2 text-xs text-[var(--desktop-soft)]">
-      <span>审批：{{ request.approvalMode }}</span>
-      <span v-if="request.instanceId">实例：{{ request.instanceId }}</span>
-      <span v-if="request.modelName">模型：{{ request.modelName }}</span>
-      <span v-if="request.requestedModelIds.length > 1">已选 {{ request.requestedModelIds.length }} 个模型</span>
-      <span v-if="request.soulId">已绑定灵魂</span>
+    <div class="mt-4 grid gap-2 text-[12px] leading-5 text-[var(--desktop-muted)] sm:grid-cols-2">
+      <div class="rounded-2xl border border-[var(--desktop-border)] bg-[var(--desktop-chip-bg)] px-3 py-2">
+        <div class="desktop-kicker !text-[9px]">Approval</div>
+        <div class="mt-1 text-[12px] text-[var(--desktop-text)]">{{ request.approvalMode }}</div>
+      </div>
+      <div
+        v-if="request.instanceId"
+        class="rounded-2xl border border-[var(--desktop-border)] bg-[var(--desktop-chip-bg)] px-3 py-2"
+      >
+        <div class="desktop-kicker !text-[9px]">Instance</div>
+        <div class="mt-1 break-all text-[12px] text-[var(--desktop-text)]">{{ request.instanceId }}</div>
+      </div>
+      <div
+        v-if="request.modelName"
+        class="rounded-2xl border border-[var(--desktop-border)] bg-[var(--desktop-chip-bg)] px-3 py-2"
+      >
+        <div class="desktop-kicker !text-[9px]">Model</div>
+        <div class="mt-1 break-all text-[12px] text-[var(--desktop-text)]">{{ request.modelName }}</div>
+      </div>
+      <div class="rounded-2xl border border-[var(--desktop-border)] bg-[var(--desktop-chip-bg)] px-3 py-2">
+        <div class="desktop-kicker !text-[9px]">Updated</div>
+        <div class="mt-1 text-[12px] text-[var(--desktop-text)]">
+          {{ new Date(request.updatedAt || request.createdAt).toLocaleString() }}
+        </div>
+      </div>
     </div>
 
-    <div v-if="request.failureReason" class="mt-2 text-xs leading-6 text-rose-600">
+    <div class="mt-3 flex flex-wrap gap-2 text-xs text-[var(--desktop-soft)]">
+      <span v-if="request.requestedModelIds.length > 1">{{ request.requestedModelIds.length }} models</span>
+      <span v-if="request.soulId">已绑定 Soul</span>
+    </div>
+
+    <div v-if="request.failureReason" class="mt-3 rounded-2xl bg-rose-50 px-3 py-3 text-xs leading-6 text-rose-600">
       {{ request.failureReason }}
     </div>
 
-    <div class="mt-3 text-xs text-[var(--desktop-soft)]">
-      更新时间：{{ new Date(request.updatedAt || request.createdAt).toLocaleString() }}
-    </div>
-
-    <div v-if="canRetry || canDelete" class="mt-4 flex flex-wrap gap-2">
+    <div v-if="canRetry || canDelete" class="mt-auto flex flex-wrap gap-2 pt-4">
       <NButton
         v-if="canRetry"
         size="small"

@@ -8,6 +8,9 @@ import {
   type GlobalThemeOverrides,
 } from 'naive-ui'
 import { desktopApi } from './desktop/api/desktop'
+import { desktopFoundationCommands } from './desktop/commands/default-commands'
+import { provideDesktopCommandService } from './desktop/commands/use-desktop-commands'
+import DesktopCommandPalette from './desktop/components/DesktopCommandPalette.vue'
 import type { DesktopSettings } from './desktop/types'
 
 const lightThemeOverrides: GlobalThemeOverrides = {
@@ -75,6 +78,8 @@ const darkThemeOverrides: GlobalThemeOverrides = {
 const settings = ref<DesktopSettings | null>(null)
 const prefersDark = ref(false)
 let mediaQuery: MediaQueryList | null = null
+const desktopCommands = provideDesktopCommandService()
+const unregisterDesktopFoundationCommands = desktopCommands.registerCommands(desktopFoundationCommands)
 
 const resolvedTheme = computed<'light' | 'dark'>(() => {
   const selectedTheme = settings.value?.theme || 'system'
@@ -123,6 +128,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   mediaQuery?.removeEventListener('change', handleSystemThemeChange)
   window.removeEventListener('desktop:settings-updated', handleSettingsUpdated)
+  unregisterDesktopFoundationCommands()
 })
 </script>
 
@@ -130,6 +136,7 @@ onBeforeUnmount(() => {
   <NConfigProvider :theme="naiveTheme" :theme-overrides="themeOverrides">
     <NMessageProvider>
       <NDialogProvider>
+        <DesktopCommandPalette />
         <router-view />
       </NDialogProvider>
     </NMessageProvider>

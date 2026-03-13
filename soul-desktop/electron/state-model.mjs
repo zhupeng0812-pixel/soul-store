@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import { DEFAULT_CLOUD_SERVER_URL } from '../src/shared/cloud-config.mjs'
+
 function nowIso() {
   return new Date().toISOString()
 }
@@ -119,7 +121,7 @@ export function defaultState() {
       theme: 'system',
       defaultWorkspaceType: 'local_temp',
       account: {
-        serverUrl: '',
+        serverUrl: DEFAULT_CLOUD_SERVER_URL,
       },
       workspace: {
         reopenLastWorkspaceOnLaunch: true,

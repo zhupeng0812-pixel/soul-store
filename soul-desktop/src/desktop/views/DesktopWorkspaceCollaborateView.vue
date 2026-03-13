@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useDesktopCommands } from '../commands/command-context'
+import {
+  DESKTOP_WORKSPACE_SESSION_REQUEST,
+  type DesktopWorkspaceSessionRequestDetail,
+} from '../commands/command-events'
 import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
 import type { DesktopFileEntry } from '../types'
@@ -10,8 +15,17 @@ import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const context = useDesktopWorkspaceContext()
 const router = useRouter()
+const desktopCommands = useDesktopCommands()
 
 const workspace = computed(() => context.workspace.value)
+const assistantPanelRef = ref<{
+  focusComposer: () => void
+  submitCurrentMessage: () => Promise<void> | void
+  startNewSession: () => Promise<void> | void
+  refresh: () => Promise<void>
+  openSession: (sessionId: string | null) => Promise<void> | void
+} | null>(null)
+let unregisterCommands: (() => void) | null = null
 
 useDesktopTitlebarActions(() => {
   if (!workspace.value) return []
@@ -69,6 +83,12 @@ function updateRemoteModel(modelFullName: string | null) {
   context.persistWorkspaceState({ preferredRemoteModel: modelFullName })
 }
 
+function handleWorkspaceSessionRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopWorkspaceSessionRequestDetail>).detail
+  if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
+  void assistantPanelRef.value?.openSession(detail.sessionId)
+}
+
 function inferPreviewKind(name: string) {
   const lower = String(name || '').toLowerCase()
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
@@ -81,12 +101,69 @@ function inferPreviewKind(name: string) {
   }
   return 'binary'
 }
+
+onMounted(() => {
+  unregisterCommands = desktopCommands.registerCommands([
+    {
+      id: 'workspace.focus-composer',
+      title: '聚焦协作输入框',
+      description: '将焦点切到当前工作区协作输入区',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Shift+L',
+      when: ({ routeName }) => routeName === 'DesktopWorkspace' && Boolean(assistantPanelRef.value),
+      run: () => {
+        assistantPanelRef.value?.focusComposer()
+      },
+    },
+    {
+      id: 'workspace.send-message',
+      title: '发送当前消息',
+      description: '发送当前协作区输入内容',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Enter',
+      when: ({ routeName }) => routeName === 'DesktopWorkspace' && Boolean(assistantPanelRef.value),
+      run: async () => {
+        await assistantPanelRef.value?.submitCurrentMessage()
+      },
+    },
+    {
+      id: 'workspace.start-session',
+      title: '开始新会话',
+      description: '创建或切换到新的会话',
+      scope: 'workspace',
+      when: ({ routeName }) => routeName === 'DesktopWorkspace' && Boolean(assistantPanelRef.value),
+      run: async () => {
+        await assistantPanelRef.value?.startNewSession()
+      },
+    },
+    {
+      id: 'workspace.refresh-collaborate-view',
+      title: '刷新协作区',
+      description: '刷新当前协作区会话和消息状态',
+      scope: 'workspace',
+      defaultShortcut: 'F5',
+      when: ({ routeName, isTextInput }) =>
+        routeName === 'DesktopWorkspace' && !isTextInput && Boolean(assistantPanelRef.value),
+      run: async () => {
+        await assistantPanelRef.value?.refresh()
+      },
+    },
+  ])
+  window.addEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
+})
+
+onBeforeUnmount(() => {
+  unregisterCommands?.()
+  unregisterCommands = null
+  window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
+})
 </script>
 
 <template>
   <div v-if="workspace" class="flex h-full min-h-0 flex-col overflow-hidden">
     <DesktopRemoteAssistantPanel
       v-if="context.isRemoteWorkspace.value"
+      ref="assistantPanelRef"
       class="min-h-0 flex-1"
       :workspace="workspace"
       :current-entry="context.selectedEntry.value"
@@ -99,6 +176,7 @@ function inferPreviewKind(name: string) {
 
     <DesktopAssistantPanel
       v-else
+      ref="assistantPanelRef"
       class="min-h-0 flex-1"
       :workspace="workspace"
       :current-entry="context.selectedEntry.value"

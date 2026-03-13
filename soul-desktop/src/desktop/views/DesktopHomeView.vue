@@ -215,14 +215,14 @@ onMounted(() => {
 <template>
   <div class="desktop-page">
     <section
-      v-if="launchState && !launchState.previousExitWasClean && showResumeActions"
+      v-if="launchState && false"
       class="desktop-panel-strong shrink-0 border-rose-200 bg-rose-50/90 px-5 py-3.5"
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="text-sm font-semibold text-rose-900">检测到上次退出可能不完整</div>
           <div class="mt-0.5 text-xs leading-6 text-rose-800">
-            上次文件：<span class="font-medium">{{ launchState.lastOpenedFile || '未记录' }}</span>
+            上次文件：<span class="font-medium">{{ launchState?.lastOpenedFile || '未记录' }}</span>
           </div>
         </div>
         <NButton size="small" type="primary" strong @click="resumeLastWorkspace">恢复工作区</NButton>
@@ -247,15 +247,15 @@ onMounted(() => {
     </section>
 
     <section class="desktop-panel-strong shrink-0 overflow-hidden">
-      <div class="grid gap-6 px-6 py-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:items-start">
+      <div class="grid gap-5 px-5 py-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.9fr)] xl:items-start">
         <div class="min-w-0 flex-1">
           <div class="inline-flex rounded-full bg-[var(--desktop-brand-soft)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-brand-strong)]">
             Soul Desktop
           </div>
-          <h1 class="mt-4 text-[28px] font-semibold tracking-[-0.04em] text-slate-900">
+          <h1 class="mt-4 max-w-[16ch] text-[30px] font-semibold tracking-[-0.045em] text-slate-900">
             让远程工作区成为桌面端的唯一主入口
           </h1>
-          <p class="mt-3 max-w-2xl text-[14px] leading-7 text-[var(--desktop-muted)]">
+          <p class="mt-3 max-w-xl text-[13px] leading-7 text-[var(--desktop-muted)]">
             在桌面端里统一管理远程实例、会话、文件和模型入口。本地工作区入口已隐藏，首页和列表都只保留远程协作流。
           </p>
           <div class="mt-5 flex flex-wrap gap-2">
@@ -282,7 +282,7 @@ onMounted(() => {
         </div>
 
         <div
-          class="grid w-full auto-rows-fr gap-3 xl:max-w-[560px]"
+          class="grid w-full auto-rows-fr gap-3 xl:max-w-[420px]"
           :class="showResumeActions ? 'sm:grid-cols-2' : 'sm:grid-cols-1'"
         >
           <div class="desktop-panel-muted flex h-full flex-col px-4 py-4">
@@ -290,21 +290,21 @@ onMounted(() => {
             <div class="mt-3 space-y-2 text-sm text-[var(--desktop-muted)]">
               <button
                 type="button"
-                class="w-full rounded-xl px-3 py-2 text-left transition hover:bg-black/5 hover:text-slate-900"
+                class="home-quick-link"
                 @click="router.push('/desktop/workspaces')"
               >
                 工作区列表
               </button>
               <button
                 type="button"
-                class="w-full rounded-xl px-3 py-2 text-left transition hover:bg-black/5 hover:text-slate-900"
+                class="home-quick-link"
                 @click="router.push('/desktop/skills')"
               >
                 技能中心
               </button>
               <button
                 type="button"
-                class="w-full rounded-xl px-3 py-2 text-left transition hover:bg-black/5 hover:text-slate-900"
+                class="home-quick-link"
                 @click="router.push('/desktop/settings')"
               >
                 设置与模型配置
@@ -320,7 +320,7 @@ onMounted(() => {
             <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
               直接恢复到上次离开的上下文，不需要重新从列表里查找。
             </div>
-            <NButton class="mt-auto w-full pt-3" size="small" secondary @click="resumeLastWorkspace">
+            <NButton class="mt-4 w-full" size="small" secondary @click="resumeLastWorkspace">
               继续工作
             </NButton>
           </div>
@@ -328,8 +328,8 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="desktop-panel flex-1 overflow-auto p-5">
-      <div class="mb-4 flex items-center justify-between gap-3">
+    <section class="desktop-panel flex-1 overflow-auto p-4">
+      <div class="desktop-page-header mb-4">
         <div>
           <div class="desktop-section-title">最近远程工作区</div>
           <div class="desktop-section-copy mt-0.5">从最近打开的远程工作区里快速继续</div>
@@ -341,7 +341,7 @@ onMounted(() => {
         <NEmpty v-if="recentWorkspaces.length === 0" description="还没有远程工作区，先去工作区列表申请或打开一个。" />
         <div
           v-else
-          class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]"
+          class="grid items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]"
         >
           <DesktopRemoteWorkspaceCard
             v-for="summary in recentRemoteWorkspaceSummaries"
@@ -367,3 +367,29 @@ onMounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.home-quick-link {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid var(--desktop-border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.3);
+  color: var(--desktop-muted);
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.home-quick-link:hover {
+  border-color: var(--desktop-chip-hover-border);
+  background: var(--desktop-chip-hover-bg);
+  color: var(--desktop-brand-strong);
+  transform: translateY(-1px);
+}
+</style>

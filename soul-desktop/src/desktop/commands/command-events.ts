@@ -1,0 +1,16 @@
+export const DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST = 'desktop:open-remote-workspace-request'
+export const DESKTOP_SKILLS_SEARCH_REQUEST = 'desktop:skills-search-requested'
+export const DESKTOP_WORKSPACE_SESSION_REQUEST = 'desktop:workspace-session-requested'
+
+export interface DesktopSkillsSearchRequestDetail {
+  query: string
+}
+
+export interface DesktopWorkspaceSessionRequestDetail {
+  workspaceId: string
+  sessionId: string | null
+}
+
+export function dispatchDesktopCommandEvent<T>(eventName: string, detail: T) {
+  window.dispatchEvent(new CustomEvent<T>(eventName, { detail }))
+}

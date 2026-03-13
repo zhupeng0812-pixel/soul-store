@@ -31,6 +31,7 @@ const treeData = ref<FileTreeNode[]>([])
 const expandedKeys = ref<string[]>([])
 const selectedKeys = ref<string[]>([])
 const loadedKeys = ref(new Set<string>())
+const treeShellRef = ref<HTMLElement | null>(null)
 
 function entriesToNodes(entries: DesktopFileEntry[]): FileTreeNode[] {
   return entries.map((entry) => ({
@@ -125,6 +126,10 @@ async function loadRoot() {
   }
 }
 
+function focusTree() {
+  treeShellRef.value?.focus()
+}
+
 function onExpand(keys: Array<string | number>) {
   expandedKeys.value = keys.map(String)
   emit('expanded-change', expandedKeys.value)
@@ -188,11 +193,11 @@ onMounted(() => {
   loadRoot().catch(() => {})
 })
 
-defineExpose({ refresh: loadRoot })
+defineExpose({ refresh: loadRoot, focusTree })
 </script>
 
 <template>
-  <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
+  <div ref="treeShellRef" class="desktop-panel-strong flex h-full min-h-0 flex-col" tabindex="0">
     <div class="flex items-center border-b border-[var(--desktop-border)] px-3 py-2.5">
       <div class="flex-1 min-w-0">
         <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Files</div>

@@ -26,8 +26,19 @@ import type {
   DesktopUpdateCheck,
 } from '../types'
 
+type SettingsSectionId = 'account' | 'workspace' | 'runtime' | 'diagnostics' | 'about'
+
+interface SettingsSectionItem {
+  id: SettingsSectionId
+  label: string
+  eyebrow: string
+  description: string
+  summary: string
+}
+
 const router = useRouter()
 const message = useMessage()
+const showServerUrlDetails = import.meta.env.DEV
 const loading = ref(false)
 const exporting = ref(false)
 const checkingUpdates = ref(false)
@@ -111,6 +122,54 @@ const themeOptions = [
   { label: '浅色', value: 'light' },
   { label: '深色', value: 'dark' },
 ]
+
+const activeSettingsSection = ref<SettingsSectionId>('account')
+
+const themeLabel = computed(
+  () => themeOptions.find((item) => item.value === settings.value?.theme)?.label || '璺熼殢绯荤粺',
+)
+
+const settingsSections = computed<SettingsSectionItem[]>(() => [
+  {
+    id: 'account',
+    label: '账号与云端',
+    eyebrow: 'Cloud',
+    description: '登录状态、组织信息与远程能力入口。',
+    summary: cloudSession.value?.loggedIn ? '已连接' : '未登录',
+  },
+  {
+    id: 'workspace',
+    label: '本地工作区',
+    eyebrow: 'Workspace',
+    description: '主题、onboarding 与本地工作区行为。',
+    summary: themeLabel.value,
+  },
+  {
+    id: 'runtime',
+    label: 'Runtime / 模型',
+    eyebrow: 'Runtime',
+    description: 'Provider、模型目录与本地 API Key。',
+    summary: providers.value.length ? `${providers.value.length} 个 Provider` : '未配置',
+  },
+  {
+    id: 'diagnostics',
+    label: '诊断与更新',
+    eyebrow: 'Ops',
+    description: '诊断导出、状态文件与更新检查。',
+    summary: checkingUpdates.value ? '检查中' : updateInfo.value?.detail || '待检查',
+  },
+  {
+    id: 'about',
+    label: '关于',
+    eyebrow: 'About',
+    description: '版本、目录路径与桌面环境信息。',
+    summary: updateInfo.value?.currentVersion || '0.1.0',
+  },
+])
+
+const activeSettingsSectionMeta = computed<SettingsSectionItem>(
+  () => settingsSections.value.find((item) => item.id === activeSettingsSection.value) || settingsSections.value[0]!,
+)
 
 function createProviderDraft(): DesktopModelProvider {
   return {
@@ -458,10 +517,73 @@ onMounted(() => {
 </script>
 
 <template>
-  <div v-if="settings" class="desktop-page h-full overflow-auto xl:overflow-hidden">
-    <div class="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_360px]">
-      <div class="flex min-h-0 flex-col gap-4">
-        <div class="grid items-stretch gap-4 lg:grid-cols-2">
+  <div v-if="settings" class="desktop-page h-full overflow-hidden">
+    <div class="grid min-h-0 flex-1 gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
+      <aside class="desktop-panel-strong settings-nav flex min-h-0 flex-col p-4">
+        <div class="mb-4">
+          <div class="desktop-kicker">Settings Workbench</div>
+          <div class="mt-2 text-[22px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
+            设置工作台
+          </div>
+          <div class="desktop-section-copy mt-2">
+            把账号、工作区、Runtime 和诊断信息收口到统一的桌面面板中。
+          </div>
+        </div>
+
+        <div class="grid gap-2">
+          <button
+            v-for="section in settingsSections"
+            :key="section.id"
+            type="button"
+            class="settings-nav-item text-left"
+            :class="activeSettingsSection === section.id ? 'settings-nav-item-active' : 'settings-nav-item-idle'"
+            @click="activeSettingsSection = section.id"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="settings-nav-eyebrow">{{ section.eyebrow }}</div>
+                <div class="mt-1 truncate text-sm font-semibold text-[var(--desktop-text)]">
+                  {{ section.label }}
+                </div>
+              </div>
+              <span class="settings-nav-summary">{{ section.summary }}</span>
+            </div>
+            <div class="mt-2 text-xs leading-6 text-[var(--desktop-muted)]">
+              {{ section.description }}
+            </div>
+          </button>
+        </div>
+
+        <div class="desktop-panel-muted mt-auto px-4 py-3 text-xs leading-6 text-[var(--desktop-muted)]">
+          当前阶段先重构信息架构，不改动设置接口和数据模型。
+        </div>
+      </aside>
+
+      <div class="settings-detail min-h-0 flex flex-col gap-4">
+        <section class="desktop-panel-strong shrink-0 p-5">
+          <div class="settings-detail-header">
+            <div class="min-w-0">
+              <div class="desktop-kicker">{{ activeSettingsSectionMeta.eyebrow }}</div>
+              <div class="mt-2 text-[22px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
+                {{ activeSettingsSectionMeta.label }}
+              </div>
+              <div class="desktop-section-copy mt-2">
+                {{ activeSettingsSectionMeta.description }}
+              </div>
+            </div>
+            <div class="desktop-chip shrink-0">
+              {{ activeSettingsSectionMeta.summary }}
+            </div>
+          </div>
+        </section>
+
+        <div class="desktop-scrollbar min-h-0 flex-1 overflow-auto pr-1">
+          <div class="flex min-h-full flex-col gap-4">
+            <div
+              v-if="activeSettingsSection === 'workspace' || activeSettingsSection === 'runtime'"
+              class="flex min-h-0 flex-col gap-4"
+            >
+              <div v-if="activeSettingsSection === 'workspace'" class="grid items-stretch gap-4 lg:grid-cols-2">
           <section class="desktop-panel-strong flex h-full flex-col p-5">
             <div class="mb-4">
               <div class="desktop-section-title">外观</div>
@@ -483,7 +605,6 @@ onMounted(() => {
               </div>
               <div class="mt-auto flex flex-wrap gap-2 pt-4">
                 <NButton type="primary" strong :loading="loading" @click="saveGeneralSettings">保存外观</NButton>
-                <NButton tertiary :loading="exporting" @click="exportDiagnostics">导出诊断</NButton>
               </div>
             </NForm>
           </section>
@@ -515,7 +636,10 @@ onMounted(() => {
           </section>
         </div>
 
-        <section class="desktop-panel-strong flex min-h-0 flex-1 flex-col p-5">
+        <section
+          v-if="activeSettingsSection === 'runtime'"
+          class="desktop-panel-strong flex min-h-0 flex-1 flex-col p-5"
+        >
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="desktop-section-title">本地模型目录</div>
@@ -632,8 +756,14 @@ onMounted(() => {
         </section>
       </div>
 
-      <div class="grid min-h-0 auto-rows-fr gap-4">
-        <section class="desktop-panel-strong flex h-full flex-col p-5">
+      <div
+        v-if="activeSettingsSection === 'account' || activeSettingsSection === 'diagnostics' || activeSettingsSection === 'about'"
+        class="grid min-h-0 auto-rows-fr gap-4"
+      >
+        <section
+          v-if="activeSettingsSection === 'account'"
+          class="desktop-panel-strong flex h-full flex-col p-5"
+        >
           <div class="mb-4">
             <div class="desktop-section-title">云端账号</div>
             <div class="desktop-section-copy mt-0.5">远程工作区与远程会话依赖云端登录态</div>
@@ -652,7 +782,12 @@ onMounted(() => {
                   </div>
                   <NTag size="small" type="success" :bordered="false">已连接</NTag>
                 </div>
-                <div class="mt-2 break-all text-xs text-stone-400">{{ cloudSession.serverUrl }}</div>
+                <div
+                  v-if="showServerUrlDetails"
+                  class="mt-2 break-all text-xs text-stone-400"
+                >
+                  {{ cloudSession.serverUrl }}
+                </div>
               </div>
               <div class="mt-auto flex flex-wrap gap-2 pt-4">
                 <NButton size="small" tertiary @click="load">刷新状态</NButton>
@@ -673,7 +808,7 @@ onMounted(() => {
                   <NTag size="small" type="warning" :bordered="false">未登录</NTag>
                 </div>
                 <div
-                  v-if="settings?.account?.serverUrl"
+                  v-if="showServerUrlDetails && settings?.account?.serverUrl"
                   class="mt-2 break-all text-xs text-stone-400"
                 >
                   上次服务地址：{{ settings.account.serverUrl }}
@@ -694,7 +829,62 @@ onMounted(() => {
           </div>
         </section>
 
-        <section class="desktop-panel-strong flex h-full flex-col p-5">
+        <section
+          v-if="activeSettingsSection === 'diagnostics'"
+          class="desktop-panel-strong flex h-full flex-col p-5"
+        >
+          <div class="mb-3">
+            <div class="desktop-section-title">诊断与更新</div>
+            <div class="desktop-section-copy mt-0.5">把更新检查、状态文件和诊断导出集中到一个操作区。</div>
+          </div>
+          <div class="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <div class="desktop-panel-muted flex flex-col gap-4 px-4 py-4 text-sm text-[var(--desktop-muted)]">
+              <div>
+                <div class="text-sm font-semibold text-[var(--desktop-text)]">更新状态</div>
+                <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
+                  当前版本与更新结果会集中显示在这里。
+                </div>
+              </div>
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-xs text-stone-400">当前版本</span>
+                  <span class="font-medium text-stone-700">{{ updateInfo?.currentVersion || '加载中' }}</span>
+                </div>
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-xs text-stone-400">更新状态</span>
+                  <span class="text-xs text-stone-600">{{ updateInfo?.detail || '等待检查' }}</span>
+                </div>
+              </div>
+              <div class="mt-auto flex flex-wrap gap-2">
+                <NButton size="small" tertiary :loading="checkingUpdates" @click="checkUpdates">检查更新</NButton>
+                <NButton size="small" tertiary @click="revealStateFile">定位状态文件</NButton>
+              </div>
+            </div>
+
+            <div class="desktop-panel-muted flex flex-col gap-4 px-4 py-4 text-sm text-[var(--desktop-muted)]">
+              <div>
+                <div class="text-sm font-semibold text-[var(--desktop-text)]">诊断导出</div>
+                <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
+                  导出当前桌面环境的诊断信息，便于排障和验收记录。
+                </div>
+              </div>
+              <div class="text-xs leading-6 text-stone-500">
+                导出只会生成本地文件，不会修改现有设置数据。
+              </div>
+              <div class="mt-auto flex flex-wrap gap-2">
+                <NButton size="small" type="primary" strong secondary :loading="exporting" @click="exportDiagnostics">
+                  导出诊断
+                </NButton>
+                <NButton size="small" tertiary @click="load">刷新数据</NButton>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section
+          v-if="activeSettingsSection === 'about'"
+          class="desktop-panel-strong flex h-full flex-col p-5"
+        >
           <div class="mb-3">
             <div class="desktop-section-title">版本与本地数据</div>
           </div>
@@ -720,8 +910,11 @@ onMounted(() => {
             </div>
           </div>
         </section>
+          </div>
+        </div>
       </div>
     </div>
+  </div>
 
     <NModal
       v-model:show="providerModalVisible"
@@ -818,11 +1011,78 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.settings-nav {
+  max-height: 100%;
+}
+
+.settings-nav-item {
+  border: 1px solid transparent;
+  border-radius: 18px;
+  padding: 14px;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease,
+    transform 0.18s ease;
+}
+
+.settings-nav-item-active {
+  border-color: rgba(24, 155, 87, 0.18);
+  background: var(--desktop-sidebar-active-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.settings-nav-item-idle {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.settings-nav-item-idle:hover {
+  border-color: var(--desktop-border);
+  background: var(--desktop-sidebar-hover-bg);
+  transform: translateY(-1px);
+}
+
+.settings-nav-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--desktop-soft);
+}
+
+.settings-nav-summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--desktop-chip-border);
+  border-radius: 999px;
+  background: var(--desktop-chip-bg);
+  color: var(--desktop-muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+:deep(.n-form-item-label__text) {
+  font-weight: 600;
+}
+
 :deep(.n-collapse-item) {
   border-radius: 16px;
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel);
   margin-bottom: 8px;
+}
+
+:deep(.n-collapse-item__content-inner) {
+  padding-top: 8px;
 }
 
 :deep(.n-collapse-item__header-main) {

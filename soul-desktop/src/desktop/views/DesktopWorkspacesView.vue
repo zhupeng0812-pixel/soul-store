@@ -3,7 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NAlert, NEmpty, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { useDesktopCommands } from '../commands/command-context'
+import { DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST } from '../commands/command-events'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstanceRequestModal.vue'
 import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
@@ -23,6 +26,7 @@ import type {
 
 const router = useRouter()
 const message = useMessage()
+const desktopCommands = useDesktopCommands()
 const loading = ref(true)
 const remoteLoading = ref(false)
 const cloudSession = ref<DesktopCloudSession | null>(null)
@@ -37,7 +41,10 @@ const retryingRemoteRequestId = ref<string | null>(null)
 const deletingRemoteRequestId = ref<string | null>(null)
 const restartingRemoteWorkspaceId = ref<string | null>(null)
 const deletingRemoteWorkspaceId = ref<string | null>(null)
+const requestRemoteWorkspaceVisible = ref(false)
 let remoteRequestPollTimer: ReturnType<typeof setTimeout> | null = null
+let unregisterCommands: (() => void) | null = null
+const pendingRemoteWorkspaceRequestStorageKey = 'soul-desktop.workspaces.open-request'
 
 type DesktopRemoteListEntry =
   | {
@@ -89,7 +96,22 @@ useDesktopTitlebarActions(() => {
     ]
   }
 
-  return []
+  return [
+    {
+      id: 'request-remote-instance',
+      label: '申请实例',
+      emphasis: 'primary',
+      onClick: openRemoteWorkspaceRequestModal,
+    },
+    {
+      id: 'refresh-remote-workspaces',
+      label: '刷新',
+      loading: remoteLoading.value,
+      onClick: () => {
+        void refreshRemoteSection()
+      },
+    },
+  ]
 })
 
 function getRemoteRequest(entry: DesktopRemoteListEntry) {
@@ -196,6 +218,45 @@ async function refreshRemoteSection() {
   await Promise.all([loadRemoteWorkspaces(), loadRemoteRequests()])
 }
 
+function openRemoteWorkspaceRequestModal() {
+  if (!cloudSession.value?.loggedIn) {
+    void router.push({ path: '/desktop/login', query: { redirect: '/desktop/workspaces' } })
+    return
+  }
+  requestRemoteWorkspaceVisible.value = true
+}
+
+function handleRemoteWorkspaceRequestEvent() {
+  if (loading.value && !cloudSession.value) {
+    try {
+      window.sessionStorage.setItem(pendingRemoteWorkspaceRequestStorageKey, '1')
+    } catch {
+      // Ignore sessionStorage failures.
+    }
+    return
+  }
+  openRemoteWorkspaceRequestModal()
+}
+
+function consumePendingRemoteWorkspaceRequest() {
+  try {
+    if (window.sessionStorage.getItem(pendingRemoteWorkspaceRequestStorageKey) !== '1') {
+      return false
+    }
+    window.sessionStorage.removeItem(pendingRemoteWorkspaceRequestStorageKey)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function handleRemoteRequestCreated(request: DesktopRemoteInstanceRequest) {
+  requestRemoteWorkspaceVisible.value = false
+  remoteRequests.value = [request, ...remoteRequests.value.filter((item) => item.id !== request.id)].slice(0, 8)
+  message.success('已提交远程实例申请')
+  void refreshRemoteSection()
+}
+
 async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
   await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
   await refreshRemoteSection()
@@ -294,21 +355,50 @@ async function removeRemoteRequest() {
 }
 
 onMounted(() => {
-  load().catch(() => {})
+  load()
+    .then(() => {
+      if (consumePendingRemoteWorkspaceRequest()) {
+        openRemoteWorkspaceRequestModal()
+      }
+    })
+    .catch(() => {})
+  unregisterCommands = desktopCommands.registerCommands([
+    {
+      id: 'workspaces.refresh-view',
+      title: '刷新工作区列表',
+      description: '刷新远程实例申请和工作区状态',
+      scope: 'route',
+      defaultShortcut: 'F5',
+      when: ({ routeName }) => routeName === 'DesktopWorkspaces' && Boolean(cloudSession.value?.loggedIn),
+      run: async () => {
+        await refreshRemoteSection()
+      },
+    },
+  ])
+  window.addEventListener(DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST, handleRemoteWorkspaceRequestEvent)
 })
 
 onBeforeUnmount(() => {
   clearRemoteRequestPolling()
+  unregisterCommands?.()
+  unregisterCommands = null
+  window.removeEventListener(DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST, handleRemoteWorkspaceRequestEvent)
 })
 </script>
 
 <template>
   <div class="desktop-page">
     <NSpin :show="loading" class="min-h-0 flex flex-1 flex-col">
-      <section class="desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-4">
-        <div class="shrink-0">
+      <section class="desktop-panel-strong flex min-h-0 flex-1 flex-col gap-4 p-4">
+        <div class="desktop-page-header shrink-0">
           <div class="desktop-section-title">远程工作区</div>
           <div class="desktop-section-copy mt-0.5">远程申请和远程实例统一展示在这一个列表里</div>
+        </div>
+
+        <div v-if="cloudSession?.loggedIn" class="flex shrink-0 flex-wrap gap-2">
+          <div class="desktop-inline-stat">Entries {{ remoteEntries.length }}</div>
+          <div class="desktop-inline-stat">Requests {{ remoteRequests.length }}</div>
+          <div class="desktop-inline-stat">Instances {{ remoteWorkspaces.length }}</div>
         </div>
 
         <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="shrink-0 rounded-2xl">
@@ -325,7 +415,7 @@ onBeforeUnmount(() => {
         <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
           <div v-if="remoteEntries.length" class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
             <div
-              class="grid auto-rows-[minmax(280px,1fr)] items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]"
+              class="grid auto-rows-[minmax(248px,1fr)] items-stretch gap-3 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]"
             >
               <template v-for="entry in remoteEntries" :key="entry.key">
                 <DesktopRemoteRequestCard
@@ -365,6 +455,11 @@ onBeforeUnmount(() => {
       :summary="editingRemoteWorkspace"
       @update:show="(value) => { if (!value) editingRemoteWorkspace = null }"
       @updated="handleRemoteWorkspaceUpdated"
+    />
+    <DesktopRemoteInstanceRequestModal
+      :show="requestRemoteWorkspaceVisible"
+      @update:show="(value) => { requestRemoteWorkspaceVisible = value }"
+      @created="handleRemoteRequestCreated"
     />
     <DesktopConfirmModal
       :show="!!deletingRemoteRequest"

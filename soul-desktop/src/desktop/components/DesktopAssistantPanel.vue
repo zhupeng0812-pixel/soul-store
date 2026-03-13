@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NAlert,
   NButton,
@@ -75,6 +75,7 @@ const renameSessionVisible = ref(false)
 const renameSessionTitle = ref('')
 const deleteSessionVisible = ref(false)
 const liveAssistantMessage = ref('')
+const composerFieldRef = ref<HTMLElement | null>(null)
 const collaborateSplitRef = ref<HTMLElement | null>(null)
 const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
 const resizingCollaborateSidebar = ref(false)
@@ -132,6 +133,17 @@ const composerPlaceholder = computed(() => {
   if (selectedMode.value === 'agent') return '描述要共创的任务，智能体会先给出计划并提出文件改动'
   return '直接提问，或让智能体基于当前文件上下文回答'
 })
+
+function focusComposer() {
+  nextTick(() => {
+    const textarea = composerFieldRef.value?.querySelector('textarea') || null
+    textarea?.focus()
+    if (textarea) {
+      const offset = textarea.value.length
+      textarea.setSelectionRange(offset, offset)
+    }
+  })
+}
 
 function formatTime(value: string) {
   try {
@@ -394,6 +406,11 @@ async function submitRun() {
   }
 }
 
+async function submitCurrentMessage() {
+  if (!canSubmit.value) return
+  await submitRun()
+}
+
 async function cancelRun() {
   if (!currentRun.value) return
   cancelling.value = true
@@ -404,6 +421,24 @@ async function cancelRun() {
   } finally {
     cancelling.value = false
   }
+}
+
+async function openSession(sessionId: string | null) {
+  if (!sessionId) {
+    currentSessionId.value = ''
+    focusComposer()
+    return
+  }
+
+  if (!sessions.value.some((item) => item.sessionId === sessionId)) {
+    await refreshAll()
+  }
+
+  if (!sessions.value.some((item) => item.sessionId === sessionId)) {
+    return
+  }
+
+  currentSessionId.value = sessionId
 }
 
 function handleRuntimeEvent(event: DesktopRuntimeEvent) {
@@ -554,6 +589,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', finishCollaborateResize)
   window.removeEventListener('resize', handleCollaborateViewportResize)
   setResizeCursor(false)
+})
+
+defineExpose({
+  focusComposer,
+  submitCurrentMessage,
+  startNewSession: createSession,
+  refresh: refreshAll,
+  openSession,
 })
 </script>
 
@@ -895,14 +938,16 @@ onBeforeUnmount(() => {
 
         <!-- 输入区 -->
         <div class="border-t border-[var(--desktop-border)] px-3 py-2.5">
-          <NInput
-            v-model:value="composer"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 6 }"
-            :placeholder="composerPlaceholder"
-            @keydown.meta.enter.prevent="submitRun"
-            @keydown.ctrl.enter.prevent="submitRun"
-          />
+          <div ref="composerFieldRef">
+            <NInput
+              v-model:value="composer"
+              type="textarea"
+              :autosize="{ minRows: 2, maxRows: 6 }"
+              :placeholder="composerPlaceholder"
+              @keydown.meta.enter.prevent="submitRun"
+              @keydown.ctrl.enter.prevent="submitRun"
+            />
+          </div>
           <div class="mt-2 flex items-center justify-between gap-2">
             <div class="text-[11px] text-[var(--desktop-soft)]">⌘↵ 发送</div>
             <NSpace :size="6">

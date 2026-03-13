@@ -55,6 +55,7 @@ const contextMenuX = ref(0)
 const contextMenuY = ref(0)
 const contextMenuNode = ref<FileTreeNode | null>(null)
 const contextMenuLabel = ref('/')
+const treeShellRef = ref<HTMLElement | null>(null)
 const contextMenuRef = ref<HTMLElement | null>(null)
 
 function entriesToNodes(entries: DesktopFileEntry[]): FileTreeNode[] {
@@ -217,6 +218,10 @@ async function refreshDirectory(
   await loadRoot(selectionPath)
 }
 
+function focusTree() {
+  treeShellRef.value?.focus()
+}
+
 function onExpand(keys: Array<string | number>) {
   expandedKeys.value = keys.map(String)
   for (const key of expandedKeys.value) {
@@ -306,6 +311,12 @@ function startRename(node: FileTreeNode) {
   renameValue.value = String(node.label || '')
 }
 
+function startRenameSelected() {
+  const node = getCurrentNode()
+  if (!node) return
+  startRename(node)
+}
+
 async function commitRename(node: FileTreeNode) {
   const nextName = renameValue.value.trim()
   if (!nextName || nextName === node.label) {
@@ -342,6 +353,12 @@ async function handleDelete(node: FileTreeNode) {
   } catch (error) {
     message.error(error instanceof Error ? error.message : '删除失败')
   }
+}
+
+function deleteSelected() {
+  const node = getCurrentNode()
+  if (!node) return
+  void handleDelete(node)
 }
 
 async function commitCreateEntry() {
@@ -661,14 +678,22 @@ onBeforeUnmount(() => {
 
 defineExpose({
   refresh: loadRoot,
+  focusTree,
   startCreateFile,
   startCreateDir,
+  startRenameSelected,
+  deleteSelected,
   triggerUpload,
 })
 </script>
 
 <template>
-  <div class="desktop-panel-strong flex h-full min-h-0 flex-col" @contextmenu="openBlankContextMenu($event)">
+  <div
+    ref="treeShellRef"
+    class="desktop-panel-strong flex h-full min-h-0 flex-col"
+    tabindex="0"
+    @contextmenu="openBlankContextMenu($event)"
+  >
     <div class="border-b border-[var(--desktop-border)] px-3 py-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Files</span>

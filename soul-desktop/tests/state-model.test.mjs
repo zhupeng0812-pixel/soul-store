@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import { DEFAULT_CLOUD_SERVER_URL } from '../src/shared/cloud-config.mjs'
 import {
   defaultState,
   getLaunchStateSnapshot,
@@ -14,6 +15,7 @@ import {
 test('defaultState initializes workspace recovery settings', () => {
   const state = defaultState()
   assert.deepEqual(state.workspaceStates, [])
+  assert.equal(state.settings.account.serverUrl, DEFAULT_CLOUD_SERVER_URL)
   assert.equal(state.settings.workspace.reopenLastWorkspaceOnLaunch, true)
   assert.equal(state.settings.workspace.restoreTabsOnLaunch, true)
   assert.equal(state.settings.workspace.confirmBeforeDiscardingChanges, true)

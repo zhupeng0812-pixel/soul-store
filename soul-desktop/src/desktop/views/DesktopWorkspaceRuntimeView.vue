@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -13,6 +13,7 @@ import {
 } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
+import { useDesktopCommands } from '../commands/command-context'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
@@ -21,6 +22,7 @@ import { useDesktopWorkspaceContext } from '../workspace/context'
 const context = useDesktopWorkspaceContext()
 const router = useRouter()
 const message = useMessage()
+const desktopCommands = useDesktopCommands()
 
 const workspace = computed(() => context.workspace.value)
 const remoteSummary = computed(() => context.remoteWorkspaceSummary.value)
@@ -76,6 +78,7 @@ const cloneWorkspaceForm = ref({
   name: '',
   targetRootPath: '',
 })
+let unregisterCommands: (() => void) | null = null
 
 useDesktopTitlebarActions(() => {
   if (!workspace.value) return []
@@ -276,12 +279,109 @@ function handleRemoteWorkspaceUpdated(summary: Parameters<typeof context.applyRe
   context.applyRemoteSummary(summary)
   context.refreshRemoteWorkspace().catch(() => {})
 }
+
+onMounted(() => {
+  unregisterCommands = desktopCommands.registerCommands([
+    {
+      id: 'workspace.refresh-runtime-view',
+      title: '刷新运行时状态',
+      description: '刷新当前工作区运行时和远程实例状态',
+      scope: 'workspace',
+      defaultShortcut: 'F5',
+      when: ({ routeName, isTextInput }) =>
+        routeName === 'DesktopWorkspaceRuntime' && !isTextInput && Boolean(workspace.value),
+      run: async () => {
+        await refreshRuntimeStatus()
+      },
+    },
+    {
+      id: 'workspace.rename-workspace',
+      title: '重命名工作区',
+      description: '修改当前工作区名称',
+      scope: 'workspace',
+      when: ({ routeName }) => routeName === 'DesktopWorkspaceRuntime' && Boolean(workspace.value),
+      run: () => {
+        openRenameWorkspaceModal()
+      },
+    },
+    {
+      id: 'workspace.remove-workspace',
+      title: '移除工作区',
+      description: '从桌面端移除当前工作区索引',
+      scope: 'workspace',
+      when: ({ routeName }) => routeName === 'DesktopWorkspaceRuntime' && Boolean(workspace.value),
+      run: () => {
+        workspaceDeleteVisible.value = true
+      },
+    },
+    {
+      id: 'workspace.edit-runtime-config',
+      title: '修改远程配置',
+      description: '编辑当前远程工作区实例配置',
+      scope: 'workspace',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceRuntime' && Boolean(isRemoteWorkspace.value),
+      run: () => {
+        editRemoteWorkspaceVisible.value = true
+      },
+    },
+    {
+      id: 'workspace.restart-runtime',
+      title: '重启远程实例',
+      description: '重启当前远程工作区实例',
+      scope: 'workspace',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceRuntime' && Boolean(isRemoteWorkspace.value),
+      run: async () => {
+        await restartRemoteWorkspace()
+      },
+    },
+    {
+      id: 'workspace.delete-remote-runtime',
+      title: '删除远程实例',
+      description: '删除当前远程工作区实例',
+      scope: 'workspace',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceRuntime' && Boolean(isRemoteWorkspace.value),
+      run: () => {
+        deleteRemoteWorkspaceVisible.value = true
+      },
+    },
+    {
+      id: 'workspace.upgrade-shell',
+      title: '注册为本地 Shell',
+      description: '将临时工作区升级为本地 Shell 工作区',
+      scope: 'workspace',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceRuntime' && workspace.value?.workspaceType === 'local_temp',
+      run: () => {
+        openUpgradeShellModal()
+      },
+    },
+    {
+      id: 'workspace.clone-workspace',
+      title: '克隆工作区',
+      description: '把当前本地 Shell 工作区克隆到新目录',
+      scope: 'workspace',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceRuntime' && workspace.value?.workspaceType === 'local_shell',
+      run: () => {
+        openCloneWorkspaceModal()
+      },
+    },
+  ])
+})
+
+onBeforeUnmount(() => {
+  unregisterCommands?.()
+  unregisterCommands = null
+})
 </script>
 
 <template>
-  <div v-if="workspace" class="flex h-full min-h-0 flex-col gap-3 overflow-auto pr-1">
-    <div class="grid gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
-      <section class="desktop-panel-strong p-5">
+  <div v-if="workspace" class="flex h-full min-h-0 flex-col gap-2 overflow-auto pr-1">
+    <div class="grid gap-2 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
+      <section class="desktop-panel-strong p-4">
         <div class="desktop-kicker">Runtime Overview</div>
         <div class="mt-3 flex flex-wrap items-center gap-2">
           <div class="text-lg font-semibold tracking-[-0.03em] text-slate-900">{{ runtimeTypeLabel }}</div>
@@ -296,7 +396,7 @@ function handleRemoteWorkspaceUpdated(summary: Parameters<typeof context.applyRe
         </div>
       </section>
 
-      <section class="desktop-panel-strong p-5">
+      <section class="desktop-panel-strong p-4">
         <div class="desktop-kicker">Runtime Configuration</div>
         <div class="mt-3 space-y-3 text-sm leading-6 text-[var(--desktop-muted)]">
           <div class="desktop-panel-muted rounded-[18px] px-4 py-3">
@@ -335,7 +435,7 @@ function handleRemoteWorkspaceUpdated(summary: Parameters<typeof context.applyRe
         </div>
       </section>
 
-      <section class="desktop-panel-strong p-5 xl:col-span-2">
+      <section class="desktop-panel-strong p-4 xl:col-span-2">
         <div class="desktop-kicker">Runtime Actions</div>
         <div class="mt-3 text-sm leading-6 text-[var(--desktop-muted)]">
           运行时操作已移动到标题栏功能区，方便在不同模块间保持统一入口。

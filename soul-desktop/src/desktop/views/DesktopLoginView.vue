@@ -26,6 +26,10 @@ import {
   isLikelyQrExpiredMessage,
   parseDingtalkState,
 } from '../utils/dingtalk-auth.mjs'
+import {
+  DEFAULT_CLOUD_SERVER_URL,
+  resolveDesktopCloudServerUrl,
+} from '../../shared/cloud-config.mjs'
 
 declare global {
   interface Window {
@@ -45,6 +49,7 @@ const DINGTALK_SDK_SRC = 'https://g.alicdn.com/dingding/h5-dingtalk-login/0.21.0
 const router = useRouter()
 const route = useRoute()
 const message = useMessage()
+const showServerUrlDetails = import.meta.env.DEV
 
 const loading = ref(true)
 const submitting = ref(false)
@@ -67,7 +72,7 @@ const dingtalkProcessingCode = ref<string | null>(null)
 const dingtalkConsumedCode = ref<string | null>(null)
 
 const form = reactive({
-  serverUrl: '',
+  serverUrl: DEFAULT_CLOUD_SERVER_URL,
   username: '',
   password: '',
 })
@@ -671,7 +676,7 @@ async function load() {
       desktopApi.settings.get(),
     ])
     cloudSession.value = session
-    form.serverUrl = session.serverUrl || settings.account?.serverUrl || ''
+    form.serverUrl = resolveDesktopCloudServerUrl(session.serverUrl || settings.account?.serverUrl)
     form.username = session.user?.username || ''
 
     const callbackHandled = await handleDingtalkCallback()
@@ -799,7 +804,10 @@ onBeforeUnmount(() => {
                   {{ cloudSession.user?.type || 'normal' }}
                   <span v-if="cloudSession.user?.org_id"> · org {{ cloudSession.user.org_id }}</span>
                 </div>
-                <div class="mt-3 break-all text-xs text-[var(--desktop-soft)]">
+                <div
+                  v-if="showServerUrlDetails"
+                  class="mt-3 break-all text-xs text-[var(--desktop-soft)]"
+                >
                   {{ cloudSession.serverUrl }}
                 </div>
               </div>
@@ -814,7 +822,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else>
-              <NForm label-placement="top" class="desktop-login-form">
+              <NForm v-if="showServerUrlDetails" label-placement="top" class="desktop-login-form">
                 <NFormItem label="服务地址">
                   <NInput
                     v-model:value="form.serverUrl"
@@ -823,7 +831,7 @@ onBeforeUnmount(() => {
                 </NFormItem>
               </NForm>
 
-              <div v-if="!form.serverUrl.trim()" class="desktop-login-note">
+              <div v-if="showServerUrlDetails && !form.serverUrl.trim()" class="desktop-login-note">
                 填写服务地址后，桌面端会自动探测该服务是否启用了钉钉扫码登录。
               </div>
 

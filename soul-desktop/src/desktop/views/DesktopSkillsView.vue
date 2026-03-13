@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -13,8 +13,14 @@ import {
   useMessage,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { useDesktopCommands } from '../commands/command-context'
+import {
+  DESKTOP_SKILLS_SEARCH_REQUEST,
+  type DesktopSkillsSearchRequestDetail,
+} from '../commands/command-events'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRuntimeSkillEnableDialog from '../components/DesktopRuntimeSkillEnableDialog.vue'
+import { useDesktopTitlebarActions } from '../titlebar'
 import type {
   DesktopCloudSession,
   DesktopRemoteInstanceSkillCatalogItem,
@@ -75,9 +81,11 @@ interface RuntimeSkillMismatchCard {
 
 const runtimeSkillPollIntervalMs = 60_000
 const targetStorageKey = 'soul-desktop.skills.selected-instance-id'
+const pendingSkillsSearchStorageKey = 'soul-desktop.skills.pending-search-query'
 
 const router = useRouter()
 const message = useMessage()
+const desktopCommands = useDesktopCommands()
 
 const categoryLabel: Record<string, string> = {
   tool: '工具',
@@ -154,6 +162,7 @@ const activeView = ref<SkillsCenterView>('catalog')
 const selectedInstanceId = ref('')
 const searchQuery = ref('')
 const selectedCategory = ref('')
+const searchInputRef = ref<{ focus: () => void } | null>(null)
 const togglingSkillKey = ref<string | null>(null)
 const installingSkillKey = ref<string | null>(null)
 const savingConfigSkillId = ref<string | null>(null)
@@ -164,6 +173,7 @@ const uninstallingSkill = ref<{
   displayName: string
   install: DesktopRemoteRuntimeSkillPlatformInstall
 } | null>(null)
+let unregisterCommands: (() => void) | null = null
 
 const isLoggedIn = computed(() => Boolean(session.value?.loggedIn))
 
@@ -454,6 +464,23 @@ const currentViewEmptyDescription = computed(() =>
 
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
 
+useDesktopTitlebarActions(() => [
+  {
+    id: 'skills-focus-search',
+    label: '搜索',
+    onClick: focusSearchInput,
+  },
+  {
+    id: 'skills-refresh',
+    label: '刷新',
+    loading: loading.value || targetLoading.value,
+    disabled: !isLoggedIn.value,
+    onClick: () => {
+      void refreshSkills()
+    },
+  },
+])
+
 function resetRuntimeState() {
   remoteWorkspaces.value = []
   runtimeSnapshot.value = null
@@ -528,6 +555,31 @@ async function load() {
 
 async function refreshSkills() {
   await load()
+}
+
+function focusSearchInput() {
+  nextTick(() => {
+    searchInputRef.value?.focus()
+  })
+}
+
+function handleSkillsSearchRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopSkillsSearchRequestDetail>).detail
+  activeView.value = 'catalog'
+  selectedCategory.value = ''
+  searchQuery.value = detail?.query || ''
+  focusSearchInput()
+}
+
+function consumePendingSkillsSearchQuery() {
+  try {
+    const value = window.sessionStorage.getItem(pendingSkillsSearchStorageKey) || ''
+    if (!value) return ''
+    window.sessionStorage.removeItem(pendingSkillsSearchStorageKey)
+    return value
+  } catch {
+    return ''
+  }
 }
 
 function handleRuntimeSkillsEnabled() {
@@ -672,18 +724,52 @@ watch([isLoggedIn, selectedInstanceId], () => {
 
 onMounted(() => {
   void load()
+  unregisterCommands = desktopCommands.registerCommands([
+    {
+      id: 'skills.refresh-view',
+      title: '刷新技能中心',
+      description: '刷新远程实例技能快照',
+      scope: 'route',
+      defaultShortcut: 'F5',
+      when: ({ routeName }) => routeName === 'DesktopSkills' && Boolean(isLoggedIn.value),
+      run: async () => {
+        await refreshSkills()
+      },
+    },
+    {
+      id: 'skills.focus-search',
+      title: '聚焦技能搜索',
+      description: '聚焦技能中心搜索框',
+      scope: 'route',
+      when: ({ routeName }) => routeName === 'DesktopSkills',
+      run: () => {
+        focusSearchInput()
+      },
+    },
+  ])
+  window.addEventListener(DESKTOP_SKILLS_SEARCH_REQUEST, handleSkillsSearchRequest)
+  const pendingQuery = consumePendingSkillsSearchQuery()
+  if (pendingQuery) {
+    handleSkillsSearchRequest(new CustomEvent<DesktopSkillsSearchRequestDetail>(
+      DESKTOP_SKILLS_SEARCH_REQUEST,
+      { detail: { query: pendingQuery } },
+    ))
+  }
 })
 
 onBeforeUnmount(() => {
   stopRuntimeSkillPolling()
+  unregisterCommands?.()
+  unregisterCommands = null
+  window.removeEventListener(DESKTOP_SKILLS_SEARCH_REQUEST, handleSkillsSearchRequest)
 })
 </script>
 
 <template>
   <div class="desktop-page">
-    <section class="desktop-panel flex min-h-0 flex-1 overflow-hidden p-5">
-      <div class="grid min-h-0 flex-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-        <div class="desktop-panel-muted skills-overview-shell min-h-0 overflow-hidden px-4 py-4">
+    <section class="desktop-panel flex min-h-0 flex-1 overflow-hidden p-4">
+      <div class="grid min-h-0 flex-1 gap-3 lg:grid-cols-[292px_minmax(0,1fr)]">
+        <div class="desktop-panel-muted skills-overview-shell min-h-0 overflow-hidden px-4 py-3">
           <div class="desktop-scrollbar flex h-full min-h-0 flex-col gap-4 overflow-y-auto pr-1">
             <div class="min-w-0">
               <div class="desktop-section-title">技能中心</div>
@@ -823,6 +909,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="grid gap-2 md:grid-cols-[minmax(0,1fr)_9rem]">
                   <NInput
+                    ref="searchInputRef"
                     v-model:value="searchQuery"
                     clearable
                     placeholder="搜索技能名、slug、描述、Skill ID"
@@ -931,7 +1018,7 @@ onBeforeUnmount(() => {
                     :class="
                       activeView === 'installed'
                         ? 'flex flex-col gap-3'
-                        : 'grid content-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(340px,1fr))]'
+                        : 'grid content-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]'
                     "
                   >
                     <article
@@ -1162,13 +1249,13 @@ onBeforeUnmount(() => {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 72px;
+  min-height: 64px;
   flex-direction: column;
   align-items: flex-start;
   border: 1px solid var(--desktop-chip-border);
   background: var(--desktop-chip-bg);
   border-radius: 18px;
-  padding: 10px 11px;
+  padding: 9px 10px;
   color: var(--desktop-muted);
   transition:
     border-color 0.18s ease,
@@ -1196,7 +1283,7 @@ onBeforeUnmount(() => {
     linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(247, 249, 251, 0.96) 100%),
     radial-gradient(circle at top right, rgba(24, 160, 88, 0.08), transparent 48%);
   border-radius: 24px;
-  padding: 18px;
+  padding: 16px;
   box-shadow:
     0 12px 32px rgba(15, 23, 42, 0.04),
     inset 0 1px 0 rgba(255, 255, 255, 0.7);
@@ -1212,14 +1299,14 @@ onBeforeUnmount(() => {
 
 .skills-list-header {
   display: grid;
-  gap: 12px;
-  padding: 16px 16px 12px;
+  gap: 10px;
+  padding: 14px 14px 10px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 .skills-list-toolbar {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .skills-list-body {
@@ -1228,7 +1315,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   min-width: 0;
   flex-direction: column;
-  padding: 14px 16px 16px;
+  padding: 12px 14px 14px;
 }
 
 .skills-list-spin {
@@ -1262,7 +1349,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--desktop-border);
   background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-strong) 100%);
   border-radius: 20px;
-  padding: 18px;
+  padding: 16px;
   box-shadow: var(--desktop-shadow);
   overflow: hidden;
 }
@@ -1278,7 +1365,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
 }
 
 .skills-card-layout-stacked {
@@ -1290,17 +1377,17 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex: 1 1 0%;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
 }
 
 .skills-card-actions {
   display: flex;
-  min-width: 220px;
-  padding-left: 50px;
+  min-width: 200px;
+  padding-left: 42px;
   flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-end;
-  gap: 12px;
+  gap: 10px;
 }
 
 .skills-card-actions-stacked {
@@ -1333,7 +1420,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--desktop-border);
   background: rgba(255, 255, 255, 0.66);
   border-radius: 16px;
-  padding: 10px;
+  padding: 9px 10px;
 }
 
 .skills-side-stat-label {
@@ -1345,7 +1432,7 @@ onBeforeUnmount(() => {
 
 .skills-side-stat-value {
   margin-top: 6px;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.03em;
   color: var(--desktop-text);

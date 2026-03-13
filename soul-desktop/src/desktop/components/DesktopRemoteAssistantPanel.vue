@@ -653,6 +653,17 @@ function getComposerTextarea() {
   return composerFieldRef.value?.querySelector('textarea') || null
 }
 
+function focusComposer() {
+  nextTick(() => {
+    const textarea = getComposerTextarea()
+    textarea?.focus()
+    if (textarea) {
+      const offset = textarea.value.length
+      textarea.setSelectionRange(offset, offset)
+    }
+  })
+}
+
 async function handleMessageViewportClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
   const copyButton = target?.closest<HTMLButtonElement>('[data-copy-code="true"]')
@@ -2230,6 +2241,35 @@ function startNewSession() {
   syncSelectedSession()
 }
 
+async function submitCurrentMessage() {
+  if (sending.value || awaitingRemoteReply.value) return
+  if (!composer.value.trim() && pendingAttachments.value.length === 0) return
+  await sendMessage()
+}
+
+async function openSession(sessionId: string | null) {
+  if (!sessionId) {
+    startNewSession()
+    focusComposer()
+    return
+  }
+
+  let nextSessionKey = resolveRemoteSessionKey(sessionId, localSessions.value)
+
+  if (!nextSessionKey) {
+    await hydrateFromLocalCache().catch(() => {})
+    nextSessionKey = resolveRemoteSessionKey(sessionId, localSessions.value)
+  }
+
+  if (!nextSessionKey && props.workspace.remoteInstanceId) {
+    await loadRemoteSessions().catch(() => {})
+    nextSessionKey = resolveRemoteSessionKey(sessionId, localSessions.value)
+  }
+
+  if (!nextSessionKey) return
+  currentSessionKey.value = nextSessionKey
+}
+
 async function uploadLocalFiles() {
   if (!props.workspace.remoteInstanceId) return
   const localPaths = await desktopApi.app.selectFiles()
@@ -2712,6 +2752,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', finishCollaborateResize)
   window.removeEventListener('resize', handleCollaborateViewportResize)
   setResizeCursor(false)
+})
+
+defineExpose({
+  focusComposer,
+  submitCurrentMessage,
+  startNewSession,
+  refresh,
+  openSession,
 })
 </script>
 
