@@ -18,11 +18,12 @@ import {
   NRadioGroup,
   NSelect,
   NSpace,
+  NSwitch,
   NTag,
   useDialog,
   useMessage,
 } from 'naive-ui'
-import { createOpenClawInstance, deployOpenClawInstance } from '../../api/openclaw'
+import { createOpenClawInstance, deployOpenClawInstance, patchOpenClawInstance } from '../../api/openclaw'
 import { listOpenClawImages } from '../../api/openclawImages'
 import { listEcs } from '../../api/ecs'
 import { listModels, setInstanceModels } from '../../api/models'
@@ -44,7 +45,7 @@ const message = useMessage()
 const dialog = useDialog()
 
 const loading = ref(false)
-const expandedSections = ref<string[]>(['basic', 'models', 'confirm'])
+const expandedSections = ref<string[]>(['basic', 'models', 'runtime', 'confirm'])
 const ecsList = ref<EcsListResponse[]>([])
 const ecsOptions = ref<Array<{ label: string; value: string }>>([])
 const imageList = ref<OpenClawImageResponse[]>([])
@@ -75,6 +76,7 @@ const form = reactive({
   custom_base_url: '',
   model_id: '',
   api_key: '',
+  browser_enabled: true,
 })
 
 const prefilledFromSoulList = computed(() => route.query.source === 'soul-list' && !!form.soul_id)
@@ -266,6 +268,19 @@ function toggleApiKeyField(modelId: string) {
   showApiKeyForModel.value[modelId] = !showApiKeyForModel.value[modelId]
 }
 
+const fallbackIds = computed(() =>
+  selectedModelIds.value.filter((id) => id !== defaultModelId.value),
+)
+
+function moveSelectedModel(index: number, direction: 'up' | 'down') {
+  // Operate on fallback list, then rebuild selectedModelIds keeping default first
+  const list = [...fallbackIds.value]
+  const targetIdx = direction === 'up' ? index - 1 : index + 1
+  if (targetIdx < 0 || targetIdx >= list.length) return
+  ;[list[index], list[targetIdx]] = [list[targetIdx], list[index]]
+  selectedModelIds.value = [defaultModelId.value, ...list]
+}
+
 function handleSoulSelect(item: SoulListResponse | null) {
   selectedSoul.value = item
   selectedSoulNameHint.value = item?.name || ''
@@ -313,6 +328,12 @@ async function handleCreate(deploy: boolean) {
       } catch {
         message.warning('实例已创建，但模型绑定失败，可在详情页重新配置')
       }
+    }
+
+    try {
+      await patchOpenClawInstance(created.id, { browser_enabled: form.browser_enabled })
+    } catch {
+      message.warning('实例已创建，但浏览器设置保存失败，可在详情页重新配置')
     }
 
     if (deploy) {
@@ -540,6 +561,44 @@ onMounted(async () => {
                   ，默认模型：<NTag size="small" type="primary">{{ getModelById(defaultModelId)?.display_name || '—' }}</NTag>
                 </template>
               </div>
+
+              <!-- Fallback ordering -->
+              <div v-if="fallbackIds.length > 0" class="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
+                <div class="mb-2 text-xs font-medium text-slate-600">
+                  备选模型优先级（从上到下依次降低）
+                </div>
+                <div class="space-y-1">
+                  <div
+                    v-for="(fid, idx) in fallbackIds"
+                    :key="fid"
+                    class="flex items-center gap-2 rounded bg-white px-3 py-2 border border-slate-200"
+                  >
+                    <div class="flex flex-col gap-0.5 mr-1">
+                      <NButton
+                        text
+                        size="tiny"
+                        :disabled="idx === 0"
+                        @click="moveSelectedModel(idx, 'up')"
+                        title="上移"
+                      >
+                        <span style="font-size: 11px; line-height: 1">&#9650;</span>
+                      </NButton>
+                      <NButton
+                        text
+                        size="tiny"
+                        :disabled="idx === fallbackIds.length - 1"
+                        @click="moveSelectedModel(idx, 'down')"
+                        title="下移"
+                      >
+                        <span style="font-size: 11px; line-height: 1">&#9660;</span>
+                      </NButton>
+                    </div>
+                    <NTag size="small">备选 {{ idx + 1 }}</NTag>
+                    <span class="text-sm">{{ getModelById(fid)?.display_name || fid }}</span>
+                    <span class="text-xs text-slate-400">{{ getModelById(fid)?.full_name }}</span>
+                  </div>
+                </div>
+              </div>
             </template>
 
             <template v-else>
@@ -601,9 +660,29 @@ onMounted(async () => {
           </div>
         </NCollapseItem>
 
+        <NCollapseItem name="runtime">
+          <template #header>
+            <div class="font-medium">3. 运行时设置</div>
+          </template>
+          <template #header-extra>
+            <div class="text-xs text-slate-400">浏览器：{{ form.browser_enabled ? '开启' : '关闭' }}</div>
+          </template>
+
+          <NForm label-placement="left" label-width="120" class="mt-2">
+            <NFormItem label="浏览器工具">
+              <div class="flex items-center gap-3">
+                <NSwitch v-model:value="form.browser_enabled" />
+                <span class="text-sm text-slate-500">
+                  {{ form.browser_enabled ? '已开启，Agent 可以使用浏览器访问网页' : '已关闭，Agent 无法使用浏览器' }}
+                </span>
+              </div>
+            </NFormItem>
+          </NForm>
+        </NCollapseItem>
+
         <NCollapseItem name="confirm">
           <template #header>
-            <div class="font-medium">3. 确认创建</div>
+            <div class="font-medium">4. 确认创建</div>
           </template>
           <template #header-extra>
             <div class="text-xs text-slate-400">{{ confirmSummary }}</div>
@@ -641,6 +720,11 @@ onMounted(async () => {
                   {{ form.api_key ? '已配置' : '未配置' }}
                 </NDescriptionsItem>
               </template>
+              <NDescriptionsItem label="浏览器工具">
+                <NTag :type="form.browser_enabled ? 'success' : 'default'" size="small">
+                  {{ form.browser_enabled ? '开启' : '关闭' }}
+                </NTag>
+              </NDescriptionsItem>
             </NDescriptions>
 
             <NAlert v-if="!canCreate" type="warning" class="mb-4">

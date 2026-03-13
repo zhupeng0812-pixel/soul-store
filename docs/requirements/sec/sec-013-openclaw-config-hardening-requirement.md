@@ -29,10 +29,10 @@
 | 8 | `browser.enabled` | 默认 true，容器内无浏览器 | 默认设为 false |
 | 9 | `gateway.controlUi` | 未设置 | 设为 `enabled: false` |
 
-### 2.3 需界面操作的项（本次仅预留字段，UI 另行排期）
+### 2.3 需界面操作的项（已完成）
 
-- `browser.enabled`：默认 `false`，后续由管理员在创建/编辑实例时通过 UI 开关控制
-- `model.fallbacks`：默认从 instance_models 非默认模型按 sort_order 生成；后续由管理员在 UI 中拖拽排序
+- `browser.enabled`：默认 `true`（创建时默认开启），管理员可在创建/编辑实例时通过 UI 开关控制
+- `model.fallbacks`：从 instance_models 非默认模型按 sort_order 生成；管理员可在创建页和详情页通过上下箭头排序
 
 存储位置：`instance.provision.openclaw_settings.agent_defaults`
 
@@ -45,7 +45,9 @@
 5. `agents.defaults.timeoutSeconds` 为 `300`
 6. `tools.loopDetection.enabled` 为 `true`
 7. `session.reset.mode` 为 `"idle"`，`session.maintenance.mode` 为 `"enforce"`
-8. `browser.enabled` 为 `false`
+8. `browser.enabled` 从 `provision.openclaw_settings.agent_defaults.browser_enabled` 读取
 9. `gateway.controlUi.enabled` 为 `false`
 10. 所有现有测试通过
-11. 新增测试覆盖上述 9 项
+11. 新增测试覆盖上述 9 项 + browser_enabled 从 provision 读取
+12. 创建页：运行时设置区域含浏览器开关（默认开启）+ 备选模型排序
+13. 详情页：模型配置 Tab 含上下箭头排序 + 浏览器开关

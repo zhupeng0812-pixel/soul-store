@@ -512,6 +512,7 @@ export interface OpenClawInstanceUpdate {
   model_provider?: string
   model_name?: string
   api_key?: string
+  browser_enabled?: boolean
 }
 
 export interface OpenClawInstanceResponse {

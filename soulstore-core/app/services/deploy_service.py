@@ -763,7 +763,14 @@ def generate_openclaw_config(
                 "globalCircuitBreakerThreshold": 30,
             },
         },
-        "browser": {"enabled": False},
+        "browser": {
+            "enabled": (
+                (instance.provision or {})
+                .get("openclaw_settings", {})
+                .get("agent_defaults", {})
+                .get("browser_enabled", False)
+            ),
+        },
         "gateway": {
             "port": 18789,
             "mode": "local",

@@ -103,6 +103,7 @@ def test_generate_openclaw_config_uses_normalized_model_reference():
         model_provider=None,
         model_name=None,
         endpoints={},
+        provision={},
     )
 
     config = generate_openclaw_config(instance, "ws://119.45.132.93:8000/api/v1/bridge/ws", [instance_model])
@@ -148,6 +149,7 @@ def test_generate_openclaw_config_exports_builtin_env_for_prefixed_google_provid
         model_provider=None,
         model_name=None,
         endpoints={},
+        provision={},
     )
 
     config = generate_openclaw_config(
@@ -193,6 +195,7 @@ def test_generate_openclaw_config_exports_builtin_provider_api_keys_to_env():
         model_provider=None,
         model_name=None,
         endpoints={},
+        provision={},
     )
 
     config = generate_openclaw_config(
@@ -273,6 +276,7 @@ def _make_instance(**overrides):
         model_provider=None,
         model_name=None,
         endpoints={},
+        provision={},
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -357,9 +361,18 @@ class TestSec013ConfigHardening:
         assert config["session"]["maintenance"]["mode"] == "enforce"
         assert config["session"]["maintenance"]["pruneAfter"] == "7d"
 
-    def test_browser_disabled(self):
+    def test_browser_disabled_by_default(self):
         config = _gen()
         assert config["browser"]["enabled"] is False
+
+    def test_browser_enabled_from_provision(self):
+        inst = _make_instance(provision={
+            "openclaw_settings": {
+                "agent_defaults": {"browser_enabled": True}
+            }
+        })
+        config = _gen(instance=inst)
+        assert config["browser"]["enabled"] is True
 
     def test_control_ui_disabled(self):
         config = _gen()

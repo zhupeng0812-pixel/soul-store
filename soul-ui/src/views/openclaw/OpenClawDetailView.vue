@@ -23,6 +23,7 @@ import {
   NDivider,
   NModal,
   NPopover,
+  NSwitch,
   useMessage,
   useDialog,
 } from 'naive-ui'
@@ -237,6 +238,50 @@ async function setDefaultModel(modelRecordId: string) {
     message.success('默认模型已更新，请重新部署生效')
   } catch {
     message.error('设置失败')
+  } finally {
+    modelsSaving.value = false
+  }
+}
+
+// Browser enabled
+const browserEnabled = computed(() => {
+  const provision = instance.value?.provision as Record<string, any> | null
+  return provision?.openclaw_settings?.agent_defaults?.browser_enabled ?? false
+})
+const browserSaving = ref(false)
+
+async function toggleBrowser(val: boolean) {
+  browserSaving.value = true
+  try {
+    const updated = await patchOpenClawInstance(instanceId, { browser_enabled: val })
+    instance.value = updated
+    redeployNotice.value = '浏览器设置已更新，实例需重新部署才能生效。'
+    message.success(val ? '浏览器已开启' : '浏览器已关闭')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    browserSaving.value = false
+  }
+}
+
+// Model reorder
+async function moveModel(index: number, direction: 'up' | 'down') {
+  const list = [...instanceModels.value]
+  const targetIdx = direction === 'up' ? index - 1 : index + 1
+  if (targetIdx < 0 || targetIdx >= list.length) return
+  ;[list[index], list[targetIdx]] = [list[targetIdx], list[index]]
+  modelsSaving.value = true
+  try {
+    const items = list.map((im) => ({
+      model_id: im.model!.id,
+      is_default: im.is_default,
+      api_key: null as string | null,
+      config: im.config || {},
+    }))
+    instanceModels.value = await setInstanceModels(instanceId, { models: items })
+    message.success('模型顺序已更新，重新部署后生效')
+  } catch {
+    message.error('排序失败')
   } finally {
     modelsSaving.value = false
   }
@@ -887,13 +932,37 @@ onUnmounted(() => {
                   暂未配置模型，点击右上角添加
                 </div>
                 <div v-else class="space-y-2">
+                  <div class="mb-2 text-xs text-gray-400">
+                    模型顺序决定 fallback 优先级：默认模型为主模型，其余按从上到下的顺序作为备选。
+                  </div>
                   <div
-                    v-for="im in instanceModels"
+                    v-for="(im, idx) in instanceModels"
                     :key="im.id"
                     class="flex items-center justify-between rounded-lg border px-4 py-3"
                   >
                     <div class="flex items-center gap-3">
+                      <div class="flex flex-col gap-0.5 mr-1">
+                        <NButton
+                          text
+                          size="tiny"
+                          :disabled="idx === 0 || modelsSaving"
+                          @click="moveModel(idx, 'up')"
+                          title="上移"
+                        >
+                          <span style="font-size: 12px; line-height: 1">&#9650;</span>
+                        </NButton>
+                        <NButton
+                          text
+                          size="tiny"
+                          :disabled="idx === instanceModels.length - 1 || modelsSaving"
+                          @click="moveModel(idx, 'down')"
+                          title="下移"
+                        >
+                          <span style="font-size: 12px; line-height: 1">&#9660;</span>
+                        </NButton>
+                      </div>
                       <NTag v-if="im.is_default" type="primary" size="small">默认</NTag>
+                      <NTag v-else size="small">备选 {{ idx }}</NTag>
                       <NTag v-if="im.has_api_key" type="success" size="small">自定义 Key</NTag>
                       <span class="font-medium">{{ im.model?.display_name }}</span>
                       <span class="text-xs text-gray-400">{{ im.model?.full_name }}</span>
@@ -921,8 +990,22 @@ onUnmounted(() => {
               </NSpin>
             </NCard>
 
+            <NCard title="运行时设置" size="small" class="mt-3">
+              <div class="flex items-center gap-3">
+                <span class="text-sm text-gray-600">浏览器工具</span>
+                <NSwitch
+                  :value="browserEnabled"
+                  :loading="browserSaving"
+                  @update:value="toggleBrowser"
+                />
+                <span class="text-xs text-gray-400">
+                  {{ browserEnabled ? 'Agent 可使用浏览器访问网页' : 'Agent 无法使用浏览器' }}
+                </span>
+              </div>
+            </NCard>
+
             <NAlert type="info" class="mt-3" size="small">
-              修改模型配置后，需重新部署实例才能生效。
+              修改模型或运行时配置后，需重新部署实例才能生效。
             </NAlert>
           </NTabPane>
 

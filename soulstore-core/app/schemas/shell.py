@@ -112,6 +112,7 @@ class OpenClawInstanceUpdate(BaseModel):
     model_name: str | None = None
     api_key: str | None = None
     model_base_url: str | None = None
+    browser_enabled: bool | None = None
 
 
 class OpenClawInstanceResponse(ShellResponse):
