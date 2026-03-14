@@ -69,6 +69,7 @@ function resolveConfig(pluginConfig: Record<string, unknown>): PluginConfig {
 
 function createPlugin() {
   let service: BridgeService | null = null;
+  let hookSeq = 0;
 
   return {
     id: 'soul-bridge',
@@ -116,6 +117,7 @@ function createPlugin() {
               event: 'token.usage',
               payload: {
                 runId: e.runId ?? null,
+                seq: ++hookSeq,
                 sessionKey: c.sessionKey ?? 'default',
                 provider: e.provider ?? null,
                 model: e.model ?? null,

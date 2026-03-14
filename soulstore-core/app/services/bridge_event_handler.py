@@ -235,7 +235,8 @@ async def _handle_token_usage(instance_id: str, payload: dict) -> None:
             run_id=run_id,
         )
         try:
-            source_event_id = f"llm-hook:{instance_id}:{run_id}" if run_id else None
+            seq = payload.get("seq", 0)
+            source_event_id = f"llm-hook:{instance_id}:{run_id}:{seq}" if run_id else None
             await record_token_usage(
                 db,
                 org_id=org_id,
@@ -299,52 +300,23 @@ async def _finalize_agent_run(
             duration_ms=data.get("durationMs"),
             usage_json=data.get("usage"),
         )
-        # 写入 Token 用量记录（F7-15集成）
-        usage = data.get("usage") or {}
-        if isinstance(usage, dict) and (usage.get("inputTokens") or usage.get("promptTokens")):
-            prompt = usage.get("inputTokens") or usage.get("promptTokens") or 0
-            completion = usage.get("outputTokens") or usage.get("completionTokens") or 0
-            user_id, org_id = await quota_svc.resolve_chat_owner(
-                db,
-                instance_id=uuid.UUID(instance_id),
-                session_key=session_key,
-                run_id=run_id,
-            )
-            try:
-                await record_token_usage(
-                    db,
-                    org_id=org_id,
-                    instance_id=uuid.UUID(instance_id),
-                    user_id=user_id,
-                    run_id=run_id,
-                    source_event_id=f"legacy-bridge:{instance_id}:{run_id}" if run_id else None,
-                    provider=data.get("provider"),
-                    model=data.get("model") or "unknown",
-                    session_key=session_key,
-                    source_type="legacy_bridge",
-                    record_status="recorded",
-                    prompt_tokens=int(prompt),
-                    completion_tokens=int(completion),
-                    usage_payload_raw=usage,
-                )
-            except Exception as e:
-                logger.warning(f"[event-handler] record_token_usage failed: {e}")
-        else:
-            user_id, _ = await quota_svc.resolve_chat_owner(
-                db,
-                instance_id=uuid.UUID(instance_id),
-                session_key=session_key,
-                run_id=run_id,
-            )
-            await quota_svc.release_oldest_matching_reservation(
-                db,
-                user_id=user_id,
-                source_type="legacy_bridge",
-                instance_id=uuid.UUID(instance_id),
-                session_key=session_key,
-                run_id=run_id,
-                reason=reason,
-            )
+        # Token 用量由 llm_output hook (token.usage event) 负责记录。
+        # lifecycle end 事件不携带 usage，仅释放 reservation。
+        user_id, _ = await quota_svc.resolve_chat_owner(
+            db,
+            instance_id=uuid.UUID(instance_id),
+            session_key=session_key,
+            run_id=run_id,
+        )
+        await quota_svc.release_oldest_matching_reservation(
+            db,
+            user_id=user_id,
+            source_type="bridge_llm_hook",
+            instance_id=uuid.UUID(instance_id),
+            session_key=session_key,
+            run_id=run_id,
+            reason=reason,
+        )
         await db.commit()
 
 
