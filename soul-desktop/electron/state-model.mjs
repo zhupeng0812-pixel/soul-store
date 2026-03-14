@@ -15,6 +15,14 @@ function asOptionalNumber(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+function normalizeThemeMode(value) {
+  return value === 'light' || value === 'dark' || value === 'system' ? value : 'system'
+}
+
+function normalizeThemePreset(value) {
+  return value === 'ciqtek' ? 'ciqtek' : 'default'
+}
+
 function migrateLegacyModelProfiles(profiles) {
   const providers = []
   const models = []
@@ -120,6 +128,7 @@ export function defaultState() {
       uiScale: 1,
       locale: 'zh-CN',
       theme: 'system',
+      themePreset: 'default',
       defaultWorkspaceType: 'local_temp',
       account: {
         serverUrl: DEFAULT_CLOUD_SERVER_URL,
@@ -164,6 +173,8 @@ export function mergeState(parsed = {}) {
     settings: {
       ...defaults.settings,
       ...(parsed.settings || {}),
+      theme: normalizeThemeMode(parsed.settings?.theme ?? defaults.settings.theme),
+      themePreset: normalizeThemePreset(parsed.settings?.themePreset ?? defaults.settings.themePreset),
       account: {
         ...defaults.settings.account,
         ...((parsed.settings && parsed.settings.account) || {}),

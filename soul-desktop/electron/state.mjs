@@ -826,6 +826,7 @@ export async function exportDiagnostics() {
         uiScale: state.settings.uiScale,
         locale: state.settings.locale,
         theme: state.settings.theme,
+        themePreset: state.settings.themePreset,
         modelProviderCount: Array.isArray(state.settings.modelProviders)
           ? state.settings.modelProviders.length
           : 0,

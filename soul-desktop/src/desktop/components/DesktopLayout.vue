@@ -228,9 +228,9 @@ watch(sidebarCollapsed, (value) => {
   justify-content: center;
   min-width: 56px;
   padding: 6px 12px;
-  border: 1px solid rgba(24, 155, 87, 0.14);
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 14%, transparent);
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.16), rgba(24, 155, 87, 0.08));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 16%, transparent), color-mix(in srgb, var(--desktop-brand) 8%, transparent));
   color: var(--desktop-brand-strong);
   font-size: 10px;
   font-weight: 700;

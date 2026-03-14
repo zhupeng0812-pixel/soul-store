@@ -39,7 +39,7 @@ const emit = defineEmits<{
           class="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] transition"
           :class="item.disabled
             ? 'cursor-not-allowed text-[var(--desktop-soft)] opacity-60'
-            : 'text-[var(--desktop-text)] hover:bg-[rgba(24,160,88,0.1)] hover:text-[var(--desktop-brand-strong)]'"
+            : 'text-[var(--desktop-text)] hover:bg-[var(--desktop-brand-soft)] hover:text-[var(--desktop-brand-strong)]'"
           :disabled="item.disabled"
           @click="emit('select', item.key)"
         >

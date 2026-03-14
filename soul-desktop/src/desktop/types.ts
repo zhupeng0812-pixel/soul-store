@@ -120,6 +120,7 @@ export interface DesktopSettings {
   uiScale: number
   locale: string
   theme: string
+  themePreset: string
   defaultWorkspaceType: DesktopWorkspaceType
   account: {
     serverUrl: string

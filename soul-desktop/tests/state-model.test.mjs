@@ -16,6 +16,7 @@ test('defaultState initializes workspace recovery settings', () => {
   const state = defaultState()
   assert.deepEqual(state.workspaceStates, [])
   assert.equal(state.settings.account.serverUrl, DEFAULT_CLOUD_SERVER_URL)
+  assert.equal(state.settings.themePreset, 'default')
   assert.equal(state.settings.workspace.reopenLastWorkspaceOnLaunch, true)
   assert.equal(state.settings.workspace.restoreTabsOnLaunch, true)
   assert.equal(state.settings.workspace.confirmBeforeDiscardingChanges, true)
@@ -45,6 +46,7 @@ test('mergeState normalizes workspace view state and new settings', () => {
   assert.equal(merged.workspaceStates[0].collaborateSidebarWidth, 236)
   assert.equal(merged.settings.workspace.confirmBeforeDiscardingChanges, false)
   assert.equal(merged.settings.workspace.reopenLastWorkspaceOnLaunch, true)
+  assert.equal(merged.settings.themePreset, 'default')
   assert.deepEqual(merged.settings.modelProviders, [])
   assert.deepEqual(merged.settings.models, [])
 })
@@ -160,4 +162,17 @@ test('launch lifecycle detects previous unclean exit', () => {
   const crashedLaunch = markLaunchStarted(crashedState)
   assert.equal(crashedLaunch.previousExitWasClean, false)
   assert.equal(crashedLaunch.lastOpenedFile, 'materials/brief.md')
+})
+
+
+test('mergeState normalizes invalid theme values to safe defaults', () => {
+  const merged = mergeState({
+    settings: {
+      theme: 'aurora',
+      themePreset: 'enterprise-x',
+    },
+  })
+
+  assert.equal(merged.settings.theme, 'system')
+  assert.equal(merged.settings.themePreset, 'default')
 })

@@ -22,6 +22,9 @@
   --desktop-brand-strong: #0f6e40;
   --desktop-brand-soft: rgba(24, 155, 87, 0.12);
   --desktop-highlight: rgba(24, 155, 87, 0.08);
+  --desktop-grid-line: transparent;
+  --desktop-selection-bg: rgba(24, 155, 87, 0.45);
+  --desktop-elevated-shadow: rgba(24, 155, 87, 0.18);
 
   --desktop-shadow: 0 16px 40px rgba(15, 23, 42, 0.07);
   --desktop-shadow-strong: 0 24px 56px rgba(15, 23, 42, 0.1);
@@ -74,6 +77,9 @@
   --desktop-brand-strong: #88eeb9;
   --desktop-brand-soft: rgba(56, 209, 129, 0.16);
   --desktop-highlight: rgba(16, 185, 129, 0.12);
+  --desktop-grid-line: transparent;
+  --desktop-selection-bg: rgba(56, 209, 129, 0.38);
+  --desktop-elevated-shadow: rgba(56, 209, 129, 0.22);
 
   --desktop-shadow: 0 20px 48px rgba(2, 6, 23, 0.36);
   --desktop-shadow-strong: 0 28px 64px rgba(2, 6, 23, 0.48);
@@ -99,14 +105,114 @@
   --desktop-chip-hover-border: rgba(56, 209, 129, 0.28);
 }
 
+
+:root[data-desktop-theme-preset='ciqtek'] {
+  --desktop-bg: #eef5fb;
+  --desktop-bg-accent: #f8fbfd;
+  --desktop-bg-orb-1: rgba(0, 104, 183, 0.15);
+  --desktop-bg-orb-2: rgba(70, 163, 232, 0.11);
+
+  --desktop-panel: rgba(255, 255, 255, 0.84);
+  --desktop-panel-strong: rgba(255, 255, 255, 0.96);
+  --desktop-panel-muted-bg: rgba(244, 248, 252, 0.92);
+
+  --desktop-border: rgba(0, 104, 183, 0.1);
+  --desktop-border-strong: rgba(0, 104, 183, 0.18);
+  --desktop-muted-border: rgba(0, 104, 183, 0.08);
+
+  --desktop-text: #0d2236;
+  --desktop-muted: #5c7086;
+  --desktop-soft: #8aa0b6;
+
+  --desktop-brand: #0068b7;
+  --desktop-brand-strong: #004d88;
+  --desktop-brand-soft: rgba(0, 104, 183, 0.12);
+  --desktop-highlight: rgba(0, 104, 183, 0.08);
+  --desktop-grid-line: rgba(0, 104, 183, 0.05);
+  --desktop-selection-bg: rgba(0, 104, 183, 0.34);
+  --desktop-elevated-shadow: rgba(0, 104, 183, 0.22);
+
+  --desktop-shadow: 0 18px 44px rgba(11, 30, 53, 0.08);
+  --desktop-shadow-strong: 0 28px 58px rgba(11, 30, 53, 0.12);
+  --desktop-shell-shadow: 0 34px 78px rgba(11, 30, 53, 0.12);
+
+  --desktop-sidebar-bg: rgba(255, 255, 255, 0.74);
+  --desktop-sidebar-border: rgba(0, 104, 183, 0.08);
+  --desktop-sidebar-footer-bg: rgba(243, 248, 252, 0.74);
+  --desktop-sidebar-hover-bg: rgba(233, 242, 250, 0.9);
+  --desktop-sidebar-active-bg: rgba(0, 104, 183, 0.12);
+  --desktop-sidebar-active-text: #004d88;
+  --desktop-sidebar-icon-active: rgba(0, 104, 183, 0.14);
+  --desktop-sidebar-text: #5b7087;
+  --desktop-titlebar-bg: rgba(247, 250, 253, 0.82);
+  --desktop-titlebar-border: rgba(255, 255, 255, 0.6);
+  --desktop-window-button-hover-bg: rgba(0, 104, 183, 0.08);
+  --desktop-chip-bg: rgba(248, 251, 254, 0.94);
+  --desktop-chip-border: rgba(0, 104, 183, 0.1);
+  --desktop-chip-hover-bg: rgba(0, 104, 183, 0.08);
+  --desktop-chip-hover-border: rgba(0, 104, 183, 0.24);
+  --desktop-radius-panel: 18px;
+  --desktop-radius-soft: 14px;
+}
+
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] {
+  --desktop-bg: #07121d;
+  --desktop-bg-accent: #0b1826;
+  --desktop-bg-orb-1: rgba(61, 154, 232, 0.2);
+  --desktop-bg-orb-2: rgba(0, 104, 183, 0.18);
+
+  --desktop-panel: rgba(10, 20, 32, 0.86);
+  --desktop-panel-strong: rgba(12, 24, 38, 0.96);
+  --desktop-panel-muted-bg: rgba(14, 28, 44, 0.88);
+
+  --desktop-border: rgba(104, 172, 231, 0.16);
+  --desktop-border-strong: rgba(104, 172, 231, 0.26);
+  --desktop-muted-border: rgba(104, 172, 231, 0.12);
+
+  --desktop-text: #eaf4fe;
+  --desktop-muted: #9fb8d0;
+  --desktop-soft: #6f88a1;
+
+  --desktop-brand: #42a4ef;
+  --desktop-brand-strong: #89caff;
+  --desktop-brand-soft: rgba(66, 164, 239, 0.16);
+  --desktop-highlight: rgba(66, 164, 239, 0.12);
+  --desktop-grid-line: rgba(104, 172, 231, 0.08);
+  --desktop-selection-bg: rgba(66, 164, 239, 0.32);
+  --desktop-elevated-shadow: rgba(66, 164, 239, 0.24);
+
+  --desktop-shadow: 0 22px 52px rgba(2, 10, 18, 0.42);
+  --desktop-shadow-strong: 0 30px 70px rgba(2, 10, 18, 0.52);
+  --desktop-shell-shadow: 0 36px 86px rgba(2, 10, 18, 0.56);
+
+  --desktop-sidebar-bg: rgba(10, 20, 32, 0.76);
+  --desktop-sidebar-border: rgba(104, 172, 231, 0.12);
+  --desktop-sidebar-footer-bg: rgba(12, 24, 38, 0.56);
+  --desktop-sidebar-hover-bg: rgba(66, 164, 239, 0.1);
+  --desktop-sidebar-active-bg: rgba(66, 164, 239, 0.14);
+  --desktop-sidebar-active-text: #eaf4fe;
+  --desktop-sidebar-icon-active: rgba(66, 164, 239, 0.18);
+  --desktop-sidebar-text: #9db1c5;
+  --desktop-titlebar-bg: rgba(8, 18, 29, 0.82);
+  --desktop-titlebar-border: rgba(104, 172, 231, 0.16);
+  --desktop-window-button-hover-bg: rgba(66, 164, 239, 0.12);
+  --desktop-chip-bg: rgba(13, 26, 42, 0.92);
+  --desktop-chip-border: rgba(104, 172, 231, 0.14);
+  --desktop-chip-hover-bg: rgba(66, 164, 239, 0.12);
+  --desktop-chip-hover-border: rgba(104, 172, 231, 0.28);
+}
+
 html {
   height: 100vh;
   overflow: hidden;
   color-scheme: light;
   background:
+    linear-gradient(var(--desktop-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--desktop-grid-line) 1px, transparent 1px),
     radial-gradient(circle at top left, var(--desktop-bg-orb-1), transparent 24%),
     radial-gradient(circle at top right, var(--desktop-bg-orb-2), transparent 22%),
     linear-gradient(180deg, var(--desktop-bg) 0%, var(--desktop-bg-accent) 100%);
+  background-size: 28px 28px, 28px 28px, auto, auto, auto;
 }
 
 body {
@@ -153,7 +259,7 @@ select:focus-visible {
 
 ::selection {
   color: #fff;
-  background: rgba(24, 155, 87, 0.45);
+  background: var(--desktop-selection-bg);
 }
 
 .desktop-page {
@@ -299,7 +405,7 @@ select:focus-visible {
 }
 
 .desktop-elevated-button {
-  box-shadow: 0 14px 30px rgba(24, 155, 87, 0.18);
+  box-shadow: 0 14px 30px var(--desktop-elevated-shadow);
 }
 
 .n-empty {
@@ -371,6 +477,95 @@ select:focus-visible {
   background: rgba(100, 116, 139, 0.9);
   border: 2px solid transparent;
   background-clip: padding-box;
+}
+
+
+:root[data-desktop-theme-preset='ciqtek'] .desktop-titlebar-badge,
+:root[data-desktop-theme-preset='ciqtek'] .sidebar-header-trigger {
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, transparent) !important;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 14%, white 86%), color-mix(in srgb, var(--desktop-brand) 8%, transparent)) !important;
+  color: var(--desktop-brand-strong) !important;
+}
+
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-titlebar-badge,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .sidebar-header-trigger {
+  background: linear-gradient(180deg, rgba(66, 164, 239, 0.2), rgba(66, 164, 239, 0.08)) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .command-palette-shell {
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, white 82%) !important;
+  background:
+    radial-gradient(circle at top right, rgba(0, 104, 183, 0.16), transparent 34%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(244, 248, 252, 0.94)) !important;
+}
+
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .command-palette-shell {
+  background:
+    radial-gradient(circle at top right, rgba(66, 164, 239, 0.2), transparent 34%),
+    linear-gradient(180deg, rgba(10, 20, 32, 0.96), rgba(12, 24, 38, 0.94)) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .command-palette-item:hover,
+:root[data-desktop-theme-preset='ciqtek'] .command-palette-item-active,
+:root[data-desktop-theme-preset='ciqtek'] .sidebar-item-active,
+:root[data-desktop-theme-preset='ciqtek'] .settings-nav-item-active {
+  border-color: color-mix(in srgb, var(--desktop-brand) 22%, var(--desktop-border)) !important;
+  background: color-mix(in srgb, var(--desktop-brand) 8%, white 92%) !important;
+}
+
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .command-palette-item:hover,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .command-palette-item-active,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .sidebar-item-active,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .settings-nav-item-active {
+  background: color-mix(in srgb, var(--desktop-brand) 14%, rgba(8, 18, 29, 0.9)) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-session-card-active,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-local-chat-session-card-active {
+  border-color: color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border)) !important;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 10%, white 90%), rgba(255, 255, 255, 0.92)) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-bubble-user,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-local-chat-bubble-user {
+  box-shadow: 0 12px 24px color-mix(in srgb, var(--desktop-brand) 28%, transparent) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-bubble-stream,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-local-chat-bubble-system,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-local-chat-bubble-stream,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-dropzone,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-badge-file {
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border)) !important;
+  background: color-mix(in srgb, var(--desktop-brand) 10%, white 90%) !important;
+  color: var(--desktop-brand-strong) !important;
+}
+
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-bubble-stream,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-local-chat-bubble-system,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-local-chat-bubble-stream,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-dropzone,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-badge-file {
+  background: color-mix(in srgb, var(--desktop-brand) 14%, rgba(8, 18, 29, 0.92)) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .desktop-local-chat-resizer-active,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-local-chat-approval-strip,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-popover-option:hover,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-popover-option-active {
+  background: color-mix(in srgb, var(--desktop-brand) 10%, white 90%) !important;
+}
+
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-local-chat-resizer-active,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-local-chat-approval-strip,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-popover-option:hover,
+:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-popover-option-active {
+  background: color-mix(in srgb, var(--desktop-brand) 14%, rgba(8, 18, 29, 0.92)) !important;
+}
+
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-resizer:hover::before,
+:root[data-desktop-theme-preset='ciqtek'] .desktop-remote-chat-resizer:focus-visible::before {
+  background: color-mix(in srgb, var(--desktop-brand) 38%, var(--desktop-border)) !important;
 }
 
 @keyframes desktop-page-in {

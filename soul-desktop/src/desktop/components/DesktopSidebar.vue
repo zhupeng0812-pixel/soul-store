@@ -285,8 +285,8 @@ watch(
 }
 
 .sidebar-header-trigger {
-  border-color: rgba(24, 155, 87, 0.14);
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.18), rgba(24, 155, 87, 0.08));
+  border-color: color-mix(in srgb, var(--desktop-brand) 14%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 18%, transparent), color-mix(in srgb, var(--desktop-brand) 8%, transparent));
   color: var(--desktop-brand-strong);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
   transition:
@@ -317,7 +317,7 @@ watch(
 
 
 .sidebar-item-active {
-  border-color: rgba(24, 155, 87, 0.14);
+  border-color: color-mix(in srgb, var(--desktop-brand) 14%, transparent);
   background: var(--desktop-sidebar-active-bg);
   color: var(--desktop-sidebar-active-text);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);

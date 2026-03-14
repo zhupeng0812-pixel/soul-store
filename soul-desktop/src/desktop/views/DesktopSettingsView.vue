@@ -18,6 +18,13 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
+import {
+  desktopThemeModeOptions,
+  desktopThemePresetOptions,
+  normalizeDesktopThemeMode,
+  normalizeDesktopThemePreset,
+  normalizeDesktopThemeSettings,
+} from '../theme-presets'
 import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import type {
   DesktopAppPaths,
@@ -38,6 +45,10 @@ interface SettingsSectionItem {
   summary: string
 }
 
+type DesktopThemeSettings = DesktopSettings & {
+  themePreset?: string
+}
+
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
@@ -52,7 +63,7 @@ const savingProvider = ref(false)
 const savingModel = ref(false)
 const testingProviderId = ref<string | null>(null)
 const testingModelId = ref<string | null>(null)
-const settings = ref<DesktopSettings | null>(null)
+const settings = ref<DesktopThemeSettings | null>(null)
 const updateInfo = ref<DesktopUpdateCheck | null>(null)
 const localPaths = ref<DesktopAppPaths | null>(null)
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
@@ -120,17 +131,19 @@ const providerApiTypeOptions = [
   { label: 'Ollama', value: 'ollama' },
 ]
 
-const themeOptions = [
-  { label: '跟随系统', value: 'system' },
-  { label: '浅色', value: 'light' },
-  { label: '深色', value: 'dark' },
-]
+const themeModeOptions = desktopThemeModeOptions
+const themePresetOptions = desktopThemePresetOptions
 
 const activeSettingsSection = ref<SettingsSectionId>('account')
 
-const themeLabel = computed(
-  () => themeOptions.find((item) => item.value === settings.value?.theme)?.label || '璺熼殢绯荤粺',
+const activeThemePreset = computed(() => normalizeDesktopThemePreset(settings.value?.themePreset))
+const activeThemePresetMeta = computed(
+  () => themePresetOptions.find((item) => item.value === activeThemePreset.value) || themePresetOptions[0]!,
 )
+const themeModeLabel = computed(
+  () => themeModeOptions.find((item) => item.value === normalizeDesktopThemeMode(settings.value?.theme))?.label || '跟随系统',
+)
+const themeLabel = computed(() => `${activeThemePresetMeta.value.label} · ${themeModeLabel.value}`)
 
 const settingsSections = computed<SettingsSectionItem[]>(() => [
   {
@@ -175,6 +188,16 @@ const activeSettingsSectionMeta = computed<SettingsSectionItem>(
 )
 const settingsFeedback = desktopFeedbackCopy.settings
 
+function normalizeThemeSettingsValue(
+  value: DesktopSettings | DesktopThemeSettings | null | undefined,
+): DesktopThemeSettings | null {
+  return normalizeDesktopThemeSettings(value as DesktopThemeSettings | null)
+}
+
+function cloneThemeSettings(value: DesktopThemeSettings): DesktopThemeSettings {
+  return JSON.parse(JSON.stringify(value)) as DesktopThemeSettings
+}
+
 function createProviderDraft(): DesktopModelProvider {
   return {
     providerId: crypto.randomUUID(),
@@ -213,7 +236,7 @@ async function load() {
       desktopApi.app.getPaths(),
       desktopApi.cloud.getSession(),
     ])
-    settings.value = nextSettings
+    settings.value = normalizeThemeSettingsValue(nextSettings)
     updateInfo.value = nextUpdateInfo
     localPaths.value = nextLocalPaths
     cloudSession.value = nextCloudSession
@@ -233,12 +256,14 @@ async function saveGeneralSettings() {
   if (!settings.value) return
   loading.value = true
   try {
-    settings.value = await desktopApi.settings.set({
+    const nextSettings = await desktopApi.settings.set({
       onboardingCompleted: settings.value.onboardingCompleted,
-      theme: settings.value.theme,
+      theme: normalizeDesktopThemeMode(settings.value.theme),
+      themePreset: normalizeDesktopThemePreset(settings.value.themePreset),
       account: settings.value.account,
       workspace: settings.value.workspace,
-    })
+    } as Partial<DesktopSettings>)
+    settings.value = normalizeThemeSettingsValue(nextSettings)
     message.success(settingsFeedback.settingsSaved)
   } catch (error) {
     message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.settingsSaveFailed))
@@ -247,25 +272,41 @@ async function saveGeneralSettings() {
   }
 }
 
-function emitSettingsPreview(nextSettings: DesktopSettings) {
+function emitSettingsPreview(nextSettings: DesktopThemeSettings) {
   window.dispatchEvent(new CustomEvent('desktop:settings-updated', { detail: nextSettings }))
 }
 
-async function handleThemeChange(theme: string) {
+async function persistThemePreview(patch: { theme?: string; themePreset?: string }) {
   if (!settings.value) return
-  const previousTheme = settings.value.theme
-  settings.value.theme = theme
-  emitSettingsPreview({ ...settings.value, theme })
+  const previousSettings = cloneThemeSettings(settings.value)
+  const nextSettings = normalizeThemeSettingsValue({
+    ...settings.value,
+    ...patch,
+  })
+  if (!nextSettings) return
+  settings.value = nextSettings
+  emitSettingsPreview(nextSettings)
   savingTheme.value = true
   try {
-    settings.value = await desktopApi.settings.set({ theme })
+    const storedSettings = await desktopApi.settings.set(patch as Partial<DesktopSettings>)
+    settings.value = normalizeThemeSettingsValue(storedSettings)
   } catch (error) {
-    settings.value.theme = previousTheme
-    emitSettingsPreview({ ...settings.value, theme: previousTheme })
+    settings.value = previousSettings
+    emitSettingsPreview(previousSettings)
     message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.themeSwitchFailed))
   } finally {
     savingTheme.value = false
   }
+}
+
+async function handleThemeChange(theme: string) {
+  await persistThemePreview({ theme: normalizeDesktopThemeMode(theme) })
+}
+
+async function handleThemePresetChange(themePreset: string) {
+  const normalizedThemePreset = normalizeDesktopThemePreset(themePreset)
+  if (normalizedThemePreset === activeThemePreset.value) return
+  await persistThemePreview({ themePreset: normalizedThemePreset })
 }
 
 async function persistModelCatalog(successMessage: string = settingsFeedback.modelCatalogSaved) {
@@ -284,7 +325,7 @@ async function persistModelCatalog(successMessage: string = settingsFeedback.mod
         ),
       ),
     )
-    settings.value = nextSettings
+    settings.value = normalizeThemeSettingsValue(nextSettings)
     message.success(successMessage)
   } catch (error) {
     message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.modelCatalogSaveFailed))
@@ -567,7 +608,7 @@ onMounted(() => {
         </div>
 
         <div class="desktop-panel-muted mt-auto px-4 py-3 text-xs leading-6 text-[var(--desktop-muted)]">
-          当前阶段先重构信息架构，不改动设置接口和数据模型。
+          品牌主题预设已接入本地设置模型，切换会立即预览并持久化。
         </div>
       </aside>
 
@@ -599,14 +640,39 @@ onMounted(() => {
           <section class="desktop-panel-strong flex h-full flex-col p-5">
             <div class="mb-4">
               <div class="desktop-section-title">外观</div>
-              <div class="desktop-section-copy mt-0.5">主题立即生效，其余高级显示项先收起</div>
+              <div class="desktop-section-copy mt-0.5">显示模式和品牌预设都会立即生效，适合通用桌面与企业定制场景。</div>
             </div>
-            <NForm label-placement="top" class="flex flex-1 flex-col">
+            <div class="settings-theme-grid">
+              <button
+                v-for="preset in themePresetOptions"
+                :key="preset.value"
+                type="button"
+                class="settings-theme-card text-left"
+                :class="preset.value === activeThemePreset ? 'settings-theme-card-active' : 'settings-theme-card-idle'"
+                @click="handleThemePresetChange(preset.value)"
+              >
+                <div class="settings-theme-card-head">
+                  <div class="min-w-0">
+                    <div class="settings-theme-card-eyebrow">{{ preset.eyebrow }}</div>
+                    <div class="settings-theme-card-title">{{ preset.label }}</div>
+                  </div>
+                  <span class="settings-theme-card-status">{{ preset.value === activeThemePreset ? '当前' : '预设' }}</span>
+                </div>
+                <div v-if="preset.logoSrc" class="settings-theme-card-logo-wrap">
+                  <img :src="preset.logoSrc" :alt="preset.label" class="settings-theme-card-logo" />
+                </div>
+                <div class="settings-theme-card-copy">{{ preset.description }}</div>
+                <div class="settings-theme-card-swatches" aria-hidden="true">
+                  <span v-for="swatch in preset.swatches" :key="swatch" :style="{ background: swatch }" />
+                </div>
+              </button>
+            </div>
+            <NForm label-placement="top" class="mt-4 flex flex-1 flex-col">
               <div class="grid gap-x-4 sm:grid-cols-2">
-                <NFormItem label="主题">
+                <NFormItem label="显示模式">
                   <NSelect
                     v-model:value="settings.theme"
-                    :options="themeOptions"
+                    :options="themeModeOptions"
                     :loading="savingTheme"
                     @update:value="handleThemeChange"
                   />
@@ -614,6 +680,17 @@ onMounted(() => {
                 <NFormItem label="完成 onboarding">
                   <NSwitch v-model:value="settings.onboardingCompleted" />
                 </NFormItem>
+              </div>
+              <div class="settings-theme-meta desktop-panel-muted mt-1 px-4 py-3 text-sm leading-7 text-[var(--desktop-muted)]">
+                <div class="settings-theme-meta-row">
+                  <div>
+                    <div class="text-sm font-semibold text-[var(--desktop-text)]">{{ activeThemePresetMeta.label }}</div>
+                    <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
+                      {{ activeThemePresetMeta.description }}
+                    </div>
+                  </div>
+                  <div class="settings-theme-meta-badge">{{ themeModeLabel }}</div>
+                </div>
               </div>
               <div class="mt-auto flex flex-wrap gap-2 pt-4">
                 <NButton type="primary" strong :loading="loading" @click="saveGeneralSettings">保存外观</NButton>
@@ -1050,7 +1127,7 @@ onMounted(() => {
 }
 
 .settings-nav-item-active {
-  border-color: rgba(24, 155, 87, 0.18);
+  border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
   background: var(--desktop-sidebar-active-bg);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
@@ -1092,6 +1169,135 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+}
+
+
+.settings-theme-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.settings-theme-card {
+  border: 1px solid var(--desktop-border);
+  border-radius: 20px;
+  padding: 16px;
+  background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-strong) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition:
+    border-color 0.18s ease,
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    background 0.18s ease;
+}
+
+.settings-theme-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--desktop-border-strong);
+}
+
+.settings-theme-card-active {
+  border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 14px 32px color-mix(in srgb, var(--desktop-brand) 14%, transparent);
+}
+
+.settings-theme-card-idle {
+  background: linear-gradient(180deg, var(--desktop-panel) 0%, color-mix(in srgb, var(--desktop-panel-strong) 94%, transparent) 100%);
+}
+
+.settings-theme-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-theme-card-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--desktop-soft);
+}
+
+.settings-theme-card-title {
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--desktop-text);
+}
+
+.settings-theme-card-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--desktop-chip-border);
+  border-radius: 999px;
+  background: var(--desktop-chip-bg);
+  color: var(--desktop-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-theme-card-logo-wrap {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  margin-top: 14px;
+}
+
+.settings-theme-card-logo {
+  max-width: 100%;
+  max-height: 36px;
+  object-fit: contain;
+}
+
+.settings-theme-card-copy {
+  margin-top: 12px;
+  color: var(--desktop-muted);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.settings-theme-card-swatches {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.settings-theme-card-swatches span {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.settings-theme-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.settings-theme-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--desktop-brand) 12%, white 88%);
+  color: var(--desktop-brand-strong);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 :deep(.n-form-item-label__text) {

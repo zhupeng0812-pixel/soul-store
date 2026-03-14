@@ -161,7 +161,7 @@ watch(
         <article
           v-for="entry in sortedEntries"
           :key="entry.slug"
-          class="rounded-2xl border border-[var(--desktop-line)] bg-white px-4 py-4"
+          class="rounded-2xl border border-[var(--desktop-border)] bg-[var(--desktop-panel-strong)] px-4 py-4"
         >
           <div class="flex items-start gap-3">
             <NCheckbox
@@ -172,7 +172,7 @@ watch(
 
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
-                <div class="truncate text-[15px] font-semibold text-slate-900">{{ entry.slug }}</div>
+                <div class="truncate text-[15px] font-semibold text-[var(--desktop-text)]">{{ entry.slug }}</div>
                 <NTag size="small" :type="entry.enabled ? 'success' : 'default'">
                   {{ entry.enabled ? '已启用' : '未启用' }}
                 </NTag>

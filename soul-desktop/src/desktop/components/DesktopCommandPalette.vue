@@ -464,7 +464,7 @@ watch(
   border: 1px solid rgba(255, 255, 255, 0.34);
   border-radius: 26px;
   background:
-    radial-gradient(circle at top right, rgba(24, 155, 87, 0.16), transparent 34%),
+    radial-gradient(circle at top right, color-mix(in srgb, var(--desktop-brand) 16%, transparent), transparent 34%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 250, 248, 0.94));
   box-shadow:
     0 28px 80px rgba(15, 23, 42, 0.24),
@@ -476,7 +476,7 @@ watch(
 :root[data-desktop-theme='dark'] .command-palette-shell {
   border-color: rgba(148, 163, 184, 0.14);
   background:
-    radial-gradient(circle at top right, rgba(56, 209, 129, 0.16), transparent 34%),
+    radial-gradient(circle at top right, color-mix(in srgb, var(--desktop-brand) 16%, transparent), transparent 34%),
     linear-gradient(180deg, rgba(12, 19, 31, 0.96), rgba(15, 23, 42, 0.94));
 }
 
@@ -591,14 +591,14 @@ watch(
 
 .command-palette-item:hover,
 .command-palette-item-active {
-  border-color: rgba(24, 155, 87, 0.18);
-  background: rgba(24, 155, 87, 0.08);
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, transparent);
+  background: color-mix(in srgb, var(--desktop-brand) 8%, transparent);
   transform: translateY(-1px);
 }
 
 :root[data-desktop-theme='dark'] .command-palette-item:hover,
 :root[data-desktop-theme='dark'] .command-palette-item-active {
-  background: rgba(56, 209, 129, 0.12);
+  background: color-mix(in srgb, var(--desktop-brand) 12%, transparent);
 }
 
 .command-palette-item:disabled {

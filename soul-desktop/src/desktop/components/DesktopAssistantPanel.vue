@@ -987,7 +987,7 @@ defineExpose({
 
 .desktop-local-chat-session-card-active {
   border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.12), rgba(255, 255, 255, 0.92));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 12%, transparent), rgba(255, 255, 255, 0.92));
   color: var(--desktop-text);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.42),
@@ -999,7 +999,7 @@ defineExpose({
 }
 
 .desktop-local-chat-resizer-active {
-  background: rgba(24, 155, 87, 0.06);
+  background: color-mix(in srgb, var(--desktop-brand) 6%, transparent);
 }
 
 .desktop-local-chat-resizer-line {
@@ -1032,7 +1032,7 @@ defineExpose({
 .desktop-local-chat-bubble-user {
   background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 94%, white 6%), var(--desktop-brand));
   color: #fff;
-  box-shadow: 0 12px 24px rgba(24, 155, 87, 0.18);
+  box-shadow: 0 12px 24px color-mix(in srgb, var(--desktop-brand) 18%, transparent);
 }
 
 .desktop-local-chat-bubble-assistant {
@@ -1043,13 +1043,13 @@ defineExpose({
 
 .desktop-local-chat-bubble-system {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.08), rgba(255, 255, 255, 0.74));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 8%, transparent), rgba(255, 255, 255, 0.74));
   color: var(--desktop-muted);
 }
 
 .desktop-local-chat-bubble-stream {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.08), rgba(255, 255, 255, 0.88));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 8%, transparent), rgba(255, 255, 255, 0.88));
   color: var(--desktop-text);
 }
 
@@ -1058,7 +1058,7 @@ defineExpose({
 }
 
 .desktop-local-chat-approval-strip {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(24, 155, 87, 0.04));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), color-mix(in srgb, var(--desktop-brand) 4%, transparent));
 }
 
 .desktop-local-chat-approval-card {

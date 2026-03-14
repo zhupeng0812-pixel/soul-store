@@ -1297,8 +1297,8 @@ onBeforeUnmount(() => {
 }
 
 .skills-view-tab-active {
-  border-color: rgba(24, 160, 88, 0.28);
-  background: linear-gradient(180deg, rgba(24, 160, 88, 0.12) 0%, rgba(24, 160, 88, 0.05) 100%);
+  border-color: color-mix(in srgb, var(--desktop-brand) 28%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 12%, transparent) 0%, color-mix(in srgb, var(--desktop-brand) 5%, transparent) 100%);
   color: var(--desktop-brand-strong);
 }
 
@@ -1306,7 +1306,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(15, 23, 42, 0.08);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(247, 249, 251, 0.96) 100%),
-    radial-gradient(circle at top right, rgba(24, 160, 88, 0.08), transparent 48%);
+    radial-gradient(circle at top right, color-mix(in srgb, var(--desktop-brand) 8%, transparent), transparent 48%);
   border-radius: 24px;
   padding: 16px;
   box-shadow:

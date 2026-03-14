@@ -15,6 +15,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import { ciqtekThemeAssets, normalizeDesktopThemePreset, type DesktopThemePreset } from '../theme-presets'
 import type {
   DesktopCloudSession,
   DesktopDingtalkConfig,
@@ -56,6 +57,7 @@ const submitting = ref(false)
 const loggingOut = ref(false)
 const cloudSession = ref<DesktopCloudSession | null>(null)
 const loginTab = ref('password')
+const activeThemePreset = ref<DesktopThemePreset>('default')
 
 const dingtalkConfig = ref<DesktopDingtalkConfig | null>(null)
 const dingtalkOptions = ref<DesktopDingtalkLoginOption[]>([])
@@ -111,6 +113,15 @@ function currentServerUrl() {
 
 function resolveErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
+}
+
+function applyThemeSettings(settings: { themePreset?: string | null } | null | undefined) {
+  activeThemePreset.value = normalizeDesktopThemePreset(settings?.themePreset)
+}
+
+function handleSettingsUpdated(event: Event) {
+  const nextSettings = (event as CustomEvent<{ themePreset?: string | null } | null>).detail
+  applyThemeSettings(nextSettings)
 }
 
 const redirectTarget = computed(() => normalizeRedirect(route.query.redirect))
@@ -676,6 +687,7 @@ async function load() {
       desktopApi.settings.get(),
     ])
     cloudSession.value = session
+    applyThemeSettings(settings as { themePreset?: string | null })
     form.serverUrl = resolveDesktopCloudServerUrl(session.serverUrl || settings.account?.serverUrl)
     form.username = session.user?.username || ''
 
@@ -763,10 +775,12 @@ watch(selectedDingtalkOrgId, async () => {
 })
 
 onMounted(() => {
+  window.addEventListener('desktop:settings-updated', handleSettingsUpdated)
   load().catch(() => {})
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('desktop:settings-updated', handleSettingsUpdated)
   clearDingtalkDiscoveryTimer()
   clearDingtalkQrStaleTimer()
   clearDingtalkStatusPollTimer()
@@ -779,6 +793,13 @@ onBeforeUnmount(() => {
       <div class="desktop-login-shell">
         <section class="desktop-login-card desktop-panel-strong">
           <div class="desktop-login-card-inner">
+            <div v-if="activeThemePreset === 'ciqtek'" class="desktop-login-brand-strip">
+              <img :src="ciqtekThemeAssets.horizontalLogo" alt="CIQTEK" class="desktop-login-brand-logo" />
+              <div class="desktop-login-brand-copyline">
+                <div class="desktop-login-brand-kicker">Precision Theme</div>
+                <div class="desktop-login-brand-copy">国仪量子主题已启用，界面会切换为实验室级精密蓝风格。</div>
+              </div>
+            </div>
             <div class="desktop-login-card-head">
               <div>
                 <div class="desktop-kicker">Cloud Access</div>
@@ -1064,6 +1085,44 @@ onBeforeUnmount(() => {
   gap: 20px;
 }
 
+.desktop-login-brand-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
+  border-radius: 20px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--desktop-brand) 6%, white 94%), rgba(255, 255, 255, 0.82));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+}
+
+.desktop-login-brand-logo {
+  max-width: min(240px, 46%);
+  max-height: 34px;
+  object-fit: contain;
+}
+
+.desktop-login-brand-copyline {
+  min-width: 0;
+  text-align: right;
+}
+
+.desktop-login-brand-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-login-brand-copy {
+  margin-top: 6px;
+  color: var(--desktop-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
 .desktop-login-note,
 .desktop-login-card-copy {
   color: rgba(15, 23, 42, 0.72);
@@ -1096,9 +1155,9 @@ onBeforeUnmount(() => {
 }
 
 .desktop-login-status {
-  border: 1px solid rgba(24, 160, 88, 0.16);
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, transparent);
   border-radius: 20px;
-  background: linear-gradient(180deg, rgba(236, 253, 245, 0.82), rgba(255, 255, 255, 0.64));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 8%, white 92%), rgba(255, 255, 255, 0.64));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
   padding: 18px;
 }
@@ -1186,6 +1245,16 @@ onBeforeUnmount(() => {
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
+:global(:root[data-desktop-theme-preset='ciqtek']) .desktop-login-card {
+  border-color: color-mix(in srgb, var(--desktop-brand) 16%, rgba(255, 255, 255, 0.46));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(244, 248, 252, 0.78));
+}
+
+:global(:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek']) .desktop-login-card {
+  border-color: rgba(104, 172, 231, 0.18);
+  background: linear-gradient(180deg, rgba(8, 18, 29, 0.84), rgba(9, 20, 32, 0.76));
+}
+
 
 
 :global(:root[data-desktop-theme='dark']) .desktop-login-card-title {
@@ -1200,8 +1269,12 @@ onBeforeUnmount(() => {
 }
 
 :global(:root[data-desktop-theme='dark']) .desktop-login-status {
-  border-color: rgba(52, 211, 153, 0.18);
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.16), rgba(15, 23, 42, 0.22));
+  border-color: color-mix(in srgb, var(--desktop-brand) 22%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 16%, rgba(15, 23, 42, 0.84)), rgba(15, 23, 42, 0.22));
+}
+
+:global(:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek']) .desktop-login-brand-strip {
+  background: linear-gradient(135deg, rgba(12, 24, 38, 0.94), rgba(9, 20, 32, 0.84));
 }
 
 :global(:root[data-desktop-theme='dark']) .desktop-login-inline-note,
