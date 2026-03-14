@@ -270,6 +270,22 @@ async function handleRemoteWorkspaceUpdated(summary: DesktopRemoteWorkspaceSumma
   await refreshRemoteSection()
 }
 
+function handleRemoteWorkspaceRefreshed(summary: DesktopRemoteWorkspaceSummary) {
+  const normalizedInstanceId = normalizeRemoteInstanceId(summary.workspace.remoteInstanceId)
+  remoteWorkspaces.value = remoteWorkspaces.value.map((item) =>
+    normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId
+      ? summary
+      : item,
+  )
+  if (
+    editingRemoteWorkspace.value
+    && normalizeRemoteInstanceId(editingRemoteWorkspace.value.workspace.remoteInstanceId) === normalizedInstanceId
+  ) {
+    editingRemoteWorkspace.value = summary
+  }
+  void refreshRemoteSection()
+}
+
 async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const instanceId = summary.workspace.remoteInstanceId || ''
   const normalizedInstanceId = normalizeRemoteInstanceId(instanceId)
@@ -463,6 +479,7 @@ onBeforeUnmount(() => {
       :summary="editingRemoteWorkspace"
       @update:show="(value) => { if (!value) editingRemoteWorkspace = null }"
       @updated="handleRemoteWorkspaceUpdated"
+      @refreshed="handleRemoteWorkspaceRefreshed"
     />
     <DesktopRemoteInstanceRequestModal
       :show="requestRemoteWorkspaceVisible"

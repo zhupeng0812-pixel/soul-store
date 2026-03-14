@@ -283,6 +283,90 @@ async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:
 
 
 @pytest.mark.asyncio
+async def test_get_openclaw_channel_settings_returns_config_mode(
+    client_with_auth: AsyncClient,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        config_svc.save_manual_config(instance, "manual", {"gateway": {"port": 18789}})
+        await db.commit()
+
+    resp = await client_with_auth.get(f"/api/v1/shells/openclaw/{instance_id}/channels")
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["config_mode"] == "manual"
+    assert data["feishu"]["enabled"] is False
+    assert data["discord"]["enabled"] is False
+    assert data["dingtalk"]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_update_openclaw_channel_settings_rejects_manual_mode_without_side_effects(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        config_svc.save_manual_config(instance, "manual", {"gateway": {"port": 18789}})
+        await db.commit()
+
+    async def fail_update_channel_settings(*args, **kwargs):
+        raise AssertionError("update_channel_settings should not be called in manual mode")
+
+    async def fail_sync_effective_openclaw_config_to_remote(*args, **kwargs):
+        raise AssertionError("sync_effective_openclaw_config_to_remote should not be called in manual mode")
+
+    async def fail_apply_runtime_config_if_running(*args, **kwargs):
+        raise AssertionError("apply_runtime_config_if_running should not be called in manual mode")
+
+    monkeypatch.setattr(shells_api.oc_svc, "update_channel_settings", fail_update_channel_settings)
+    monkeypatch.setattr(
+        deploy_service,
+        "sync_effective_openclaw_config_to_remote",
+        fail_sync_effective_openclaw_config_to_remote,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "apply_runtime_config_if_running",
+        fail_apply_runtime_config_if_running,
+    )
+
+    resp = await client_with_auth.put(
+        f"/api/v1/shells/openclaw/{instance_id}/channels",
+        json={
+            "feishu": {
+                "enabled": True,
+                "app_id": "cli-feishu",
+                "app_secret": "feishu-secret",
+            }
+        },
+    )
+
+    assert resp.status_code == 409, resp.text
+    assert "manual" in resp.json()["detail"]
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert config_svc.get_config_mode(reloaded) == "manual"
+        assert config_svc.get_channel_settings(reloaded) == {
+            "feishu": {},
+            "dingtalk": {},
+            "discord": {},
+        }
+
+
+@pytest.mark.asyncio
 async def test_update_openclaw_json_config_returns_runtime_apply_fields(
     client_with_auth: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

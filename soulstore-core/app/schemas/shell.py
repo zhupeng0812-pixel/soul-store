@@ -220,6 +220,7 @@ class OpenClawChannelSettingsUpdate(BaseModel):
 
 
 class OpenClawChannelSettingsResponse(OpenClawChannelSettingsUpdate):
+    config_mode: Literal["generated", "manual"] = "generated"
     remote_synced: bool = False
     remote_sync_error: str | None = None
     remote_path: str | None = None

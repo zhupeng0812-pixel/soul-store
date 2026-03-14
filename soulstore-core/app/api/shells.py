@@ -484,7 +484,10 @@ async def get_openclaw_channel_settings(
     )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
-    return OpenClawChannelSettingsResponse(**config_svc.get_channel_settings(instance))
+    return OpenClawChannelSettingsResponse(
+        **config_svc.get_channel_settings(instance),
+        config_mode=config_svc.get_config_mode(instance),
+    )
 
 
 @router.put("/openclaw/{shell_id}/channels", response_model=OpenClawChannelSettingsResponse)
@@ -503,6 +506,12 @@ async def update_openclaw_channel_settings(
     )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    config_mode = config_svc.get_config_mode(instance)
+    if config_mode == "manual":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="当前实例处于 manual 模式，结构化渠道配置不会修改最终生效配置。请改用 openclaw.json，或先切回 generated 模式后再保存。",
+        )
 
     was_running = instance.deploy_status in deploy_service.RUNNING_DEPLOY_STATUSES
     instance = await oc_svc.update_channel_settings(db, instance, body.model_dump())
@@ -543,6 +552,7 @@ async def update_openclaw_channel_settings(
     await db.commit()
     return OpenClawChannelSettingsResponse(
         **config_svc.get_channel_settings(instance),
+        config_mode=mode,
         remote_synced=bool(remote_path and not remote_error),
         remote_sync_error=remote_error,
         remote_path=remote_path,

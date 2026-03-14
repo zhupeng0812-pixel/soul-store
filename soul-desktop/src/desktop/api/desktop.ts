@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopRemoteChannelSettings,
   DesktopSettings,
   DesktopWorkspace,
   DesktopWorkspaceViewState,
@@ -233,6 +234,19 @@ export const desktopApi = {
       const summary = await requireCloudMethod('updateRemoteWorkspace')(instanceId, toPlainJson(payload))
       emitWorkspacesUpdated()
       return summary
+    },
+    getRemoteChannelSettings: (instanceId: string) =>
+      requireCloudMethod('getRemoteChannelSettings')(instanceId),
+    updateRemoteChannelSettings: async (
+      instanceId: string,
+      payload: DesktopRemoteChannelSettings,
+    ) => {
+      const response = await requireCloudMethod('updateRemoteChannelSettings')(
+        instanceId,
+        toPlainJson(payload),
+      )
+      emitWorkspacesUpdated()
+      return response
     },
     restartRemoteWorkspace: (instanceId: string) =>
       requireCloudMethod('restartRemoteWorkspace')(instanceId),

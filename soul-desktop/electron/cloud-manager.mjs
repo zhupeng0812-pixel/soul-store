@@ -15,6 +15,7 @@ import {
   writeState,
 } from './state.mjs'
 import { normalizeRemoteRootEntry } from '../src/desktop/utils/remote-files.mjs'
+import { normalizeRemoteChannelSettingsResponse } from '../src/desktop/utils/remote-channel.mjs'
 import {
   describeRemoteWorkspaceSessionMismatch,
   findRemoteWorkspaceForSession,
@@ -1091,6 +1092,24 @@ export async function updateRemoteWorkspace(instanceId, payload = {}) {
     method: 'POST',
   })
   return mapRemoteWorkspaceSummary(data)
+}
+
+export async function getRemoteChannelSettings(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/channels`)
+  return normalizeRemoteChannelSettingsResponse(data)
+}
+
+export async function updateRemoteChannelSettings(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/channels`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload || {}),
+  })
+  return normalizeRemoteChannelSettingsResponse(data)
 }
 
 export async function restartRemoteWorkspace(instanceId) {

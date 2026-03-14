@@ -312,6 +312,55 @@ export interface DesktopDingtalkDesktopLoginStatus {
   errorMessage?: string | null
 }
 
+export type DesktopOpenClawConfigMode = 'generated' | 'manual'
+
+export interface DesktopRemoteFeishuChannelConfig {
+  enabled: boolean
+  app_id: string
+  app_secret: string
+  bot_name: string | null
+  domain: string | null
+  connection_mode: 'websocket' | 'webhook'
+  verification_token: string | null
+  encrypt_key: string | null
+  dm_policy: 'pairing' | 'allowlist' | 'open' | 'disabled'
+  allow_from: string[]
+  group_policy: 'open' | 'allowlist' | 'disabled'
+  group_allow_from: string[]
+}
+
+export interface DesktopRemoteDiscordChannelConfig {
+  enabled: boolean
+  token: string
+  dm_policy: 'open' | 'allowlist' | 'disabled'
+  allow_from: string[]
+  group_mode: 'open' | 'disabled'
+  require_mention: boolean
+}
+
+export interface DesktopRemoteDingtalkChannelConfig {
+  enabled: boolean
+  client_id: string
+  client_secret: string
+  session_timeout_ms: number
+}
+
+export interface DesktopRemoteChannelSettings {
+  feishu: DesktopRemoteFeishuChannelConfig
+  discord: DesktopRemoteDiscordChannelConfig
+  dingtalk: DesktopRemoteDingtalkChannelConfig
+}
+
+export interface DesktopRemoteChannelSettingsResponse extends DesktopRemoteChannelSettings {
+  config_mode: DesktopOpenClawConfigMode
+  remote_synced: boolean
+  remote_sync_error: string | null
+  remote_path: string | null
+  runtime_applied: boolean
+  runtime_apply_action: string | null
+  runtime_apply_error: string | null
+}
+
 export interface DesktopRemoteWorkspaceSummary {
   workspace: DesktopWorkspace
   bridgeConnected: boolean
@@ -770,6 +819,11 @@ export interface DesktopBridge {
         defaultModelId?: string | null
       },
     ): Promise<DesktopRemoteWorkspaceSummary>
+    getRemoteChannelSettings(instanceId: string): Promise<DesktopRemoteChannelSettingsResponse>
+    updateRemoteChannelSettings(
+      instanceId: string,
+      payload: DesktopRemoteChannelSettings,
+    ): Promise<DesktopRemoteChannelSettingsResponse>
     restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>

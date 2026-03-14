@@ -1,0 +1,114 @@
+# 进度记录（progress）
+
+## 1. 看板
+- TODO：无
+- DOING：无
+- DONE：Step 1 后端 channels 契约与 manual guard；Step 2 Desktop bridge 与 DTO 映射；Step 3 渲染层渠道配置 UI 接入；Step 4 验证与文档收尾
+- BLOCKED：`npm run build` 的 `vite build` 阶段受本机缺失 Rollup 可选依赖 `@rollup/rollup-linux-x64-gnu` 影响，已确认不是本次代码逻辑错误
+
+## 2. 执行日志
+
+### Step 1
+- 开始时间：2026-03-14 19:02
+- 改动前说明：
+  - 本步目标：给后端 `/channels` 接口补 `config_mode`，并在 `manual` 模式下对结构化渠道写入返回 `409`。
+  - 预计修改文件：`soulstore-core/app/schemas/shell.py`、`soulstore-core/app/api/shells.py`、`soulstore-core/tests/test_openclaw_deploy_baseline.py`，必要时补一个更聚焦的测试文件。
+  - 明确不修改边界：不改数据库，不改 `openclaw.json` 手工编辑链路，不碰 Desktop 代码。
+  - 风险与回滚点：主要风险是现有 `/channels` 成功链路回归；若有问题可回退 schema/API 改动并移除新增测试。
+- 改动后结果：
+  - `GET /api/v1/shells/openclaw/{id}/channels` 新增返回 `config_mode`。
+  - `PUT /api/v1/shells/openclaw/{id}/channels` 在 `manual` 模式下返回 `409`，阻断结构化渠道保存造成的“保存成功但不生效”误导。
+  - 新增 API 回归测试，覆盖 `config_mode` 暴露与 `manual` 模式无副作用拒绝。
+- 验证：
+  - `uv run pytest -s tests/test_openclaw_deploy_baseline.py::test_get_openclaw_channel_settings_returns_config_mode tests/test_openclaw_deploy_baseline.py::test_update_openclaw_channel_settings_rejects_manual_mode_without_side_effects tests/test_openclaw_deploy_baseline.py::test_update_openclaw_json_config_returns_runtime_apply_fields`
+- 状态：DONE
+
+### Step 2
+- 开始时间：2026-03-14 19:08
+- 改动前说明：
+  - 本步目标：补齐 Desktop `cloud` 侧的 channel DTO、renderer API、preload IPC、main handler 与 cloud-manager 调用链。
+  - 预计修改文件：`soul-desktop/src/desktop/types.ts`、`soul-desktop/src/desktop/api/desktop.ts`、`soul-desktop/electron/preload.mjs`、`soul-desktop/electron/main.mjs`、`soul-desktop/electron/cloud-manager.mjs`、`soul-desktop/src/desktop/utils/remote-channel.mjs`。
+  - 明确不修改边界：不引入 Desktop 全局设置，不做 raw `openclaw.json` 原生编辑器，只做实例级 channel 能力接线。
+- 改动后结果：
+  - Desktop 新增 `getRemoteChannelSettings(instanceId)` / `updateRemoteChannelSettings(instanceId, payload)`。
+  - 新增 `remote-channel` 工具模块与 `.d.ts`，统一默认值、列表文本转换、Web 深链构造与响应归一化。
+  - Electron 主进程与 renderer 间新增 `desktop:cloud:get-channel-settings` / `desktop:cloud:update-channel-settings` IPC。
+- 状态：DONE
+
+### Step 3
+- 开始时间：2026-03-14 19:14
+- 改动前说明：
+  - 本步目标：在远程实例编辑弹窗中加入“渠道配置” tab，显示 `manual` 模式 warning，并提供跳转 Web 端渠道页 / openclaw.json 的逃生口。
+  - 预计修改文件：`soul-desktop/src/desktop/components/DesktopRemoteWorkspaceEditModal.vue`、`soul-desktop/src/desktop/components/DesktopRemoteChannelConfigPanel.vue`、`soul-desktop/src/desktop/views/DesktopWorkspacesView.vue`、`soul-desktop/src/desktop/views/DesktopWorkspaceRuntimeView.vue`。
+  - 明确不修改边界：不改现有基础配置提交流程，不新增独立页面路由。
+- 改动后结果：
+  - 远程实例编辑 modal 升级为“基础配置 / 渠道配置”双 tab。
+  - 新增 `DesktopRemoteChannelConfigPanel.vue`，覆盖 Feishu / Discord / Dingtalk 常用字段配置、同步结果提示、Web 文档/控制台跳转。
+  - 渠道页 UI 改为“下拉选择单渠道后显示对应配置”，默认展示钉钉，避免三个渠道配置同时堆叠。
+  - 渠道页进一步改为高密度布局：顶部工具条集中放置渠道选择、启用开关、模式/同步状态、跳转入口与保存动作，表单区使用紧凑网格，减少滚动和视觉分散。
+  - `manual` 模式下表单禁用并展示明确 warning，引导用户改走 Web `openclaw.json`。
+  - 渠道保存后通过 `refreshed` 事件刷新列表页与运行时页的远程实例摘要，而不是直接关闭 modal。
+- 状态：DONE
+
+### Step 4
+- 开始时间：2026-03-14 19:22
+- 改动前说明：
+  - 本步目标：跑 Desktop 与后端的针对性验证，并记录无法在当前环境完成的构建项。
+  - 预计验证：后端 pytest、Desktop Node test、`vue-tsc -b`、`npm run build`。
+- 改动后结果：
+  - Desktop 新增测试 `soul-desktop/tests/remote-channel.test.mjs`，覆盖工具函数与 modal 源码接入断言。
+  - 渠道页改为高密度布局后，源码断言测试已同步更新，覆盖默认钉钉、单渠道切换与顶部紧凑工具条的关键结构。
+  - `vue-tsc -b` 通过，说明新增类型、Vue 组件与 bridge 方法可通过 TS 检查。
+  - `npm run build` 在 `vite build` 阶段失败，原因是本机缺失 Rollup 可选依赖 `@rollup/rollup-linux-x64-gnu`；这属于环境依赖问题，不是本次代码逻辑错误。
+- 验证：
+  - `node --test tests/remote-channel.test.mjs`
+  - `npx vue-tsc -b`
+  - `npm run build`（失败原因已记录）
+- 状态：DONE
+
+### 后续 UI 设计补充
+- 开始时间：2026-03-14 19:54
+- 改动前说明：
+  - 本步目标：基于当前已实现的渠道配置页，补一份专门的 UI 重构设计文档，解决布局结构和信息组织问题。
+  - 预计修改文件：`docs/plans/desktop/desktop-005-openclaw-channel-config-ui-redesign-design-v1.md`、当前 `progress.md`。
+  - 明确不修改边界：不改现有代码实现，不改接口，不调整已有需求与详细设计主文档。
+  - 风险与回滚点：无业务风险；如设计方向后续被否决，可直接删除新增设计文档。
+- 改动后结果：
+  - 新增《渠道配置 UI 重构设计》文档，明确双栏布局、实例级状态条、渠道显式导航、分组表单和底部 sticky footer 的方案。
+  - 文档同时定义了 `manual/generated` 状态表达、字段分组策略、响应式规则和分阶段实施建议。
+  - 记录到 specflow 进度，作为后续 UI 重构的直接输入。
+- 验证：
+  - 文档自检，未执行代码或测试命令
+- 状态：DONE
+
+### 后续 UI 设计补充 V2
+- 开始时间：2026-03-14 20:02
+- 改动前说明：
+  - 本步目标：在用户否定 V1 方案后，重新输出一版支持渠道扩展、且聚焦信息密度与排版优化的 UI 设计文档。
+  - 预计修改文件：`docs/plans/desktop/desktop-005-openclaw-channel-config-ui-redesign-design-v2.md`、当前 `progress.md`。
+  - 明确不修改边界：不改实现代码，不改后端接口，不重写既有需求文档。
+  - 风险与回滚点：仅文档层调整；若方案继续变化，可保留 V1 历史并以 V2/V3 演进。
+- 改动后结果：
+  - 新增 V2 设计文档，放弃“固定 3 渠道左导航”，改为“实例摘要条 + 可扩展渠道矩阵 + 单渠道编辑区 + 底部 sticky 动作条”。
+  - V2 重点收敛在两点：支持未来渠道扩展，以及通过摘要汇总、渠道状态常驻、分组表单和动作下沉来提升信息密度。
+  - 文档明确将 V1 方案标记为被替代版本。
+- 验证：
+  - 文档自检，未执行代码或测试命令
+- 状态：DONE
+
+### 后续 UI 重构实现 V2
+- 开始时间：2026-03-14 20:08
+- 改动前说明：
+  - 本步目标：按 V2 设计文档重构 Desktop 渠道配置页布局，并给弹窗增加高度上限与滚动容器。
+  - 预计修改文件：`soul-desktop/src/desktop/components/DesktopRemoteChannelConfigPanel.vue`、`soul-desktop/src/desktop/components/DesktopRemoteWorkspaceEditModal.vue`、`soul-desktop/tests/remote-channel.test.mjs`。
+  - 明确不修改边界：不改后端接口，不扩展渠道字段模型，不新增独立页面路由。
+  - 风险与回滚点：主要风险是 Vue 模板类型和弹窗滚动行为回归；若有问题可回退到上一版渠道配置面板实现。
+- 改动后结果：
+  - `DesktopRemoteChannelConfigPanel.vue` 按 V2 重构为“实例摘要条 + 可扩展渠道矩阵 + 单渠道分组表单 + 底部动作条”。
+  - 渠道矩阵支持显示启用状态、配置完整度和 dirty 标记，默认仍编辑钉钉，但不再依赖下拉切换。
+  - `DesktopRemoteWorkspaceEditModal.vue` 增加 `maxHeight` 限制，并为基础配置区和渠道配置区加入滚动约束；渠道 tab 改为由子面板底部动作条负责关闭/保存。
+  - 测试断言已更新，覆盖新布局结构与弹窗高度限制。
+- 验证：
+  - `node --test tests/remote-channel.test.mjs`
+  - `npx vue-tsc -b`
+- 状态：DONE

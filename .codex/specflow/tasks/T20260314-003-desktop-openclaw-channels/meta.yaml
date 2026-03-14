@@ -1,0 +1,10 @@
+id: T20260314-003
+title: Soul Desktop OpenClaw 渠道配置与 Manual 模式防误导实现
+slug: desktop-openclaw-channels
+status: in_progress
+project_root: /mnt/d/code/soul-store
+created_at: 2026-03-14 19:02:12
+updated_at: 2026-03-14 19:02:12
+current_step: 0
+next_action: 完成 spec.md 与 plan.md，随后执行后端 manual guard
+archive_reason:

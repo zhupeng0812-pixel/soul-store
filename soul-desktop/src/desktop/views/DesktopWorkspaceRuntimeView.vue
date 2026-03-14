@@ -280,6 +280,11 @@ function handleRemoteWorkspaceUpdated(summary: Parameters<typeof context.applyRe
   context.refreshRemoteWorkspace().catch(() => {})
 }
 
+function handleRemoteWorkspaceRefreshed(summary: Parameters<typeof context.applyRemoteSummary>[0]) {
+  context.applyRemoteSummary(summary)
+  context.refreshRemoteWorkspace().catch(() => {})
+}
+
 onMounted(() => {
   unregisterCommands = desktopCommands.registerCommands([
     {
@@ -549,6 +554,7 @@ onBeforeUnmount(() => {
       v-model:show="editRemoteWorkspaceVisible"
       :summary="remoteSummary"
       @updated="handleRemoteWorkspaceUpdated"
+      @refreshed="handleRemoteWorkspaceRefreshed"
     />
   </div>
 </template>
