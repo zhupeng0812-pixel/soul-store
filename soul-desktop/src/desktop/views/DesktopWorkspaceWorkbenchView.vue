@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { NTooltip, useMessage } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
@@ -683,15 +683,18 @@ onBeforeUnmount(() => {
     </Transition>
 
     <Transition name="desktop-divider" appear>
-      <button
-        v-if="showSplitDivider"
-        type="button"
-        class="desktop-workbench-divider shrink-0"
-        :class="{ 'is-dragging': isDraggingSplit }"
-        aria-label="调整协作与文件面板宽度"
-        title="拖动调整协作与文件面板宽度"
-        @mousedown="startSplitResize"
-      />
+      <NTooltip v-if="showSplitDivider" trigger="hover">
+        <template #trigger>
+          <button
+            type="button"
+            class="desktop-workbench-divider shrink-0"
+            :class="{ 'is-dragging': isDraggingSplit }"
+            aria-label="调整协作与文件面板宽度"
+            @mousedown="startSplitResize"
+          />
+        </template>
+        拖动调整协作与文件面板宽度
+      </NTooltip>
     </Transition>
 
     <Transition :name="isCompactSplit ? 'desktop-pane-file-drawer' : 'desktop-pane-file'" appear>

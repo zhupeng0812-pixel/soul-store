@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton } from 'naive-ui'
+import { NButton, NTooltip } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
@@ -104,42 +104,54 @@ watch(sidebarCollapsed, (value) => {
           class="desktop-titlebar-tools flex shrink-0 items-center gap-2"
           style="-webkit-app-region: no-drag"
         >
-          <NButton
-            size="small"
-            quaternary
-            circle
-            title="命令面板"
-            aria-label="命令面板"
-            @click="openCommandPalette"
-          >
-            <template #icon>
-              <DesktopIcon name="command" :size="15" />
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                aria-label="命令面板"
+                @click="openCommandPalette"
+              >
+                <template #icon>
+                  <DesktopIcon name="command" :size="15" />
+                </template>
+              </NButton>
             </template>
-          </NButton>
-          <NButton
-            size="small"
-            quaternary
-            circle
-            title="快速打开"
-            aria-label="快速打开"
-            @click="openQuickOpen"
-          >
-            <template #icon>
-              <DesktopIcon name="quick-open" :size="15" />
+            命令面板
+          </NTooltip>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                aria-label="快速打开"
+                @click="openQuickOpen"
+              >
+                <template #icon>
+                  <DesktopIcon name="quick-open" :size="15" />
+                </template>
+              </NButton>
             </template>
-          </NButton>
-          <NButton
-            size="small"
-            quaternary
-            circle
-            title="快捷键"
-            aria-label="快捷键"
-            @click="openShortcutHelp"
-          >
-            <template #icon>
-              <DesktopIcon name="keyboard" :size="15" />
+            快速打开
+          </NTooltip>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                aria-label="快捷键"
+                @click="openShortcutHelp"
+              >
+                <template #icon>
+                  <DesktopIcon name="keyboard" :size="15" />
+                </template>
+              </NButton>
             </template>
-          </NButton>
+            快捷键
+          </NTooltip>
         </div>
       </div>
 
@@ -173,15 +185,40 @@ watch(sidebarCollapsed, (value) => {
         class="flex shrink-0 items-center gap-1 pr-1"
         style="-webkit-app-region: no-drag"
       >
-        <button type="button" class="wc-btn" title="Minimize" @click="minimizeWindow">
-          <DesktopIcon name="minus" :size="12" />
-        </button>
-        <button type="button" class="wc-btn" title="Maximize or Restore" @click="toggleMaximizeWindow">
-          <DesktopIcon name="maximize" :size="11" />
-        </button>
-        <button type="button" class="wc-btn wc-btn-close" title="Close" @click="closeWindow">
-          <DesktopIcon name="close" :size="12" />
-        </button>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <button type="button" class="wc-btn" aria-label="Minimize" @click="minimizeWindow">
+              <DesktopIcon name="minus" :size="12" />
+            </button>
+          </template>
+          Minimize
+        </NTooltip>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <button
+              type="button"
+              class="wc-btn"
+              aria-label="Maximize or Restore"
+              @click="toggleMaximizeWindow"
+            >
+              <DesktopIcon name="maximize" :size="11" />
+            </button>
+          </template>
+          Maximize or Restore
+        </NTooltip>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <button
+              type="button"
+              class="wc-btn wc-btn-close"
+              aria-label="Close"
+              @click="closeWindow"
+            >
+              <DesktopIcon name="close" :size="12" />
+            </button>
+          </template>
+          Close
+        </NTooltip>
       </div>
     </div>
 

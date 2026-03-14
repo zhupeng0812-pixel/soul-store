@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { NTooltip } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import type { DesktopWorkspace } from '../types'
 import DesktopIcon from './DesktopIcon.vue'
@@ -182,15 +183,19 @@ watch(
         class="sidebar-header-panel flex items-center rounded-[18px] border px-3 py-3"
         :class="props.collapsed ? 'justify-center' : 'gap-3'"
       >
-        <button
-          type="button"
-          class="sidebar-header-trigger flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border"
-          :title="toggleTitle"
-          :aria-label="toggleTitle"
-          @click="emit('toggle')"
-        >
-          <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="15" />
-        </button>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <button
+              type="button"
+              class="sidebar-header-trigger flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border"
+              :aria-label="toggleTitle"
+              @click="emit('toggle')"
+            >
+              <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="15" />
+            </button>
+          </template>
+          {{ toggleTitle }}
+        </NTooltip>
         <div v-if="!props.collapsed" class="min-w-0">
           <div class="sidebar-label">Workbench</div>
           <div class="sidebar-heading">导航</div>
@@ -199,43 +204,51 @@ watch(
     </div>
 
     <nav class="desktop-scrollbar flex flex-1 flex-col gap-2 overflow-auto px-3 pb-4 pt-2">
-      <button
+      <NTooltip
         v-for="item in navItems"
         :key="item.key"
-        type="button"
-        class="sidebar-item group flex items-center rounded-[18px] text-left transition"
-        :title="getItemTitle(item)"
-        :aria-current="isItemActive(item) ? 'page' : undefined"
-        :class="[
-          props.collapsed ? 'mx-auto h-12 w-12 justify-center px-0' : 'w-full gap-3 px-3.5 py-3',
-          isItemActive(item)
-            ? 'sidebar-item-active'
-            : 'sidebar-item-idle',
-        ]"
-        @click="router.push(item.path)"
+        trigger="hover"
+        :disabled="!props.collapsed || !getItemTitle(item)"
       >
-        <span
-          class="sidebar-item-icon relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border transition"
-          :class="isItemActive(item)
-            ? 'sidebar-item-icon-active'
-            : 'sidebar-item-icon-idle'"
-        >
-          <DesktopIcon :name="item.icon" :size="15" />
-          <span
-            v-if="item.workspaceId && shouldShowPrimaryWorkspaceDot"
-            class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--desktop-brand-strong)] ring-2 ring-white"
-          />
-        </span>
-        <div v-if="!props.collapsed" class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-medium">{{ item.label }}</div>
-          <div
-            v-if="item.workspaceId && primaryWorkspace?.name"
-            class="truncate text-[11px] text-[var(--desktop-soft)]"
+        <template #trigger>
+          <button
+            type="button"
+            class="sidebar-item group flex items-center rounded-[18px] text-left transition"
+            :aria-label="getItemTitle(item) || item.label"
+            :aria-current="isItemActive(item) ? 'page' : undefined"
+            :class="[
+              props.collapsed ? 'mx-auto h-12 w-12 justify-center px-0' : 'w-full gap-3 px-3.5 py-3',
+              isItemActive(item)
+                ? 'sidebar-item-active'
+                : 'sidebar-item-idle',
+            ]"
+            @click="router.push(item.path)"
           >
-            {{ primaryWorkspace.name }}
-          </div>
-        </div>
-      </button>
+            <span
+              class="sidebar-item-icon relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border transition"
+              :class="isItemActive(item)
+                ? 'sidebar-item-icon-active'
+                : 'sidebar-item-icon-idle'"
+            >
+              <DesktopIcon :name="item.icon" :size="15" />
+              <span
+                v-if="item.workspaceId && shouldShowPrimaryWorkspaceDot"
+                class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--desktop-brand-strong)] ring-2 ring-white"
+              />
+            </span>
+            <div v-if="!props.collapsed" class="min-w-0 flex-1">
+              <div class="truncate text-[13px] font-medium">{{ item.label }}</div>
+              <div
+                v-if="item.workspaceId && primaryWorkspace?.name"
+                class="truncate text-[11px] text-[var(--desktop-soft)]"
+              >
+                {{ primaryWorkspace.name }}
+              </div>
+            </div>
+          </button>
+        </template>
+        {{ getItemTitle(item) }}
+      </NTooltip>
     </nav>
 
     <div class="border-t border-[var(--desktop-border)] px-3 py-3">

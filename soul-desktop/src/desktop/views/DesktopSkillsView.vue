@@ -24,6 +24,7 @@ import DesktopRuntimeSkillEnableDialog from '../components/DesktopRuntimeSkillEn
 import { useDesktopTitlebarActions } from '../titlebar'
 import type {
   DesktopCloudSession,
+  DesktopRemoteEnvironmentDiagnosis,
   DesktopRemoteInstanceSkillCatalogItem,
   DesktopRemoteRuntimeSkillEntry,
   DesktopRemoteRuntimeSkillList,
@@ -175,6 +176,8 @@ const uninstallingSkill = ref<{
   displayName: string
   install: DesktopRemoteRuntimeSkillPlatformInstall
 } | null>(null)
+const environmentDiagnosis = ref<DesktopRemoteEnvironmentDiagnosis | null>(null)
+const environmentDiagnosisSkillName = ref('')
 let unregisterCommands: (() => void) | null = null
 
 const isLoggedIn = computed(() => Boolean(session.value?.loggedIn))
@@ -284,7 +287,7 @@ function buildRuntimeSkillCard(
     catalogSkillId: catalogMatch?.skill.id ?? null,
     catalogReleaseId: catalogMatch?.latestApprovedRelease?.id ?? null,
     installable: !platformInstall && !effectiveEnabled,
-    installDisabledReason: null,
+    installDisabledReason: buildInstallDisabledReason(catalogMatch),
   }
 }
 
@@ -608,6 +611,44 @@ function consumePendingSkillsSearchQuery() {
   }
 }
 
+function clearEnvironmentDiagnosis() {
+  environmentDiagnosis.value = null
+  environmentDiagnosisSkillName.value = ''
+}
+
+function openEnvironmentSettings() {
+  const query: Record<string, string> = { section: 'environment' }
+  if (selectedInstanceId.value) {
+    query.instanceId = selectedInstanceId.value
+  }
+  clearEnvironmentDiagnosis()
+  void router.push({ path: '/desktop/settings', query })
+}
+
+async function ensureSkillEnvironmentReady(item: RuntimeSkillCardEntry) {
+  if (!selectedInstanceId.value) return false
+  try {
+    const diagnosis = await desktopApi.cloud.diagnoseRemoteEnvironment(selectedInstanceId.value, {
+      skillId: item.catalogSkillId ?? null,
+      skillSlug: item.slug,
+    })
+    if (!diagnosis.missingCapabilities.length && !diagnosis.unsupportedRequirements.length) {
+      return true
+    }
+    environmentDiagnosis.value = diagnosis
+    environmentDiagnosisSkillName.value = item.displayName
+    return false
+  } catch (error) {
+    const detail = resolveDesktopFeedbackMessage(error, skillsFeedback.environmentCheckFailed)
+    if (detail.includes("No handler registered for 'desktop:cloud:diagnose-environment'")) {
+      message.error(skillsFeedback.legacyElectron)
+    } else {
+      message.error(detail)
+    }
+    return false
+  }
+}
+
 function handleRuntimeSkillsEnabled() {
   void loadTargetSkills(selectedInstanceId.value)
 }
@@ -631,9 +672,13 @@ function startRuntimeSkillPolling() {
 
 async function handleToggleEnabled(item: RuntimeSkillCardEntry) {
   if (!item.platformInstall) return
+  const nextEnabled = !item.enabled
+  if (nextEnabled) {
+    const ready = await ensureSkillEnvironmentReady(item)
+    if (!ready) return
+  }
   togglingSkillKey.value = item.key
   try {
-    const nextEnabled = !item.enabled
     await desktopApi.cloud.updateInstanceSkill(
       selectedInstanceId.value,
       item.platformInstall.skillId,
@@ -655,6 +700,8 @@ async function handleInstallSkill(item: RuntimeSkillCardEntry) {
     return
   }
   if (!selectedInstanceId.value) return
+  const ready = await ensureSkillEnvironmentReady(item)
+  if (!ready) return
   installingSkillKey.value = item.key
   try {
     await desktopApi.cloud.updateRuntimeSkill(selectedInstanceId.value, item.slug, {
@@ -1189,6 +1236,21 @@ onBeforeUnmount(() => {
                             >
                               {{ item.installDisabledReason }}
                             </div>
+                            <div
+                              class="skills-card-action-row"
+                              :class="{ 'skills-card-action-row-stacked': activeView !== 'installed' }"
+                            >
+                              <NButton
+                                size="small"
+                                type="primary"
+                                strong
+                                :loading="installingSkillKey === item.key"
+                                @click="handleInstallSkill(item)"
+                              >
+                                检查并启用
+                              </NButton>
+                              <NButton size="small" tertiary @click="openEnvironmentSettings">环境配置</NButton>
+                            </div>
                           </template>
                         </div>
                       </div>
@@ -1201,6 +1263,69 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </section>
+
+    <NModal
+      :show="!!environmentDiagnosis"
+      preset="card"
+      title="技能依赖需要先修复环境"
+      :style="{ width: '760px', maxWidth: 'calc(100vw - 32px)' }"
+      @update:show="(value) => { if (!value) clearEnvironmentDiagnosis() }"
+    >
+      <div class="text-sm leading-7 text-[var(--desktop-muted)]">
+        {{ environmentDiagnosisSkillName || environmentDiagnosis?.skillDisplayName || '当前技能' }}
+        在当前实例上缺少必要运行依赖。先补齐环境，再回到技能中心继续启用。
+      </div>
+
+      <div v-if="environmentDiagnosis?.missingCapabilities.length" class="mt-4 grid gap-3">
+        <div class="text-sm font-semibold text-[var(--desktop-text)]">缺失项</div>
+        <article
+          v-for="item in environmentDiagnosis?.missingCapabilities || []"
+          :key="`${item.requirementType}:${item.key}`"
+          class="rounded-2xl border border-[var(--desktop-chip-border)] bg-[var(--desktop-panel-soft)] px-4 py-3"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="text-sm font-medium text-[var(--desktop-text)]">{{ item.label }}</div>
+            <NTag size="small" :type="item.supported ? 'success' : 'warning'" :bordered="false">
+              {{ item.supported ? '支持自动修复' : '需人工处理' }}
+            </NTag>
+            <NTag size="small" :bordered="false">{{ item.requirementType }}</NTag>
+          </div>
+          <div class="mt-2 text-xs leading-6 text-[var(--desktop-muted)]">{{ item.message }}</div>
+          <div v-if="item.requiredValues.length" class="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--desktop-soft)]">
+            <span v-for="value in item.requiredValues" :key="value" class="skills-meta-chip">{{ value }}</span>
+          </div>
+        </article>
+      </div>
+
+      <div v-if="environmentDiagnosis?.unsupportedRequirements.length" class="mt-4 rounded-2xl bg-rose-50 px-4 py-4 text-sm leading-7 text-rose-900">
+        <div class="font-semibold">当前环境不兼容项</div>
+        <ul class="mt-2 list-disc space-y-1 pl-5 text-xs leading-6">
+          <li v-for="item in environmentDiagnosis?.unsupportedRequirements || []" :key="item">
+            {{ item }}
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="environmentDiagnosis?.recommendedRecipes.length" class="mt-4 rounded-2xl bg-slate-50 px-4 py-4 text-sm leading-7 text-[var(--desktop-muted)]">
+        <div class="font-semibold text-[var(--desktop-text)]">建议修复动作</div>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <NTag v-for="recipe in environmentDiagnosis?.recommendedRecipes || []" :key="recipe.recipeKey" size="small" type="info" :bordered="false">
+            {{ recipe.label }}
+          </NTag>
+        </div>
+      </div>
+
+      <div v-if="environmentDiagnosis?.notes.length" class="mt-4 rounded-2xl bg-amber-50 px-4 py-4 text-xs leading-6 text-amber-900">
+        <div v-for="note in environmentDiagnosis?.notes || []" :key="note">{{ note }}</div>
+      </div>
+
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="clearEnvironmentDiagnosis">稍后再说</NButton>
+          <NButton type="primary" strong @click="openEnvironmentSettings">去环境配置</NButton>
+        </div>
+      </template>
+    </NModal>
 
     <NModal
       :show="!!editingSkill"

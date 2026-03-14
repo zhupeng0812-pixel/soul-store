@@ -491,6 +491,92 @@ export interface DesktopRemoteInstanceSkillCatalogItem {
   osMismatch: boolean
 }
 
+export interface DesktopRemoteEnvironmentCapability {
+  key: string
+  label: string
+  installed: boolean
+  version: string | null
+  source: string | null
+  health: string
+}
+
+export interface DesktopRemoteEnvironmentOverview {
+  instanceId: string
+  instanceName: string
+  runtimeType: string
+  platformOs: string
+  packageManager: string | null
+  supportsManagedInstall: boolean
+  liveProbeOk: boolean
+  persistenceMode: string
+  availableBins: string[]
+  availableEnv: string[]
+  capabilities: DesktopRemoteEnvironmentCapability[]
+  lastEnvironmentChangeAt: string | null
+  notes: string[]
+}
+
+export interface DesktopRemoteEnvironmentRecipe {
+  recipeKey: string
+  label: string
+  description: string
+  capabilityKeys: string[]
+  supported: boolean
+  unavailableReason: string | null
+  requiresRestart: boolean
+  requiresRebuild: boolean
+  persistenceMode: string
+}
+
+export interface DesktopRemoteEnvironmentMissingCapability {
+  key: string
+  label: string
+  requirementType: string
+  requiredValues: string[]
+  recipeKey: string | null
+  supported: boolean
+  message: string
+}
+
+export interface DesktopRemoteEnvironmentDiagnosis {
+  scope: 'instance' | 'skill'
+  instanceId: string
+  instanceName: string
+  skillId: string | null
+  skillSlug: string | null
+  skillDisplayName: string | null
+  platformOs: string
+  supportsManagedInstall: boolean
+  missingCapabilities: DesktopRemoteEnvironmentMissingCapability[]
+  unsupportedRequirements: string[]
+  recommendedRecipes: DesktopRemoteEnvironmentRecipe[]
+  needsRestart: boolean
+  requiresRebuild: boolean
+  persistenceMode: string
+  notes: string[]
+}
+
+export interface DesktopRemoteEnvironmentTask {
+  id: string
+  instanceId: string
+  instanceName: string
+  recipeKey: string
+  recipeLabel: string
+  capabilityKeys: string[]
+  triggerSource: string
+  skillId: string | null
+  skillSlug: string | null
+  status: string
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  logs: string[]
+  error: string | null
+  requiresRestart: boolean
+  requiresRebuild: boolean
+  persistenceMode: string
+}
+
 export interface DesktopRemoteAppSkillEntry {
   slug: string
   path: string
@@ -827,6 +913,18 @@ export interface DesktopBridge {
     restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
+    getRemoteEnvironmentOverview(instanceId: string): Promise<DesktopRemoteEnvironmentOverview>
+    listRemoteEnvironmentRecipes(instanceId: string): Promise<DesktopRemoteEnvironmentRecipe[]>
+    diagnoseRemoteEnvironment(
+      instanceId: string,
+      payload?: { skillId?: string | null; skillSlug?: string | null },
+    ): Promise<DesktopRemoteEnvironmentDiagnosis>
+    createRemoteEnvironmentTask(
+      instanceId: string,
+      payload: { recipeKey: string; triggerSource?: string; skillId?: string | null; skillSlug?: string | null },
+    ): Promise<DesktopRemoteEnvironmentTask>
+    listRemoteEnvironmentTasks(instanceId: string): Promise<DesktopRemoteEnvironmentTask[]>
+    getRemoteEnvironmentTask(instanceId: string, taskId: string): Promise<DesktopRemoteEnvironmentTask>
     listAppSkills(instanceId: string): Promise<DesktopRemoteAppSkillList>
     listRuntimeSkills(instanceId: string): Promise<DesktopRemoteRuntimeSkillList>
     updateRuntimeSkill(

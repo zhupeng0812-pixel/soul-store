@@ -256,6 +256,22 @@ export const desktopApi = {
       return result
     },
     getRemoteLogSummary: (instanceId: string) => bridge().cloud.getRemoteLogSummary(instanceId),
+    getRemoteEnvironmentOverview: (instanceId: string) =>
+      requireCloudMethod('getRemoteEnvironmentOverview')(instanceId),
+    listRemoteEnvironmentRecipes: (instanceId: string) =>
+      requireCloudMethod('listRemoteEnvironmentRecipes')(instanceId),
+    diagnoseRemoteEnvironment: (
+      instanceId: string,
+      payload?: { skillId?: string | null; skillSlug?: string | null },
+    ) => requireCloudMethod('diagnoseRemoteEnvironment')(instanceId, toPlainJson(payload || {})),
+    createRemoteEnvironmentTask: (
+      instanceId: string,
+      payload: { recipeKey: string; triggerSource?: string; skillId?: string | null; skillSlug?: string | null },
+    ) => requireCloudMethod('createRemoteEnvironmentTask')(instanceId, toPlainJson(payload)),
+    listRemoteEnvironmentTasks: (instanceId: string) =>
+      requireCloudMethod('listRemoteEnvironmentTasks')(instanceId),
+    getRemoteEnvironmentTask: (instanceId: string, taskId: string) =>
+      requireCloudMethod('getRemoteEnvironmentTask')(instanceId, taskId),
     listAppSkills: (instanceId: string) => requireCloudMethod('listAppSkills')(instanceId),
     listRuntimeSkills: (instanceId: string) => requireCloudMethod('listRuntimeSkills')(instanceId),
     updateRuntimeSkill: (

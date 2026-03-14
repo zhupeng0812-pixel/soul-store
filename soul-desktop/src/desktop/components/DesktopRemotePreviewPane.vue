@@ -173,7 +173,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               circle
               :disabled="bridgeConnected === false"
               :loading="refreshingFiles"
-              title="刷新文件"
+              aria-label="刷新文件"
               @click="onRefreshFiles?.()"
             >
               <template #icon>
@@ -190,7 +190,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               quaternary
               circle
               :disabled="!bridgeConnected"
-              title="新建目录"
+              aria-label="新建目录"
               @click="onCreateDirectory?.()"
             >
               <template #icon>
@@ -208,7 +208,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               circle
               :loading="uploadingFiles"
               :disabled="!bridgeConnected"
-              title="上传文件"
+              aria-label="上传文件"
               @click="onUploadFiles?.()"
             >
               <template #icon>

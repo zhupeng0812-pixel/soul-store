@@ -112,3 +112,19 @@
   - `node --test tests/remote-channel.test.mjs`
   - `npx vue-tsc -b`
 - 状态：DONE
+
+### 后续 tooltip 清理
+- 开始时间：2026-03-14 21:05
+- 改动前说明：
+  - 本步目标：把 Desktop 中用于 hover 提示的原生 `title` 属性替换为 `NTooltip`，避免浏览器原生 tooltip 与组件 tooltip 混用。
+  - 预计修改文件：`DesktopSidebar.vue`、`DesktopLayout.vue`、`DesktopRemotePreviewPane.vue`、`DesktopRemoteAssistantPanel.vue`、`DesktopWorkspaceWorkbenchView.vue`。
+  - 明确不修改边界：不改 modal / confirm 组件的 `title` prop，不移除 `iframe` 的可访问性 `title`。
+  - 风险与回滚点：主要风险是图标按钮模板嵌套后引入 Vue 模板错误；若有问题可逐文件回退 tooltip 包装。
+- 改动后结果：
+  - 原先依赖 `title` 的图标按钮、分隔条和窗口控制按钮统一改为 `NTooltip`。
+  - 已存在 `NTooltip` 包裹但仍残留 `title` 的控件已清理，并补 `aria-label`。
+  - 当前保留的 `title` 仅剩组件标题 prop 与 `iframe` 的可访问性 title。
+- 验证：
+  - `npx vue-tsc -b`
+  - `rg -n "\\btitle=\\\"|\\b:title=\\\"|\\btitle='|\\b:title='" soul-desktop/src/desktop`
+- 状态：DONE

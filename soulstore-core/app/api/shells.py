@@ -12,6 +12,12 @@ from app.models.user import User
 from app.schemas.shell import (
     OpenClawChannelSettingsResponse,
     OpenClawChannelSettingsUpdate,
+    OpenClawEnvironmentDiagnosisRequest,
+    OpenClawEnvironmentDiagnosisResponse,
+    OpenClawEnvironmentOverviewResponse,
+    OpenClawEnvironmentRecipeResponse,
+    OpenClawEnvironmentTaskCreateRequest,
+    OpenClawEnvironmentTaskResponse,
     OpenClawJsonConfigResponse,
     OpenClawJsonConfigUpdate,
     OpenClawInstanceCreate,
@@ -29,6 +35,7 @@ from app.schemas.shell import (
 from app.services import ecs_service as ecs_svc
 from app.services import deploy_service
 from app.services import openclaw_config_service as config_svc
+from app.services import openclaw_environment_service as env_svc
 from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import shell_service as svc
@@ -560,6 +567,138 @@ async def update_openclaw_channel_settings(
         runtime_apply_action=runtime_apply_action,
         runtime_apply_error=runtime_apply_error,
     )
+
+
+@router.get("/openclaw/{shell_id}/environment/overview", response_model=OpenClawEnvironmentOverviewResponse)
+async def get_openclaw_environment_overview(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    return await env_svc.get_environment_overview(db, instance)
+
+
+@router.get("/openclaw/{shell_id}/environment/recipes", response_model=list[OpenClawEnvironmentRecipeResponse])
+async def list_openclaw_environment_recipes(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    return await env_svc.list_environment_recipes(db, instance)
+
+
+@router.post("/openclaw/{shell_id}/environment/diagnose", response_model=OpenClawEnvironmentDiagnosisResponse)
+async def diagnose_openclaw_environment(
+    shell_id: uuid.UUID,
+    body: OpenClawEnvironmentDiagnosisRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    payload = body or OpenClawEnvironmentDiagnosisRequest()
+    return await env_svc.diagnose_environment(
+        db,
+        instance,
+        skill_id=payload.skill_id,
+        skill_slug=payload.skill_slug,
+    )
+
+
+@router.post("/openclaw/{shell_id}/environment/tasks", response_model=OpenClawEnvironmentTaskResponse)
+async def create_openclaw_environment_task(
+    shell_id: uuid.UUID,
+    body: OpenClawEnvironmentTaskCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:update")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    try:
+        return await env_svc.create_environment_task(
+            db,
+            instance,
+            recipe_key=body.recipe_key,
+            trigger_source=body.trigger_source,
+            skill_id=body.skill_id,
+            skill_slug=body.skill_slug,
+        )
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported environment recipe")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
+@router.get("/openclaw/{shell_id}/environment/tasks", response_model=list[OpenClawEnvironmentTaskResponse])
+async def list_openclaw_environment_tasks(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    return await env_svc.list_environment_tasks(instance.id)
+
+
+@router.get("/openclaw/{shell_id}/environment/tasks/{task_id}", response_model=OpenClawEnvironmentTaskResponse)
+async def get_openclaw_environment_task(
+    shell_id: uuid.UUID,
+    task_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    task = await env_svc.get_environment_task(instance.id, task_id)
+    if not task:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Environment task not found")
+    return task
 
 
 @router.get("/openclaw/{shell_id}/openclaw-config", response_model=OpenClawJsonConfigResponse)

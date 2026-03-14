@@ -1,26 +1,29 @@
 # 执行计划（plan）
 
 ## 1. 总体执行顺序
-1. 先整理实际用户问题和产品边界，输出需求文档。
-2. 再把需求转成增量架构设计，明确 Core 与 Desktop 的边界。
-3. 最后补齐 SpecFlow 任务记录与索引，作为后续开发起点。
+1. 先冻结 Core 环境契约与基础模型。
+2. 再实现环境诊断与受控安装任务服务。
+3. 然后接入 Desktop 设置页环境配置中心。
+4. 最后把技能中心预检联动、测试和验收收口。
 
 ## 2. Step 清单
 
 | Step | 目标 | 修改范围 | DoD | 验证方式 | 回滚方案 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 落库需求文档 | `docs/requirements/desktop/desktop-006-openclaw-environment-configuration-center-requirement.md` | 文档明确背景、目标、范围、功能要求和验收 | 人工阅读文档结构与字段完整性 | 删除新增 requirement 文档 |
-| 2 | 落库设计文档 | `docs/plans/desktop/desktop-006-openclaw-environment-configuration-center-design-v1.md` | 文档明确架构、接口、任务模型、页面结构和安全边界 | 人工阅读设计是否能指导后续实现 | 删除新增 design 文档 |
-| 3 | 建立 SpecFlow 任务 | `.codex/specflow/tasks/T20260314-004-environment-config-center/*` `.codex/specflow/index.md` `.codex/specflow/ACTIVE_TASK` | 新任务可追踪，后续能继续写 progress / acceptance | 检查索引与 ACTIVE_TASK | 回退新增任务目录与索引改动 |
+| 1 | Core 契约与基础模型 | `soulstore-core/app/schemas/*` `soulstore-core/app/api/*` | 环境 overview / recipe / diagnose / task 契约冻结 | API schema review + 单测 | 回退新增环境 schema 和路由 |
+| 2 | Core 诊断与安装任务服务 | `soulstore-core/app/services/*` `soulstore-core/tests/*` | capability probe、recipe 映射、任务日志闭环可用 | pytest | 回退新增服务与任务接线 |
+| 3 | Desktop 设置页环境配置中心 | `soul-desktop/src/desktop/views/*` `soul-desktop/electron/*` | 设置页可查看环境概览、发起安装、查看任务日志 | 类型检查 + build + UI smoke | 回退新增 bridge 和 UI 组件 |
+| 4 | 技能中心依赖预检联动 | `soul-desktop/src/desktop/views/DesktopSkillsView.vue` 等 | 安装前先诊断，缺依赖时给出修复入口 | 类型检查 + UI smoke | 回退技能中心预检逻辑 |
+| 5 | 测试与验收收口 | `docs/tests/*` `.codex/specflow/tasks/T20260314-004-environment-config-center/*` | 测试、文档、验收结论完整 | pytest / vue-tsc / build | 回退文档与验证记录 |
 
 ## 3. 质量门禁
-- [ ] 文档与现有 `desktop-*` 命名体系一致
-- [ ] 需求与设计都明确“只做增量，不改动 Core 原有功能”
-- [ ] 设计文档给出可执行的 API 边界和任务模型
-- [ ] SpecFlow 任务已纳入索引
+- [x] Core 新接口不影响现有 skill 安装主链路
+- [x] 安装动作全部走白名单 recipe
+- [x] Desktop 设置页可完成环境概览和任务闭环
+- [x] 技能中心接入依赖预检
+- [x] 关键测试、类型检查和构建验证通过
 
-## 4. 下一步建议
-- 下一步进入开发计划时，优先细化：
-  - Core 环境概览与任务接口
-  - Desktop 设置页信息架构
-  - 技能中心依赖预检接入顺序
+## 4. 参考文档
+- `docs/requirements/desktop/desktop-006-openclaw-environment-configuration-center-requirement.md`
+- `docs/plans/desktop/desktop-006-openclaw-environment-configuration-center-design-v1.md`
+- `docs/plans/desktop/desktop-006-openclaw-environment-configuration-center-plan-v1.md`

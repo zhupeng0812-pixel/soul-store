@@ -1,10 +1,10 @@
 id: T20260314-004
-title: Soul Desktop OpenClaw 环境配置中心需求与设计收敛
+title: Soul Desktop OpenClaw 环境配置中心需求、设计与开发计划收敛
 slug: environment-config-center
-status: in_progress
+status: completed
 project_root: /mnt/d/code/soul-store
 created_at: 2026-03-14 20:08:00
-updated_at: 2026-03-14 20:08:00
-current_step: 1
-next_action: 评审 desktop-006 需求与设计文档，确认接口边界后进入开发计划
+updated_at: 2026-03-14 20:58:00
+current_step: 5
+next_action: 等待产品验收与真实 OpenClaw 实例联调
 archive_reason:

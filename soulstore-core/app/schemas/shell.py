@@ -229,6 +229,104 @@ class OpenClawChannelSettingsResponse(OpenClawChannelSettingsUpdate):
     runtime_apply_error: str | None = None
 
 
+class OpenClawEnvironmentCapability(BaseModel):
+    key: str
+    label: str
+    installed: bool = False
+    version: str | None = None
+    source: str | None = None
+    health: str = "unknown"
+
+
+class OpenClawEnvironmentOverviewResponse(BaseModel):
+    instance_id: uuid.UUID
+    instance_name: str
+    runtime_type: str = "docker_openclaw"
+    platform_os: str = "linux"
+    package_manager: str | None = None
+    supports_managed_install: bool = False
+    live_probe_ok: bool = False
+    persistence_mode: str = "runtime_only"
+    available_bins: list[str] = Field(default_factory=list)
+    available_env: list[str] = Field(default_factory=list)
+    capabilities: list[OpenClawEnvironmentCapability] = Field(default_factory=list)
+    last_environment_change_at: datetime | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class OpenClawEnvironmentRecipeResponse(BaseModel):
+    recipe_key: str
+    label: str
+    description: str
+    capability_keys: list[str] = Field(default_factory=list)
+    supported: bool = False
+    unavailable_reason: str | None = None
+    requires_restart: bool = False
+    requires_rebuild: bool = True
+    persistence_mode: str = "runtime_only"
+
+
+class OpenClawEnvironmentMissingCapability(BaseModel):
+    key: str
+    label: str
+    requirement_type: str
+    required_values: list[str] = Field(default_factory=list)
+    recipe_key: str | None = None
+    supported: bool = False
+    message: str
+
+
+class OpenClawEnvironmentDiagnosisRequest(BaseModel):
+    skill_id: uuid.UUID | None = None
+    skill_slug: str | None = None
+
+
+class OpenClawEnvironmentDiagnosisResponse(BaseModel):
+    scope: Literal["instance", "skill"] = "instance"
+    instance_id: uuid.UUID
+    instance_name: str
+    skill_id: uuid.UUID | None = None
+    skill_slug: str | None = None
+    skill_display_name: str | None = None
+    platform_os: str = "linux"
+    supports_managed_install: bool = False
+    missing_capabilities: list[OpenClawEnvironmentMissingCapability] = Field(default_factory=list)
+    unsupported_requirements: list[str] = Field(default_factory=list)
+    recommended_recipes: list[OpenClawEnvironmentRecipeResponse] = Field(default_factory=list)
+    needs_restart: bool = False
+    requires_rebuild: bool = True
+    persistence_mode: str = "runtime_only"
+    notes: list[str] = Field(default_factory=list)
+
+
+class OpenClawEnvironmentTaskCreateRequest(BaseModel):
+    recipe_key: str
+    trigger_source: str = "manual"
+    skill_id: uuid.UUID | None = None
+    skill_slug: str | None = None
+
+
+class OpenClawEnvironmentTaskResponse(BaseModel):
+    id: str
+    instance_id: str
+    instance_name: str
+    recipe_key: str
+    recipe_label: str
+    capability_keys: list[str] = Field(default_factory=list)
+    trigger_source: str
+    skill_id: str | None = None
+    skill_slug: str | None = None
+    status: str
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    logs: list[str] = Field(default_factory=list)
+    error: str | None = None
+    requires_restart: bool = False
+    requires_rebuild: bool = True
+    persistence_mode: str = "runtime_only"
+
+
 class OpenClawJsonConfigUpdate(BaseModel):
     mode: Literal["generated", "manual"] = "generated"
     config: dict | None = None

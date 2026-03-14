@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NCollapse,
@@ -17,6 +17,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import DesktopEnvironmentConfigPanel from '../components/DesktopEnvironmentConfigPanel.vue'
 import { useDesktopCommands } from '../commands/command-context'
 import {
   desktopThemeModeOptions,
@@ -35,7 +36,7 @@ import type {
   DesktopUpdateCheck,
 } from '../types'
 
-type SettingsSectionId = 'account' | 'workspace' | 'runtime' | 'diagnostics' | 'about'
+type SettingsSectionId = 'account' | 'workspace' | 'environment' | 'runtime' | 'diagnostics' | 'about'
 
 interface SettingsSectionItem {
   id: SettingsSectionId
@@ -50,6 +51,7 @@ type DesktopThemeSettings = DesktopSettings & {
 }
 
 const router = useRouter()
+const route = useRoute()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
 const showServerUrlDetails = import.meta.env.DEV
@@ -135,6 +137,7 @@ const themeModeOptions = desktopThemeModeOptions
 const themePresetOptions = desktopThemePresetOptions
 
 const activeSettingsSection = ref<SettingsSectionId>('account')
+const environmentTargetInstanceId = ref('')
 
 const activeThemePreset = computed(() => normalizeDesktopThemePreset(settings.value?.themePreset))
 const activeThemePresetMeta = computed(
@@ -159,6 +162,13 @@ const settingsSections = computed<SettingsSectionItem[]>(() => [
     eyebrow: 'Workspace',
     description: '主题、onboarding 与本地工作区行为。',
     summary: themeLabel.value,
+  },
+  {
+    id: 'environment',
+    label: '环境配置',
+    eyebrow: 'Environment',
+    description: '查看实例依赖、受控安装动作与最近环境任务。',
+    summary: cloudSession.value?.loggedIn ? '实例依赖' : '需登录',
   },
   {
     id: 'runtime',
@@ -187,6 +197,34 @@ const activeSettingsSectionMeta = computed<SettingsSectionItem>(
   () => settingsSections.value.find((item) => item.id === activeSettingsSection.value) || settingsSections.value[0]!,
 )
 const settingsFeedback = desktopFeedbackCopy.settings
+
+function normalizeSettingsSection(value: unknown): SettingsSectionId {
+  const normalized = String(Array.isArray(value) ? value[0] || '' : value || '').trim()
+  if (
+    normalized === 'account' ||
+    normalized === 'workspace' ||
+    normalized === 'environment' ||
+    normalized === 'runtime' ||
+    normalized === 'diagnostics' ||
+    normalized === 'about'
+  ) {
+    return normalized
+  }
+  return 'account'
+}
+
+function normalizeInstanceId(value: unknown) {
+  return String(Array.isArray(value) ? value[0] || '' : value || '')
+    .trim()
+    .replace(/^urn:uuid:/i, '')
+    .replace(/^\$+/, '')
+}
+
+function syncRouteQueryToState() {
+  const nextSection = normalizeSettingsSection(route.query.section)
+  activeSettingsSection.value = nextSection
+  environmentTargetInstanceId.value = normalizeInstanceId(route.query.instanceId)
+}
 
 function normalizeThemeSettingsValue(
   value: DesktopSettings | DesktopThemeSettings | null | undefined,
@@ -564,7 +602,15 @@ async function testModel(model: DesktopModelConfig) {
   }
 }
 
+watch(
+  () => [route.query.section, route.query.instanceId],
+  () => {
+    syncRouteQueryToState()
+  },
+)
+
 onMounted(() => {
+  syncRouteQueryToState()
   load().catch(() => {})
 })
 </script>
@@ -633,7 +679,7 @@ onMounted(() => {
         <div class="desktop-scrollbar min-h-0 flex-1 overflow-auto pr-1">
           <div class="flex min-h-full flex-col gap-4">
             <div
-              v-if="activeSettingsSection === 'workspace' || activeSettingsSection === 'runtime'"
+              v-if="activeSettingsSection === 'workspace' || activeSettingsSection === 'environment' || activeSettingsSection === 'runtime'"
               class="flex min-h-0 flex-col gap-4"
             >
               <div v-if="activeSettingsSection === 'workspace'" class="grid items-stretch gap-4 lg:grid-cols-2">
@@ -843,6 +889,12 @@ onMounted(() => {
             </NCollapse>
           </div>
         </section>
+
+        <DesktopEnvironmentConfigPanel
+          v-if="activeSettingsSection === 'environment'"
+          :cloud-session="cloudSession"
+          :initial-instance-id="environmentTargetInstanceId"
+        />
       </div>
 
       <div

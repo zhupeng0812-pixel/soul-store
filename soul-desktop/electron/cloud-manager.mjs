@@ -1152,6 +1152,195 @@ export async function getRemoteLogSummary(instanceId) {
   }
 }
 
+
+function mapRemoteEnvironmentCapability(item) {
+  return {
+    key: String(item?.key || '').trim(),
+    label: String(item?.label || item?.key || '').trim(),
+    installed: Boolean(item?.installed),
+    version: typeof item?.version === 'string' ? item.version : null,
+    source: typeof item?.source === 'string' ? item.source : null,
+    health: typeof item?.health === 'string' ? item.health : 'unknown',
+  }
+}
+
+function mapRemoteEnvironmentRecipe(item) {
+  return {
+    recipeKey: String(item?.recipe_key || '').trim(),
+    label: String(item?.label || '').trim(),
+    description: typeof item?.description === 'string' ? item.description : '',
+    capabilityKeys: Array.isArray(item?.capability_keys)
+      ? item.capability_keys.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+    supported: Boolean(item?.supported),
+    unavailableReason: typeof item?.unavailable_reason === 'string' ? item.unavailable_reason : null,
+    requiresRestart: Boolean(item?.requires_restart),
+    requiresRebuild: Boolean(item?.requires_rebuild ?? true),
+    persistenceMode: typeof item?.persistence_mode === 'string' ? item.persistence_mode : 'runtime_only',
+  }
+}
+
+function mapRemoteEnvironmentOverview(item) {
+  return {
+    instanceId: String(item?.instance_id || '').trim(),
+    instanceName: String(item?.instance_name || '').trim(),
+    runtimeType: typeof item?.runtime_type === 'string' ? item.runtime_type : 'docker_openclaw',
+    platformOs: typeof item?.platform_os === 'string' ? item.platform_os : 'linux',
+    packageManager: typeof item?.package_manager === 'string' ? item.package_manager : null,
+    supportsManagedInstall: Boolean(item?.supports_managed_install),
+    liveProbeOk: Boolean(item?.live_probe_ok),
+    persistenceMode: typeof item?.persistence_mode === 'string' ? item.persistence_mode : 'runtime_only',
+    availableBins: Array.isArray(item?.available_bins)
+      ? item.available_bins.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+    availableEnv: Array.isArray(item?.available_env)
+      ? item.available_env.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+    capabilities: Array.isArray(item?.capabilities)
+      ? item.capabilities.map((value) => mapRemoteEnvironmentCapability(value)).filter((value) => value.key)
+      : [],
+    lastEnvironmentChangeAt: typeof item?.last_environment_change_at === 'string'
+      ? item.last_environment_change_at
+      : null,
+    notes: Array.isArray(item?.notes)
+      ? item.notes.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+  }
+}
+
+function mapRemoteEnvironmentMissingCapability(item) {
+  return {
+    key: String(item?.key || '').trim(),
+    label: String(item?.label || item?.key || '').trim(),
+    requirementType: typeof item?.requirement_type === 'string' ? item.requirement_type : 'capability',
+    requiredValues: Array.isArray(item?.required_values)
+      ? item.required_values.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+    recipeKey: typeof item?.recipe_key === 'string' ? item.recipe_key : null,
+    supported: Boolean(item?.supported),
+    message: typeof item?.message === 'string' ? item.message : '',
+  }
+}
+
+function mapRemoteEnvironmentDiagnosis(item) {
+  return {
+    scope: item?.scope === 'skill' ? 'skill' : 'instance',
+    instanceId: String(item?.instance_id || '').trim(),
+    instanceName: String(item?.instance_name || '').trim(),
+    skillId: typeof item?.skill_id === 'string' ? item.skill_id : null,
+    skillSlug: typeof item?.skill_slug === 'string' ? item.skill_slug : null,
+    skillDisplayName: typeof item?.skill_display_name === 'string' ? item.skill_display_name : null,
+    platformOs: typeof item?.platform_os === 'string' ? item.platform_os : 'linux',
+    supportsManagedInstall: Boolean(item?.supports_managed_install),
+    missingCapabilities: Array.isArray(item?.missing_capabilities)
+      ? item.missing_capabilities
+          .map((value) => mapRemoteEnvironmentMissingCapability(value))
+          .filter((value) => value.key)
+      : [],
+    unsupportedRequirements: Array.isArray(item?.unsupported_requirements)
+      ? item.unsupported_requirements.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+    recommendedRecipes: Array.isArray(item?.recommended_recipes)
+      ? item.recommended_recipes.map((value) => mapRemoteEnvironmentRecipe(value)).filter((value) => value.recipeKey)
+      : [],
+    needsRestart: Boolean(item?.needs_restart),
+    requiresRebuild: Boolean(item?.requires_rebuild ?? true),
+    persistenceMode: typeof item?.persistence_mode === 'string' ? item.persistence_mode : 'runtime_only',
+    notes: Array.isArray(item?.notes)
+      ? item.notes.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+  }
+}
+
+function mapRemoteEnvironmentTask(item) {
+  return {
+    id: String(item?.id || '').trim(),
+    instanceId: String(item?.instance_id || '').trim(),
+    instanceName: String(item?.instance_name || '').trim(),
+    recipeKey: String(item?.recipe_key || '').trim(),
+    recipeLabel: String(item?.recipe_label || '').trim(),
+    capabilityKeys: Array.isArray(item?.capability_keys)
+      ? item.capability_keys.map((value) => String(value || '').trim()).filter(Boolean)
+      : [],
+    triggerSource: typeof item?.trigger_source === 'string' ? item.trigger_source : 'manual',
+    skillId: typeof item?.skill_id === 'string' ? item.skill_id : null,
+    skillSlug: typeof item?.skill_slug === 'string' ? item.skill_slug : null,
+    status: typeof item?.status === 'string' ? item.status : 'pending',
+    createdAt: typeof item?.created_at === 'string' ? item.created_at : '',
+    startedAt: typeof item?.started_at === 'string' ? item.started_at : null,
+    finishedAt: typeof item?.finished_at === 'string' ? item.finished_at : null,
+    logs: Array.isArray(item?.logs) ? item.logs.map((value) => String(value || '')) : [],
+    error: typeof item?.error === 'string' ? item.error : null,
+    requiresRestart: Boolean(item?.requires_restart),
+    requiresRebuild: Boolean(item?.requires_rebuild ?? true),
+    persistenceMode: typeof item?.persistence_mode === 'string' ? item.persistence_mode : 'runtime_only',
+  }
+}
+
+export async function getRemoteEnvironmentOverview(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/environment/overview`)
+  return mapRemoteEnvironmentOverview(data)
+}
+
+export async function listRemoteEnvironmentRecipes(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/environment/recipes`)
+  return Array.isArray(data)
+    ? data.map((item) => mapRemoteEnvironmentRecipe(item)).filter((item) => item.recipeKey)
+    : []
+}
+
+export async function diagnoseRemoteEnvironment(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/environment/diagnose`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      skill_id: payload?.skillId ?? null,
+      skill_slug: payload?.skillSlug ?? null,
+    }),
+  })
+  return mapRemoteEnvironmentDiagnosis(data)
+}
+
+export async function createRemoteEnvironmentTask(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/environment/tasks`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      recipe_key: String(payload?.recipeKey || '').trim(),
+      trigger_source: String(payload?.triggerSource || 'manual').trim() || 'manual',
+      skill_id: payload?.skillId ?? null,
+      skill_slug: payload?.skillSlug ?? null,
+    }),
+  })
+  return mapRemoteEnvironmentTask(data)
+}
+
+export async function listRemoteEnvironmentTasks(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/environment/tasks`)
+  return Array.isArray(data)
+    ? data.map((item) => mapRemoteEnvironmentTask(item)).filter((item) => item.id)
+    : []
+}
+
+export async function getRemoteEnvironmentTask(instanceId, taskId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedTaskId = String(taskId || '').trim()
+  if (!normalizedTaskId) {
+    throw new Error('环境任务标识无效')
+  }
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/environment/tasks/${encodeURIComponent(normalizedTaskId)}`)
+  return mapRemoteEnvironmentTask(data)
+}
+
 export async function listRemoteAppSkills(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const data = await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/app-skills`)

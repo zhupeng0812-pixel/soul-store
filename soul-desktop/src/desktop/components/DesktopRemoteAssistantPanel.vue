@@ -2883,7 +2883,6 @@ defineExpose({
               circle
               :type="shareMode ? 'primary' : 'default'"
               :aria-label="shareMode ? '退出分享' : '分享'"
-              :title="shareMode ? '退出分享' : '分享'"
               @click="toggleShareMode"
             >
               <DesktopIcon name="share" :size="14" />
@@ -2891,24 +2890,24 @@ defineExpose({
           </template>
           {{ shareMode ? '退出分享' : '分享' }}
         </NTooltip>
-        <NTooltip trigger="hover">
-          <template #trigger>
+       
             <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
               <NButton
                 size="small"
                 quaternary
                 circle
                 :disabled="chatMessages.length === 0"
-                title="导出任务记录"
+                aria-label="导出任务记录"
               >
-                <template #icon>
+                <template #icon> <NTooltip trigger="hover">
+                  <template #trigger>
                   <DesktopIcon name="download" :size="14" />
-                </template>
-              </NButton>
-            </NDropdown>
           </template>
           导出任务记录
         </NTooltip>
+                </template>
+              </NButton>
+            </NDropdown>
         <NTooltip trigger="hover">
           <template #trigger>
             <NButton
@@ -2916,7 +2915,7 @@ defineExpose({
               quaternary
               circle
               :disabled="!currentSessionKey"
-              title="导出交接"
+              aria-label="导出交接"
               @click="exportHandoff"
             >
               <template #icon>
@@ -3010,15 +3009,19 @@ defineExpose({
                 >
                   {{ getSessionDisplayTitle(item.session) }}
                 </div>
-                <button
-                  v-if="item.session.sessionKey === currentSessionKey"
-                  type="button"
-                  class="desktop-remote-chat-delete-button flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition"
-                  title="删除任务"
-                  @click.stop="openDeleteSession(item.session.sessionKey)"
-                >
-                  <DesktopIcon name="trash" :size="14" />
-                </button>
+                <NTooltip v-if="item.session.sessionKey === currentSessionKey" trigger="hover">
+                  <template #trigger>
+                    <button
+                      type="button"
+                      class="desktop-remote-chat-delete-button flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition"
+                      aria-label="删除任务"
+                      @click.stop="openDeleteSession(item.session.sessionKey)"
+                    >
+                      <DesktopIcon name="trash" :size="14" />
+                    </button>
+                  </template>
+                  删除任务
+                </NTooltip>
               </div>
               <div class="mt-0.5 text-[11px] text-[var(--desktop-soft)]">
                 {{ item.session.messageCount }} 条 · {{ formatTime(item.session.lastMessageAt) }}
@@ -3038,7 +3041,7 @@ defineExpose({
                 quaternary
                 circle
                 :disabled="!cloudSession?.loggedIn"
-                title="新建任务"
+                aria-label="新建任务"
                 @click="startNewSession"
               >
                 <template #icon>
@@ -3056,7 +3059,7 @@ defineExpose({
                 circle
                 :disabled="!cloudSession?.loggedIn"
                 :loading="refreshing || loading"
-                title="刷新任务"
+                aria-label="刷新任务"
                 @click="refresh"
               >
                 <template #icon>
@@ -3176,34 +3179,42 @@ defineExpose({
                 <div class="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
                   <div class="opacity-60">{{ formatTime(item.createdAt) }}</div>
                   <div v-if="!shareMode" class="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
-                      :class="
-                        item.role === 'user'
-                          ? 'border-white/20 text-white/85 hover:bg-white/10 hover:text-white'
-                          : 'border-[var(--desktop-border)] text-[var(--desktop-soft)] hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]'
-                      "
-                      title="复制"
-                      aria-label="复制"
-                      @click="void handleCopyMessage(item)"
-                    >
-                      <DesktopIcon name="copy" :size="12" />
-                    </button>
-                    <button
-                      type="button"
-                      class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
-                      :class="
-                        item.role === 'user'
-                          ? 'border-white/20 text-white/85 hover:bg-white/10 hover:text-white'
-                          : 'border-[var(--desktop-border)] text-[var(--desktop-soft)] hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]'
-                      "
-                      title="引用"
-                      aria-label="引用"
-                      @click="handleQuoteMessage(item)"
-                    >
-                      <DesktopIcon name="quote" :size="12" />
-                    </button>
+                    <NTooltip trigger="hover">
+                      <template #trigger>
+                        <button
+                          type="button"
+                          class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
+                          :class="
+                            item.role === 'user'
+                              ? 'border-white/20 text-white/85 hover:bg-white/10 hover:text-white'
+                              : 'border-[var(--desktop-border)] text-[var(--desktop-soft)] hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]'
+                          "
+                          aria-label="复制"
+                          @click="void handleCopyMessage(item)"
+                        >
+                          <DesktopIcon name="copy" :size="12" />
+                        </button>
+                      </template>
+                      复制
+                    </NTooltip>
+                    <NTooltip trigger="hover">
+                      <template #trigger>
+                        <button
+                          type="button"
+                          class="inline-flex h-6 w-6 items-center justify-center rounded-full border transition"
+                          :class="
+                            item.role === 'user'
+                              ? 'border-white/20 text-white/85 hover:bg-white/10 hover:text-white'
+                              : 'border-[var(--desktop-border)] text-[var(--desktop-soft)] hover:border-[var(--desktop-border-strong)] hover:text-[var(--desktop-text)]'
+                          "
+                          aria-label="引用"
+                          @click="handleQuoteMessage(item)"
+                        >
+                          <DesktopIcon name="quote" :size="12" />
+                        </button>
+                      </template>
+                      引用
+                    </NTooltip>
                   </div>
                 </div>
                 <div v-if="item.status === 'failed' && !shareMode" class="mt-1.5 flex items-center gap-2 text-[11px]">
@@ -3468,19 +3479,24 @@ defineExpose({
             />
           </div>
           <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :loading="uploading"
-              :disabled="!cloudSession?.loggedIn"
-              title="上传本地文件"
-              @click="uploadLocalFiles"
-            >
-              <template #icon>
-                <DesktopIcon name="paperclip" :size="15" />
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton
+                  size="small"
+                  quaternary
+                  circle
+                  :loading="uploading"
+                  :disabled="!cloudSession?.loggedIn"
+                  aria-label="上传本地文件"
+                  @click="uploadLocalFiles"
+                >
+                  <template #icon>
+                    <DesktopIcon name="paperclip" :size="15" />
+                  </template>
+                </NButton>
               </template>
-            </NButton>
+              上传本地文件
+            </NTooltip>
    
             <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
               {{ composerStatusText }}

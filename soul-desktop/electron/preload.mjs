@@ -106,6 +106,12 @@ contextBridge.exposeInMainWorld('desktop', {
     restartRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:restart-workspace', instanceId),
     deleteRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:delete-workspace', instanceId),
     getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),
+    getRemoteEnvironmentOverview: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-environment-overview', instanceId),
+    listRemoteEnvironmentRecipes: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-environment-recipes', instanceId),
+    diagnoseRemoteEnvironment: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:diagnose-environment', instanceId, payload),
+    createRemoteEnvironmentTask: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:create-environment-task', instanceId, payload),
+    listRemoteEnvironmentTasks: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-environment-tasks', instanceId),
+    getRemoteEnvironmentTask: (instanceId, taskId) => ipcRenderer.invoke('desktop:cloud:get-environment-task', instanceId, taskId),
     listAppSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-app-skills', instanceId),
     listRuntimeSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-runtime-skills', instanceId),
     updateRuntimeSkill: (instanceId, slug, payload) =>

@@ -1,13 +1,13 @@
 # SpecFlow 任务索引
 
-- 更新时间: 2026-03-14 20:08:00
+- 更新时间: 2026-03-14 20:58:00
 - ACTIVE_TASK: T20260314-004
 
 ## 进行中任务（tasks）
 
 | ID | 标题 | 状态 | 更新时间 |
 | --- | --- | --- | --- |
-| T20260314-004 | Soul Desktop OpenClaw 环境配置中心需求与设计收敛 | in_progress | 2026-03-14 20:08:00 |
+| T20260314-004 | Soul Desktop OpenClaw 环境配置中心需求、设计与开发计划收敛 | completed | 2026-03-14 20:58:00 |
 | T20260314-003 | Soul Desktop OpenClaw 渠道配置与 Manual 模式防误导实现 | in_progress | 2026-03-14 19:02:12 |
 | T20260314-001 | OpenClaw Cron 面板全链路实现 | in_progress | 2026-03-14 18:20:00 |
 | - | - | - | - |

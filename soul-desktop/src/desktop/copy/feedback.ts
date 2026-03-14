@@ -86,6 +86,7 @@ export const desktopFeedbackCopy = {
     platformRecordRemoved: '平台安装记录已移除。',
     platformRecordRemoveFailed:
       '平台安装记录移除失败，请稍后重试。',
+    environmentCheckFailed: '技能依赖检查失败，请稍后重试。',
   },
   settings: {
     settingsSaved: '设置已保存。',
@@ -119,5 +120,10 @@ export const desktopFeedbackCopy = {
     lastServerUrlPrefix: '上次服务地址：',
     refreshStateAction: '刷新状态',
     goToLogin: '前往登录页',
+    environmentLoadFailed: '环境配置加载失败，请稍后重试。',
+    environmentRefreshFailed: '环境信息刷新失败，请稍后重试。',
+    environmentRefreshed: '环境信息已刷新。',
+    environmentTaskCreateFailed: '环境安装任务创建失败，请稍后重试。',
+    environmentTaskCreated: (label: string) => `${label} 安装任务已创建。`,
   },
 } as const
