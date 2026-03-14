@@ -124,7 +124,11 @@ async def _handle_event(instance_id: str, frame: dict) -> None:
     event_name = frame.get("event", "")
     payload = frame.get("payload") or frame.get("data") or {}
 
-    if event_name == "chat" and payload.get("state") == "final":
+    # SEC-008: token usage reported by soul-bridge llm_output hook
+    if event_name == "token.usage":
+        await _handle_token_usage(instance_id, payload)
+
+    elif event_name == "chat" and payload.get("state") == "final":
         await _handle_chat_final(instance_id, payload)
 
     elif event_name == "chat" and payload.get("state") == "delta":
@@ -203,6 +207,54 @@ async def _handle_chat_final(instance_id: str, payload: dict) -> None:
         "sessionKey": session_key,
         "runId": run_id,
     })
+
+
+async def _handle_token_usage(instance_id: str, payload: dict) -> None:
+    """Handle token.usage event from soul-bridge llm_output hook (SEC-008)."""
+    usage = payload.get("usage") or {}
+    prompt = int(usage.get("inputTokens") or 0)
+    completion = int(usage.get("outputTokens") or 0)
+    if prompt == 0 and completion == 0:
+        return
+
+    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+    run_id = payload.get("runId")
+    provider = payload.get("provider")
+    model = payload.get("model") or "unknown"
+
+    logger.info(
+        f"[event-handler] token.usage for {instance_id} "
+        f"model={provider}/{model} in={prompt} out={completion}"
+    )
+
+    async with async_session() as db:
+        user_id, org_id = await quota_svc.resolve_chat_owner(
+            db,
+            instance_id=uuid.UUID(instance_id),
+            session_key=session_key,
+            run_id=run_id,
+        )
+        try:
+            source_event_id = f"llm-hook:{instance_id}:{run_id}" if run_id else None
+            await record_token_usage(
+                db,
+                org_id=org_id,
+                instance_id=uuid.UUID(instance_id),
+                user_id=user_id,
+                run_id=run_id,
+                source_event_id=source_event_id,
+                provider=provider,
+                model=model,
+                session_key=session_key,
+                source_type="bridge_llm_hook",
+                record_status="recorded",
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                usage_payload_raw=usage,
+            )
+        except Exception as e:
+            logger.warning(f"[event-handler] token.usage record failed: {e}")
+        await db.commit()
 
 
 async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:

@@ -119,6 +119,14 @@ export class BridgeService {
     return !this.stopped;
   }
 
+  /** Send a frame to Core via the bridge WebSocket (used by hook handlers). */
+  sendToBridge(data: unknown): boolean {
+    if (this.stopped || !this.bridgeClient?.isReady()) {
+      return false;
+    }
+    return this.bridgeClient.send(data);
+  }
+
   /** Core -> Gateway: forward req frames from bridge to local gateway */
   private handleBridgeMessage(data: unknown): void {
     if (this.stopped) return;

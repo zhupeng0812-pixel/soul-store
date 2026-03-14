@@ -18,6 +18,10 @@ export interface PluginAPI {
     stop: () => void;
   }) => void;
   registerTool?: (tool: unknown) => void;
+  /** Register a hook handler (modern API). */
+  on?: (hookName: string, handler: (...args: unknown[]) => void | Promise<void>, opts?: Record<string, unknown>) => void;
+  /** Register a hook handler (legacy API). */
+  registerHook?: (events: string | string[], handler: (...args: unknown[]) => void | Promise<void>, opts?: Record<string, unknown>) => void;
   logger: Logger;
   pluginConfig?: Record<string, unknown>;
 }
@@ -96,6 +100,48 @@ function createPlugin() {
           service?.stop();
         },
       });
+
+      // SEC-008: Register llm_output hook to capture token usage and report to Core
+      const registerHook = api.on ?? api.registerHook;
+      if (typeof registerHook === 'function') {
+        registerHook('llm_output', (event: unknown, ctx: unknown) => {
+          try {
+            const e = event as Record<string, unknown>;
+            const c = ctx as Record<string, unknown>;
+            const usage = e.usage as Record<string, number> | undefined;
+            if (!usage) return;
+
+            const frame = {
+              type: 'event',
+              event: 'token.usage',
+              payload: {
+                runId: e.runId ?? null,
+                sessionKey: c.sessionKey ?? 'default',
+                provider: e.provider ?? null,
+                model: e.model ?? null,
+                usage: {
+                  inputTokens: usage.input_tokens ?? usage.input ?? 0,
+                  outputTokens: usage.output_tokens ?? usage.output ?? 0,
+                  cacheReadTokens: usage.cache_read_input_tokens ?? usage.cacheRead ?? 0,
+                  cacheWriteTokens: usage.cache_creation_input_tokens ?? usage.cacheWrite ?? 0,
+                  totalTokens: usage.total_tokens ?? usage.total ?? 0,
+                },
+              },
+            };
+
+            const sent = service?.sendToBridge(frame);
+            logger.info(
+              `[soul-bridge] token.usage reported: model=${frame.payload.model} ` +
+              `in=${frame.payload.usage.inputTokens} out=${frame.payload.usage.outputTokens} sent=${sent}`,
+            );
+          } catch (err) {
+            logger.warn(`[soul-bridge] llm_output hook error: ${err}`);
+          }
+        }, { name: 'soul-bridge-token-usage' });
+        logger.info('[soul-bridge] llm_output hook registered');
+      } else {
+        logger.warn('[soul-bridge] no hook API available — token usage reporting disabled');
+      }
 
       logger.info('[soul-bridge] registered');
     },
