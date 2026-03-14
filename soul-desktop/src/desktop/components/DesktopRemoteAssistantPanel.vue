@@ -51,6 +51,11 @@ import {
   formatRemoteChatSessionTokens,
 } from '../utils/remote-chat-session-list.mjs'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
+import { getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
+import {
+  toActualRemoteWorkspacePath,
+  toDisplayRemoteWorkspacePath,
+} from '../utils/remote-files.mjs'
 
 const props = defineProps<{
   workspace: DesktopWorkspace
@@ -63,6 +68,7 @@ interface MentionSuggestionOption {
   key: string
   name: string
   path: string
+  actualPath: string
   isDir: boolean
 }
 
@@ -77,6 +83,7 @@ interface HashSuggestionOption {
   key: string
   name: string
   path: string
+  actualPath: string
   isDir: boolean
   braceWrapped: boolean
 }
@@ -272,6 +279,43 @@ let skipNextMentionCursorSync = false
 let dropzoneDepth = 0
 
 const mentionDirectoryCache = new Map<string, DesktopFileEntry[]>()
+const hiddenMentionRootKey = ref<string | null | undefined>(undefined)
+
+function getDisplayRemoteSuggestionPath(path: string | null | undefined) {
+  return toDisplayRemoteWorkspacePath(path, hiddenMentionRootKey.value ?? null)
+}
+
+function getActualRemoteSuggestionPath(path: string | null | undefined, options?: { allowRoot?: boolean }) {
+  return toActualRemoteWorkspacePath(path, hiddenMentionRootKey.value ?? null, options)
+}
+
+async function ensureMentionDirectoryEntriesRaw(directory = '') {
+  const cacheKey = directory || ''
+  const cached = mentionDirectoryCache.get(cacheKey)
+  if (cached) return cached
+  const entries = await desktopApi.cloud.listFiles(props.workspace.remoteInstanceId || '', cacheKey)
+  mentionDirectoryCache.set(cacheKey, entries)
+  return entries
+}
+
+async function ensureHiddenMentionRootKey() {
+  if (hiddenMentionRootKey.value !== undefined) {
+    return hiddenMentionRootKey.value
+  }
+  const rootEntries = await ensureMentionDirectoryEntriesRaw('')
+  hiddenMentionRootKey.value = getHiddenWorkspaceRootKey(rootEntries)
+  return hiddenMentionRootKey.value
+}
+
+function buildMentionSuggestionOption(entry: DesktopFileEntry) {
+  return {
+    key: entry.relativePath,
+    name: entry.name,
+    path: getDisplayRemoteSuggestionPath(entry.relativePath) || entry.name,
+    actualPath: entry.relativePath,
+    isDir: entry.isDir,
+  }
+}
 
 const currentLocalSession = computed(
   () =>
@@ -374,13 +418,19 @@ const pendingReplyNotice = computed(() => {
     : '远程实例已经收到消息，正在等待模型回复。'
 })
 
-const hashDirectoryLabel = computed(() => (hashDirectory.value ? `/${hashDirectory.value}` : '/'))
+const hashDirectoryLabel = computed(() => {
+  const displayDirectory = getDisplayRemoteSuggestionPath(hashDirectory.value)
+  return displayDirectory ? `/${displayDirectory}` : '/'
+})
 
 const highlightedHash = computed(
   () => hashSuggestions.value[hashHighlightedIndex.value] || null,
 )
 
-const mentionDirectoryLabel = computed(() => (mentionDirectory.value ? `/${mentionDirectory.value}` : '/'))
+const mentionDirectoryLabel = computed(() => {
+  const displayDirectory = getDisplayRemoteSuggestionPath(mentionDirectory.value)
+  return displayDirectory ? `/${displayDirectory}` : '/'
+})
 
 const highlightedMention = computed(
   () => mentionSuggestions.value[mentionHighlightedIndex.value] || null,
@@ -973,14 +1023,17 @@ function rankMentionEntry(entry: DesktopFileEntry, search: string) {
   }
 
   const name = entry.name.toLowerCase()
-  const path = entry.relativePath.toLowerCase()
+  const displayPath = getDisplayRemoteSuggestionPath(entry.relativePath).toLowerCase()
+  const actualPath = entry.relativePath.toLowerCase()
   const matchRank = name.startsWith(normalizedSearch)
     ? 0
     : name.includes(normalizedSearch)
       ? 1
-      : path.includes(normalizedSearch)
+      : displayPath.includes(normalizedSearch)
         ? 2
-        : 99
+        : actualPath.includes(normalizedSearch)
+          ? 3
+          : 99
 
   return (entry.isDir ? 0 : 10) + matchRank
 }
@@ -1004,8 +1057,10 @@ function toMentionSuggestions(entries: DesktopFileEntry[], search: string) {
   return entries
     .filter((entry) => {
       if (!normalizedSearch) return true
+      const displayPath = getDisplayRemoteSuggestionPath(entry.relativePath)
       return (
         entry.name.toLowerCase().includes(normalizedSearch) ||
+        displayPath.toLowerCase().includes(normalizedSearch) ||
         entry.relativePath.toLowerCase().includes(normalizedSearch)
       )
     })
@@ -1015,12 +1070,7 @@ function toMentionSuggestions(entries: DesktopFileEntry[], search: string) {
       return left.name.localeCompare(right.name, 'zh-Hans-CN')
     })
     .slice(0, 12)
-    .map((entry) => ({
-      key: entry.relativePath,
-      name: entry.name,
-      path: entry.relativePath,
-      isDir: entry.isDir,
-    }))
+    .map((entry) => buildMentionSuggestionOption(entry))
 }
 
 function toHashSuggestions(entries: DesktopFileEntry[], search: string, braceWrapped: boolean) {
@@ -1050,12 +1100,9 @@ function toSlashSuggestions(scope: SlashCommandScope, search: string) {
 }
 
 async function ensureMentionDirectoryEntries(directory = '') {
-  const cacheKey = directory || ''
-  const cached = mentionDirectoryCache.get(cacheKey)
-  if (cached) return cached
-  const entries = await desktopApi.cloud.listFiles(props.workspace.remoteInstanceId || '', cacheKey)
-  mentionDirectoryCache.set(cacheKey, entries)
-  return entries
+  await ensureHiddenMentionRootKey()
+  const actualDirectory = getActualRemoteSuggestionPath(directory, { allowRoot: true })
+  return ensureMentionDirectoryEntriesRaw(actualDirectory)
 }
 
 function scrollSlashOptionIntoView(index: number) {
@@ -1270,7 +1317,7 @@ function applyHashSuggestion(
   if (!suggestion.isDir) {
     composer.value = `${composer.value.slice(0, hashReplaceStart.value)}${composer.value.slice(nextCursor)}`
     closeHashSuggestions()
-    emit('open-file', suggestion.path)
+    emit('open-file', suggestion.actualPath)
     return
   }
 
@@ -1447,6 +1494,7 @@ function handleComposerCursorChange(event?: Event) {
 
 function invalidateMentionDirectoryCache() {
   mentionDirectoryCache.clear()
+  hiddenMentionRootKey.value = undefined
   if (hashOpen.value) {
     scheduleHashRefresh()
   }
@@ -1692,17 +1740,20 @@ async function resolveMentionAttachments(text: string) {
   const paths = extractMentionedRemotePaths(text)
   if (!paths.length || !props.workspace.remoteInstanceId) return []
 
+  await ensureHiddenMentionRootKey()
   const attachments: ComposerAttachment[] = []
 
   for (const path of paths) {
-    const slashIndex = path.lastIndexOf('/')
-    const directory = slashIndex >= 0 ? path.slice(0, slashIndex) : ''
-    const targetName = slashIndex >= 0 ? path.slice(slashIndex + 1) : path
+    const actualPath = getActualRemoteSuggestionPath(path)
+    if (!actualPath) continue
+    const slashIndex = actualPath.lastIndexOf('/')
+    const directory = slashIndex >= 0 ? actualPath.slice(0, slashIndex) : ''
+    const targetName = slashIndex >= 0 ? actualPath.slice(slashIndex + 1) : actualPath
     if (!targetName) continue
 
     try {
-      const entries = await ensureMentionDirectoryEntries(directory)
-      const entry = entries.find((item) => item.relativePath === path || item.name === targetName)
+      const entries = await ensureMentionDirectoryEntriesRaw(directory)
+      const entry = entries.find((item) => item.relativePath === actualPath || item.name === targetName)
       if (!entry || entry.isDir) continue
       attachments.push({
         type: entry.previewKind === 'image' ? 'image' : 'file',
@@ -2749,6 +2800,7 @@ watch(
     resetChatPaginationState()
     resetDropzone()
     mentionDirectoryCache.clear()
+    hiddenMentionRootKey.value = undefined
     closeSlashSuggestions()
     closeHashSuggestions()
     closeMentionSuggestions()
@@ -2790,6 +2842,7 @@ onBeforeUnmount(() => {
   clearReplyTimers()
   resetDropzone()
   mentionDirectoryCache.clear()
+  hiddenMentionRootKey.value = undefined
   closeHashSuggestions()
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
   window.removeEventListener('pointermove', handleCollaborateResizeMove)
