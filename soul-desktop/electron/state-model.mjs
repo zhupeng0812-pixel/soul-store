@@ -100,6 +100,7 @@ function normalizeWorkspaceViewState(input = {}) {
     lastSessionId: input.lastSessionId || null,
     preferredRemoteModel: input.preferredRemoteModel || null,
     collaborateSidebarWidth: asOptionalNumber(input.collaborateSidebarWidth),
+    workbenchSplitRatio: asOptionalNumber(input.workbenchSplitRatio),
     updatedAt: input.updatedAt || nowIso(),
   }
 }

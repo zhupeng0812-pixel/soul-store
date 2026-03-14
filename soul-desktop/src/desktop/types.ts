@@ -175,6 +175,7 @@ export interface DesktopWorkspaceViewState {
   lastSessionId: string | null
   preferredRemoteModel: string | null
   collaborateSidebarWidth?: number | null
+  workbenchSplitRatio?: number | null
   updatedAt: string
 }
 

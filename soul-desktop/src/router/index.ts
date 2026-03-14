@@ -59,13 +59,13 @@ const router = createRouter({
             {
               path: '',
               name: 'DesktopWorkspace',
-              component: () => import('../desktop/views/DesktopWorkspaceCollaborateView.vue'),
+              component: () => import('../desktop/views/DesktopWorkspaceWorkbenchView.vue'),
               meta: { title: '工作区协作' },
             },
             {
               path: 'files',
               name: 'DesktopWorkspaceFiles',
-              component: () => import('../desktop/views/DesktopWorkspaceFilesView.vue'),
+              component: () => import('../desktop/views/DesktopWorkspaceWorkbenchView.vue'),
               meta: { title: '工作区文件' },
             },
             {

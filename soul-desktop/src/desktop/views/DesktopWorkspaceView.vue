@@ -259,9 +259,9 @@ onMounted(() => {
   loadWorkspace().catch(() => {})
   unregisterCommands = desktopCommands.registerCommands([
     {
-      id: 'workspace.open-collaborate',
-      title: '切换到协作面板',
-      description: '打开当前工作区协作视图',
+      id: 'workspace.open-chat',
+      title: '切换到对话模式',
+      description: '打开当前工作区对话视图',
       scope: 'workspace',
       defaultShortcut: 'Mod+1',
       when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
@@ -271,11 +271,26 @@ onMounted(() => {
       },
     },
     {
-      id: 'workspace.open-files',
-      title: '切换到文件面板',
-      description: '打开当前工作区文件视图',
+      id: 'workspace.open-split',
+      title: '切换到协作模式',
+      description: '打开当前工作区协作分栏视图',
       scope: 'workspace',
       defaultShortcut: 'Mod+2',
+      when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
+      run: async () => {
+        if (!workspaceId.value) return
+        await router.push({
+          path: `/desktop/workspaces/${workspaceId.value}`,
+          query: { mode: 'split' },
+        })
+      },
+    },
+    {
+      id: 'workspace.open-files',
+      title: '切换到文件模式',
+      description: '打开当前工作区文件视图',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+3',
       when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
       run: async () => {
         if (!workspaceId.value) return
@@ -287,7 +302,7 @@ onMounted(() => {
       title: '切换到运行时面板',
       description: '打开当前工作区运行时视图',
       scope: 'workspace',
-      defaultShortcut: 'Mod+3',
+      defaultShortcut: 'Mod+4',
       when: ({ workspaceId: activeWorkspaceId }) =>
         Boolean(activeWorkspaceId) && workspace.value?.workspaceType !== 'remote_shell',
       run: async () => {

@@ -147,7 +147,7 @@ related_docs:
 
 ### 12.3 工作区级快捷键
 
-- [ ] `Cmd/Ctrl+1 / 2 / 3`
+- [ ] `Cmd/Ctrl+1 / 2 / 3 / 4`
 - [ ] `Cmd/Ctrl+Shift+E`
 - [ ] `Cmd/Ctrl+Shift+L`
 - [ ] `F2 / Delete / F5`

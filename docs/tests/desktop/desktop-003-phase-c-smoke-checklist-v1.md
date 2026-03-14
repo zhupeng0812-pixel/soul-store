@@ -57,10 +57,11 @@ related_docs:
 - [ ] `Cmd/Ctrl+Shift+N` 可触发远程实例申请入口
 
 ### 2.5 工作区面板切换
-- [ ] `Cmd/Ctrl+1` 切换到协作页
-- [ ] `Cmd/Ctrl+2` 切换到文件页
-- [ ] `Cmd/Ctrl+3` 在本地工作区切换到运行时页
-- [ ] 远程工作区下 `Cmd/Ctrl+3` 不会跳到不支持的页面
+- [ ] `Cmd/Ctrl+1` 切换到对话模式
+- [ ] `Cmd/Ctrl+2` 切换到协作模式
+- [ ] `Cmd/Ctrl+3` 切换到文件模式
+- [ ] `Cmd/Ctrl+4` 在本地工作区切换到运行时页
+- [ ] 远程工作区下 `Cmd/Ctrl+4` 不会跳到不支持的页面
 
 ### 2.6 文件页快捷键
 - [ ] `Cmd/Ctrl+Shift+E` 聚焦文件树
@@ -102,7 +103,7 @@ related_docs:
 | 命令面板 | `Cmd/Ctrl+K` 打开 | NOT RUN |  |
 | Quick Open | 最近工作区打开 | NOT RUN |  |
 | 全局快捷键 | `Cmd/Ctrl+,` | NOT RUN |  |
-| 工作区 | `Cmd/Ctrl+1 / 2 / 3` | NOT RUN |  |
+| 工作区 | `Cmd/Ctrl+1 / 2 / 3 / 4` | NOT RUN |  |
 | 文件页 | `F2 / Delete / F5` | NOT RUN |  |
 | 协作页 | `Cmd/Ctrl+Shift+L / Cmd/Ctrl+Enter` | NOT RUN |  |
 | 技能页 | 搜索入口聚焦 | NOT RUN |  |

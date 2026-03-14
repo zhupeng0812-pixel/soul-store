@@ -113,3 +113,29 @@ test('global default shortcuts are blocked while a text input has focus', () => 
     )
   }
 })
+
+
+test('workspace mode shortcuts map to chat, split, file, and runtime in order', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  const source = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/views/DesktopWorkspaceView.vue'),
+    'utf8',
+  )
+
+  assert.match(
+    source,
+    /id:\s*'workspace\.open-chat'[\s\S]*?defaultShortcut:\s*'Mod\+1'[\s\S]*?router\.push\(`\/desktop\/workspaces\/\$\{workspaceId\.value\}`\)/,
+  )
+  assert.match(
+    source,
+    /id:\s*'workspace\.open-split'[\s\S]*?defaultShortcut:\s*'Mod\+2'[\s\S]*?query:\s*\{\s*mode:\s*'split'\s*\}/,
+  )
+  assert.match(
+    source,
+    /id:\s*'workspace\.open-files'[\s\S]*?defaultShortcut:\s*'Mod\+3'[\s\S]*?router\.push\(`\/desktop\/workspaces\/\$\{workspaceId\.value\}\/files`\)/,
+  )
+  assert.match(
+    source,
+    /id:\s*'workspace\.open-runtime'[\s\S]*?defaultShortcut:\s*'Mod\+4'[\s\S]*?workspace\.value\?\.workspaceType !== 'remote_shell'/,
+  )
+})

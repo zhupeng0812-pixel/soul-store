@@ -1,0 +1,863 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useMessage } from 'naive-ui'
+
+import { desktopApi } from '../api/desktop'
+import { useDesktopCommands } from '../commands/command-context'
+import {
+  DESKTOP_WORKSPACE_SESSION_REQUEST,
+  type DesktopWorkspaceSessionRequestDetail,
+} from '../commands/command-events'
+import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
+import DesktopFileTree from '../components/DesktopFileTree.vue'
+import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
+import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
+import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
+import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
+import type { DesktopFileEntry } from '../types'
+import { createWorkspaceFileAdapter } from '../files/adapters'
+import { useDesktopTitlebarActions } from '../titlebar'
+import { useDesktopWorkspaceContext } from '../workspace/context'
+
+type WorkbenchMode = 'chat' | 'split' | 'file'
+const SPLIT_DIVIDER_WIDTH = 10
+const MIN_SPLIT_ASSISTANT_WIDTH = 520
+const MIN_SPLIT_FILE_WIDTH = 640
+const MIN_SPLIT_TOTAL_WIDTH =
+  MIN_SPLIT_ASSISTANT_WIDTH + MIN_SPLIT_FILE_WIDTH + SPLIT_DIVIDER_WIDTH
+const COMPACT_SPLIT_BUFFER = 80
+const DEFAULT_SPLIT_RATIO = 0.44
+
+const context = useDesktopWorkspaceContext()
+const route = useRoute()
+const router = useRouter()
+const message = useMessage()
+const desktopCommands = useDesktopCommands()
+
+const workspace = computed(() => context.workspace.value)
+const adapter = computed(() =>
+  workspace.value ? createWorkspaceFileAdapter(workspace.value) : null,
+)
+const assistantPanelRef = ref<{
+  focusComposer: () => void
+  submitCurrentMessage: () => Promise<void> | void
+  startNewSession: () => Promise<void> | void
+  refresh: () => Promise<void>
+  openSession: (sessionId: string | null) => Promise<void> | void
+} | null>(null)
+const fileTreeRef = ref<{
+  refresh: () => Promise<void>
+  focusTree?: () => void
+  startCreateFile?: () => void
+  startCreateDir?: () => void
+  startRenameSelected?: () => void
+  deleteSelected?: () => void
+  triggerUpload?: () => Promise<void>
+} | null>(null)
+const workbenchRootRef = ref<HTMLElement | null>(null)
+const filePaneRootRef = ref<HTMLElement | null>(null)
+const officeSyncStateByPath = ref<Record<string, {
+  phase: string
+  localPath?: string
+  syncedAt?: string | null
+  error?: string
+}>>({})
+const splitRatio = ref(DEFAULT_SPLIT_RATIO)
+const workbenchWidth = ref(0)
+const isDraggingSplit = ref(false)
+const sidebarCollapsedBeforeSplit = ref<boolean | null>(null)
+
+let unregisterCommands: (() => void) | null = null
+let unsubscribeCloud: (() => void) | null = null
+let resizeObserver: ResizeObserver | null = null
+
+function resolveWorkbenchMode(): WorkbenchMode {
+  if (route.name === 'DesktopWorkspaceFiles') return 'file'
+  return String(route.query.mode || '') === 'split' ? 'split' : 'chat'
+}
+
+const activeMode = computed<WorkbenchMode>(() => resolveWorkbenchMode())
+const showAssistantPane = computed(() => activeMode.value !== 'file')
+const showFilePane = computed(() => activeMode.value !== 'chat')
+const isCompactSplit = computed(
+  () =>
+    activeMode.value === 'split'
+    && workbenchWidth.value > 0
+    && workbenchWidth.value < MIN_SPLIT_TOTAL_WIDTH + COMPACT_SPLIT_BUFFER,
+)
+const showSplitDivider = computed(() => activeMode.value === 'split' && !isCompactSplit.value)
+const fileGridColumnsClass = computed(() =>
+  activeMode.value === 'split'
+    ? 'grid-cols-[208px_minmax(0,1fr)]'
+    : 'grid-cols-[224px_minmax(0,1fr)]',
+)
+const selectedOfficeSyncState = computed(() => {
+  const relativePath = context.selectedEntry.value?.relativePath || ''
+  return officeSyncStateByPath.value[relativePath] || null
+})
+const regularSplitAssistantWidth = computed(() => {
+  if (!showSplitDivider.value) return 0
+  const availableWidth = Math.max(workbenchWidth.value - SPLIT_DIVIDER_WIDTH, 0)
+  return Math.round(availableWidth * clampSplitRatio(splitRatio.value))
+})
+const compactSplitDrawerWidth = computed(() => {
+  const availableWidth = Math.max(workbenchWidth.value - 12, 0)
+  const preferredWidth = Math.round(
+    Math.max(420, Math.min(760, availableWidth * (1 - clampSplitRatio(splitRatio.value)))),
+  )
+  return Math.min(availableWidth, preferredWidth)
+})
+const assistantPaneStyle = computed(() => {
+  if (showSplitDivider.value) {
+    return {
+      width: `${regularSplitAssistantWidth.value}px`,
+      flex: '0 0 auto',
+    }
+  }
+  return {
+    flex: '1 1 auto',
+  }
+})
+const filePaneRootClass = computed(() =>
+  isCompactSplit.value
+    ? 'absolute inset-y-0 right-0 z-[3] flex max-w-full min-w-0 pl-3'
+    : 'min-w-0',
+)
+const filePaneStyle = computed(() => {
+  if (isCompactSplit.value) {
+    return {
+      width: `${compactSplitDrawerWidth.value}px`,
+      maxWidth: '100%',
+    }
+  }
+  return {
+    flex: '1 1 auto',
+  }
+})
+const filePaneSurfaceClass = computed(() =>
+  isCompactSplit.value
+    ? 'desktop-panel-strong flex h-full min-h-0 min-w-0 flex-1 overflow-hidden p-2 shadow-[0_24px_52px_rgba(15,23,42,0.16)]'
+    : 'flex h-full min-h-0 min-w-0 flex-1 overflow-hidden',
+)
+
+function clampSplitRatio(nextRatio: number) {
+  if (!Number.isFinite(nextRatio)) return DEFAULT_SPLIT_RATIO
+  const availableWidth = workbenchWidth.value - SPLIT_DIVIDER_WIDTH
+  if (availableWidth <= MIN_SPLIT_TOTAL_WIDTH) {
+    return DEFAULT_SPLIT_RATIO
+  }
+  const minRatio = MIN_SPLIT_ASSISTANT_WIDTH / availableWidth
+  const maxRatio = 1 - MIN_SPLIT_FILE_WIDTH / availableWidth
+  if (minRatio >= maxRatio) {
+    return DEFAULT_SPLIT_RATIO
+  }
+  return Math.min(maxRatio, Math.max(minRatio, nextRatio))
+}
+
+function syncSplitRatio(rawRatio: number | null | undefined) {
+  splitRatio.value = clampSplitRatio(
+    typeof rawRatio === 'number' && Number.isFinite(rawRatio) ? rawRatio : DEFAULT_SPLIT_RATIO,
+  )
+}
+
+function syncWorkbenchWidth() {
+  workbenchWidth.value = workbenchRootRef.value?.getBoundingClientRect().width || 0
+}
+
+function eventTargetsPane(target: EventTarget | null | undefined, pane: HTMLElement | null) {
+  return target instanceof Node && Boolean(pane?.contains(target))
+}
+
+function isFilePaneContext(target: EventTarget | null | undefined) {
+  if (activeMode.value === 'file') return true
+  if (activeMode.value !== 'split') return false
+  return eventTargetsPane(target ?? document.activeElement, filePaneRootRef.value)
+}
+
+function isAssistantContext(target: EventTarget | null | undefined) {
+  if (activeMode.value === 'file') return false
+  if (activeMode.value !== 'split') return true
+  return !isFilePaneContext(target)
+}
+
+async function navigateToMode(mode: WorkbenchMode) {
+  if (!workspace.value || mode === activeMode.value) return
+
+  const basePath = `/desktop/workspaces/${workspace.value.workspaceId}`
+  if (mode === 'file') {
+    await router.push(`${basePath}/files`)
+    return
+  }
+
+  await router.push({
+    path: basePath,
+    query: mode === 'split' ? { mode: 'split' } : {},
+  })
+}
+
+function syncLayoutSidebar(mode: WorkbenchMode) {
+  const executionContext = desktopCommands.getExecutionContext()
+  const collapsed = executionContext.sidebarCollapsed
+
+  if (mode === 'split') {
+    if (sidebarCollapsedBeforeSplit.value === null) {
+      sidebarCollapsedBeforeSplit.value = collapsed
+    }
+    if (!collapsed) {
+      executionContext.toggleSidebar?.()
+    }
+    return
+  }
+
+  if (sidebarCollapsedBeforeSplit.value === null) return
+
+  const expectedCollapsed = sidebarCollapsedBeforeSplit.value
+  if (collapsed !== expectedCollapsed) {
+    executionContext.toggleSidebar?.()
+  }
+  sidebarCollapsedBeforeSplit.value = null
+}
+
+function restoreLayoutSidebar() {
+  if (sidebarCollapsedBeforeSplit.value === null) return
+  const executionContext = desktopCommands.getExecutionContext()
+  if (executionContext.sidebarCollapsed !== sidebarCollapsedBeforeSplit.value) {
+    executionContext.toggleSidebar?.()
+  }
+  sidebarCollapsedBeforeSplit.value = null
+}
+
+function inferPreviewKind(name: string) {
+  const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
+  if (lower.endsWith('.pdf')) return 'pdf'
+  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
+  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
+    return 'text'
+  }
+  return 'binary'
+}
+
+function isOfficeDocumentPath(targetPath: string | null | undefined) {
+  return /\.(doc|docx)$/i.test(String(targetPath || ''))
+}
+
+function updateRemoteModel(modelFullName: string | null) {
+  context.persistWorkspaceState({ preferredRemoteModel: modelFullName })
+}
+
+async function openFileFromCollaborate(relativePath: string) {
+  if (!workspace.value) return
+  const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
+  if (!normalizedPath) return
+  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
+  const existingTabs = context.workspaceState.value?.openTabs || []
+  const nextOpenTabs = existingTabs.includes(normalizedPath)
+    ? existingTabs
+    : [...existingTabs, normalizedPath]
+  const nextEntry: DesktopFileEntry = {
+    key: normalizedPath,
+    name,
+    relativePath: normalizedPath,
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: inferPreviewKind(name),
+  }
+  context.persistWorkspaceState({
+    selectedFile: normalizedPath,
+    activeTab: normalizedPath,
+    openTabs: nextOpenTabs,
+  })
+  context.updateSelectedEntry(nextEntry)
+  await navigateToMode('split')
+}
+
+async function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
+  context.updateSelectedEntry(entry)
+  if (
+    !context.isRemoteWorkspace.value
+    || !workspace.value?.remoteInstanceId
+    || !entry
+    || entry.isDir
+    || !isOfficeDocumentPath(entry.relativePath)
+  ) {
+    return
+  }
+  try {
+    const session = await desktopApi.cloud.openOfficeDocument(
+      workspace.value.remoteInstanceId,
+      entry.relativePath,
+    )
+    officeSyncStateByPath.value = {
+      ...officeSyncStateByPath.value,
+      [entry.relativePath]: {
+        phase: 'opened',
+        localPath: session.localPath,
+      },
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '打开 ONLYOFFICE 失败')
+  }
+}
+
+function handlePreviewSaved() {
+  fileTreeRef.value?.refresh().catch(() => {})
+  if (context.selectedEntry.value) {
+    context.selectedEntry.value = {
+      ...context.selectedEntry.value,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+}
+
+function refreshRemoteFiles() {
+  fileTreeRef.value?.refresh().catch(() => {})
+}
+
+function focusFileTree() {
+  fileTreeRef.value?.focusTree?.()
+}
+
+function createRemoteFile() {
+  fileTreeRef.value?.startCreateFile?.()
+}
+
+function createRemoteDirectory() {
+  fileTreeRef.value?.startCreateDir?.()
+}
+
+function renameSelectedEntry() {
+  fileTreeRef.value?.startRenameSelected?.()
+}
+
+function deleteSelectedEntry() {
+  fileTreeRef.value?.deleteSelected?.()
+}
+
+function uploadRemoteFiles() {
+  const uploadTask = fileTreeRef.value?.triggerUpload?.()
+  uploadTask?.catch(() => {})
+}
+
+async function reopenSelectedOfficeDocument() {
+  const entry = context.selectedEntry.value
+  if (entry) {
+    await handleSelected(entry)
+  }
+}
+
+function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0]>[0]) {
+  if (event.type !== 'status' || event.payload.topic !== 'office-sync') return
+  if (workspace.value?.remoteInstanceId && event.instanceId !== workspace.value.remoteInstanceId) return
+
+  const relativePath = String(event.payload.relativePath || '')
+  if (!relativePath) return
+
+  officeSyncStateByPath.value = {
+    ...officeSyncStateByPath.value,
+    [relativePath]: {
+      phase: String(event.payload.phase || 'status'),
+      localPath: event.payload.localPath ? String(event.payload.localPath) : undefined,
+      syncedAt: event.payload.syncedAt ? String(event.payload.syncedAt) : null,
+      error: event.payload.error ? String(event.payload.error) : undefined,
+    },
+  }
+
+  if (event.payload.phase === 'error' && context.selectedEntry.value?.relativePath === relativePath) {
+    message.error(String(event.payload.error || 'ONLYOFFICE 自动回传失败'))
+  }
+}
+
+function handleWorkspaceSessionRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopWorkspaceSessionRequestDetail>).detail
+  if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
+  void assistantPanelRef.value?.openSession(detail.sessionId)
+}
+
+function updateSplitRatioFromClientX(clientX: number) {
+  const bounds = workbenchRootRef.value?.getBoundingClientRect()
+  if (!bounds) return
+  const availableWidth = bounds.width - SPLIT_DIVIDER_WIDTH
+  if (availableWidth <= 0) return
+  const nextRatio = (clientX - bounds.left) / availableWidth
+  splitRatio.value = clampSplitRatio(nextRatio)
+}
+
+function stopSplitResize() {
+  if (!isDraggingSplit.value) return
+  isDraggingSplit.value = false
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  window.removeEventListener('mousemove', handleSplitResizeMove)
+  window.removeEventListener('mouseup', stopSplitResize)
+}
+
+function handleSplitResizeMove(event: MouseEvent) {
+  if (!isDraggingSplit.value) return
+  event.preventDefault()
+  updateSplitRatioFromClientX(event.clientX)
+}
+
+function startSplitResize(event: MouseEvent) {
+  if (!showSplitDivider.value) return
+  event.preventDefault()
+  isDraggingSplit.value = true
+  updateSplitRatioFromClientX(event.clientX)
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', handleSplitResizeMove)
+  window.addEventListener('mouseup', stopSplitResize)
+}
+
+useDesktopTitlebarActions(() => {
+  if (!workspace.value) return []
+  return [
+    {
+      id: 'workspace-mode-chat',
+      label: '对话',
+      emphasis: activeMode.value === 'chat' ? 'primary' : 'default',
+      onClick: () => {
+        void navigateToMode('chat')
+      },
+    },
+    {
+      id: 'workspace-mode-split',
+      label: '协作',
+      emphasis: activeMode.value === 'split' ? 'primary' : 'default',
+      onClick: () => {
+        void navigateToMode('split')
+      },
+    },
+    {
+      id: 'workspace-mode-file',
+      label: '文件',
+      emphasis: activeMode.value === 'file' ? 'primary' : 'default',
+      onClick: () => {
+        void navigateToMode('file')
+      },
+    },
+  ]
+})
+
+watch(activeMode, (mode) => {
+  syncLayoutSidebar(mode)
+}, { immediate: true })
+
+watch(
+  () => context.workspaceState.value?.workbenchSplitRatio,
+  (value) => {
+    if (isDraggingSplit.value) return
+    syncSplitRatio(value)
+  },
+  { immediate: true },
+)
+
+watch(workbenchWidth, () => {
+  if (!isDraggingSplit.value) {
+    splitRatio.value = clampSplitRatio(splitRatio.value)
+  }
+})
+
+watch(splitRatio, (value) => {
+  const storedRatio = context.workspaceState.value?.workbenchSplitRatio
+  if (typeof storedRatio === 'number' && Math.abs(storedRatio - value) < 0.001) {
+    return
+  }
+  context.persistWorkspaceState({ workbenchSplitRatio: value })
+})
+
+onMounted(() => {
+  syncWorkbenchWidth()
+  if (workbenchRootRef.value && 'ResizeObserver' in window) {
+    resizeObserver = new window.ResizeObserver(() => {
+      syncWorkbenchWidth()
+    })
+    resizeObserver.observe(workbenchRootRef.value)
+  }
+
+  unsubscribeCloud = desktopApi.cloud.onEvent(handleCloudEvent)
+  unregisterCommands = desktopCommands.registerCommands([
+    {
+      id: 'workspace.focus-composer',
+      title: '聚焦协作输入框',
+      description: '将焦点切到当前工作区协作输入区',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Shift+L',
+      when: () => showAssistantPane.value && Boolean(assistantPanelRef.value),
+      run: () => {
+        assistantPanelRef.value?.focusComposer()
+      },
+    },
+    {
+      id: 'workspace.send-message',
+      title: '发送当前消息',
+      description: '发送当前协作区输入内容',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Enter',
+      when: (executionContext) =>
+        showAssistantPane.value
+        && Boolean(assistantPanelRef.value)
+        && isAssistantContext(executionContext.event?.target),
+      run: async () => {
+        await assistantPanelRef.value?.submitCurrentMessage()
+      },
+    },
+    {
+      id: 'workspace.start-session',
+      title: '开始新任务',
+      description: '创建或切换到新的任务',
+      scope: 'workspace',
+      when: (executionContext) =>
+        showAssistantPane.value
+        && Boolean(assistantPanelRef.value)
+        && isAssistantContext(executionContext.event?.target),
+      run: async () => {
+        await assistantPanelRef.value?.startNewSession()
+      },
+    },
+    {
+      id: 'workspace.refresh-collaborate-view',
+      title: '刷新协作区',
+      description: '刷新当前协作区任务和消息状态',
+      scope: 'workspace',
+      defaultShortcut: 'F5',
+      when: (executionContext) =>
+        !executionContext.isTextInput
+        && showAssistantPane.value
+        && Boolean(assistantPanelRef.value)
+        && isAssistantContext(executionContext.event?.target),
+      run: async () => {
+        await assistantPanelRef.value?.refresh()
+      },
+    },
+    {
+      id: 'workspace.focus-file-tree',
+      title: '聚焦文件树',
+      description: '将焦点切到当前工作区文件树',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Shift+E',
+      when: () => showFilePane.value && Boolean(fileTreeRef.value?.focusTree),
+      run: () => {
+        focusFileTree()
+      },
+    },
+    {
+      id: 'workspace.refresh-files-view',
+      title: '刷新文件视图',
+      description: '刷新当前工作区文件树和预览状态',
+      scope: 'workspace',
+      defaultShortcut: 'F5',
+      when: (executionContext) =>
+        !executionContext.isTextInput
+        && showFilePane.value
+        && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
+      run: async () => {
+        await fileTreeRef.value?.refresh()
+      },
+    },
+    {
+      id: 'workspace.new-file',
+      title: '新建文件',
+      description: '在当前远程目录下创建文件',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Alt+N',
+      when: (executionContext) =>
+        !executionContext.isTextInput
+        && showFilePane.value
+        && context.isRemoteWorkspace.value
+        && typeof fileTreeRef.value?.startCreateFile === 'function'
+        && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
+      run: () => {
+        createRemoteFile()
+      },
+    },
+    {
+      id: 'workspace.new-folder',
+      title: '新建目录',
+      description: '在当前远程目录下创建目录',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+Alt+Shift+N',
+      when: (executionContext) =>
+        !executionContext.isTextInput
+        && showFilePane.value
+        && context.isRemoteWorkspace.value
+        && typeof fileTreeRef.value?.startCreateDir === 'function'
+        && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
+      run: () => {
+        createRemoteDirectory()
+      },
+    },
+    {
+      id: 'workspace.rename-selection',
+      title: '重命名选中项',
+      description: '重命名当前远程文件树选中项',
+      scope: 'workspace',
+      defaultShortcut: 'F2',
+      when: (executionContext) =>
+        !executionContext.isTextInput
+        && showFilePane.value
+        && context.isRemoteWorkspace.value
+        && Boolean(context.selectedEntry.value)
+        && typeof fileTreeRef.value?.startRenameSelected === 'function'
+        && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
+      run: () => {
+        renameSelectedEntry()
+      },
+    },
+    {
+      id: 'workspace.delete-selection',
+      title: '删除选中项',
+      description: '删除当前远程文件树选中项',
+      scope: 'workspace',
+      defaultShortcut: 'Delete',
+      when: (executionContext) =>
+        !executionContext.isTextInput
+        && showFilePane.value
+        && context.isRemoteWorkspace.value
+        && Boolean(context.selectedEntry.value)
+        && typeof fileTreeRef.value?.deleteSelected === 'function'
+        && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
+      run: () => {
+        deleteSelectedEntry()
+      },
+    },
+  ])
+
+  window.addEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
+})
+
+onBeforeUnmount(() => {
+  stopSplitResize()
+  restoreLayoutSidebar()
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  unsubscribeCloud?.()
+  unsubscribeCloud = null
+  unregisterCommands?.()
+  unregisterCommands = null
+  window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
+})
+</script>
+
+<template>
+  <div
+    v-if="workspace"
+    ref="workbenchRootRef"
+    class="desktop-workbench relative flex h-full min-h-0 min-w-0 overflow-hidden"
+  >
+    <Transition name="desktop-pane-assistant" appear>
+      <section
+        v-if="showAssistantPane"
+        key="assistant-pane"
+        class="desktop-workbench-pane desktop-workbench-pane--assistant min-h-0 min-w-0 overflow-hidden"
+        :style="assistantPaneStyle"
+      >
+        <DesktopRemoteAssistantPanel
+          v-if="context.isRemoteWorkspace.value"
+          ref="assistantPanelRef"
+          class="h-full min-h-0"
+          :workspace="workspace"
+          :current-entry="context.selectedEntry.value"
+          :initial-session-id="context.workspaceState.value?.lastSessionId || null"
+          :initial-model-full-name="context.workspaceState.value?.preferredRemoteModel || null"
+          @open-file="openFileFromCollaborate"
+          @model-changed="updateRemoteModel"
+          @session-changed="context.setLastSessionId"
+        />
+
+        <DesktopAssistantPanel
+          v-else
+          ref="assistantPanelRef"
+          class="h-full min-h-0"
+          :workspace="workspace"
+          :current-entry="context.selectedEntry.value"
+          :initial-session-id="context.workspaceState.value?.lastSessionId || null"
+          @open-file="openFileFromCollaborate"
+          @session-changed="context.setLastSessionId"
+        />
+      </section>
+    </Transition>
+
+    <Transition name="desktop-divider" appear>
+      <button
+        v-if="showSplitDivider"
+        type="button"
+        class="desktop-workbench-divider shrink-0"
+        :class="{ 'is-dragging': isDraggingSplit }"
+        aria-label="调整协作与文件面板宽度"
+        title="拖动调整协作与文件面板宽度"
+        @mousedown="startSplitResize"
+      />
+    </Transition>
+
+    <Transition :name="isCompactSplit ? 'desktop-pane-file-drawer' : 'desktop-pane-file'" appear>
+      <section
+        v-if="showFilePane"
+        key="file-pane"
+        ref="filePaneRootRef"
+        class="desktop-workbench-pane desktop-workbench-pane--file min-h-0 overflow-hidden"
+        :class="filePaneRootClass"
+        :style="filePaneStyle"
+      >
+        <div :class="filePaneSurfaceClass">
+          <div
+            v-if="context.isRemoteWorkspace.value"
+            class="grid h-full min-h-0 min-w-0 flex-1 gap-1.5"
+            :class="fileGridColumnsClass"
+          >
+            <DesktopRemoteFileTree
+              ref="fileTreeRef"
+              :instance-id="workspace.remoteInstanceId || ''"
+              :selected-path="context.selectedPath.value"
+              :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+              @selected="handleSelected"
+            />
+            <DesktopRemotePreviewPane
+              :instance-id="workspace.remoteInstanceId || ''"
+              :entry="context.selectedEntry.value"
+              :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+              :office-sync-state="selectedOfficeSyncState"
+              :on-open-office-document="reopenSelectedOfficeDocument"
+              :on-refresh-files="refreshRemoteFiles"
+              :on-create-directory="createRemoteDirectory"
+              :on-upload-files="uploadRemoteFiles"
+              @saved="handlePreviewSaved"
+            />
+          </div>
+
+          <div
+            v-else-if="adapter"
+            class="grid h-full min-h-0 min-w-0 flex-1 gap-1.5"
+            :class="fileGridColumnsClass"
+          >
+            <DesktopFileTree
+              ref="fileTreeRef"
+              :adapter="adapter"
+              :selected-path="context.selectedPath.value"
+              :expanded-paths="context.activeExpandedPaths.value"
+              @selected="handleSelected"
+              @expanded-change="context.updateExpandedKeys"
+            />
+            <DesktopPreviewPane
+              :adapter="adapter"
+              :entry="context.selectedEntry.value"
+              :workspace-state="context.workspaceState.value"
+              :confirm-before-discarding="context.settings.value?.workspace.confirmBeforeDiscardingChanges"
+              @saved="handlePreviewSaved"
+              @state-change="context.updatePreviewState"
+              @active-path-change="context.updateSelectedFile"
+            />
+          </div>
+        </div>
+      </section>
+    </Transition>
+  </div>
+</template>
+
+<style scoped>
+.desktop-workbench-pane {
+  will-change: transform, opacity;
+}
+
+.desktop-workbench-pane--assistant {
+  transform-origin: left center;
+}
+
+.desktop-workbench-pane--file {
+  transform-origin: right center;
+}
+
+.desktop-workbench-divider {
+  position: relative;
+  width: 10px;
+  min-width: 10px;
+  cursor: col-resize;
+  background: transparent;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.desktop-workbench-divider::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  bottom: 16px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--desktop-border);
+}
+
+.desktop-workbench-divider::after {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 50%;
+  width: 5px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background 160ms ease;
+}
+
+.desktop-workbench-divider:hover::after,
+.desktop-workbench-divider.is-dragging::after {
+  background: var(--desktop-highlight);
+}
+
+.desktop-pane-assistant-enter-active,
+.desktop-pane-assistant-leave-active,
+.desktop-pane-file-enter-active,
+.desktop-pane-file-leave-active,
+.desktop-pane-file-drawer-enter-active,
+.desktop-pane-file-drawer-leave-active,
+.desktop-divider-enter-active,
+.desktop-divider-leave-active {
+  transition:
+    opacity 220ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.desktop-pane-assistant-enter-from,
+.desktop-pane-assistant-leave-to {
+  opacity: 0;
+  transform: translateX(-28px) scale(0.992);
+}
+
+.desktop-pane-file-enter-from,
+.desktop-pane-file-leave-to {
+  opacity: 0;
+  transform: translateX(48px) scale(0.992);
+}
+
+.desktop-pane-file-drawer-enter-from,
+.desktop-pane-file-drawer-leave-to {
+  opacity: 0;
+  transform: translateX(88px) scale(0.988);
+}
+
+.desktop-divider-enter-from,
+.desktop-divider-leave-to {
+  opacity: 0;
+  transform: scaleY(0.62);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-pane-assistant-enter-active,
+  .desktop-pane-assistant-leave-active,
+  .desktop-pane-file-enter-active,
+  .desktop-pane-file-leave-active,
+  .desktop-pane-file-drawer-enter-active,
+  .desktop-pane-file-drawer-leave-active,
+  .desktop-divider-enter-active,
+  .desktop-divider-leave-active {
+    transition: none;
+  }
+}
+</style>
