@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatAttachment(BaseModel):
@@ -20,7 +20,10 @@ class ChatSendRequest(BaseModel):
     message: str
     session_key: str | None = None
     model: str | None = None
-    attachments: list[ChatAttachment] = []
+    thinking: str | None = None
+    reasoning_level: Literal["on", "off", "stream"] | None = None
+    verbose_level: Literal["off", "on", "full"] | None = None
+    attachments: list[ChatAttachment] = Field(default_factory=list)
 
     @field_validator("attachments")
     @classmethod
@@ -48,7 +51,7 @@ class ChatMessageResponse(BaseModel):
     run_id: str | None = None
     parent_message_id: uuid.UUID | None = None
     created_at: datetime
-    attachments: list[ChatAttachment] = []
+    attachments: list[ChatAttachment] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 

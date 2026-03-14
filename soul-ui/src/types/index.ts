@@ -650,6 +650,10 @@ export interface ChatSendRequest {
   instance_id: string
   message: string
   session_key?: string
+  model?: string
+  thinking?: string
+  reasoning_level?: 'on' | 'off' | 'stream'
+  verbose_level?: 'off' | 'on' | 'full'
   attachments?: ChatAttachment[]
 }
 
@@ -680,6 +684,49 @@ export interface ChatSessionResponse {
   first_message: string | null
   title: string | null
   total_tokens: number
+}
+
+export interface ChatStatusEventPayload {
+  instanceId?: string
+  sessionKey?: string
+  runId?: string | null
+  phase: string
+  source?: string | null
+  rawPhase?: string | null
+  message?: string | null
+  toolName?: string | null
+  isError?: boolean | null
+  seq?: number | null
+  ts?: number | null
+}
+
+export interface ChatToolEventPayload {
+  instanceId?: string
+  sessionKey?: string
+  runId?: string | null
+  toolCallId: string
+  toolName?: string | null
+  phase: string
+  isError?: boolean | null
+  args?: unknown
+  argsSummary?: string | null
+  result?: unknown
+  partialResult?: unknown
+  resultSummary?: string | null
+  meta?: Record<string, unknown> | null
+  seq?: number | null
+  ts?: number | null
+}
+
+export interface ChatReasoningEventPayload {
+  instanceId?: string
+  sessionKey?: string
+  runId?: string | null
+  phase: string
+  text?: string | null
+  delta?: string | null
+  seq?: number | null
+  ts?: number | null
 }
 
 // Sync
