@@ -9,6 +9,7 @@
  * api.logger, api.pluginConfig, api.registerService(), etc.
  */
 import { BridgeService, PluginConfig } from './bridge-service.js';
+import { normalizeTokenUsage } from './token-usage.js';
 import { Logger } from './ws-client.js';
 
 export interface PluginAPI {
@@ -109,8 +110,19 @@ function createPlugin() {
           try {
             const e = event as Record<string, unknown>;
             const c = ctx as Record<string, unknown>;
-            const usage = e.usage as Record<string, number> | undefined;
+            const usage = e.usage as Record<string, unknown> | undefined;
             if (!usage) return;
+            const normalizedUsage = normalizeTokenUsage(usage);
+
+            if (
+              normalizedUsage.inputTokens === 0 &&
+              normalizedUsage.outputTokens === 0 &&
+              Object.keys(usage).length > 0
+            ) {
+              logger.warn(
+                `[soul-bridge] llm_output usage parsed as zero; keys=${Object.keys(usage).join(',')}`,
+              );
+            }
 
             const frame = {
               type: 'event',
@@ -121,13 +133,7 @@ function createPlugin() {
                 sessionKey: c.sessionKey ?? 'default',
                 provider: e.provider ?? null,
                 model: e.model ?? null,
-                usage: {
-                  inputTokens: usage.input_tokens ?? usage.input ?? 0,
-                  outputTokens: usage.output_tokens ?? usage.output ?? 0,
-                  cacheReadTokens: usage.cache_read_input_tokens ?? usage.cacheRead ?? 0,
-                  cacheWriteTokens: usage.cache_creation_input_tokens ?? usage.cacheWrite ?? 0,
-                  totalTokens: usage.total_tokens ?? usage.total ?? 0,
-                },
+                usage: normalizedUsage,
               },
             };
 

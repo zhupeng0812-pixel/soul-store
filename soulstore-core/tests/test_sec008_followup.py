@@ -67,6 +67,40 @@ async def test_token_usage_zero_tokens_skipped():
     # If it tried to call async_session() with a bad instance_id, it would raise
 
 
+@pytest.mark.asyncio
+async def test_token_usage_parses_prompt_completion_aliases(monkeypatch):
+    """promptTokens/completionTokens aliases should also be accepted."""
+    recorded_calls: list[dict] = []
+
+    fake_db = AsyncMock()
+    fake_session_ctx = AsyncMock()
+    fake_session_ctx.__aenter__ = AsyncMock(return_value=fake_db)
+    fake_session_ctx.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(handler, "async_session", lambda: fake_session_ctx)
+
+    async def fake_resolve(*a, **kw):
+        return uuid.uuid4(), uuid.uuid4()
+
+    monkeypatch.setattr(handler.quota_svc, "resolve_chat_owner", fake_resolve)
+
+    async def fake_record(db, **kwargs):
+        recorded_calls.append(kwargs)
+
+    monkeypatch.setattr(handler, "record_token_usage", fake_record)
+
+    await handler._handle_token_usage(str(uuid.uuid4()), {
+        "runId": "run-alias",
+        "sessionKey": "test-session",
+        "provider": "dashscope",
+        "model": "glm-5",
+        "usage": {"promptTokens": 321, "completionTokens": 123},
+    })
+
+    assert len(recorded_calls) == 1
+    assert recorded_calls[0]["prompt_tokens"] == 321
+    assert recorded_calls[0]["completion_tokens"] == 123
+
+
 # ---------------------------------------------------------------------------
 # Modification 2: _finalize_agent_run uses bridge_llm_hook source_type
 # ---------------------------------------------------------------------------

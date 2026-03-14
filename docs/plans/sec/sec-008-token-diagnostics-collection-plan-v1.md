@@ -2,7 +2,7 @@
 id: sec-008-s1
 title: OpenClaw Token Diagnostics 采集落地补充计划
 type: plan
-status: resolved
+status: active
 track: sec
 owner: damon
 created: 2026-03-13
@@ -497,13 +497,13 @@ OpenClaw gateway 暴露 HTTP API（默认端口 18789），可能提供 session 
 3. **方案 F**（最可靠但工作量大）：API 代理拦截
 4. **方案 G**（长期方案）：等待上游支持
 
-## 12. 方案 E 实施结果（2026-03-14 — 最终解决方案）
+## 12. bridge llm_output hook 实施结果（2026-03-14）
 
 ### 原理
 
 利用 OpenClaw plugin SDK 的 `llm_output` hook，在每次 LLM 调用完成后获取 usage 数据，通过 bridge WebSocket 直接上报给 Core。
 
-`llm_output` hook 在 **所有代码路径**（包括 CLI、bridge/gateway agent、channel reply）中触发，解决了 `model.usage` 诊断事件仅限 channel reply 的限制。
+`llm_output` hook 在部分 provider 路径上可以工作，能够绕过 `model.usage` 诊断事件仅限 channel reply 的限制。
 
 ### 实现变更
 
@@ -546,12 +546,57 @@ Plugin → Core bridge WebSocket:
 | 1 | step-3.5-flash | 12,079 | 73 | sec008-test | bridge_llm_hook |
 | 2 | step-3.5-flash | 12,081 | 207 | sec008-test-2 | bridge_llm_hook |
 
-### 优势
+### 2026-03-14 晚间补充验证：方案存在 provider 缺口
+
+在本地真实实例 `5780a0f2-d9cf-46f2-a5ea-022620a5383b` 上继续验证后，确认 `llm_output hook` 方案**不能作为统一正式口径**，因为它对 provider 存在明显缺口。
+
+#### 实测现象
+
+1. 同一实例默认模型切到 `dashscope/glm-5` 后，聊天成功，但 `/api/v1/token-usage/summary` 不再增长。
+2. 在同一实例上强制切换到 `deepseek/deepseek-chat` 后，再发消息，Token 账本立即恢复增长。
+3. OpenClaw 容器日志中，`dashscope/glm-5` 运行时未出现 `[soul-bridge] token.usage reported`，说明该 provider 路径下 `llm_output` hook 没有产出可用 usage 上报。
+4. 进一步直接检查容器内 session 文件：
+   - `dashscope/glm-5` assistant message 的原始 `usage` 为 `{input: 0, output: 0, totalTokens: 0}`
+   - `deepseek/deepseek-chat` assistant message 的原始 `usage` 为非零值，例如 `input: 8528, output: 1, totalTokens: 11921`
+
+#### 结论修正
+
+1. `llm_output hook` 不是“所有代码路径都稳定可用”的正式方案，它仍然依赖 OpenClaw 在对应 provider/runtime 路径里返回**显式且非零**的 usage。
+2. 对 `dashscope/glm-5` 这类当前返回 `usage=0` 的路径，Core 无法按照 sec-008 要求进行正式记账，因为需求已明确禁止用字符数或估算值替代真实 usage。
+3. 因此，`llm_output hook` 只能降级为：
+   - 对已验证 provider 的**兼容采集链路**
+   - 用于维持部分模型可见性的**临时 fallback**
+4. 它不能再被视为 sec-008 的“最终解决方案”。
+
+### 当前对代码的处理判断
+
+本轮本地修复中，以下部分值得保留：
+
+1. 插件侧对 `inputTokens/outputTokens/promptTokens/completionTokens/totalTokens` 等 usage 字段别名的兼容
+2. Core 侧对同类字段别名的宽松解析
+3. 对应回归测试
+
+原因：
+
+1. 这部分加固对 `deepseek/google/step` 等已验证 provider 是真实增益
+2. 它修复的是“字段别名解析不全”的实现缺口
+3. 它**不能解决** `dashscope/glm-5` 的零 usage 问题，但也不会引入新的记账风险
+
+### 对后续方案选型的影响
+
+1. 需要把 `llm_output hook` 从主方案降级为兼容链路
+2. 下一轮优先考虑**不依赖 OpenClaw 当前 provider usage 透出质量**的方案
+3. 更值得继续推进的方向仍是：
+   - Gateway / session store 查询真实 usage
+   - LLM API 代理拦截响应中的 usage
+   - 请求 OpenClaw 上游修复 provider 路径中的 usage 暴露
+
+### 优势（仅限兼容链路场景）
 
 1. **零额外基础设施**：不需要 OTel Collector、protobuf 依赖、npm 安装步骤
 2. **复用已有通道**：通过 bridge WebSocket 传输，无需新的网络连接或端口
 3. **实时性高**：LLM 调用完成后立即上报，无 OTLP export 批次延迟
-4. **全路径覆盖**：`llm_output` hook 在所有 agent 执行路径中触发
+4. **对部分 provider 已经可用**：在 `deepseek/google/step` 等已验证路径上可以产出真实 usage
 
 ## 11. 不在本计划范围内
 

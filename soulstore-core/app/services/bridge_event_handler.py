@@ -58,6 +58,18 @@ def _truncate_text(text: str, limit: int) -> str:
     return f"{stripped[:limit]}... ({len(stripped)} chars)"
 
 
+def _usage_token_value(usage: dict, *keys: str) -> int:
+    for key in keys:
+        value = usage.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            return max(int(value), 0)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def _iter_message_content(payload: dict):
     message = payload.get("message", {}) or {}
     content = message.get("content", [])
@@ -614,9 +626,33 @@ async def _handle_agent_assistant(instance_id: str, payload: dict) -> None:
 async def _handle_token_usage(instance_id: str, payload: dict) -> None:
     """Handle token.usage event from soul-bridge llm_output hook (SEC-008)."""
     usage = payload.get("usage") or {}
-    prompt = int(usage.get("inputTokens") or 0)
-    completion = int(usage.get("outputTokens") or 0)
+    prompt = _usage_token_value(
+        usage,
+        "inputTokens",
+        "promptTokens",
+        "input_tokens",
+        "prompt_tokens",
+        "input",
+        "prompt",
+    )
+    completion = _usage_token_value(
+        usage,
+        "outputTokens",
+        "completionTokens",
+        "output_tokens",
+        "completion_tokens",
+        "output",
+        "completion",
+    )
     if prompt == 0 and completion == 0:
+        if usage:
+            logger.warning(
+                "[event-handler] token.usage skipped due to zero parsed tokens "
+                "instance=%s run=%s keys=%s",
+                instance_id,
+                payload.get("runId"),
+                ",".join(sorted(str(key) for key in usage.keys())),
+            )
         return
 
     session_key = _normalize_session_key(payload.get("sessionKey", "default"))
