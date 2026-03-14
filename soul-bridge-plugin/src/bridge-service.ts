@@ -5,7 +5,7 @@
  *   Core  --[req]--> bridgeClient --> gatewayClient --> Gateway
  *   Core <--[res/event]-- bridgeClient <-- gatewayClient <-- Gateway
  */
-import { createHash } from 'node:crypto';
+import { GatewayWsClient } from './gateway-ws-client.js';
 import { WsClient, Logger, RetryConfig } from './ws-client.js';
 
 export interface BridgeConfig {
@@ -35,9 +35,31 @@ export interface BridgeServiceOptions {
   version?: string;
 }
 
+interface RelayClient {
+  start: () => void;
+  stop: () => void;
+  isReady: () => boolean;
+  send: (data: unknown) => boolean;
+}
+
+const ALLOWED_GATEWAY_CLIENT_IDS = new Set([
+  'webchat-ui',
+  'openclaw-control-ui',
+  'webchat',
+  'cli',
+  'gateway-client',
+  'openclaw-macos',
+  'openclaw-ios',
+  'openclaw-android',
+  'node-host',
+  'test',
+  'fingerprint',
+  'openclaw-probe',
+]);
+
 export class BridgeService {
-  private bridgeClient: WsClient | null = null;
-  private gatewayClient: WsClient | null = null;
+  private bridgeClient: RelayClient | null = null;
+  private gatewayClient: RelayClient | null = null;
   private stopped = true;
 
   constructor(private options: BridgeServiceOptions) {}
@@ -61,13 +83,20 @@ export class BridgeService {
       logger,
     });
 
-    this.gatewayClient = new WsClient({
+    this.gatewayClient = new GatewayWsClient({
       name: 'gateway',
       url: config.gateway.url,
       token: config.gateway.token,
       headers: { 'X-Bridge-Version': version },
       retry: config.retry,
-      buildConnect: () => this.buildGatewayConnectFrame(config, version),
+      protocol: 3,
+      clientId: this.resolveGatewayClientId(config.gateway.clientId),
+      clientMode: config.gateway.clientMode ?? 'backend',
+      clientDisplayName: 'soul-bridge',
+      version,
+      role: 'operator',
+      scopes: ['operator.read', 'operator.write', 'operator.admin'],
+      caps: ['tool-events'],
       onMessage: (data) => this.handleGatewayMessage(data),
       onReady: () => logger?.info(`gateway connected: ${config.gateway.url}`),
       onClose: () => logger?.warn('gateway disconnected'),
@@ -75,7 +104,7 @@ export class BridgeService {
     });
 
     this.bridgeClient.start();
-    this.gatewayClient.start();
+    this.gatewayClient?.start();
   }
 
   stop(): void {
@@ -182,31 +211,12 @@ export class BridgeService {
     };
   }
 
-  private buildGatewayConnectFrame(config: PluginConfig, version: string) {
-    const params: Record<string, unknown> = {
-      minProtocol: 3,
-      maxProtocol: 3,
-      client: {
-        id: 'cli',
-        version,
-        platform: process.platform,
-        mode: config.gateway.clientMode ?? 'backend',
-        displayName: 'soul-bridge',
-      },
-      role: 'operator',
-      scopes: ['operator.admin'],
-      caps: ['tool-events'],
-    };
-
-    if (config.gateway.token) {
-      params.auth = { token: config.gateway.token };
+  private resolveGatewayClientId(configuredClientId: string): string {
+    const normalized = configuredClientId.trim();
+    if (ALLOWED_GATEWAY_CLIENT_IDS.has(normalized)) {
+      return normalized;
     }
-
-    return {
-      type: 'req' as const,
-      id: 'connect',
-      method: 'connect' as const,
-      params,
-    };
+    return 'gateway-client';
   }
+
 }

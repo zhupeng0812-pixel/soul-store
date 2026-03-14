@@ -507,21 +507,29 @@ async def update_openclaw_channel_settings(
     was_running = instance.deploy_status in deploy_service.RUNNING_DEPLOY_STATUSES
     instance = await oc_svc.update_channel_settings(db, instance, body.model_dump())
     bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
-    _, _, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
+    mode, generated_config, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
         db,
         instance,
         bridge_ws_url,
     )
+    seed_runtime_env = None
+    if mode == "manual":
+        seed_runtime_env = deploy_service.update_manual_secret_env(
+            instance,
+            effective_config,
+            generated_config,
+        )
     instance.openclaw_config = deploy_service.build_redacted_config_view(
         instance,
         effective_config,
-        config_svc.get_config_mode(instance),
+        mode,
     )
 
     remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
         db,
         instance,
         effective_config,
+        seed_runtime_env=seed_runtime_env,
     )
     runtime_applied = False
     runtime_apply_action: str | None = None
@@ -604,11 +612,19 @@ async def update_openclaw_json_config(
     generated_config_view = deploy_service.build_redacted_config_view(instance, generated_config, "generated")
     effective_config_view = deploy_service.build_redacted_config_view(instance, effective_config, mode)
     instance.openclaw_config = effective_config_view
+    seed_runtime_env = None
+    if mode == "manual":
+        seed_runtime_env = deploy_service.update_manual_secret_env(
+            instance,
+            effective_config,
+            generated_config,
+        )
 
     remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
         db,
         instance,
         effective_config,
+        seed_runtime_env=seed_runtime_env,
     )
     runtime_applied = False
     runtime_apply_action: str | None = None

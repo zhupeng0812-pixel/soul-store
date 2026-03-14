@@ -1,5 +1,6 @@
 """OpenClaw 实例管理服务 —— Shell 子类的专属业务逻辑。"""
 
+from copy import deepcopy
 import secrets
 import uuid
 
@@ -202,7 +203,7 @@ async def patch_openclaw_instance(
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
     if "browser_enabled" in fields_set and data.browser_enabled is not None:
-        provision = instance.provision or {}
+        provision = deepcopy(instance.provision or {})
         settings = provision.setdefault("openclaw_settings", {})
         agent_defaults = settings.setdefault("agent_defaults", {})
         agent_defaults["browser_enabled"] = data.browser_enabled

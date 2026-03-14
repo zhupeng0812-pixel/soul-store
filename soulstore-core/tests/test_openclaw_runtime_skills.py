@@ -383,9 +383,16 @@ async def test_update_instance_runtime_skill_enables_local_skill(
                 stderr="",
                 duration_ms=5,
             )
+        if "runtime.env" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout="",
+                stderr="",
+                duration_ms=5,
+            )
         raise AssertionError(f"unexpected command: {command}")
 
-    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config):
+    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config, **kwargs):
         captured["config"] = config
         return "/opt/soulstore/instances/runtime/config/openclaw.json", None
 

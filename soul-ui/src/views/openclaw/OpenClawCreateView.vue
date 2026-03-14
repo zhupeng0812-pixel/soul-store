@@ -277,7 +277,11 @@ function moveSelectedModel(index: number, direction: 'up' | 'down') {
   const list = [...fallbackIds.value]
   const targetIdx = direction === 'up' ? index - 1 : index + 1
   if (targetIdx < 0 || targetIdx >= list.length) return
-  ;[list[index], list[targetIdx]] = [list[targetIdx], list[index]]
+  const current = list[index]
+  const target = list[targetIdx]
+  if (current == null || target == null) return
+  list[index] = target
+  list[targetIdx] = current
   selectedModelIds.value = [defaultModelId.value, ...list]
 }
 

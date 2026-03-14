@@ -28,6 +28,7 @@ def _make_instance(**kwargs):
         "bridge_connected": True,
         "health": {},
         "ecs_id": uuid.uuid4(),
+        "provision": {},
     }
     defaults.update(kwargs)
     return SimpleNamespace(**defaults)
@@ -127,6 +128,66 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     assert runtime_config["channels"]["feishu"]["accounts"]["main"]["appSecret"] == "${OPENCLAW_FEISHU_MAIN_APP_SECRET}"
     assert runtime_config["channels"]["discord"]["token"] == "${OPENCLAW_DISCORD_TOKEN}"
     assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["clientSecret"] == "${OPENCLAW_DINGTALK_CLIENT_SECRET}"
+
+
+def test_build_runtime_config_artifacts_manual_mode_reuses_saved_placeholder_env():
+    instance = _make_instance(
+        provision={
+            "openclaw_settings": {
+                "manual_secret_env": {
+                    "STEP_3_5_FLASH_API_KEY": "step-secret",
+                    "VERTEX_API_KEY": "vertex-secret",
+                }
+            }
+        }
+    )
+    config = {
+        "models": {
+            "providers": {
+                "step-3.5-flash": {"apiKey": "${STEP_3_5_FLASH_API_KEY}"},
+                "vertex": {"apiKey": "${VERTEX_API_KEY}"},
+            }
+        }
+    }
+
+    runtime_config, runtime_env = deploy_service._build_runtime_config_artifacts(
+        instance,
+        config,
+        "manual",
+    )
+
+    assert runtime_env["STEP_3_5_FLASH_API_KEY"] == "step-secret"
+    assert runtime_env["VERTEX_API_KEY"] == "vertex-secret"
+    assert runtime_config["models"]["providers"]["step-3.5-flash"]["apiKey"] == "${STEP_3_5_FLASH_API_KEY}"
+    assert runtime_config["models"]["providers"]["vertex"]["apiKey"] == "${VERTEX_API_KEY}"
+
+
+def test_update_manual_secret_env_backfills_from_generated_config():
+    instance = _make_instance()
+    generated_config = {
+        "models": {
+            "providers": {
+                "step-3.5-flash": {"apiKey": "step-secret"},
+                "vertex": {"apiKey": "vertex-secret"},
+            }
+        }
+    }
+    manual_config = {
+        "models": {
+            "providers": {
+                "step-3.5-flash": {"apiKey": "${STEP_3_5_FLASH_API_KEY}"},
+                "vertex": {"apiKey": "${VERTEX_API_KEY}"},
+            }
+        }
+    }
+
+    manual_env = deploy_service.update_manual_secret_env(instance, manual_config, generated_config)
+
+    assert manual_env == {
+        "STEP_3_5_FLASH_API_KEY": "step-secret",
+        "VERTEX_API_KEY": "vertex-secret",
+    }
+    assert config_svc.get_manual_secret_env(instance) == manual_env
 
 
 @pytest.mark.asyncio
@@ -264,7 +325,7 @@ async def test_update_openclaw_json_config_returns_runtime_apply_fields(
         }
         return "generated", config, None, config
 
-    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config):
+    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config, **kwargs):
         return f"/opt/soulstore/instances/{instance.id}/config/openclaw.json", None
 
     async def fake_apply_runtime_config_if_running(db, instance, *, was_running):
@@ -324,6 +385,35 @@ async def test_deploy_endpoint_queues_background_task(
         ).scalar_one()
         assert reloaded.deploy_status == "configuring"
         assert reloaded.health == {"status": "queued"}
+
+
+@pytest.mark.asyncio
+async def test_patch_browser_enabled_persists_into_generated_openclaw_config(
+    client_with_auth: AsyncClient,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    resp = await client_with_auth.patch(
+        f"/api/v1/shells/openclaw/{instance_id}",
+        json={"browser_enabled": True},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provision"]["openclaw_settings"]["agent_defaults"]["browser_enabled"] is True
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.provision["openclaw_settings"]["agent_defaults"]["browser_enabled"] is True
+
+        config = deploy_service.generate_openclaw_config(
+            reloaded,
+            "ws://core.example/api/v1/bridge/ws",
+            instance_models=None,
+        )
+
+    assert config["browser"]["enabled"] is True
 
 
 @pytest.mark.asyncio

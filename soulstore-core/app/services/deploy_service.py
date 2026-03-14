@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shlex
 import tempfile
 import uuid
@@ -83,6 +84,7 @@ BUILTIN_PROVIDER_ENV_VARS = {
 # 合法值: openai-completions, openai-responses, anthropic-messages,
 #         google-generative-ai, ollama, bedrock-converse-stream, github-copilot
 DEFAULT_CUSTOM_API = "openai-completions"
+ENV_PLACEHOLDER_RE = re.compile(r"^\$\{([A-Z0-9_]+)\}$")
 
 
 def _short_id(uid: uuid.UUID) -> str:
@@ -116,6 +118,66 @@ def _sidecar_host_port(uid: uuid.UUID) -> int:
 
 def _resolve_instance_image_ref(instance: OpenClawInstance) -> str:
     return instance.image.image_ref if instance.image and instance.image.image_ref else IMAGE
+
+
+def _extract_registry_host(image_ref: str) -> str | None:
+    ref = (image_ref or "").strip()
+    if not ref:
+        return None
+    first = ref.split("/", 1)[0]
+    if "." in first or ":" in first or first == "localhost":
+        return first
+    return None
+
+
+def _should_auto_login_registry(image_ref: str) -> bool:
+    from app.config import settings as app_settings
+
+    configured_host = app_settings.acr_openclaw_registry_host.strip()
+    if not configured_host:
+        return False
+    registry_host = _extract_registry_host(image_ref)
+    if registry_host != configured_host:
+        return False
+    return bool(
+        app_settings.acr_openclaw_registry_username.strip()
+        and app_settings.acr_openclaw_registry_password.strip()
+    )
+
+
+async def _ensure_registry_login_on_ecs(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    image_ref: str,
+) -> None:
+    from app.config import settings as app_settings
+
+    if not _should_auto_login_registry(image_ref):
+        return
+
+    registry_host = _extract_registry_host(image_ref)
+    if not registry_host:
+        return
+
+    username = app_settings.acr_openclaw_registry_username.strip()
+    password = app_settings.acr_openclaw_registry_password
+    quoted_host = shlex.quote(registry_host)
+    quoted_user = shlex.quote(username)
+    quoted_password = shlex.quote(password)
+
+    login_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"printf '%s' {quoted_password} | "
+        f"docker login {quoted_host} --username {quoted_user} --password-stdin"
+    )
+    result = await ssh_service.execute_command(
+        db,
+        ecs_id,
+        login_cmd,
+        timeout=60,
+    )
+    if result.exit_code != 0:
+        raise RuntimeError(f"docker login failed: {result.stderr[-300:]}")
 
 
 def _bridge_url_requires_external_access(url: str) -> bool:
@@ -209,6 +271,111 @@ def _provider_api_key_env_name(provider_name: str) -> str:
     return f"{_sanitize_env_name(provider_name)}_API_KEY"
 
 
+def _collect_env_placeholder_names(value: object) -> set[str]:
+    names: set[str] = set()
+
+    def visit(node: object) -> None:
+        if isinstance(node, dict):
+            for child in node.values():
+                visit(child)
+            return
+        if isinstance(node, list):
+            for child in node:
+                visit(child)
+            return
+        if not isinstance(node, str):
+            return
+        match = ENV_PLACEHOLDER_RE.fullmatch(node.strip())
+        if match:
+            names.add(match.group(1))
+
+    visit(value)
+    return names
+
+
+def _merge_seed_runtime_env(
+    runtime_env: dict[str, str],
+    config: dict,
+    *seed_env_maps: dict[str, str] | None,
+) -> None:
+    placeholder_names = _collect_env_placeholder_names(config)
+    if not placeholder_names:
+        return
+
+    for seed_env in seed_env_maps:
+        if not isinstance(seed_env, dict):
+            continue
+        for env_name in placeholder_names:
+            if env_name in runtime_env:
+                continue
+            value = seed_env.get(env_name)
+            if isinstance(value, str) and value:
+                runtime_env[env_name] = value
+
+
+def _extract_runtime_secret_values(
+    runtime_config: dict,
+    runtime_env: dict[str, str],
+) -> None:
+    providers = runtime_config.get("models", {}).get("providers", {})
+    if isinstance(providers, dict):
+        for provider_name, provider_cfg in providers.items():
+            if not isinstance(provider_cfg, dict):
+                continue
+            api_key = provider_cfg.get("apiKey")
+            if not isinstance(api_key, str) or not api_key or api_key.startswith("${"):
+                continue
+            env_name = _provider_api_key_env_name(provider_name)
+            runtime_env[env_name] = api_key
+            provider_cfg["apiKey"] = _env_placeholder(env_name)
+
+    channels = runtime_config.get("channels", {})
+    if not isinstance(channels, dict):
+        return
+
+    feishu = channels.get("feishu")
+    if isinstance(feishu, dict):
+        accounts = feishu.get("accounts", {})
+        if isinstance(accounts, dict):
+            for account_name, account_cfg in accounts.items():
+                if not isinstance(account_cfg, dict):
+                    continue
+                suffix = _sanitize_env_name(account_name)
+                app_secret = account_cfg.get("appSecret")
+                if isinstance(app_secret, str) and app_secret and not app_secret.startswith("${"):
+                    env_name = f"OPENCLAW_FEISHU_{suffix}_APP_SECRET"
+                    runtime_env[env_name] = app_secret
+                    account_cfg["appSecret"] = _env_placeholder(env_name)
+                verification_token = account_cfg.get("verificationToken")
+                if isinstance(verification_token, str) and verification_token and not verification_token.startswith("${"):
+                    env_name = f"OPENCLAW_FEISHU_{suffix}_VERIFICATION_TOKEN"
+                    runtime_env[env_name] = verification_token
+                    account_cfg["verificationToken"] = _env_placeholder(env_name)
+                encrypt_key = account_cfg.get("encryptKey")
+                if isinstance(encrypt_key, str) and encrypt_key and not encrypt_key.startswith("${"):
+                    env_name = f"OPENCLAW_FEISHU_{suffix}_ENCRYPT_KEY"
+                    runtime_env[env_name] = encrypt_key
+                    account_cfg["encryptKey"] = _env_placeholder(env_name)
+
+    discord = channels.get("discord")
+    if isinstance(discord, dict):
+        token = discord.get("token")
+        if isinstance(token, str) and token and not token.startswith("${"):
+            runtime_env["OPENCLAW_DISCORD_TOKEN"] = token
+            discord["token"] = _env_placeholder("OPENCLAW_DISCORD_TOKEN")
+
+    dingtalk = channels.get(config_svc.DINGTALK_CONNECTOR_NAME)
+    if isinstance(dingtalk, dict):
+        client_secret = dingtalk.get("clientSecret")
+        if isinstance(client_secret, str) and client_secret and not client_secret.startswith("${"):
+            runtime_env["OPENCLAW_DINGTALK_CLIENT_SECRET"] = client_secret
+            dingtalk["clientSecret"] = _env_placeholder("OPENCLAW_DINGTALK_CLIENT_SECRET")
+        gateway_token_value = dingtalk.get("gatewayToken")
+        if isinstance(gateway_token_value, str) and gateway_token_value and not gateway_token_value.startswith("${"):
+            runtime_env.setdefault("OPENCLAW_GATEWAY_TOKEN", gateway_token_value)
+            dingtalk["gatewayToken"] = _env_placeholder("OPENCLAW_GATEWAY_TOKEN")
+
+
 def _set_nested_value(mapping: dict, path: tuple[str, ...], value: str) -> bool:
     current: object = mapping
     for key in path[:-1]:
@@ -228,6 +395,8 @@ def _build_runtime_config_artifacts(
     instance: OpenClawInstance,
     config: dict,
     mode: str,
+    *,
+    seed_runtime_env: dict[str, str] | None = None,
 ) -> tuple[dict, dict[str, str]]:
     """Return (runtime_config, runtime_env) for remote deployment."""
     runtime_config = deepcopy(config)
@@ -241,6 +410,13 @@ def _build_runtime_config_artifacts(
         runtime_env["SOULSTORE_BRIDGE_TOKEN"] = instance.bridge_token
 
     if mode != "generated":
+        _merge_seed_runtime_env(
+            runtime_env,
+            runtime_config,
+            config_svc.get_manual_secret_env(instance),
+            seed_runtime_env,
+        )
+        _extract_runtime_secret_values(runtime_config, runtime_env)
         return runtime_config, runtime_env
 
     if gateway_token:
@@ -262,63 +438,48 @@ def _build_runtime_config_artifacts(
             _env_placeholder("SOULSTORE_BRIDGE_TOKEN"),
         )
 
-    providers = runtime_config.get("models", {}).get("providers", {})
-    if isinstance(providers, dict):
-        for provider_name, provider_cfg in providers.items():
-            if not isinstance(provider_cfg, dict):
-                continue
-            api_key = provider_cfg.get("apiKey")
-            if not isinstance(api_key, str) or not api_key or api_key.startswith("${"):
-                continue
-            env_name = _provider_api_key_env_name(provider_name)
-            runtime_env[env_name] = api_key
-            provider_cfg["apiKey"] = _env_placeholder(env_name)
-
-    channels = runtime_config.get("channels", {})
-    if isinstance(channels, dict):
-        feishu = channels.get("feishu")
-        if isinstance(feishu, dict):
-            accounts = feishu.get("accounts", {})
-            if isinstance(accounts, dict):
-                for account_name, account_cfg in accounts.items():
-                    if not isinstance(account_cfg, dict):
-                        continue
-                    suffix = _sanitize_env_name(account_name)
-                    app_secret = account_cfg.get("appSecret")
-                    if isinstance(app_secret, str) and app_secret and not app_secret.startswith("${"):
-                        env_name = f"OPENCLAW_FEISHU_{suffix}_APP_SECRET"
-                        runtime_env[env_name] = app_secret
-                        account_cfg["appSecret"] = _env_placeholder(env_name)
-                    verification_token = account_cfg.get("verificationToken")
-                    if isinstance(verification_token, str) and verification_token and not verification_token.startswith("${"):
-                        env_name = f"OPENCLAW_FEISHU_{suffix}_VERIFICATION_TOKEN"
-                        runtime_env[env_name] = verification_token
-                        account_cfg["verificationToken"] = _env_placeholder(env_name)
-                    encrypt_key = account_cfg.get("encryptKey")
-                    if isinstance(encrypt_key, str) and encrypt_key and not encrypt_key.startswith("${"):
-                        env_name = f"OPENCLAW_FEISHU_{suffix}_ENCRYPT_KEY"
-                        runtime_env[env_name] = encrypt_key
-                        account_cfg["encryptKey"] = _env_placeholder(env_name)
-
-        discord = channels.get("discord")
-        if isinstance(discord, dict):
-            token = discord.get("token")
-            if isinstance(token, str) and token and not token.startswith("${"):
-                runtime_env["OPENCLAW_DISCORD_TOKEN"] = token
-                discord["token"] = _env_placeholder("OPENCLAW_DISCORD_TOKEN")
-
-        dingtalk = channels.get(config_svc.DINGTALK_CONNECTOR_NAME)
-        if isinstance(dingtalk, dict):
-            client_secret = dingtalk.get("clientSecret")
-            if isinstance(client_secret, str) and client_secret and not client_secret.startswith("${"):
-                runtime_env["OPENCLAW_DINGTALK_CLIENT_SECRET"] = client_secret
-                dingtalk["clientSecret"] = _env_placeholder("OPENCLAW_DINGTALK_CLIENT_SECRET")
-            gateway_token_value = dingtalk.get("gatewayToken")
-            if isinstance(gateway_token_value, str) and gateway_token_value and not gateway_token_value.startswith("${"):
-                runtime_env.setdefault("OPENCLAW_GATEWAY_TOKEN", gateway_token_value)
-                dingtalk["gatewayToken"] = _env_placeholder("OPENCLAW_GATEWAY_TOKEN")
+    _extract_runtime_secret_values(runtime_config, runtime_env)
 
     return runtime_config, runtime_env
+
+
+def derive_manual_secret_env(
+    instance: OpenClawInstance,
+    manual_config: dict | None,
+    generated_config: dict,
+) -> dict[str, str]:
+    if not isinstance(manual_config, dict):
+        return {}
+
+    placeholder_names = _collect_env_placeholder_names(manual_config)
+    if not placeholder_names:
+        return {}
+
+    _, generated_runtime_env = _build_runtime_config_artifacts(
+        instance,
+        generated_config,
+        "generated",
+    )
+    existing_manual_env = config_svc.get_manual_secret_env(instance)
+
+    manual_env: dict[str, str] = {}
+    for env_name in sorted(placeholder_names):
+        if env_name in {"OPENCLAW_GATEWAY_TOKEN", "SOULSTORE_BRIDGE_TOKEN"}:
+            continue
+        value = existing_manual_env.get(env_name) or generated_runtime_env.get(env_name)
+        if value:
+            manual_env[env_name] = value
+    return manual_env
+
+
+def update_manual_secret_env(
+    instance: OpenClawInstance,
+    manual_config: dict | None,
+    generated_config: dict,
+) -> dict[str, str]:
+    manual_env = derive_manual_secret_env(instance, manual_config, generated_config)
+    config_svc.save_manual_secret_env(instance, manual_env)
+    return manual_env
 
 
 def build_redacted_config_view(
@@ -362,6 +523,26 @@ def _render_env_file(env_values: dict[str, str]) -> str:
         else:
             lines.append(f"{key}={value}")
     return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _parse_env_file(content: str) -> dict[str, str]:
+    env_values: dict[str, str] = {}
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            try:
+                value = json.loads(value)
+            except Exception:
+                value = value[1:-1]
+        env_values[key] = value
+    return env_values
 
 
 def _flush_temp_file(handle) -> None:
@@ -962,13 +1143,19 @@ async def _write_instance_runtime_files_to_remote(
     mode: str,
     *,
     sidecar_env: dict[str, str] | None = None,
+    seed_runtime_env: dict[str, str] | None = None,
 ) -> tuple[str | None, str | None]:
     if not instance.ecs_id:
         return None, "instance has no ECS assigned"
 
     base_dir = await _resolve_base_dir(db, instance.ecs_id)
     paths = _instance_runtime_paths(base_dir, instance.id)
-    runtime_config, runtime_env = _build_runtime_config_artifacts(instance, config, mode)
+    runtime_config, runtime_env = _build_runtime_config_artifacts(
+        instance,
+        config,
+        mode,
+        seed_runtime_env=seed_runtime_env,
+    )
     remote_path = paths["openclaw_json"]
 
     quoted_instance_root = shlex.quote(paths["instance_root"])
@@ -1056,12 +1243,15 @@ async def sync_effective_openclaw_config_to_remote(
     db: AsyncSession,
     instance: OpenClawInstance,
     config: dict,
+    *,
+    seed_runtime_env: dict[str, str] | None = None,
 ) -> tuple[str | None, str | None]:
     return await _write_instance_runtime_files_to_remote(
         db,
         instance,
         config,
         config_svc.get_config_mode(instance),
+        seed_runtime_env=seed_runtime_env,
     )
 
 
@@ -1074,16 +1264,50 @@ async def _is_local_ecs(db: AsyncSession, ecs_id: uuid.UUID) -> bool:
     return (ecs.ssh_host or "").lower() in LOCAL_HOSTS if ecs else False
 
 
+def _resolve_local_plugin_build_dir() -> Path | None:
+    from app.config import settings as app_settings
+
+    plugin_dir = Path(app_settings.plugin_dir)
+    if not plugin_dir.is_dir():
+        return None
+    if not (plugin_dir / "index.js").exists():
+        return None
+    if not (plugin_dir / "openclaw.plugin.json").exists():
+        return None
+    return plugin_dir
+
+
+async def _sync_remote_plugin_dir(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    local_plugin_dir: Path,
+) -> str:
+    remote_parent = DEFAULT_PLUGIN_DIR
+    remote_dir = f"{remote_parent}/{local_plugin_dir.name}"
+    sync_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"mkdir -p {shlex.quote(remote_parent)} && "
+        f"rm -rf {shlex.quote(remote_dir)}"
+    )
+    await ssh_service.execute_command(db, ecs_id, sync_cmd, timeout=30)
+    await ssh_service.upload_directory(db, ecs_id, str(local_plugin_dir), remote_parent)
+    logger.info("[deploy] refreshed remote plugin dir %s from %s", remote_dir, local_plugin_dir)
+    return remote_dir
+
+
 async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: bool) -> str:
     """Resolve plugin directory on the target ECS.
 
     For local ECS: use settings.plugin_dir (host path mounted via Docker Desktop).
-    For remote ECS: probe well-known paths; if not found, upload the plugin.
+    For remote ECS: always refresh the staged plugin build when available so
+    redeploys pick up the latest bridge-plugin code; otherwise fall back to an
+    existing well-known path.
     """
-    from app.config import settings as app_settings
-
-    if is_local and app_settings.plugin_dir:
-        return app_settings.plugin_dir
+    local_plugin_dir = _resolve_local_plugin_build_dir()
+    if is_local and local_plugin_dir is not None:
+        return str(local_plugin_dir)
+    if not is_local and local_plugin_dir is not None:
+        return await _sync_remote_plugin_dir(db, ecs_id, local_plugin_dir)
 
     candidates = [
         DEFAULT_PLUGIN_DIR,
@@ -1099,18 +1323,6 @@ async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: boo
         )
         if probe.exit_code == 0 and probe.stdout.strip():
             return probe.stdout.strip()
-
-    if not is_local and app_settings.plugin_dir:
-        import pathlib
-        local_plugin = pathlib.Path(app_settings.plugin_dir)
-        if local_plugin.is_dir() and (local_plugin / "index.js").exists():
-            remote_parent = DEFAULT_PLUGIN_DIR
-            upload_cmd = f"{SSH_PATH_PREFIX} && mkdir -p {remote_parent}"
-            await ssh_service.execute_command(db, ecs_id, upload_cmd, timeout=10)
-            await ssh_service.upload_directory(db, ecs_id, str(local_plugin), remote_parent)
-            actual_dir = f"{remote_parent}/{local_plugin.name}"
-            logger.info(f"[deploy] uploaded plugin to {actual_dir}")
-            return actual_dir
 
     return DEFAULT_PLUGIN_DIR
 
@@ -1289,6 +1501,8 @@ async def deploy_instance(
 
         # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
         try:
+            runtime_image_ref = _resolve_instance_image_ref(instance)
+            await _ensure_registry_login_on_ecs(db, instance.ecs_id, runtime_image_ref)
             await _ensure_openclaw_image_on_ecs(db, instance.ecs_id, instance.image)
         except Exception as e:
             logger.error(f"[deploy] openclaw image prepare failed: {e}")
@@ -1351,7 +1565,10 @@ async def deploy_instance(
 
         effective_configs: dict[uuid.UUID, tuple[str, dict]] = {}
         for inst in all_instances:
-            mode, _, _, effective_config = await resolve_effective_openclaw_config(db, inst, actual_bridge_url)
+            mode, generated_config, _, effective_config = await resolve_effective_openclaw_config(db, inst, actual_bridge_url)
+            seed_runtime_env = None
+            if mode == "manual":
+                seed_runtime_env = update_manual_secret_env(inst, effective_config, generated_config)
             effective_configs[inst.id] = (mode, effective_config)
             sidecar_env = _build_sidecar_runtime_env(inst, soul_agent_tokens.get(inst.id, ""), core_url)
             remote_path, remote_error = await _write_instance_runtime_files_to_remote(
@@ -1360,6 +1577,7 @@ async def deploy_instance(
                 effective_config,
                 mode,
                 sidecar_env=sidecar_env,
+                seed_runtime_env=seed_runtime_env,
             )
             if remote_error:
                 logger.error(f"[deploy] runtime file sync failed for {inst.id}: {remote_error}")
@@ -1530,7 +1748,10 @@ async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool
     deploy_log = await _create_deploy_log(db, instance.id, "restart")
     inst_short = _short_id(instance.id)
     compose_file = await _find_compose_file(db, instance.ecs_id)
-    cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} restart openclaw-{inst_short}"
+    cmd = (
+        f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d "
+        f"--force-recreate --no-deps openclaw-{inst_short}"
+    )
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
     log_text = result.stdout + result.stderr
