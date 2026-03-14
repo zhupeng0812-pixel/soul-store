@@ -308,6 +308,28 @@ export const desktopApi = {
     ) => bridge().cloud.updateInstanceSkill(instanceId, skillId, toPlainJson(payload)),
     uninstallSkill: (instanceId: string, skillId: string) =>
       bridge().cloud.uninstallSkill(instanceId, skillId),
+    listCronJobs: (instanceId: string, params?: { refreshStatus?: boolean }) =>
+      bridge().cloud.listCronJobs(instanceId, params ? toPlainJson(params) : undefined),
+    getCronJob: (instanceId: string, jobId: string) => bridge().cloud.getCronJob(instanceId, jobId),
+    updateCronJob: (
+      instanceId: string,
+      jobId: string,
+      payload: {
+        name?: string
+        description?: string
+        enabled?: boolean
+        scheduleType?: string
+        scheduleValue?: string
+        timezone?: string
+        sessionTarget?: string
+        delivery?: Record<string, unknown>
+        rawPatch?: Record<string, unknown>
+      },
+    ) => bridge().cloud.updateCronJob(instanceId, jobId, toPlainJson(payload)),
+    runCronJob: (instanceId: string, jobId: string) => bridge().cloud.runCronJob(instanceId, jobId),
+    deleteCronJob: (instanceId: string, jobId: string) => bridge().cloud.deleteCronJob(instanceId, jobId),
+    listCronRuns: (instanceId: string, params?: { jobId?: string; limit?: number }) =>
+      bridge().cloud.listCronRuns(instanceId, params ? toPlainJson(params) : undefined),
   },
   handoff: {
     export: (payload: {

@@ -522,6 +522,52 @@ export interface DesktopRemoteRuntimeSkillUpdatePayload {
   config?: Record<string, unknown>
 }
 
+export interface DesktopRemoteCronJob {
+  id: string
+  name: string
+  description: string | null
+  enabled: boolean | null
+  scheduleType: string | null
+  scheduleValue: string | null
+  scheduleLabel: string | null
+  timezone: string | null
+  nextRunAt: string | null
+  lastRunAt: string | null
+  lastRunStatus: string | null
+  lastRunError: string | null
+  sessionTarget: string | null
+  deliveryType: string | null
+  sourceSessionKey: string | null
+  sourceSessionId: string | null
+  agentId: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  raw: Record<string, unknown>
+}
+
+export interface DesktopRemoteCronRun {
+  id: string
+  jobId: string | null
+  jobName: string | null
+  triggeredAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  status: string | null
+  durationMs: number | null
+  deliveryStatus: string | null
+  errorMessage: string | null
+  source: string | null
+  raw: Record<string, unknown>
+}
+
+export interface DesktopRemoteCronActionResult {
+  ok: boolean
+  jobId: string
+  runId: string | null
+  detail: string | null
+  raw: Record<string, unknown>
+}
+
 export interface DesktopCloudEvent {
   channelId: string
   instanceId: string
@@ -785,6 +831,26 @@ export interface DesktopBridge {
       payload: { enabled?: boolean; config?: Record<string, unknown> },
     ): Promise<DesktopRemoteInstanceSkill>
     uninstallSkill(instanceId: string, skillId: string): Promise<{ ok: true }>
+    listCronJobs(instanceId: string, params?: { refreshStatus?: boolean }): Promise<DesktopRemoteCronJob[]>
+    getCronJob(instanceId: string, jobId: string): Promise<DesktopRemoteCronJob>
+    updateCronJob(
+      instanceId: string,
+      jobId: string,
+      payload: {
+        name?: string
+        description?: string
+        enabled?: boolean
+        scheduleType?: string
+        scheduleValue?: string
+        timezone?: string
+        sessionTarget?: string
+        delivery?: Record<string, unknown>
+        rawPatch?: Record<string, unknown>
+      },
+    ): Promise<DesktopRemoteCronJob>
+    runCronJob(instanceId: string, jobId: string): Promise<DesktopRemoteCronActionResult>
+    deleteCronJob(instanceId: string, jobId: string): Promise<{ ok: true }>
+    listCronRuns(instanceId: string, params?: { jobId?: string; limit?: number }): Promise<DesktopRemoteCronRun[]>
   }
   handoff: {
     export(payload: {

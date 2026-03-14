@@ -9,6 +9,7 @@ type IconName =
   | 'workspaces'
   | 'primary'
   | 'skills'
+  | 'cron'
   | 'cloud'
   | 'quick-open'
   | 'settings'
@@ -91,6 +92,11 @@ const paths = computed(() => {
     case 'cloud':
       return [
         'M17.5 19H9a7 7 0 1 1 2.67-13.467A10 10 0 1 1 17.5 19Z',
+      ]
+    case 'cron':
+      return [
+        'M12 7v5l3 2',
+        'M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0Z',
       ]
     case 'settings':
       return [

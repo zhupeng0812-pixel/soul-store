@@ -77,6 +77,12 @@ import {
   listRemoteSkills,
   listRemoteSouls,
   listRemoteWorkspaces,
+  listRemoteCronJobs,
+  getRemoteCronJob,
+  updateRemoteCronJob,
+  runRemoteCronJob,
+  deleteRemoteCronJob,
+  listRemoteCronRuns,
   mkdirRemoteFile,
   openRemoteWorkspace,
   readRemoteFile,
@@ -754,6 +760,12 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:update-instance-skill', (_event, instanceId, skillId, payload) => updateRemoteInstanceSkill(instanceId, skillId, payload))
   ipcMain.handle('desktop:cloud:uninstall-instance-skill', (_event, instanceId, skillId) => uninstallRemoteSkill(instanceId, skillId))
+  ipcMain.handle('desktop:cloud:list-cron-jobs', (_event, instanceId, params) => listRemoteCronJobs(instanceId, params))
+  ipcMain.handle('desktop:cloud:get-cron-job', (_event, instanceId, jobId) => getRemoteCronJob(instanceId, jobId))
+  ipcMain.handle('desktop:cloud:update-cron-job', (_event, instanceId, jobId, payload) => updateRemoteCronJob(instanceId, jobId, payload))
+  ipcMain.handle('desktop:cloud:run-cron-job', (_event, instanceId, jobId) => runRemoteCronJob(instanceId, jobId))
+  ipcMain.handle('desktop:cloud:delete-cron-job', (_event, instanceId, jobId) => deleteRemoteCronJob(instanceId, jobId))
+  ipcMain.handle('desktop:cloud:list-cron-runs', (_event, instanceId, params) => listRemoteCronRuns(instanceId, params))
 
   ipcMain.handle('desktop:handoff:export', (_event, payload) => exportDesktopHandoff(payload, mainWindow))
 }

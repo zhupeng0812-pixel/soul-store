@@ -101,6 +101,12 @@ const router = createRouter({
           meta: { title: '技能中心' },
         },
         {
+          path: 'cron',
+          name: 'DesktopCron',
+          component: () => import('../desktop/views/DesktopCronView.vue'),
+          meta: { title: 'Cron 面板' },
+        },
+        {
           path: 'settings',
           name: 'DesktopSettings',
           component: () => import('../desktop/views/DesktopSettingsView.vue'),

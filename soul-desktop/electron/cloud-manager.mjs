@@ -2617,3 +2617,152 @@ export async function uninstallRemoteSkill(instanceId, skillId) {
   })
   return { ok: true }
 }
+
+function mapRemoteCronJob(item) {
+  return {
+    id: String(item?.id || ''),
+    name: String(item?.name || item?.title || item?.id || '未命名任务'),
+    description: typeof item?.description === 'string' ? item.description : null,
+    enabled: typeof item?.enabled === 'boolean' ? item.enabled : item?.enabled ?? null,
+    scheduleType: item?.schedule_type ?? item?.scheduleType ?? null,
+    scheduleValue: item?.schedule_value ?? item?.scheduleValue ?? null,
+    scheduleLabel: item?.schedule_label ?? item?.scheduleLabel ?? null,
+    timezone: item?.timezone ?? null,
+    nextRunAt: item?.next_run_at ?? item?.nextRunAt ?? null,
+    lastRunAt: item?.last_run_at ?? item?.lastRunAt ?? null,
+    lastRunStatus: item?.last_run_status ?? item?.lastRunStatus ?? null,
+    lastRunError: item?.last_run_error ?? item?.lastRunError ?? null,
+    sessionTarget: item?.session_target ?? item?.sessionTarget ?? null,
+    deliveryType: item?.delivery_type ?? item?.deliveryType ?? null,
+    sourceSessionKey: item?.source_session_key ?? item?.sourceSessionKey ?? null,
+    sourceSessionId: item?.source_session_id ?? item?.sourceSessionId ?? null,
+    agentId: item?.agent_id ?? item?.agentId ?? null,
+    createdAt: item?.created_at ?? item?.createdAt ?? null,
+    updatedAt: item?.updated_at ?? item?.updatedAt ?? null,
+    raw: item?.raw && typeof item.raw === 'object' ? item.raw : {},
+  }
+}
+
+function mapRemoteCronRun(item) {
+  return {
+    id: String(item?.id || ''),
+    jobId: item?.job_id ?? item?.jobId ?? null,
+    jobName: item?.job_name ?? item?.jobName ?? null,
+    triggeredAt: item?.triggered_at ?? item?.triggeredAt ?? null,
+    startedAt: item?.started_at ?? item?.startedAt ?? null,
+    finishedAt: item?.finished_at ?? item?.finishedAt ?? null,
+    status: item?.status ?? null,
+    durationMs: typeof item?.duration_ms === 'number' ? item.duration_ms : item?.durationMs ?? null,
+    deliveryStatus: item?.delivery_status ?? item?.deliveryStatus ?? null,
+    errorMessage: item?.error_message ?? item?.errorMessage ?? null,
+    source: item?.source ?? null,
+    raw: item?.raw && typeof item.raw === 'object' ? item.raw : {},
+  }
+}
+
+export async function listRemoteCronJobs(instanceId, params = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const query = new URLSearchParams()
+  if (typeof params?.refreshStatus === 'boolean') {
+    query.set('refresh_status', String(params.refreshStatus))
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  const data = unwrapRemoteCollectionItems(
+    await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/jobs${suffix}`),
+  )
+  return data.map((item) => mapRemoteCronJob(item))
+}
+
+export async function getRemoteCronJob(instanceId, jobId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedJobId = encodeURIComponent(String(jobId || '').trim())
+  const data = await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/jobs/${normalizedJobId}`)
+  return mapRemoteCronJob(data)
+}
+
+export async function updateRemoteCronJob(instanceId, jobId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedJobId = encodeURIComponent(String(jobId || '').trim())
+  const body = {
+    name: payload.name,
+    description: payload.description,
+    enabled: payload.enabled,
+    schedule_type: payload.scheduleType,
+    schedule_value: payload.scheduleValue,
+    timezone: payload.timezone,
+    session_target: payload.sessionTarget,
+    delivery: payload.delivery,
+    raw_patch: payload.rawPatch,
+  }
+  const result = await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/jobs/${normalizedJobId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  })
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_cron_update',
+    summary: '已更新远程定时任务',
+    target: decodeURIComponent(normalizedJobId),
+    status: 'completed',
+  })
+  return mapRemoteCronJob(result)
+}
+
+export async function runRemoteCronJob(instanceId, jobId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedJobId = encodeURIComponent(String(jobId || '').trim())
+  const result = await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/jobs/${normalizedJobId}/run`, {
+    method: 'POST',
+  })
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_cron_run',
+    summary: '已触发远程定时任务',
+    target: decodeURIComponent(normalizedJobId),
+    status: 'completed',
+  })
+  return {
+    ok: Boolean(result?.ok ?? true),
+    jobId: result?.job_id ?? result?.jobId ?? decodeURIComponent(normalizedJobId),
+    runId: result?.run_id ?? result?.runId ?? null,
+    detail: result?.detail ?? null,
+    raw: result?.raw && typeof result.raw === 'object' ? result.raw : {},
+  }
+}
+
+export async function deleteRemoteCronJob(instanceId, jobId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedJobId = encodeURIComponent(String(jobId || '').trim())
+  await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/jobs/${normalizedJobId}`, {
+    method: 'DELETE',
+  })
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_cron_delete',
+    summary: '已删除远程定时任务',
+    target: decodeURIComponent(normalizedJobId),
+    status: 'completed',
+  })
+  return { ok: true }
+}
+
+export async function listRemoteCronRuns(instanceId, params = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const query = new URLSearchParams()
+  if (params?.jobId) query.set('job_id', params.jobId)
+  if (params?.limit) query.set('limit', String(params.limit))
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  const data = unwrapRemoteCollectionItems(
+    await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/runs${suffix}`),
+  )
+  return data.map((item) => mapRemoteCronRun(item))
+}

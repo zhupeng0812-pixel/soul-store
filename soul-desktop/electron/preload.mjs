@@ -144,6 +144,12 @@ contextBridge.exposeInMainWorld('desktop', {
       ),
     updateInstanceSkill: (instanceId, skillId, payload) => ipcRenderer.invoke('desktop:cloud:update-instance-skill', instanceId, skillId, payload),
     uninstallSkill: (instanceId, skillId) => ipcRenderer.invoke('desktop:cloud:uninstall-instance-skill', instanceId, skillId),
+    listCronJobs: (instanceId, params) => ipcRenderer.invoke('desktop:cloud:list-cron-jobs', instanceId, params),
+    getCronJob: (instanceId, jobId) => ipcRenderer.invoke('desktop:cloud:get-cron-job', instanceId, jobId),
+    updateCronJob: (instanceId, jobId, payload) => ipcRenderer.invoke('desktop:cloud:update-cron-job', instanceId, jobId, payload),
+    runCronJob: (instanceId, jobId) => ipcRenderer.invoke('desktop:cloud:run-cron-job', instanceId, jobId),
+    deleteCronJob: (instanceId, jobId) => ipcRenderer.invoke('desktop:cloud:delete-cron-job', instanceId, jobId),
+    listCronRuns: (instanceId, params) => ipcRenderer.invoke('desktop:cloud:list-cron-runs', instanceId, params),
   },
   handoff: {
     export: (payload) => ipcRenderer.invoke('desktop:handoff:export', payload),
