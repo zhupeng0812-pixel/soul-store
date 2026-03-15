@@ -65,6 +65,8 @@
 - Soul UI Introduce 落地页计划：`docs/plans/soul-ui/soul-ui-002-introduce-landing-page-plan-v1.md`
 - Soul UI 聊天与文件管理体验增强需求：`docs/requirements/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-requirement.md`
 - Soul UI 聊天与文件管理体验增强计划：`docs/plans/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-plan-v1.md`
+- Soul UI 客户端发布文件管理需求：`docs/requirements/soul-ui/soul-ui-004-client-release-management-requirement.md`
+- Soul UI 客户端发布文件管理计划：`docs/plans/soul-ui/soul-ui-004-client-release-management-plan-v1.md`
 - Soul UI 聊天与文件管理体验增强验收记录：`docs/tests/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-acceptance-log-20260312.md`
 - Soul UI 聊天与文件管理体验增强总结：`docs/summary/soul-ui-003-chat-and-file-experience-enhancement-summary-20260312.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`

@@ -31,6 +31,10 @@ export interface IntroduceDownloadItem {
   href: string | null
   kind: IntroduceLinkKind
   note: string
+  version?: string | null
+  buildNumber?: number | null
+  publishedAt?: string | null
+  channel?: 'stable' | 'beta' | 'internal' | null
 }
 
 function normalizeValue(value: string | undefined): string | null {
@@ -71,6 +75,10 @@ function createDownloadItem(
     status,
     href,
     kind: resolveLinkKind(href),
+    version: null,
+    buildNumber: null,
+    publishedAt: null,
+    channel: null,
     note:
       status === 'ready'
         ? '下载入口已配置，可直接前往。'

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录（soul-store 仓库根），config 位于 soulstore-core/app/config.py
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -62,6 +62,22 @@ class Settings(BaseSettings):
     skill_oss_upload_part_size_mb: int = 16
     skill_oss_upload_concurrency: int = 4
 
+    # Client release artifacts / OSS
+    # 默认优先走 OSS；若需本地落盘，可显式设置为 local
+    client_release_storage_backend: str = "oss"
+    client_release_storage_dir: str = str(_REPO_ROOT / "output" / "client-releases")
+    client_release_max_upload_bytes: int = 8 * 1024 * 1024 * 1024
+    client_release_download_presign_ttl_seconds: int = 600
+    client_release_oss_region: str = ""
+    client_release_oss_bucket_release: str = ""
+    client_release_oss_internal_endpoint: str = ""
+    client_release_oss_public_cname_endpoint: str = ""
+    client_release_oss_use_internal_endpoint: bool = True
+    client_release_oss_access_key_id: str = ""
+    client_release_oss_access_key_secret: str = ""
+    client_release_oss_upload_part_size_mb: int = 16
+    client_release_oss_upload_concurrency: int = 4
+
     # OpenClaw diagnostics / OTel 导出
     openclaw_diagnostics_enabled: bool = False
     openclaw_diagnostics_otlp_endpoint: str = ""
@@ -96,7 +112,12 @@ class Settings(BaseSettings):
     acr_openclaw_registry_username: str = ""
     acr_openclaw_registry_password: str = ""
 
-    model_config = {"env_prefix": "SOULSTORE_"}
+    model_config = SettingsConfigDict(
+        env_prefix="SOULSTORE_",
+        env_file=_REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
 
 settings = Settings()

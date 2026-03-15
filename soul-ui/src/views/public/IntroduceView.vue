@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { getPublicClientDownloadCatalog } from '../../api/clientReleases'
+import { resolveApiUrl } from '../../api/client'
 import { useAuthStore } from '../../stores/auth'
+import { formatDate } from '../../utils/format'
 import { getDefaultHomePath } from '../../utils/permission'
 import {
   introduceAbout,
@@ -20,6 +23,7 @@ import {
   type IntroduceDownloadItem,
   type IntroduceDownloadStatus,
 } from '../../config/introduce'
+import type { PublicClientDownloadCatalogResponse, PublicClientDownloadItemResponse } from '../../types'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -27,6 +31,7 @@ const preferredDevice = ref<IntroduceDownloadItem['id'] | null>(null)
 const restoreMetaCallbacks: Array<() => void> = []
 const THEME_STORAGE_KEY = 'soul_ui_introduce_theme'
 const theme = ref<'light' | 'dark'>('light')
+const publicDownloads = ref<PublicClientDownloadCatalogResponse | null>(null)
 
 const isLoggedIn = computed(() => auth.isLoggedIn)
 const themeToggleLabel = computed(() => (theme.value === 'dark' ? '亮色模式' : '暗色模式'))
@@ -48,8 +53,12 @@ const downloadAnchorAction: IntroduceActionLink = {
 
 const primaryAction = computed(() => (isLoggedIn.value ? workspaceAction.value : introduceLoginAction))
 
-const desktopDownloads = computed(() => prioritizeDownloads(introduceDownloads.desktop.items, preferredDevice.value))
-const mobileDownloads = computed(() => prioritizeDownloads(introduceDownloads.mobile.items, preferredDevice.value))
+const desktopDownloads = computed(() =>
+  prioritizeDownloads(resolveDownloadItems('desktop', introduceDownloads.desktop.items), preferredDevice.value),
+)
+const mobileDownloads = computed(() =>
+  prioritizeDownloads(resolveDownloadItems('mobile', introduceDownloads.mobile.items), preferredDevice.value),
+)
 
 const downloadGroups = computed(() => [
   { ...introduceDownloads.desktop, items: desktopDownloads.value },
@@ -68,6 +77,40 @@ function detectPreferredDevice(): IntroduceDownloadItem['id'] | null {
   if (/windows/.test(ua)) return 'windows'
   if (/macintosh|mac os x/.test(ua)) return 'macos'
   return null
+}
+
+function resolveDownloadItems(product: 'desktop' | 'mobile', fallbackItems: IntroduceDownloadItem[]) {
+  const catalog = publicDownloads.value?.[product]
+  if (!catalog) return fallbackItems
+  return fallbackItems.map((item) => mergeDownloadItem(item, catalog[item.id]))
+}
+
+function mergeDownloadItem(
+  fallbackItem: IntroduceDownloadItem,
+  publicItem?: PublicClientDownloadItemResponse,
+): IntroduceDownloadItem {
+  if (!publicItem) return fallbackItem
+  const resolvedHref = resolveApiUrl(publicItem.download_url) ?? null
+  return {
+    ...fallbackItem,
+    title: publicItem.label || fallbackItem.title,
+    status: publicItem.status,
+    href: resolvedHref,
+    kind: resolvedHref ? 'external' : fallbackItem.kind,
+    note: publicItem.note || fallbackItem.note,
+    version: publicItem.version,
+    buildNumber: publicItem.build_number,
+    publishedAt: publicItem.published_at,
+    channel: publicItem.channel,
+  }
+}
+
+async function loadPublicDownloads() {
+  try {
+    publicDownloads.value = await getPublicClientDownloadCatalog()
+  } catch {
+    publicDownloads.value = null
+  }
 }
 
 function scrollToSection(hash: string) {
@@ -122,6 +165,8 @@ function openDownload(item: IntroduceDownloadItem) {
     platform: item.id,
     status: item.status,
     href: item.href ?? '',
+    version: item.version ?? '',
+    channel: item.channel ?? '',
   })
 
   if (isDownloadDisabled(item) || !item.href) return
@@ -207,6 +252,7 @@ onMounted(() => {
   upsertMeta('property', 'og:title', introduceMeta.title)
   upsertMeta('property', 'og:description', introduceMeta.description)
   applyTheme(theme.value)
+  void loadPublicDownloads()
 })
 
 onBeforeUnmount(() => {
@@ -400,6 +446,11 @@ watch(theme, (value) => {
                     </span>
                   </div>
                   <p class="download-line__desc">{{ item.description }}</p>
+                  <p v-if="item.version || item.publishedAt" class="download-line__meta">
+                    <span v-if="item.version">版本 {{ item.version }}</span>
+                    <span v-if="item.buildNumber != null"> · Build {{ item.buildNumber }}</span>
+                    <span v-if="item.publishedAt"> · {{ formatDate(item.publishedAt) }}</span>
+                  </p>
                   <p class="download-line__note">{{ item.note }}</p>
                 </div>
 
@@ -799,6 +850,7 @@ watch(theme, (value) => {
 .access-ribbon__hint,
 .download-group__desc,
 .download-line__desc,
+.download-line__meta,
 .download-line__note {
   margin: 0;
   color: var(--intro-text-soft);
@@ -1270,6 +1322,11 @@ watch(theme, (value) => {
 
 .download-line__desc {
   margin-top: 8px;
+}
+
+.download-line__meta {
+  margin-top: 4px;
+  font-size: 13px;
 }
 
 .download-line__note {

@@ -4,6 +4,7 @@ from app.api.apikeys import router as apikeys_router
 from app.api.auth import router as auth_router
 from app.api.bridge import router as bridge_router
 from app.api.chat import router as chat_router
+from app.api.client_releases import router as client_releases_router
 from app.api.dashboard import router as dashboard_router
 from app.api.health_monitor import router as health_monitor_router
 from app.api.model_providers import router as model_providers_router
@@ -45,6 +46,7 @@ api.include_router(possessions_router)
 api.include_router(apikeys_router)
 api.include_router(bridge_router)
 api.include_router(chat_router)
+api.include_router(client_releases_router)
 api.include_router(openclaw_files_router)
 api.include_router(openclaw_images_router)
 api.include_router(openclaw_instance_requests_router)
