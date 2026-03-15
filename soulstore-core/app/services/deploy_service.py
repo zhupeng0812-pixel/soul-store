@@ -374,8 +374,8 @@ def _extract_runtime_secret_values(
             dingtalk["clientSecret"] = _env_placeholder("OPENCLAW_DINGTALK_CLIENT_SECRET")
         gateway_token_value = dingtalk.get("gatewayToken")
         if isinstance(gateway_token_value, str) and gateway_token_value and not gateway_token_value.startswith("${"):
-            runtime_env.setdefault("OPENCLAW_GATEWAY_TOKEN", gateway_token_value)
-            dingtalk["gatewayToken"] = _env_placeholder("OPENCLAW_GATEWAY_TOKEN")
+            runtime_env["OPENCLAW_DINGTALK_GATEWAY_TOKEN"] = gateway_token_value
+            dingtalk["gatewayToken"] = _env_placeholder("OPENCLAW_DINGTALK_GATEWAY_TOKEN")
 
 
 def _set_nested_value(mapping: dict, path: tuple[str, ...], value: str) -> bool:
@@ -931,6 +931,11 @@ def _gateway_published_name(binding, fallback_full_name: str) -> str:
     return fallback_full_name
 
 
+def _dingtalk_channel_enabled(instance: OpenClawInstance) -> bool:
+    dingtalk = config_svc.get_channel_settings(instance).get("dingtalk") or {}
+    return bool(dingtalk.get("enabled"))
+
+
 def generate_openclaw_config(
     instance: OpenClawInstance,
     core_bridge_ws_url: str,
@@ -1041,6 +1046,7 @@ def generate_openclaw_config(
     llm_access_mode = getattr(instance, "llm_access_mode", "gateway") or "gateway"
     gateway_mode = llm_access_mode == "gateway" and bool(llm_client_key_secret)
     gateway_base_url = f"{_derive_core_url(core_bridge_ws_url).rstrip('/')}/api/v1/llm-gateway/v1"
+    dingtalk_gateway_base_url = f"{_derive_core_url(core_bridge_ws_url).rstrip('/')}/api/v1/llm-gateway"
     owner_id = getattr(instance, "owner_id", None)
     org_id = getattr(instance, "org_id", None)
     gateway_headers = {
@@ -1196,7 +1202,64 @@ def generate_openclaw_config(
                 GATEWAY_PROVIDER_ALIAS if gateway_mode else provider
             ] = provider_cfg
 
-    return config_svc.apply_saved_channel_settings(config, instance)
+    dingtalk_gateway_token = (
+        llm_client_key_secret
+        if _dingtalk_channel_enabled(instance) and llm_client_key_secret
+        else None
+    )
+    return config_svc.apply_saved_channel_settings(
+        config,
+        instance,
+        dingtalk_gateway_base_url=dingtalk_gateway_base_url if dingtalk_gateway_token else None,
+        dingtalk_gateway_token=dingtalk_gateway_token,
+    )
+
+
+async def _resolve_instance_llm_client_key_secret(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    create_if_missing: bool,
+) -> str | None:
+    llm_client_key = None
+    if instance.llm_client_key_id:
+        llm_client_key = await llm_key_svc.get_key(db, key_id=instance.llm_client_key_id)
+        if llm_client_key is not None and instance.owner_id is None:
+            instance.owner_id = llm_client_key.user_id
+            await db.flush()
+
+    if llm_client_key is None:
+        llm_client_key = await llm_key_svc.find_managed_openclaw_key_for_instance(
+            db,
+            instance_id=instance.id,
+        )
+        if llm_client_key is not None:
+            instance.llm_client_key_id = llm_client_key.id
+            if instance.owner_id is None:
+                instance.owner_id = llm_client_key.user_id
+            await db.flush()
+
+    if llm_client_key is None and instance.owner_id is None and instance.soul_id is not None:
+        from app.models.soul import Soul
+
+        soul = await db.get(Soul, instance.soul_id)
+        if soul and soul.owner_id is not None:
+            instance.owner_id = soul.owner_id
+            await db.flush()
+
+    if llm_client_key is None and create_if_missing and instance.owner_id is not None:
+        llm_client_key = await llm_key_svc.ensure_managed_openclaw_key(
+            db,
+            user_id=instance.owner_id,
+            instance_id=instance.id,
+            instance_name=instance.name,
+        )
+        instance.llm_client_key_id = llm_client_key.id
+        await db.flush()
+
+    if llm_client_key is None:
+        return None
+    return llm_key_svc.decrypt_client_key_secret(llm_client_key)
 
 
 async def build_generated_openclaw_config(
@@ -1205,43 +1268,17 @@ async def build_generated_openclaw_config(
     core_bridge_ws_url: str,
 ) -> dict:
     im_list = await model_svc.get_instance_models(db, instance.id)
+    llm_access_mode = (instance.llm_access_mode or "gateway").strip() or "gateway"
+    needs_llm_client_key = llm_access_mode == "gateway" or _dingtalk_channel_enabled(instance)
     llm_client_key_secret = None
-    if (instance.llm_access_mode or "gateway") == "gateway":
-        llm_client_key = None
-        if instance.llm_client_key_id:
-            llm_client_key = await llm_key_svc.get_key(db, key_id=instance.llm_client_key_id)
-            if llm_client_key is not None and instance.owner_id is None:
-                instance.owner_id = llm_client_key.user_id
-                await db.flush()
-        if llm_client_key is None:
-            llm_client_key = await llm_key_svc.find_managed_openclaw_key_for_instance(
-                db,
-                instance_id=instance.id,
-            )
-            if llm_client_key is not None:
-                instance.llm_client_key_id = llm_client_key.id
-                if instance.owner_id is None:
-                    instance.owner_id = llm_client_key.user_id
-                await db.flush()
-        if llm_client_key is None and instance.owner_id is None and instance.soul_id is not None:
-            from app.models.soul import Soul
-
-            soul = await db.get(Soul, instance.soul_id)
-            if soul and soul.owner_id is not None:
-                instance.owner_id = soul.owner_id
-                await db.flush()
-        if llm_client_key is None and instance.owner_id is not None:
-            llm_client_key = await llm_key_svc.ensure_managed_openclaw_key(
-                db,
-                user_id=instance.owner_id,
-                instance_id=instance.id,
-                instance_name=instance.name,
-            )
-            instance.llm_client_key_id = llm_client_key.id
-            await db.flush()
-        if llm_client_key is None:
-            raise RuntimeError("gateway mode requires an instance owner and managed llm client key")
-        llm_client_key_secret = llm_key_svc.decrypt_client_key_secret(llm_client_key)
+    if needs_llm_client_key:
+        llm_client_key_secret = await _resolve_instance_llm_client_key_secret(
+            db,
+            instance,
+            create_if_missing=True,
+        )
+    if llm_access_mode == "gateway" and not llm_client_key_secret:
+        raise RuntimeError("gateway mode requires an instance owner and managed llm client key")
     return generate_openclaw_config(
         instance,
         core_bridge_ws_url,
@@ -1298,22 +1335,42 @@ async def _ensure_runtime_plugins_on_remote(
     paths = _instance_runtime_paths(base_dir, instance.id)
     config_dir = paths["config_dir"]
     extensions_dir = f"{config_dir}/extensions"
-    manifest_path = f"{extensions_dir}/{config_svc.DINGTALK_CONNECTOR_NAME}/openclaw.plugin.json"
+    target_plugin_dir = f"{extensions_dir}/{config_svc.DINGTALK_CONNECTOR_NAME}"
     runtime_image = _resolve_instance_image_ref(instance)
+    image_check = await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        f"{SSH_PATH_PREFIX} && docker image inspect {shlex.quote(runtime_image)} >/dev/null 2>&1",
+        timeout=20,
+    )
+    if image_check.exit_code != 0:
+        # 允许在“仅保存配置、尚未首次部署”的场景下跳过插件落盘；
+        # 真正 deploy 时会先准备镜像，然后再次走这条插件保障逻辑。
+        return None
     install_command = (
-        f"node openclaw.mjs --yes plugins install "
+        f"node openclaw.mjs plugins install "
         f"{shlex.quote(config_svc.DINGTALK_CONNECTOR_SPEC)} --pin"
     )
     remote_command = (
         f"{SSH_PATH_PREFIX} && "
+        "TMP_PLUGIN_HOME=$(mktemp -d) && "
+        "cleanup() { rm -rf \"$TMP_PLUGIN_HOME\" 2>/dev/null || true; } && "
+        "trap cleanup EXIT && "
         f"mkdir -p {shlex.quote(extensions_dir)} && "
-        f"if [ ! -f {shlex.quote(manifest_path)} ]; then "
-        f"docker run --rm --user 1000:1000 -e HOME=/home/node "
-        f"-v {shlex.quote(config_dir)}:/home/node/.openclaw "
+        f"if [ ! -f {shlex.quote(f'{target_plugin_dir}/openclaw.plugin.json')} ]; then "
+        f"docker run --rm --user 0:0 "
+        f"-e HOME=/home/node "
+        f"-e npm_config_ignore_scripts=true "
+        f"-v \"$TMP_PLUGIN_HOME\":/home/node/.openclaw "
         f"{shlex.quote(runtime_image)} "
-        f"sh -lc {shlex.quote(install_command)}; "
+        f"sh -lc {shlex.quote(install_command)} && "
+        f"docker run --rm --user 0:0 -v \"$TMP_PLUGIN_HOME\":/mnt "
+        f"{shlex.quote(runtime_image)} "
+        f"sh -lc {shlex.quote('chown -R 1000:1000 /mnt')} && "
+        f"rm -rf {shlex.quote(target_plugin_dir)} && "
+        f"cp -R \"$TMP_PLUGIN_HOME/extensions/{config_svc.DINGTALK_CONNECTOR_NAME}\" {shlex.quote(extensions_dir)}/; "
         f"fi && "
-        f"chown -R 1000:1000 {shlex.quote(extensions_dir)} 2>/dev/null || true"
+        f"chown -R 1000:1000 {shlex.quote(target_plugin_dir)} 2>/dev/null || true"
     )
     result = await ssh_service.execute_command(
         db,

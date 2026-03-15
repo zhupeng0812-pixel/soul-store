@@ -577,16 +577,25 @@ export interface DesktopRemoteEnvironmentTask {
   persistenceMode: string
 }
 
+export interface DesktopRemoteSkillRoot {
+  scope: string
+  path: string
+  exists: boolean
+}
+
 export interface DesktopRemoteAppSkillEntry {
   slug: string
   path: string
   updatedAt?: string | null
   description?: string | null
+  scope: string
+  sourceRoot?: string | null
 }
 
 export interface DesktopRemoteAppSkillList {
   root: string
   rootExists: boolean
+  roots: DesktopRemoteSkillRoot[]
   entries: DesktopRemoteAppSkillEntry[]
 }
 
@@ -628,6 +637,8 @@ export interface DesktopRemoteRuntimeSkillEntry {
   path: string
   updatedAt?: string | null
   description?: string | null
+  scope: string
+  sourceRoot?: string | null
   enabled: boolean
   config: Record<string, unknown>
   platformInstall?: DesktopRemoteRuntimeSkillPlatformInstall | null
@@ -644,6 +655,7 @@ export interface DesktopRemoteRuntimeSkillMismatch {
 export interface DesktopRemoteRuntimeSkillList {
   root: string
   rootExists: boolean
+  roots: DesktopRemoteSkillRoot[]
   currentAgentId: string
   configPath?: string | null
   configExists: boolean

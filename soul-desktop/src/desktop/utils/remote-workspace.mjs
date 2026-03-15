@@ -80,6 +80,13 @@ export function findRemoteWorkspaceForSession(workspaces, instanceId, session = 
   )
 }
 
+export function filterRemoteWorkspacesForSession(workspaces, session = {}) {
+  if (!Array.isArray(workspaces)) {
+    return []
+  }
+  return workspaces.filter((item) => matchesRemoteWorkspaceSession(item, session))
+}
+
 export function describeRemoteWorkspaceSessionMismatch(workspace, session = {}) {
   if (!workspace) return ''
 

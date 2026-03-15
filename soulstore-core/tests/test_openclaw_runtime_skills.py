@@ -84,10 +84,12 @@ async def test_list_instance_app_skills_returns_container_dirs(
     data = resp.json()
     assert data["root"] == "/app/skills"
     assert data["root_exists"] is True
+    assert data["roots"] == []
     assert [item["slug"] for item in data["entries"]] == ["beta", "alpha"]
     assert data["entries"][0]["description"] == "Beta skill description"
     assert "docker exec openclaw-" in captured["command"]
     assert "/app/skills" in captured["command"]
+    assert "/home/node/.openclaw/skills" in captured["command"]
 
 
 @pytest.mark.asyncio
@@ -118,6 +120,7 @@ async def test_list_instance_app_skills_handles_missing_root(
     assert resp.json() == {
         "root": "/app/skills",
         "root_exists": False,
+        "roots": [],
         "entries": [],
     }
 
@@ -245,13 +248,120 @@ async def test_list_instance_runtime_skills_merges_runtime_and_platform_state(
     assert managed_entry["enabled"] is True
     assert managed_entry["description"] == "Runtime managed skill"
     assert managed_entry["config"] == {"apiKey": "masked"}
+    assert managed_entry["scope"] == "bundled"
     assert managed_entry["platform_install"]["id"] == installed["id"]
     assert managed_entry["platform_install"]["skill"]["slug"] == skill["slug"]
 
     manual_entry = next(item for item in data["entries"] if item["slug"] == "manual-only")
     assert manual_entry["enabled"] is False
     assert manual_entry["description"] == "Manual only description"
+    assert manual_entry["scope"] == "bundled"
     assert manual_entry["platform_install"] is None
+
+
+@pytest.mark.asyncio
+async def test_list_instance_runtime_skills_includes_openclaw_managed_skills(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async def fake_resolve_base_dir(db, ecs_id):
+        return "/opt/soulstore/instances"
+
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+        if "docker exec openclaw-" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "root": "/home/node/.openclaw/skills",
+                        "root_exists": True,
+                        "roots": [
+                            {
+                                "scope": "workspace",
+                                "path": "/home/node/.openclaw/workspace/skills",
+                                "exists": False,
+                            },
+                            {
+                                "scope": "managed",
+                                "path": "/home/node/.openclaw/skills",
+                                "exists": True,
+                            },
+                            {
+                                "scope": "bundled",
+                                "path": "/app/skills",
+                                "exists": True,
+                            },
+                        ],
+                        "entries": [
+                            {
+                                "slug": "clawhub-local",
+                                "path": "/home/node/.openclaw/skills/clawhub-local",
+                                "updated_at": "2026-03-12T10:00:00.000Z",
+                                "description": "Installed by OpenClaw",
+                                "scope": "managed",
+                                "source_root": "/home/node/.openclaw/skills",
+                            },
+                            {
+                                "slug": "builtin-alpha",
+                                "path": "/app/skills/builtin-alpha",
+                                "updated_at": "2026-03-12T09:00:00.000Z",
+                                "description": "Bundled skill",
+                                "scope": "bundled",
+                                "source_root": "/app/skills",
+                            },
+                        ],
+                    }
+                ),
+                stderr="",
+                duration_ms=10,
+            )
+        if "openclaw.json" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "agents": {
+                            "defaults": {
+                                "workspace": "/home/node/.openclaw/workspace",
+                            },
+                            "list": [
+                                {"id": "main", "default": True},
+                            ],
+                        },
+                        "skills": {
+                            "entries": {
+                                "clawhub-local": {
+                                    "enabled": True,
+                                    "config": {"region": "cn"},
+                                },
+                            }
+                        },
+                    }
+                ),
+                stderr="",
+                duration_ms=8,
+            )
+        raise AssertionError(f"unexpected command: {command}")
+
+    monkeypatch.setattr(openclaw_files, "_resolve_base_dir", fake_resolve_base_dir)
+    monkeypatch.setattr(openclaw_files.ssh_service, "execute_command", fake_execute_command)
+
+    resp = await client_with_auth.get(f"/api/v1/openclaw/{instance_id}/runtime-skills")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["root"] == "/home/node/.openclaw/skills"
+    assert [item["path"] for item in data["roots"]] == [
+        "/home/node/.openclaw/workspace/skills",
+        "/home/node/.openclaw/skills",
+        "/app/skills",
+    ]
+    managed_entry = next(item for item in data["entries"] if item["slug"] == "clawhub-local")
+    assert managed_entry["scope"] == "managed"
+    assert managed_entry["source_root"] == "/home/node/.openclaw/skills"
+    assert managed_entry["enabled"] is True
+    assert managed_entry["config"] == {"region": "cn"}
 
 
 @pytest.mark.asyncio
@@ -330,7 +440,7 @@ async def test_list_instance_runtime_skills_reports_mismatch_when_platform_recor
     assert mismatch["enabled"] is True
     assert mismatch["config"] == {"region": "cn"}
     assert mismatch["platform_install"]["id"] == installed["id"]
-    assert "不存在该技能目录" in mismatch["reason"]
+    assert mismatch["reason"] == "平台安装记录存在，但当前运行时技能目录中不存在该技能目录。"
 
 
 @pytest.mark.asyncio
@@ -414,8 +524,9 @@ async def test_update_instance_runtime_skill_enables_local_skill(
     assert data["slug"] == "local-only"
     assert data["enabled"] is True
     assert data["description"] == "Local runtime skill"
+    assert data["scope"] == "bundled"
     assert data["config"] == {"region": "cn"}
     assert data["platform_install"] is None
     assert captured["config"]["skills"]["entries"]["local-only"]["enabled"] is True
-    mismatch = {"reason": "平台安装记录存在，但 /app/skills 中不存在该技能目录。"}
+    mismatch = {"reason": "平台安装记录存在，但当前运行时技能目录中不存在该技能目录。"}
     assert "不存在该技能目录" in mismatch["reason"]

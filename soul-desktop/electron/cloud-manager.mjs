@@ -1543,6 +1543,15 @@ export async function listRemoteAppSkills(instanceId) {
   return {
     root: typeof data?.root === 'string' ? data.root : '/app/skills',
     rootExists: Boolean(data?.root_exists),
+    roots: Array.isArray(data?.roots)
+      ? data.roots
+          .map((item) => ({
+            scope: String(item?.scope || '').trim() || 'bundled',
+            path: String(item?.path || '').trim(),
+            exists: Boolean(item?.exists),
+          }))
+          .filter((item) => item.path)
+      : [],
     entries: Array.isArray(data?.entries)
       ? data.entries
           .map((item) => ({
@@ -1550,9 +1559,19 @@ export async function listRemoteAppSkills(instanceId) {
             path: String(item?.path || '').trim(),
             updatedAt: item?.updated_at ?? null,
             description: typeof item?.description === 'string' ? item.description : null,
+            scope: String(item?.scope || '').trim() || 'bundled',
+            sourceRoot: typeof item?.source_root === 'string' ? item.source_root : null,
           }))
           .filter((item) => item.slug && item.path)
       : [],
+  }
+}
+
+function mapRemoteSkillRoot(item) {
+  return {
+    scope: String(item?.scope || '').trim() || 'bundled',
+    path: String(item?.path || '').trim(),
+    exists: Boolean(item?.exists),
   }
 }
 
@@ -1604,6 +1623,8 @@ function mapRemoteRuntimeSkillEntry(item) {
     path: String(item?.path || '').trim(),
     updatedAt: item?.updated_at ?? null,
     description: typeof item?.description === 'string' ? item.description : null,
+    scope: String(item?.scope || '').trim() || 'bundled',
+    sourceRoot: typeof item?.source_root === 'string' ? item.source_root : null,
     enabled: Boolean(item?.enabled),
     config: item?.config || {},
     platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
@@ -1642,6 +1663,11 @@ export async function listRemoteRuntimeSkills(instanceId) {
   return {
     root: typeof data?.root === 'string' ? data.root : '/app/skills',
     rootExists: Boolean(data?.root_exists),
+    roots: Array.isArray(data?.roots)
+      ? data.roots
+          .map((item) => mapRemoteSkillRoot(item))
+          .filter((item) => item.path)
+      : [],
     currentAgentId: typeof data?.current_agent_id === 'string' && data.current_agent_id.trim()
       ? data.current_agent_id.trim()
       : 'main',
@@ -2257,6 +2283,15 @@ export async function listRemoteAppSkills(instanceId) {
   return {
     root: typeof data?.root === 'string' ? data.root : '/app/skills',
     rootExists: Boolean(data?.root_exists),
+    roots: Array.isArray(data?.roots)
+      ? data.roots
+          .map((item) => ({
+            scope: String(item?.scope || '').trim() || 'bundled',
+            path: String(item?.path || '').trim(),
+            exists: Boolean(item?.exists),
+          }))
+          .filter((item) => item.path)
+      : [],
     entries: Array.isArray(data?.entries)
       ? data.entries
           .map((item) => ({
@@ -2264,9 +2299,19 @@ export async function listRemoteAppSkills(instanceId) {
             path: String(item?.path || '').trim(),
             updatedAt: item?.updated_at ?? null,
             description: typeof item?.description === 'string' ? item.description : null,
+            scope: String(item?.scope || '').trim() || 'bundled',
+            sourceRoot: typeof item?.source_root === 'string' ? item.source_root : null,
           }))
           .filter((item) => item.slug && item.path)
       : [],
+  }
+}
+
+function mapRemoteSkillRoot(item) {
+  return {
+    scope: String(item?.scope || '').trim() || 'bundled',
+    path: String(item?.path || '').trim(),
+    exists: Boolean(item?.exists),
   }
 }
 
@@ -2318,6 +2363,8 @@ function mapRemoteRuntimeSkillEntry(item) {
     path: String(item?.path || '').trim(),
     updatedAt: item?.updated_at ?? null,
     description: typeof item?.description === 'string' ? item.description : null,
+    scope: String(item?.scope || '').trim() || 'bundled',
+    sourceRoot: typeof item?.source_root === 'string' ? item.source_root : null,
     enabled: Boolean(item?.enabled),
     config: item?.config || {},
     platformInstall: mapRemoteRuntimeSkillPlatformInstall(item?.platform_install),
@@ -2356,6 +2403,11 @@ export async function listRemoteRuntimeSkills(instanceId) {
   return {
     root: typeof data?.root === 'string' ? data.root : '/app/skills',
     rootExists: Boolean(data?.root_exists),
+    roots: Array.isArray(data?.roots)
+      ? data.roots
+          .map((item) => mapRemoteSkillRoot(item))
+          .filter((item) => item.path)
+      : [],
     currentAgentId:
       typeof data?.current_agent_id === 'string' && data.current_agent_id.trim()
         ? data.current_agent_id.trim()

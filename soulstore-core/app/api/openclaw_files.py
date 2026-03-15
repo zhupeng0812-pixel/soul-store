@@ -1,5 +1,6 @@
 """File relay API: proxy HTTP requests to soul-agent sidecar containers via SSH direct-tcpip."""
 import json
+import posixpath
 import shlex
 import uuid
 from typing import Any
@@ -42,6 +43,10 @@ from app.services.deploy_service import (
 router = APIRouter(prefix="/openclaw", tags=["openclaw-files"])
 
 APP_SKILLS_ROOT = "/app/skills"
+DEFAULT_OPENCLAW_HOME_CANDIDATES = (
+    "/home/node/.openclaw",
+    "/root/.openclaw",
+)
 OPENCLAW_CONFIG_MISSING_SENTINEL = "__SOULSTORE_OPENCLAW_CONFIG_MISSING__"
 
 
@@ -55,11 +60,11 @@ def _get_openclaw_container_name(instance_id: uuid.UUID) -> str:
 
 def _build_app_skills_inspect_command(
     container_name: str,
-    skills_root: str = APP_SKILLS_ROOT,
+    skill_roots: list[dict[str, Any]],
 ) -> str:
     script = f"""
 const fs = require("fs");
-const root = {json.dumps(skills_root)};
+const roots = {json.dumps(skill_roots)};
 
 function emit(payload) {{
   process.stdout.write(JSON.stringify(payload));
@@ -83,47 +88,72 @@ function parseDescription(content) {{
 }}
 
 try {{
-  let stat;
-  try {{
-    stat = fs.statSync(root);
-  }} catch (error) {{
-    if (error && error.code === "ENOENT") {{
-      emit({{ root, root_exists: false, entries: [] }});
-      process.exit(0);
-    }}
-    throw error;
-  }}
-
-  if (!stat.isDirectory()) {{
-    emit({{ root, root_exists: false, entries: [] }});
-    process.exit(0);
-  }}
-
-  const entries = fs
-    .readdirSync(root, {{ withFileTypes: true }})
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => {{
-      const fullPath = `${{root}}/${{entry.name}}`;
-      const entryStat = fs.statSync(fullPath);
-      let description = null;
-      const skillMdPath = `${{fullPath}}/SKILL.md`;
-      if (fs.existsSync(skillMdPath)) {{
-        try {{
-          description = parseDescription(fs.readFileSync(skillMdPath, "utf8"));
-        }} catch (error) {{
-          description = null;
-        }}
+  const inspectedRoots = roots.map((root) => {{
+    let stat;
+    try {{
+      stat = fs.statSync(root.path);
+    }} catch (error) {{
+      if (error && error.code === "ENOENT") {{
+        return {{ ...root, exists: false, entries: [] }};
       }}
-      return {{
-        slug: entry.name,
-        path: fullPath,
-        updated_at: new Date(entryStat.mtimeMs).toISOString(),
-        description,
-      }};
-    }})
-    .sort((left, right) => left.slug.localeCompare(right.slug));
+      throw error;
+    }}
 
-  emit({{ root, root_exists: true, entries }});
+    if (!stat.isDirectory()) {{
+      return {{ ...root, exists: false, entries: [] }};
+    }}
+
+    const entries = fs
+      .readdirSync(root.path, {{ withFileTypes: true }})
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {{
+        const fullPath = `${{root.path}}/${{entry.name}}`;
+        const entryStat = fs.statSync(fullPath);
+        let description = null;
+        const skillMdPath = `${{fullPath}}/SKILL.md`;
+        if (fs.existsSync(skillMdPath)) {{
+          try {{
+            description = parseDescription(fs.readFileSync(skillMdPath, "utf8"));
+          }} catch (error) {{
+            description = null;
+          }}
+        }}
+        return {{
+          slug: entry.name,
+          path: fullPath,
+          updated_at: new Date(entryStat.mtimeMs).toISOString(),
+          description,
+          scope: root.scope,
+          source_root: root.path,
+        }};
+      }})
+      .sort((left, right) => left.slug.localeCompare(right.slug));
+
+    return {{ ...root, exists: true, entries }};
+  }});
+
+  const mergedEntries = [];
+  const seen = new Set();
+  for (const root of inspectedRoots) {{
+    for (const entry of root.entries) {{
+      if (seen.has(entry.slug)) continue;
+      seen.add(entry.slug);
+      mergedEntries.push(entry);
+    }}
+  }}
+  mergedEntries.sort((left, right) => left.slug.localeCompare(right.slug));
+
+  const firstVisibleRoot = inspectedRoots.find((root) => root.entries.length > 0) || inspectedRoots.find((root) => root.exists);
+  emit({{
+    root: firstVisibleRoot ? firstVisibleRoot.path : (inspectedRoots[0]?.path || {json.dumps(APP_SKILLS_ROOT)}),
+    root_exists: inspectedRoots.some((root) => root.exists),
+    roots: inspectedRoots.map((root) => ({{
+      scope: root.scope,
+      path: root.path,
+      exists: Boolean(root.exists),
+    }})),
+    entries: mergedEntries,
+  }});
 }} catch (error) {{
   console.error(error && error.stack ? error.stack : String(error));
   process.exit(1);
@@ -179,6 +209,91 @@ def _extract_current_agent_id(config_data: dict[str, Any]) -> str:
                     if agent_id:
                         return agent_id
     return "main"
+
+
+def _normalize_posix_dir(value: str | None) -> str | None:
+    normalized = str(value or "").strip()
+    if not normalized:
+        return None
+    normalized = normalized.rstrip("/")
+    return normalized or "/"
+
+
+def _extract_workspace_dir(config_data: dict[str, Any]) -> str | None:
+    agents = config_data.get("agents")
+    defaults = agents.get("defaults") if isinstance(agents, dict) else None
+    workspace = defaults.get("workspace") if isinstance(defaults, dict) else None
+    return _normalize_posix_dir(str(workspace or "")) if workspace else None
+
+
+def _derive_openclaw_home_from_workspace(workspace_dir: str | None) -> str | None:
+    normalized = _normalize_posix_dir(workspace_dir)
+    if not normalized:
+        return None
+    parent = posixpath.dirname(normalized)
+    if posixpath.basename(parent) != ".openclaw":
+        return None
+    return parent
+
+
+def _append_skill_root(
+    roots: list[dict[str, Any]],
+    seen_paths: set[str],
+    *,
+    scope: str,
+    path: str | None,
+) -> None:
+    normalized = _normalize_posix_dir(path)
+    if not normalized or normalized in seen_paths:
+        return
+    seen_paths.add(normalized)
+    roots.append({"scope": scope, "path": normalized})
+
+
+def _build_runtime_skill_roots(config_data: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    roots: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+
+    workspace_dir = _extract_workspace_dir(config_data or {})
+    if workspace_dir:
+        _append_skill_root(
+            roots,
+            seen_paths,
+            scope="workspace",
+            path=posixpath.join(workspace_dir, "skills"),
+        )
+
+    openclaw_home = _derive_openclaw_home_from_workspace(workspace_dir)
+    if openclaw_home:
+        _append_skill_root(
+            roots,
+            seen_paths,
+            scope="managed",
+            path=posixpath.join(openclaw_home, "skills"),
+        )
+
+    for home in DEFAULT_OPENCLAW_HOME_CANDIDATES:
+        _append_skill_root(
+            roots,
+            seen_paths,
+            scope="workspace",
+            path=posixpath.join(home, "workspace", "skills"),
+        )
+    for home in DEFAULT_OPENCLAW_HOME_CANDIDATES:
+        _append_skill_root(
+            roots,
+            seen_paths,
+            scope="managed",
+            path=posixpath.join(home, "skills"),
+        )
+
+    _append_skill_root(
+        roots,
+        seen_paths,
+        scope="bundled",
+        path=APP_SKILLS_ROOT,
+    )
+    return roots
 
 
 def _extract_runtime_skill_entries(
@@ -300,7 +415,11 @@ async def _inspect_instance_app_skills(
         scoped_owner_id,
     )
     container_name = _get_openclaw_container_name(instance.id)
-    command = _build_app_skills_inspect_command(container_name)
+    _, _, config_loaded, _, config_data = await _read_remote_openclaw_config(db, instance)
+    command = _build_app_skills_inspect_command(
+        container_name,
+        _build_runtime_skill_roots(config_data if config_loaded else None),
+    )
     result = await ssh_service.execute_command(
         db,
         instance.ecs_id,
@@ -491,7 +610,7 @@ async def list_instance_app_skills(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List top-level skill directories from the OpenClaw container's /app/skills root."""
+    """List discovered runtime skill directories across workspace, managed, and bundled roots."""
     _, payload = await _inspect_instance_app_skills(db, instance_id, current_user)
     return payload
 
@@ -502,7 +621,7 @@ async def list_instance_runtime_skills(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Return runtime /app/skills merged with current agent enabled state and platform installs."""
+    """Return discovered runtime skills merged with current agent enabled state and platform installs."""
     instance, app_skills = await _inspect_instance_app_skills(db, instance_id, current_user)
     (
         config_path,
@@ -540,6 +659,8 @@ async def list_instance_runtime_skills(
                 path=app_entry.path,
                 updated_at=app_entry.updated_at,
                 description=app_entry.description,
+                scope=app_entry.scope,
+                source_root=app_entry.source_root,
                 enabled=bool(runtime_state.get("enabled")),
                 config=runtime_state.get("config") if isinstance(runtime_state.get("config"), dict) else {},
                 platform_install=(
@@ -558,7 +679,7 @@ async def list_instance_runtime_skills(
         mismatches.append(
             OpenClawRuntimeSkillMismatch(
                 slug=slug,
-                reason="平台安装记录存在，但 /app/skills 中不存在该技能目录。",
+                reason="平台安装记录存在，但当前运行时技能目录中不存在该技能目录。",
                 enabled=bool(runtime_state.get("enabled")),
                 config=runtime_state.get("config") if isinstance(runtime_state.get("config"), dict) else {},
                 platform_install=_platform_install_to_response(platform_install),
@@ -568,6 +689,7 @@ async def list_instance_runtime_skills(
     return OpenClawRuntimeSkillListResponse(
         root=app_skills.root,
         root_exists=app_skills.root_exists,
+        roots=app_skills.roots,
         current_agent_id=current_agent_id,
         config_path=config_path,
         config_exists=config_exists,
@@ -659,6 +781,8 @@ async def update_instance_runtime_skill(
         path=app_entry.path,
         updated_at=app_entry.updated_at,
         description=app_entry.description,
+        scope=app_entry.scope,
+        source_root=app_entry.source_root,
         enabled=bool(updated_entry.get("enabled")),
         config=updated_entry.get("config") if isinstance(updated_entry.get("config"), dict) else {},
         platform_install=(

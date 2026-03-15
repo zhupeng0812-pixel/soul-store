@@ -17,9 +17,15 @@ const emit = defineEmits<{
 
 const message = useMessage()
 
+const runtimeScopeLabel: Record<string, string> = {
+  workspace: '工作区',
+  managed: '用户',
+  bundled: '随镜像',
+}
+
 const loading = ref(false)
 const submitting = ref(false)
-const runtimeRoot = ref('/app/skills')
+const runtimeRoot = ref('运行时技能目录')
 const configLoaded = ref(true)
 const configError = ref('')
 const entries = ref<DesktopRemoteRuntimeSkillEntry[]>([])
@@ -52,7 +58,7 @@ const title = computed(() =>
 )
 
 function resetState() {
-  runtimeRoot.value = '/app/skills'
+  runtimeRoot.value = '运行时技能目录'
   configLoaded.value = true
   configError.value = ''
   entries.value = []
@@ -85,7 +91,10 @@ async function loadRuntimeSkills() {
   loading.value = true
   try {
     const snapshot = await desktopApi.cloud.listRuntimeSkills(props.instanceId)
-    runtimeRoot.value = snapshot.root || '/app/skills'
+    const availableRoots = (snapshot.roots || []).filter((item) => item.exists)
+    runtimeRoot.value = availableRoots.length
+      ? availableRoots.map((item) => `${runtimeScopeLabel[item.scope] ?? item.scope} ${item.path}`).join(' / ')
+      : snapshot.root || '运行时技能目录'
     configLoaded.value = snapshot.configLoaded
     configError.value = snapshot.configError || ''
     entries.value = snapshot.entries || []
@@ -138,7 +147,7 @@ watch(
     @update:show="emit('update:show', $event)"
   >
     <div class="text-sm leading-7 text-[var(--desktop-muted)]">
-      这里只处理当前实例 {{ runtimeRoot }} 目录里已经存在的技能。勾选后会把对应技能写成
+      这里只处理当前实例在 {{ runtimeRoot }} 中已经发现的技能。勾选后会把对应技能写成
       <code>enabled: true</code>，不会安装文件，也不会校验环境依赖。配置写入后，需重启实例才能确保生效。
     </div>
 
@@ -153,7 +162,7 @@ watch(
     <NSpin :show="loading" class="mt-4 block min-h-[220px]">
       <NEmpty
         v-if="!loading && sortedEntries.length === 0"
-        description="当前 /app/skills 下没有可展示的技能"
+        description="当前运行时技能目录下没有可展示的技能"
         class="mt-10"
       />
 
@@ -175,6 +184,9 @@ watch(
                 <div class="truncate text-[15px] font-semibold text-[var(--desktop-text)]">{{ entry.slug }}</div>
                 <NTag size="small" :type="entry.enabled ? 'success' : 'default'">
                   {{ entry.enabled ? '已启用' : '未启用' }}
+                </NTag>
+                <NTag size="small" :bordered="false">
+                  {{ runtimeScopeLabel[entry.scope] ?? entry.scope }}
                 </NTag>
                 <NTag v-if="!entry.enabled && isSelected(entry.slug)" size="small" type="info">
                   待启用

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   describeRemoteWorkspaceSessionMismatch,
   deriveRemoteUploadDir,
+  filterRemoteWorkspacesForSession,
   findRemoteWorkspaceForSession,
   isFatalRemoteWorkspaceError,
   isRecoverableRemoteRequestListError,
@@ -228,5 +229,40 @@ test('isRecoverableRemoteRequestListError treats missing request history as opti
   assert.equal(
     isRecoverableRemoteRequestListError('\u4f60\u6ca1\u6709\u6743\u9650\u8bbf\u95ee\u8be5\u8fdc\u7a0b\u8d44\u6e90'),
     false,
+  )
+})
+
+
+test('filterRemoteWorkspacesForSession removes workspaces from other servers or accounts', () => {
+  const workspaces = [
+    {
+      workspaceId: 'workspace-old',
+      workspaceType: 'remote_shell',
+      remoteInstanceId: 'instance-1',
+      serverOrigin: 'http://119.45.132.93:8000',
+      accountId: 'account-a',
+    },
+    {
+      workspaceId: 'workspace-current',
+      workspaceType: 'remote_shell',
+      remoteInstanceId: 'instance-2',
+      serverOrigin: 'http://121.40.85.95:8000',
+      accountId: 'account-a',
+    },
+    {
+      workspaceId: 'workspace-other-account',
+      workspaceType: 'remote_shell',
+      remoteInstanceId: 'instance-3',
+      serverOrigin: 'http://121.40.85.95:8000',
+      accountId: 'account-b',
+    },
+  ]
+
+  assert.deepEqual(
+    filterRemoteWorkspacesForSession(workspaces, {
+      serverOrigin: 'http://121.40.85.95:8000',
+      accountId: 'account-a',
+    }).map((item) => item.workspaceId),
+    ['workspace-current'],
   )
 })

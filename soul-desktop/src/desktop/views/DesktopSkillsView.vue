@@ -40,6 +40,8 @@ interface RuntimeSkillCardEntry {
   slug: string
   displayName: string
   description: string
+  scope: string
+  sourceRoot?: string | null
   category: string
   enabled: boolean
   installed: boolean
@@ -141,8 +143,14 @@ const installStateTagType: Record<string, 'default' | 'info' | 'success' | 'warn
   failed: 'error',
 }
 
+const runtimeScopeLabel: Record<string, string> = {
+  workspace: '工作区',
+  managed: '用户',
+  bundled: '随镜像',
+}
+
 const viewOptions: Array<{ key: SkillsCenterView; label: string; description: string }> = [
-  { key: 'catalog', label: 'Catalog', description: '/app/skills 全量技能' },
+  { key: 'catalog', label: 'Catalog', description: '运行时可发现的全部技能' },
   { key: 'installed', label: '已启用', description: '当前 agent 配置已启用的技能' },
 ]
 
@@ -307,6 +315,8 @@ function buildRuntimeSkillCard(
     slug: entry.slug,
     displayName: platformSkill?.displayName ?? entry.slug,
     description,
+    scope: entry.scope,
+    sourceRoot: entry.sourceRoot ?? null,
     category: platformSkill?.category ?? '',
     enabled: effectiveEnabled,
     installed: true,
@@ -341,7 +351,7 @@ function buildMismatchCard(item: DesktopRemoteRuntimeSkillMismatch): RuntimeSkil
     displayName: platformSkill?.displayName ?? item.slug,
     category: platformSkill?.category ?? '',
     enabled: item.enabled,
-    reason: item.reason || '平台安装记录存在，但 /app/skills 中不存在该技能目录。',
+    reason: item.reason || '平台安装记录存在，但当前运行时技能目录中不存在该技能目录。',
     config: item.config || {},
     platformInstall: item.platformInstall,
     lastSyncedAt: item.platformInstall.lastSyncedAt ?? null,
@@ -405,6 +415,21 @@ const selectedWorkspaceSummary = computed(() => {
 
 const currentAgentId = computed(() => runtimeSnapshot.value?.currentAgentId || 'main')
 const runtimeRoot = computed(() => runtimeSnapshot.value?.root || '/app/skills')
+const runtimeRoots = computed(() => runtimeSnapshot.value?.roots ?? [])
+const runtimeRootDisplay = computed(() => {
+  const availableRoots = runtimeRoots.value.filter((item) => item.exists)
+  if (availableRoots.length) {
+    return availableRoots
+      .map((item) => `${runtimeScopeLabel[item.scope] ?? item.scope} ${item.path}`)
+      .join(' / ')
+  }
+  if (runtimeRoots.value.length) {
+    return runtimeRoots.value
+      .map((item) => `${runtimeScopeLabel[item.scope] ?? item.scope} ${item.path}`)
+      .join(' / ')
+  }
+  return runtimeRoot.value
+})
 const instanceCatalogBySlug = computed(
   () => new Map(instanceSkillCatalog.value.map((item) => [item.skill.slug, item] as const)),
 )
@@ -480,23 +505,23 @@ const currentViewHeading = computed(() =>
 const currentViewDescription = computed(() =>
   activeView.value === 'installed'
     ? '只展示当前 agent 配置已启用的技能。'
-    : '展示 /app/skills 下的全部技能，并显示当前配置是否启用。',
+    : '展示当前运行时可发现的全部技能，并显示当前配置是否启用。',
 )
 
 const currentViewCount = computed(() => currentViewEntries.value.length)
 
 const catalogEmptyDescription = computed(() => {
-  if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看 /app/skills'
-  if (!runtimeSnapshot.value?.rootExists) return `${runtimeRoot.value} 当前不存在`
+  if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看运行时技能'
+  if (!runtimeSnapshot.value?.rootExists) return `${runtimeRootDisplay.value} 当前不存在`
   if (!filteredCatalogEntries.value.length && (searchQuery.value || selectedCategory.value)) {
     return '没有匹配当前筛选条件的技能'
   }
-  return '当前 /app/skills 下没有可展示的技能'
+  return '当前运行时技能目录下没有可展示的技能'
 })
 
 const installedEmptyDescription = computed(() => {
   if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看已启用技能'
-  if (!runtimeSnapshot.value?.rootExists) return `${runtimeRoot.value} 当前不存在`
+  if (!runtimeSnapshot.value?.rootExists) return `${runtimeRootDisplay.value} 当前不存在`
   if (!filteredInstalledEntries.value.length && (searchQuery.value || selectedCategory.value)) {
     return '没有匹配当前筛选条件的已启用技能'
   }
@@ -511,7 +536,7 @@ const currentViewEmptyDescription = computed(() =>
 
 const unifiedCatalogEmptyDescription = computed(() => {
   if (!selectedWorkspaceSummary.value) return desktopFeedbackCopy.skills.catalogNeedTarget
-  if (!runtimeSnapshot.value?.rootExists) return desktopFeedbackCopy.skills.rootMissing(runtimeRoot.value)
+  if (!runtimeSnapshot.value?.rootExists) return desktopFeedbackCopy.skills.rootMissing(runtimeRootDisplay.value)
   if (!filteredCatalogEntries.value.length && (searchQuery.value || selectedCategory.value)) {
     return desktopFeedbackCopy.skills.filterNoCatalog
   }
@@ -520,7 +545,7 @@ const unifiedCatalogEmptyDescription = computed(() => {
 
 const unifiedInstalledEmptyDescription = computed(() => {
   if (!selectedWorkspaceSummary.value) return desktopFeedbackCopy.skills.installedNeedTarget
-  if (!runtimeSnapshot.value?.rootExists) return desktopFeedbackCopy.skills.rootMissing(runtimeRoot.value)
+  if (!runtimeSnapshot.value?.rootExists) return desktopFeedbackCopy.skills.rootMissing(runtimeRootDisplay.value)
   if (!filteredInstalledEntries.value.length && (searchQuery.value || selectedCategory.value)) {
     return desktopFeedbackCopy.skills.filterNoInstalled
   }
@@ -899,7 +924,7 @@ onBeforeUnmount(() => {
             <div class="min-w-0">
               <div class="desktop-section-title">技能中心</div>
               <div class="desktop-section-copy mt-1">
-                技能中心以当前实例的 <code>/app/skills</code> 为主数据源；“已启用”分类只展示当前
+                技能中心会合并当前实例可发现的运行时技能目录；“已启用”分类只展示当前
                 agent 配置中 <code>enabled</code> 的技能。
               </div>
               <div v-if="!isLoggedIn" class="mt-3 flex flex-wrap gap-2">
@@ -943,12 +968,12 @@ onBeforeUnmount(() => {
                   v-if="runtimeSnapshot"
                   class="rounded-2xl bg-slate-50 px-3 py-3 text-xs leading-6 text-[var(--desktop-muted)]"
                 >
-                  <div>技能目录：{{ runtimeRoot }}</div>
+                  <div>发现目录：{{ runtimeRootDisplay }}</div>
                   <div v-if="runtimeSnapshot.configPath">激活配置：{{ runtimeSnapshot.configPath }}</div>
                 </div>
               </div>
               <div v-else class="mt-3 text-sm leading-7 text-[var(--desktop-muted)]">
-                选择一个远程实例后，技能中心会直接读取该实例的 <code>/app/skills</code> 和当前
+                选择一个远程实例后，技能中心会直接读取该实例当前可发现的运行时技能目录和
                 agent 启用状态。
               </div>
 
@@ -984,7 +1009,7 @@ onBeforeUnmount(() => {
                 v-if="runtimeSnapshot && !runtimeSnapshot.rootExists"
                 class="mt-3 rounded-2xl bg-rose-50 px-3 py-3 text-xs leading-6 text-rose-900"
               >
-                当前实例不存在 <code>{{ runtimeRoot }}</code>，无法列出运行时技能目录。
+                当前实例没有可用的运行时技能目录：<code>{{ runtimeRootDisplay }}</code>。
               </div>
               <div
                 v-if="runtimeSnapshot && !runtimeSnapshot.configLoaded"
@@ -1066,8 +1091,8 @@ onBeforeUnmount(() => {
                 <div v-else class="min-h-full pr-1 pb-4">
                   <div v-if="filteredMismatches.length" class="mb-4 flex flex-col gap-3">
                     <div class="rounded-2xl bg-rose-50 px-4 py-3 text-sm leading-7 text-rose-900">
-                      以下异常项的具体信息为失配：平台存在安装记录，但当前实例的
-                      <code>/app/skills</code> 中找不到对应目录。
+                      以下异常项的具体信息为失配：平台存在安装记录，但当前实例的运行时技能目录
+                      中找不到对应目录。
                     </div>
                     <article
                       v-for="item in filteredMismatches"
@@ -1114,8 +1139,7 @@ onBeforeUnmount(() => {
                           <div
                             class="max-w-[240px] rounded-2xl bg-rose-50 px-3 py-3 text-xs leading-6 text-rose-900"
                           >
-                            具体信息：失配。平台安装记录存在，但 <code>/app/skills</code>
-                            中不存在该技能目录。
+                            具体信息：失配。平台安装记录存在，但当前运行时技能目录中不存在该技能目录。
                           </div>
                           <NButton
                             size="small"
@@ -1172,6 +1196,9 @@ onBeforeUnmount(() => {
                               </NTag>
                               <NTag v-if="item.category" size="small" :bordered="false">
                                 {{ categoryLabel[item.category] ?? item.category }}
+                              </NTag>
+                              <NTag size="small" :bordered="false">
+                                {{ runtimeScopeLabel[item.scope] ?? item.scope }}
                               </NTag>
                               <NTag
                                 v-if="item.installState"
@@ -1414,7 +1441,7 @@ onBeforeUnmount(() => {
       title="移除技能记录"
       :message="
         uninstallingSkill
-          ? `这会移除 ${uninstallingSkill.displayName} 在当前实例的平台安装记录，并让 agent 后续停用它。/app/skills 中的目录不会被技能中心自动删除。`
+          ? `这会移除 ${uninstallingSkill.displayName} 在当前实例的平台安装记录，并让 agent 后续停用它。运行时技能目录中的文件不会被技能中心自动删除。`
           : ''
       "
       confirm-text="确认移除"

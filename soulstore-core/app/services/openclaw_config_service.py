@@ -128,6 +128,9 @@ def save_manual_secret_env(
 def apply_saved_channel_settings(
     base_config: dict[str, Any],
     instance: OpenClawInstance,
+    *,
+    dingtalk_gateway_base_url: str | None = None,
+    dingtalk_gateway_token: str | None = None,
 ) -> dict[str, Any]:
     config = deepcopy(base_config)
     saved = get_channel_settings(instance)
@@ -141,10 +144,18 @@ def apply_saved_channel_settings(
     if discord:
         runtime_channels["discord"] = discord
 
-    dingtalk = _build_dingtalk_channel(saved.get("dingtalk") or {}, instance)
+    dingtalk = _build_dingtalk_channel(
+        saved.get("dingtalk") or {},
+        instance,
+        gateway_base_url=dingtalk_gateway_base_url,
+        gateway_token=dingtalk_gateway_token,
+    )
     if dingtalk:
         runtime_channels[DINGTALK_CONNECTOR_NAME] = dingtalk
         plugins = config.setdefault("plugins", {})
+        allow = plugins.setdefault("allow", [])
+        if isinstance(allow, list) and DINGTALK_CONNECTOR_NAME not in allow:
+            allow.append(DINGTALK_CONNECTOR_NAME)
         entries = plugins.setdefault("entries", {})
         entries[DINGTALK_CONNECTOR_NAME] = {"enabled": True}
         installs = plugins.setdefault("installs", {})
@@ -249,6 +260,9 @@ def _build_discord_channel(raw: dict[str, Any]) -> dict[str, Any] | None:
 def _build_dingtalk_channel(
     raw: dict[str, Any],
     instance: OpenClawInstance,
+    *,
+    gateway_base_url: str | None = None,
+    gateway_token: str | None = None,
 ) -> dict[str, Any] | None:
     if not raw.get("enabled"):
         return None
@@ -257,11 +271,14 @@ def _build_dingtalk_channel(
     if not client_id or not client_secret:
         return None
 
-    gateway_token = decrypt_credential(instance.gateway_token or "")
-    return {
+    resolved_gateway_token = gateway_token or decrypt_credential(instance.gateway_token or "")
+    channel = {
         "enabled": True,
         "clientId": client_id,
         "clientSecret": client_secret,
-        "gatewayToken": gateway_token,
+        "gatewayToken": resolved_gateway_token,
         "sessionTimeout": int(raw.get("session_timeout_ms") or 1_800_000),
     }
+    if gateway_base_url:
+        channel["gatewayBaseUrl"] = gateway_base_url
+    return channel

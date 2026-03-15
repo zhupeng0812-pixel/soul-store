@@ -5,16 +5,25 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class OpenClawSkillRoot(BaseModel):
+    scope: str
+    path: str
+    exists: bool = False
+
+
 class OpenClawAppSkillEntry(BaseModel):
     slug: str
     path: str
     updated_at: datetime | None = None
     description: str | None = None
+    scope: str = "bundled"
+    source_root: str | None = None
 
 
 class OpenClawAppSkillListResponse(BaseModel):
     root: str
     root_exists: bool
+    roots: list[OpenClawSkillRoot] = Field(default_factory=list)
     entries: list[OpenClawAppSkillEntry]
 
 
@@ -56,6 +65,8 @@ class OpenClawRuntimeSkillEntry(BaseModel):
     path: str
     updated_at: datetime | None = None
     description: str | None = None
+    scope: str = "bundled"
+    source_root: str | None = None
     enabled: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
     platform_install: OpenClawRuntimePlatformInstallRef | None = None
@@ -77,6 +88,7 @@ class OpenClawRuntimeSkillUpdateRequest(BaseModel):
 class OpenClawRuntimeSkillListResponse(BaseModel):
     root: str
     root_exists: bool
+    roots: list[OpenClawSkillRoot] = Field(default_factory=list)
     current_agent_id: str = "main"
     config_path: str | None = None
     config_exists: bool = False

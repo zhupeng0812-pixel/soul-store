@@ -6,14 +6,15 @@ import { desktopApi } from '../api/desktop'
 import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
-import { normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
-import type { DesktopLaunchState, DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
+import { filterRemoteWorkspacesForSession, normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
+import type { DesktopCloudSession, DesktopLaunchState, DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
 
 const router = useRouter()
 const message = useMessage()
 const loading = ref(true)
 const allWorkspaces = ref<DesktopWorkspace[]>([])
-const recentWorkspaces = ref<DesktopWorkspace[]>([])
+const cloudSession = ref<DesktopCloudSession | null>(null)
+const remoteWorkspaceSessionScope = ref({ serverOrigin: '', accountId: '' })
 const onboardingCompleted = ref(false)
 const remoteWorkspaceSummaries = ref<DesktopRemoteWorkspaceSummary[]>([])
 const deletingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
@@ -23,14 +24,20 @@ const launchState = ref<DesktopLaunchState | null>(null)
 const resumeDismissed = ref(false)
 const resumeDismissedStorageKey = 'desktop-home-resume-dismissed'
 
+const scopedRemoteWorkspaces = computed(() =>
+  filterRemoteWorkspacesForSession(allWorkspaces.value, remoteWorkspaceSessionScope.value),
+)
+
+const recentWorkspaces = computed(() => scopedRemoteWorkspaces.value.slice(0, 6))
+
 const primaryWorkspace = computed(
-  () => allWorkspaces.value.find((item) => item.primary && item.workspaceType === 'remote_shell') || null,
+  () => scopedRemoteWorkspaces.value.find((item) => item.primary && item.workspaceType === 'remote_shell') || null,
 )
 
 const canResumeLastWorkspace = computed(
   () =>
     !!launchState.value?.lastOpenedWorkspaceId &&
-    allWorkspaces.value.some(
+    scopedRemoteWorkspaces.value.some(
       (item) =>
         item.workspaceId === launchState.value?.lastOpenedWorkspaceId &&
         item.workspaceType === 'remote_shell',
@@ -108,26 +115,30 @@ function syncResumeDismissedState() {
 async function load() {
   loading.value = true
   try {
-    const [all, settings, nextLaunchState, nextRemoteWorkspaceSummaries] = await Promise.all([
+    const [all, settings, nextLaunchState, nextRemoteWorkspaceSummaries, nextCloudSession] = await Promise.all([
       desktopApi.workspaces.list(),
       desktopApi.settings.get(),
       desktopApi.app.getLaunchState(),
       desktopApi.cloud.listRemoteWorkspaces().catch(() => []),
+      desktopApi.cloud.getSession().catch(() => ({ loggedIn: false, serverUrl: '', status: 'disconnected' as const, user: null })),
     ])
     allWorkspaces.value = all
-    recentWorkspaces.value = all
-      .filter((item) => item.workspaceType === 'remote_shell')
-      .slice(0, 6)
+    cloudSession.value = nextCloudSession
+    remoteWorkspaceSessionScope.value = {
+      serverOrigin: (nextCloudSession.loggedIn ? nextCloudSession.serverUrl : settings.account?.serverUrl) || '',
+      accountId: nextCloudSession.loggedIn ? nextCloudSession.user?.id || '' : '',
+    }
     remoteWorkspaceSummaries.value = nextRemoteWorkspaceSummaries
     onboardingCompleted.value = settings.onboardingCompleted
     launchState.value = nextLaunchState
     syncResumeDismissedState()
-    const nextPrimaryWorkspace = all.find(
+    const nextScopedRemoteWorkspaces = filterRemoteWorkspacesForSession(all, remoteWorkspaceSessionScope.value)
+    const nextPrimaryWorkspace = nextScopedRemoteWorkspaces.find(
       (item) => item.primary && item.workspaceType === 'remote_shell',
     ) || null
     const canResume = Boolean(
       nextLaunchState.lastOpenedWorkspaceId &&
-      all.some(
+      nextScopedRemoteWorkspaces.some(
         (item) =>
           item.workspaceId === nextLaunchState.lastOpenedWorkspaceId &&
           item.workspaceType === 'remote_shell',

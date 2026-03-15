@@ -102,7 +102,8 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
             },
             config_svc.DINGTALK_CONNECTOR_NAME: {
                 "clientSecret": "ding-secret",
-                "gatewayToken": "gateway-token",
+                "gatewayToken": "slk-dingtalk-key",
+                "gatewayBaseUrl": "http://core.example/api/v1/llm-gateway",
             },
         },
     }
@@ -121,6 +122,7 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     assert runtime_env["OPENCLAW_FEISHU_MAIN_ENCRYPT_KEY"] == "encrypt-key"
     assert runtime_env["OPENCLAW_DISCORD_TOKEN"] == "discord-token"
     assert runtime_env["OPENCLAW_DINGTALK_CLIENT_SECRET"] == "ding-secret"
+    assert runtime_env["OPENCLAW_DINGTALK_GATEWAY_TOKEN"] == "slk-dingtalk-key"
 
     assert runtime_config["gateway"]["auth"]["token"] == "${OPENCLAW_GATEWAY_TOKEN}"
     assert runtime_config["plugins"]["entries"]["soul-bridge"]["config"]["bridge"]["token"] == "${SOULSTORE_BRIDGE_TOKEN}"
@@ -129,6 +131,89 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     assert runtime_config["channels"]["feishu"]["accounts"]["main"]["appSecret"] == "${OPENCLAW_FEISHU_MAIN_APP_SECRET}"
     assert runtime_config["channels"]["discord"]["token"] == "${OPENCLAW_DISCORD_TOKEN}"
     assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["clientSecret"] == "${OPENCLAW_DINGTALK_CLIENT_SECRET}"
+    assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["gatewayToken"] == "${OPENCLAW_DINGTALK_GATEWAY_TOKEN}"
+
+
+@pytest.mark.asyncio
+async def test_build_generated_openclaw_config_provisions_dingtalk_gateway_key_in_direct_mode(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance = _make_instance(
+        name="ding-direct",
+        owner_id=uuid.uuid4(),
+        llm_access_mode="direct",
+        llm_client_key_id=None,
+    )
+    config_svc.save_channel_settings(
+        instance,
+        {
+            "dingtalk": {
+                "enabled": True,
+                "client_id": "ding-client",
+                "client_secret": "ding-secret",
+                "session_timeout_ms": 900000,
+            },
+        },
+    )
+
+    managed_key_id = uuid.uuid4()
+    managed_key = SimpleNamespace(
+        id=managed_key_id,
+        user_id=instance.owner_id,
+        key_secret_encrypted=encrypt_credential("slk-dingtalk-key"),
+    )
+
+    class FakeAsyncSession:
+        def __init__(self):
+            self.flush_calls = 0
+
+        async def flush(self):
+            self.flush_calls += 1
+
+        async def get(self, *args, **kwargs):
+            return None
+
+    fake_db = FakeAsyncSession()
+
+    async def fake_get_instance_models(db, instance_id):
+        return []
+
+    async def fake_get_key(db, key_id):
+        return None
+
+    async def fake_find_managed_openclaw_key_for_instance(db, instance_id):
+        return None
+
+    async def fake_ensure_managed_openclaw_key(db, user_id, instance_id, instance_name):
+        assert user_id == instance.owner_id
+        assert instance_id == instance.id
+        assert instance_name == instance.name
+        return managed_key
+
+    monkeypatch.setattr(deploy_service.model_svc, "get_instance_models", fake_get_instance_models)
+    monkeypatch.setattr(deploy_service.llm_key_svc, "get_key", fake_get_key)
+    monkeypatch.setattr(
+        deploy_service.llm_key_svc,
+        "find_managed_openclaw_key_for_instance",
+        fake_find_managed_openclaw_key_for_instance,
+    )
+    monkeypatch.setattr(
+        deploy_service.llm_key_svc,
+        "ensure_managed_openclaw_key",
+        fake_ensure_managed_openclaw_key,
+    )
+
+    config = await deploy_service.build_generated_openclaw_config(
+        fake_db,
+        instance,
+        "ws://core.example/api/v1/bridge/ws",
+    )
+
+    channel = config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]
+    assert instance.llm_client_key_id == managed_key_id
+    assert fake_db.flush_calls == 1
+    assert channel["gatewayBaseUrl"] == "http://core.example/api/v1/llm-gateway"
+    assert channel["gatewayToken"] == "slk-dingtalk-key"
 
 
 def test_build_runtime_config_artifacts_manual_mode_reuses_saved_placeholder_env():
@@ -259,6 +344,34 @@ async def test_resolve_plugin_dir_raises_for_local_ecs_when_plugin_build_missing
 
     with pytest.raises(RuntimeError, match="local soul-bridge plugin build not found"):
         await deploy_service._resolve_plugin_dir(object(), uuid.uuid4(), True)
+
+
+@pytest.mark.asyncio
+async def test_ensure_runtime_plugins_on_remote_skips_when_runtime_image_missing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance = _make_instance(
+        ecs_id=uuid.uuid4(),
+        image=SimpleNamespace(image_ref="ghcr.io/openclaw/openclaw:latest"),
+    )
+    commands: list[str] = []
+
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+        commands.append(command)
+        return SimpleNamespace(exit_code=1, stdout="", stderr="missing image")
+
+    monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+
+    error = await deploy_service._ensure_runtime_plugins_on_remote(
+        object(),
+        instance,
+        {"channels": {config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True}}},
+        base_dir="/tmp/soulstore",
+    )
+
+    assert error is None
+    assert commands
+    assert "docker image inspect" in commands[0]
 
 
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:

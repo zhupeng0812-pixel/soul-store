@@ -60,17 +60,17 @@ export const desktopFeedbackCopy = {
       '实例技能加载失败，请稍后重试。',
     loginTitle: '登录后查看实例技能',
     loginDescription:
-      '登录后即可查看远程实例 /app/skills 中的全部技能，并按当前 agent 配置确认启用状态。',
+      '登录后即可查看远程实例当前可发现的运行时技能，并按当前 agent 配置确认启用状态。',
     loginAction: '去登录',
     catalogNeedTarget:
-      '先选择一个远程实例，再查看 /app/skills。',
+      '先选择一个远程实例，再查看运行时技能目录。',
     installedNeedTarget:
       '先选择一个远程实例，再查看已启用技能。',
     rootMissing: (root: string) => `${root} 当前不存在，暂时无法读取技能目录。`,
     filterNoCatalog: '没有匹配当前筛选条件的技能。',
     filterNoInstalled:
       '没有匹配当前筛选条件的已启用技能。',
-    emptyCatalog: '当前 /app/skills 下还没有可展示的技能。',
+    emptyCatalog: '当前运行时技能目录下还没有可展示的技能。',
     emptyInstalled: '当前 agent 配置下还没有已启用技能。',
     toggleEnabledApplied: '配置已写入，重启实例后生效。',
     toggleDisabledApplied:

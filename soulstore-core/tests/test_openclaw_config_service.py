@@ -63,5 +63,32 @@ def test_apply_saved_channel_settings_builds_runtime_config():
     assert config["channels"]["feishu"]["dm"]["allowFrom"] == ["ou_1"]
     assert config["channels"]["discord"]["guilds"]["*"]["requireMention"] is False
     assert config["channels"]["dingtalk-connector"]["gatewayToken"] == "gateway-token"
+    assert "dingtalk-connector" in config["plugins"]["allow"]
     assert config["plugins"]["entries"]["dingtalk-connector"]["enabled"] is True
     assert config["plugins"]["installs"]["dingtalk-connector"]["spec"] == svc.DINGTALK_CONNECTOR_SPEC
+
+
+def test_apply_saved_channel_settings_uses_dingtalk_gateway_overrides():
+    instance = make_instance()
+    svc.save_channel_settings(
+        instance,
+        {
+            "dingtalk": {
+                "enabled": True,
+                "client_id": "ding-client",
+                "client_secret": "ding-secret",
+                "session_timeout_ms": 900000,
+            },
+        },
+    )
+
+    config = svc.apply_saved_channel_settings(
+        {"plugins": {"entries": {}}},
+        instance,
+        dingtalk_gateway_base_url="http://core.example/api/v1/llm-gateway",
+        dingtalk_gateway_token="slk_dingtalk_gateway",
+    )
+
+    channel = config["channels"]["dingtalk-connector"]
+    assert channel["gatewayBaseUrl"] == "http://core.example/api/v1/llm-gateway"
+    assert channel["gatewayToken"] == "slk_dingtalk_gateway"

@@ -15,6 +15,7 @@ import { useDesktopCommands } from '../commands/command-context'
 import { formatShortcutLabel } from '../commands/keymap'
 import type { DesktopCommandPaletteMode } from '../commands/command-types'
 import type { DesktopSession, DesktopWorkspace } from '../types'
+import { matchesRemoteWorkspaceSession } from '../utils/remote-workspace.mjs'
 
 type PaletteItemKind = 'command' | 'route' | 'workspace' | 'session' | 'search' | 'help'
 
@@ -81,7 +82,7 @@ const routeItems = computed<PaletteItem[]>(() => [
     key: 'route-skills',
     kind: 'route',
     title: '技能中心',
-    subtitle: '查看当前实例 /app/skills 和启用状态',
+    subtitle: '查看当前实例可发现的运行时技能和启用状态',
     badge: '页面',
     action: async () => {
       await router.push('/desktop/skills')
@@ -273,11 +274,20 @@ async function loadQuickOpenTargets() {
   quickOpenLoading.value = true
   try {
     const workspaceId = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : ''
-    const [workspaces, sessions] = await Promise.all([
+    const [workspaces, sessions, settings, cloudSession] = await Promise.all([
       desktopApi.workspaces.listRecent(10),
       workspaceId ? desktopApi.sessions.list(workspaceId) : Promise.resolve([]),
+      desktopApi.settings.get(),
+      desktopApi.cloud.getSession().catch(() => ({ loggedIn: false, serverUrl: '', status: 'disconnected' as const, user: null })),
     ])
-    recentWorkspaces.value = workspaces
+    const remoteSessionScope = {
+      serverOrigin: (cloudSession.loggedIn ? cloudSession.serverUrl : settings.account?.serverUrl) || '',
+      accountId: cloudSession.loggedIn ? cloudSession.user?.id || '' : '',
+    }
+    recentWorkspaces.value = workspaces.filter(
+      (workspace) =>
+        workspace.workspaceType !== 'remote_shell' || matchesRemoteWorkspaceSession(workspace, remoteSessionScope),
+    )
     recentSessions.value = [...sessions]
       .sort((left, right) => (right.updatedAt || '').localeCompare(left.updatedAt || ''))
       .slice(0, 8)

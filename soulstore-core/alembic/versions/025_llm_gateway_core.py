@@ -1,7 +1,7 @@
 """llm gateway core data model
 
-Revision ID: 027
-Revises: 026
+Revision ID: 025a
+Revises: 024
 Create Date: 2026-03-15
 """
 
@@ -11,8 +11,8 @@ from sqlalchemy.dialects import postgresql
 
 
 # revision identifiers, used by Alembic.
-revision = "027"
-down_revision = "026"
+revision = "025a"
+down_revision = "024"
 branch_labels = None
 depends_on = None
 
