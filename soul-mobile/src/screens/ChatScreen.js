@@ -14,13 +14,12 @@ import {
   Dimensions,
   Platform,
   ActivityIndicator,
-  Keyboard,
   InteractionManager,
   Image,
   Alert,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import Markdown from 'react-native-markdown-display';
 import * as Clipboard from 'expo-clipboard';
@@ -58,6 +57,8 @@ const MAX_PENDING_REPLY_SYNC_ATTEMPTS = 12;
 const MAX_IMAGE_ATTACHMENT_SIZE = 5 * 1024 * 1024;
 const MAX_FILE_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 const SESSION_PAGE_SIZE = 20;
+const COMPOSER_MIN_INPUT_HEIGHT = 36;
+const COMPOSER_MAX_INPUT_HEIGHT = 160;
 
 function getFileIcon(filename, isDir) {
   if (isDir) return FILE_ICONS.folder;
@@ -505,7 +506,7 @@ export default function ChatScreen() {
   const [imagePreview, setImagePreview] = useState(null);
   const [isAttachmentMenuVisible, setIsAttachmentMenuVisible] = useState(false);
   const [composerHeight, setComposerHeight] = useState(88);
-  const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [composerInputHeight, setComposerInputHeight] = useState(COMPOSER_MIN_INPUT_HEIGHT);
   const [isMessageListLoading, setIsMessageListLoading] = useState(true);
   
   const flatListRef = useRef(null);
@@ -794,41 +795,6 @@ export default function ChatScreen() {
       clearPendingReplyRecovery();
     };
   }, [cleanupStream, clearPendingReplyRecovery]);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') {
-      return undefined;
-    }
-
-    const handleKeyboardShow = (event) => {
-      const windowHeight = Dimensions.get('window').height;
-      const keyboardTop = event?.endCoordinates?.screenY ?? windowHeight;
-      const overlap = Math.max(0, windowHeight - keyboardTop);
-      setKeyboardOffset(overlap);
-      if (autoScrollEnabledRef.current) {
-        InteractionManager.runAfterInteractions(() => {
-          scrollToBottom(false);
-        });
-      }
-    };
-
-    const handleKeyboardHide = () => {
-      setKeyboardOffset(0);
-      if (autoScrollEnabledRef.current) {
-        InteractionManager.runAfterInteractions(() => {
-          scrollToBottom(false);
-        });
-      }
-    };
-
-    const showSub = Keyboard.addListener('keyboardDidShow', handleKeyboardShow);
-    const hideSub = Keyboard.addListener('keyboardDidHide', handleKeyboardHide);
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
 
   const openChatStream = useCallback((targetSessionKey) => {
     cleanupStream();
@@ -1751,15 +1717,38 @@ export default function ChatScreen() {
     </View>
   );
 
+  const isComposerExpanded = composerInputHeight > COMPOSER_MIN_INPUT_HEIGHT + 4;
+
+  const handleInputTextChange = useCallback((text) => {
+    setInputText(text);
+
+    if (!text) {
+      setComposerInputHeight(COMPOSER_MIN_INPUT_HEIGHT);
+    }
+  }, []);
+
+  const handleInputContentSizeChange = useCallback((event) => {
+    const contentHeight = event?.nativeEvent?.contentSize?.height;
+    if (typeof contentHeight !== 'number') {
+      return;
+    }
+
+    const nextHeight = Math.max(
+      COMPOSER_MIN_INPUT_HEIGHT,
+      Math.min(COMPOSER_MAX_INPUT_HEIGHT, Math.ceil(contentHeight))
+    );
+
+    setComposerInputHeight((currentHeight) => (
+      Math.abs(currentHeight - nextHeight) > 1 ? nextHeight : currentHeight
+    ));
+  }, []);
+
   // 渲染输入区域
   const renderInput = () => (
     <View
       style={[
         styles.inputShell,
-        {
-          paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
-          marginBottom: Platform.OS === 'android' ? keyboardOffset : 0,
-        },
+        { paddingBottom: Math.max(insets.bottom, theme.spacing.sm) },
       ]}
       onLayout={(event) => {
         setComposerHeight(event.nativeEvent.layout.height);
@@ -1808,15 +1797,21 @@ export default function ChatScreen() {
           <Text style={styles.attachButtonText}>+</Text>
         </TouchableOpacity>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            { height: composerInputHeight },
+            isComposerExpanded ? styles.inputExpanded : styles.inputSingleLine,
+          ]}
           value={inputText}
-          onChangeText={setInputText}
+          onChangeText={handleInputTextChange}
+          onContentSizeChange={handleInputContentSizeChange}
+          onFocus={() => scrollToBottom(false)}
           placeholder={pendingAttachments.length > 0 ? '输入说明或直接发送附件...' : '输入消息...'}
           placeholderTextColor={theme.colors.textTertiary}
           multiline
           maxLength={4000}
           editable={!isStreaming && !isUploadingAttachment}
-          textAlignVertical="top"
+          textAlignVertical={Platform.OS === 'android' ? (isComposerExpanded ? 'top' : 'center') : undefined}
           blurOnSubmit={false}
         />
         <TouchableOpacity
@@ -1857,84 +1852,86 @@ export default function ChatScreen() {
             },
           ]}
         >
-          <View style={styles.drawerHeader}>
-            <View style={styles.drawerHeaderText}>
-              <Text style={styles.drawerTitle}>聊天会话</Text>
-              <Text style={styles.drawerPath} numberOfLines={2}>
-                {currentSessionTitle}
-              </Text>
-            </View>
-            <IconButton
-              icon="✕"
-              onPress={closeSessionDrawer}
-              theme={theme}
-              size={32}
-              iconStyle={styles.drawerCloseIcon}
-            />
-          </View>
-
-          <View style={styles.sessionToolbar}>
-            <PillButton
-              label="+ 新建会话"
-              onPress={() => startNewSession()}
-              theme={theme}
-              variant="primary"
-              fullWidth
-            />
-            <PillButton
-              label="刷新"
-              onPress={() => void refreshSessions({ showLoading: true })}
-              theme={theme}
-            />
-          </View>
-
-          <View style={styles.sessionSearchWrap}>
-            <TextInput
-              style={styles.sessionSearchInput}
-              value={sessionSearchQuery}
-              onChangeText={setSessionSearchQuery}
-              placeholder="搜索已加载会话标题或 session_key"
-              placeholderTextColor={theme.colors.textTertiary}
-              returnKeyType="search"
-            />
-            <Text style={styles.sessionSearchMeta}>
-              已加载 {sessions.length} 条
-              {sessionSearchQuery.trim() ? ` · 命中 ${filteredSessions.length} 条` : ''}
-            </Text>
-          </View>
-
-          {isSessionListLoading ? (
-            <View style={styles.drawerLoading}>
-              <ActivityIndicator size="large" color={theme.colors.primary} />
-              <Text style={styles.drawerLoadingText}>加载会话中...</Text>
-            </View>
-          ) : sessionListError ? (
-            <View style={styles.drawerError}>
-              <Text style={styles.drawerErrorText}>{sessionListError}</Text>
-              <PillButton
-                label="重试"
-                onPress={() => void refreshSessions({ showLoading: true })}
+          <SafeAreaView edges={['top']} style={styles.drawerSafeArea}>
+            <View style={styles.drawerHeader}>
+              <View style={styles.drawerHeaderText}>
+                <Text style={styles.drawerTitle}>聊天会话</Text>
+                <Text style={styles.drawerPath} numberOfLines={2}>
+                  {currentSessionTitle}
+                </Text>
+              </View>
+              <IconButton
+                icon="✕"
+                onPress={closeSessionDrawer}
                 theme={theme}
-                variant="primary"
+                size={32}
+                iconStyle={styles.drawerCloseIcon}
               />
             </View>
-          ) : (
-            <FlatList
-              data={filteredSessions}
-              keyExtractor={(item) => item.session_key}
-              renderItem={renderSessionItem}
-              contentContainerStyle={styles.sessionListContent}
-              ListFooterComponent={renderSessionFooter}
-              ListEmptyComponent={
-                <View style={styles.drawerEmpty}>
-                  <Text style={styles.drawerEmptyIcon}>🗂️</Text>
-                  <Text style={styles.drawerEmptyText}>
-                    {sessionSearchQuery.trim() ? '没有匹配的会话' : '还没有历史会话'}
-                  </Text>
-                </View>
-              }
-            />
-          )}
+
+            <View style={styles.sessionToolbar}>
+              <PillButton
+                label="+ 新建会话"
+                onPress={() => startNewSession()}
+                theme={theme}
+                variant="primary"
+                fullWidth
+              />
+              <PillButton
+                label="刷新"
+                onPress={() => void refreshSessions({ showLoading: true })}
+                theme={theme}
+              />
+            </View>
+
+            <View style={styles.sessionSearchWrap}>
+              <TextInput
+                style={styles.sessionSearchInput}
+                value={sessionSearchQuery}
+                onChangeText={setSessionSearchQuery}
+                placeholder="搜索已加载会话标题或 session_key"
+                placeholderTextColor={theme.colors.textTertiary}
+                returnKeyType="search"
+              />
+              <Text style={styles.sessionSearchMeta}>
+                已加载 {sessions.length} 条
+                {sessionSearchQuery.trim() ? ` · 命中 ${filteredSessions.length} 条` : ''}
+              </Text>
+            </View>
+
+            {isSessionListLoading ? (
+              <View style={styles.drawerLoading}>
+                <ActivityIndicator size="large" color={theme.colors.primary} />
+                <Text style={styles.drawerLoadingText}>加载会话中...</Text>
+              </View>
+            ) : sessionListError ? (
+              <View style={styles.drawerError}>
+                <Text style={styles.drawerErrorText}>{sessionListError}</Text>
+                <PillButton
+                  label="重试"
+                  onPress={() => void refreshSessions({ showLoading: true })}
+                  theme={theme}
+                  variant="primary"
+                />
+              </View>
+            ) : (
+              <FlatList
+                data={filteredSessions}
+                keyExtractor={(item) => item.session_key}
+                renderItem={renderSessionItem}
+                contentContainerStyle={styles.sessionListContent}
+                ListFooterComponent={renderSessionFooter}
+                ListEmptyComponent={
+                  <View style={styles.drawerEmpty}>
+                    <Text style={styles.drawerEmptyIcon}>🗂️</Text>
+                    <Text style={styles.drawerEmptyText}>
+                      {sessionSearchQuery.trim() ? '没有匹配的会话' : '还没有历史会话'}
+                    </Text>
+                  </View>
+                }
+              />
+            )}
+          </SafeAreaView>
         </Animated.View>
       </View>
     </Modal>
@@ -2045,67 +2042,69 @@ export default function ChatScreen() {
             },
           ]}
         >
-          <View style={styles.drawerHeader}>
-            <View style={styles.drawerHeaderText}>
-              <Text style={styles.drawerTitle}>实例文件</Text>
-              <Text style={styles.drawerPath} numberOfLines={2}>
-                {drawerPath || '根目录'}
-              </Text>
-            </View>
-            <IconButton
-              icon="✕"
-              onPress={closeFilesDrawer}
-              theme={theme}
-              size={32}
-              iconStyle={styles.drawerCloseIcon}
-            />
-          </View>
-
-          <View style={styles.drawerToolbar}>
-            <PillButton
-              label="根目录"
-              onPress={() => loadDrawerFiles('')}
-              theme={theme}
-              size="sm"
-            />
-            <PillButton
-              label="上级"
-              onPress={handleDrawerBack}
-              disabled={!drawerPath}
-              theme={theme}
-              size="sm"
-            />
-          </View>
-
-          {isDrawerLoading ? (
-            <View style={styles.drawerLoading}>
-              <ActivityIndicator size="large" color={theme.colors.primary} />
-              <Text style={styles.drawerLoadingText}>加载文件中...</Text>
-            </View>
-          ) : drawerError ? (
-            <View style={styles.drawerError}>
-              <Text style={styles.drawerErrorText}>{drawerError}</Text>
-              <PillButton
-                label="重试"
-                onPress={() => loadDrawerFiles(drawerPath)}
+          <SafeAreaView edges={['top']} style={styles.drawerSafeArea}>
+            <View style={styles.drawerHeader}>
+              <View style={styles.drawerHeaderText}>
+                <Text style={styles.drawerTitle}>实例文件</Text>
+                <Text style={styles.drawerPath} numberOfLines={2}>
+                  {drawerPath || '根目录'}
+                </Text>
+              </View>
+              <IconButton
+                icon="✕"
+                onPress={closeFilesDrawer}
                 theme={theme}
-                variant="primary"
+                size={32}
+                iconStyle={styles.drawerCloseIcon}
               />
             </View>
-          ) : (
-            <FlatList
-              data={drawerFiles}
-              keyExtractor={(item) => String(item.path)}
-              renderItem={renderDrawerFileItem}
-              contentContainerStyle={styles.drawerListContent}
-              ListEmptyComponent={
-                <View style={styles.drawerEmpty}>
-                  <Text style={styles.drawerEmptyIcon}>📂</Text>
-                  <Text style={styles.drawerEmptyText}>当前目录为空</Text>
-                </View>
-              }
-            />
-          )}
+
+            <View style={styles.drawerToolbar}>
+              <PillButton
+                label="根目录"
+                onPress={() => loadDrawerFiles('')}
+                theme={theme}
+                size="sm"
+              />
+              <PillButton
+                label="上级"
+                onPress={handleDrawerBack}
+                disabled={!drawerPath}
+                theme={theme}
+                size="sm"
+              />
+            </View>
+
+            {isDrawerLoading ? (
+              <View style={styles.drawerLoading}>
+                <ActivityIndicator size="large" color={theme.colors.primary} />
+                <Text style={styles.drawerLoadingText}>加载文件中...</Text>
+              </View>
+            ) : drawerError ? (
+              <View style={styles.drawerError}>
+                <Text style={styles.drawerErrorText}>{drawerError}</Text>
+                <PillButton
+                  label="重试"
+                  onPress={() => loadDrawerFiles(drawerPath)}
+                  theme={theme}
+                  variant="primary"
+                />
+              </View>
+            ) : (
+              <FlatList
+                data={drawerFiles}
+                keyExtractor={(item) => String(item.path)}
+                renderItem={renderDrawerFileItem}
+                contentContainerStyle={styles.drawerListContent}
+                ListEmptyComponent={
+                  <View style={styles.drawerEmpty}>
+                    <Text style={styles.drawerEmptyIcon}>📂</Text>
+                    <Text style={styles.drawerEmptyText}>当前目录为空</Text>
+                  </View>
+                }
+              />
+            )}
+          </SafeAreaView>
         </Animated.View>
       </View>
     </Modal>
@@ -2113,53 +2112,55 @@ export default function ChatScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
       style={styles.container}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + 12 : 0}
+      keyboardVerticalOffset={0}
     >
       {/* 顶部 Shell 信息 */}
-      <View style={[styles.header, { paddingTop: insets.top + theme.spacing.xs }]}>
-        <View style={styles.headerTop}>
-          <IconButton
-            icon="‹"
-            onPress={handleGoBack}
-            theme={theme}
-            variant="ghost"
-            style={styles.headerNavButton}
-            iconStyle={styles.headerNavIcon}
-          />
-          <View style={styles.headerCenter}>
-            <TouchableOpacity 
-              style={styles.headerTitleWrap} 
-              onPress={openSessionDrawer}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {currentSessionTitle || shellName || '新会话'}
-              </Text>
-              <Text style={styles.headerTitleArrow}>▾</Text>
-            </TouchableOpacity>
-            {shell && (
-              <StatusBadge
-                label={headerStatus.text}
-                theme={theme}
-                color={headerStatus.color}
-                style={styles.headerStatusBadge}
-                textStyle={styles.headerStatusText}
-              />
-            )}
-          </View>
-          <View style={styles.headerActions}>
-            <IconButton 
-              icon="📁" 
-              onPress={openFilesDrawer} 
-              theme={theme} 
-              variant="ghost" 
-              style={styles.headerActionButton} 
+      <SafeAreaView edges={['top']} style={styles.headerSafeArea}>
+        <View style={styles.header}>
+          <View style={styles.headerTop}>
+            <IconButton
+              icon="‹"
+              onPress={handleGoBack}
+              theme={theme}
+              variant="ghost"
+              style={styles.headerNavButton}
+              iconStyle={styles.headerNavIcon}
             />
+            <View style={styles.headerCenter}>
+              <TouchableOpacity
+                style={styles.headerTitleWrap}
+                onPress={openSessionDrawer}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {currentSessionTitle || shellName || '新会话'}
+                </Text>
+                <Text style={styles.headerTitleArrow}>▾</Text>
+              </TouchableOpacity>
+              {shell && (
+                <StatusBadge
+                  label={headerStatus.text}
+                  theme={theme}
+                  color={headerStatus.color}
+                  style={styles.headerStatusBadge}
+                  textStyle={styles.headerStatusText}
+                />
+              )}
+            </View>
+            <View style={styles.headerActions}>
+              <IconButton
+                icon="📁"
+                onPress={openFilesDrawer}
+                theme={theme}
+                variant="ghost"
+                style={styles.headerActionButton}
+              />
+            </View>
           </View>
         </View>
-      </View>
+      </SafeAreaView>
 
       {/* 消息列表 */}
       <FlatList
@@ -2180,7 +2181,7 @@ export default function ChatScreen() {
         contentContainerStyle={[
           styles.messagesContainer,
           {
-            paddingBottom: composerHeight + keyboardOffset + Math.max(insets.bottom, theme.spacing.sm) + theme.spacing.lg,
+            paddingBottom: composerHeight + Math.max(insets.bottom, theme.spacing.sm) + theme.spacing.lg,
           },
         ]}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -2232,6 +2233,9 @@ export default function ChatScreen() {
 const createStyles = (theme) => StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: theme.colors.surface,
+  },
+  headerSafeArea: {
     backgroundColor: theme.colors.surface,
   },
   header: {
@@ -2438,14 +2442,21 @@ const createStyles = (theme) => StyleSheet.create({
   },
   input: {
     flex: 1,
-    minHeight: 36,
-    maxHeight: 100,
+    minHeight: COMPOSER_MIN_INPUT_HEIGHT,
+    maxHeight: COMPOSER_MAX_INPUT_HEIGHT,
     paddingHorizontal: theme.spacing.xs,
-    paddingTop: Platform.OS === 'ios' ? 10 : 8,
-    paddingBottom: Platform.OS === 'ios' ? 10 : 8,
     fontSize: theme.typography.body.fontSize,
+    lineHeight: 20,
     color: theme.colors.text,
     backgroundColor: 'transparent',
+  },
+  inputSingleLine: {
+    paddingTop: Platform.OS === 'ios' ? 8 : 0,
+    paddingBottom: Platform.OS === 'ios' ? 8 : 0,
+  },
+  inputExpanded: {
+    paddingTop: Platform.OS === 'ios' ? 8 : 6,
+    paddingBottom: Platform.OS === 'ios' ? 8 : 6,
   },
   sendButton: {
     width: 36,
@@ -2497,12 +2508,16 @@ const createStyles = (theme) => StyleSheet.create({
     shadowRadius: 10,
     elevation: 8,
   },
+  drawerSafeArea: {
+    flex: 1,
+    backgroundColor: theme.colors.surface,
+  },
   drawerHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
   },
@@ -2511,13 +2526,14 @@ const createStyles = (theme) => StyleSheet.create({
     paddingRight: theme.spacing.sm,
   },
   drawerTitle: {
-    ...theme.typography.h3,
+    ...theme.typography.body,
     color: theme.colors.text,
+    fontWeight: '700',
   },
   drawerPath: {
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
-    marginTop: theme.spacing.xs,
+    marginTop: 2,
   },
   drawerCloseIcon: {
     fontSize: 16,

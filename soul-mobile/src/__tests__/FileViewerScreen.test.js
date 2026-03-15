@@ -1,15 +1,17 @@
 import React from 'react';
 import { render, waitFor } from '@testing-library/react-native';
-import { useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 
 import FileViewerScreen from '../screens/FileViewerScreen';
 import { getShellFile } from '../api/files';
 
 jest.mock('@react-navigation/native', () => ({
   useRoute: jest.fn(),
+  useNavigation: jest.fn(),
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }) => children,
   useSafeAreaInsets: () => ({
     top: 0,
     right: 0,
@@ -78,10 +80,17 @@ function renderWithTheme(ui) {
 
 describe('FileViewerScreen', () => {
   let consoleLogSpy;
+  let navigation;
 
   beforeEach(() => {
     jest.clearAllMocks();
     consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    navigation = {
+      canGoBack: jest.fn(() => true),
+      goBack: jest.fn(),
+      navigate: jest.fn(),
+    };
+    useNavigation.mockReturnValue(navigation);
   });
 
   afterEach(() => {

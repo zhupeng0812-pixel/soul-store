@@ -9,12 +9,13 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useRoute, useNavigation } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { listShellFiles, deleteShellFile, uploadShellFile } from '../api/files';
 import { useTheme } from '../contexts/ThemeContext';
+import { IconButton } from '../components/ui/Actions';
 import { SurfaceCard } from '../components/ui/Cards';
 
 // 文件类型图标
@@ -152,7 +153,6 @@ function Breadcrumb({ paths, onNavigate, theme }) {
 
 export default function FileBrowserScreen() {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
   const route = useRoute();
   const navigation = useNavigation();
   const { shellId, shellName } = route.params || {};
@@ -382,12 +382,41 @@ export default function FileBrowserScreen() {
     }
   }, [uploadCandidates]);
 
+  const handleCloseScreen = useCallback(() => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+
+    navigation.navigate('Main');
+  }, [navigation]);
+
   const styles = createStyles(theme);
   const pathParts = currentPath ? currentPath.split('/') : [];
 
   return (
     <View style={styles.container}>
-      <SurfaceCard theme={theme} style={[styles.headerCard, { marginTop: insets.top + theme.spacing.md }]} padding="md">
+      <SafeAreaView edges={['top']} style={styles.topBarSafeArea}>
+        <View style={styles.topBar}>
+          <IconButton
+            icon="‹"
+            onPress={handleCloseScreen}
+            theme={theme}
+            variant="ghost"
+            style={styles.topBarButton}
+            iconStyle={styles.topBarIcon}
+          />
+          <View style={styles.topBarCopy}>
+            <Text style={styles.topBarTitle}>文件管理</Text>
+            <Text style={styles.topBarSubtitle} numberOfLines={1}>
+              {shellName || '实例文件'}
+            </Text>
+          </View>
+          <View style={styles.topBarSpacer} />
+        </View>
+      </SafeAreaView>
+
+      <SurfaceCard theme={theme} style={styles.headerCard} padding="md">
         <View style={styles.headerTop}>
           <View style={styles.headerIconWrap}>
             <Text style={styles.headerIcon}>📚</Text>
@@ -493,8 +522,50 @@ const createStyles = (theme) => StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.surface,
   },
+  topBarSafeArea: {
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  topBarButton: {
+    width: 36,
+    height: 36,
+    borderWidth: 0,
+  },
+  topBarIcon: {
+    fontSize: 28,
+    lineHeight: 28,
+    color: theme.colors.text,
+    marginTop: -2,
+  },
+  topBarCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: theme.spacing.sm,
+  },
+  topBarTitle: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  topBarSubtitle: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  topBarSpacer: {
+    width: 36,
+    height: 36,
+  },
   headerCard: {
     marginHorizontal: theme.spacing.md,
+    marginTop: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
   headerTop: {

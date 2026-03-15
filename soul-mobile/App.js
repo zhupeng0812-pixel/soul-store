@@ -99,12 +99,12 @@ function RootNavigator() {
           <Stack.Screen
             name="FileBrowser"
             component={FileBrowserScreen}
-            options={{ headerShown: true, title: '文件管理' }}
+            options={{ headerShown: false }}
           />
           <Stack.Screen
             name="FileViewer"
             component={FileViewerScreen}
-            options={{ headerShown: true, title: '文件详情' }}
+            options={{ headerShown: false }}
           />
         </>
       )}
@@ -137,7 +137,11 @@ function AppShell() {
   return (
     <SafeAreaProvider>
       <NavigationContainer theme={navigationTheme}>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <StatusBar
+          style={isDark ? 'light' : 'dark'}
+          backgroundColor={theme.colors.surface}
+          translucent={false}
+        />
         <RootNavigator />
       </NavigationContainer>
       <Toast />

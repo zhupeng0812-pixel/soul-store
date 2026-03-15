@@ -9,14 +9,14 @@ import {
   Alert,
   Platform,
 } from 'react-native';
-import { useRoute } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Markdown from 'react-native-markdown-display';
 import Toast from 'react-native-toast-message';
 import { getShellFile, putShellFile } from '../api/files';
 import { useTheme } from '../contexts/ThemeContext';
 import { FeedbackCard, SurfaceCard } from '../components/ui/Cards';
-import { PillButton, StatusBadge } from '../components/ui/Actions';
+import { IconButton, PillButton, StatusBadge } from '../components/ui/Actions';
 
 // 判断文件是否为文本文件
 function isTextFile(filename) {
@@ -56,7 +56,7 @@ function isCodeFile(filename) {
 
 export default function FileViewerScreen() {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const route = useRoute();
   const { shellId, filePath, fileName, fileSize } = route.params || {};
   const resolvedFileName = typeof fileName === 'string' && fileName.trim()
@@ -161,136 +161,169 @@ export default function FileViewerScreen() {
     );
   };
 
+  const handleGoBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+
+    navigation.navigate('Main');
+  };
+
   const styles = createStyles(theme);
 
-  // 渲染加载状态
-  if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <FeedbackCard theme={theme}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>正在读取文件内容…</Text>
-        </FeedbackCard>
-      </View>
-    );
-  }
+  const renderBody = () => {
+    if (isLoading) {
+      return (
+        <View style={styles.loadingContainer}>
+          <FeedbackCard theme={theme}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={styles.loadingText}>正在读取文件内容…</Text>
+          </FeedbackCard>
+        </View>
+      );
+    }
 
-  // 渲染错误状态
-  if (error) {
-    return (
-      <View style={styles.errorContainer}>
-        <FeedbackCard theme={theme}>
-          <Text style={styles.errorText}>{error}</Text>
-          <PillButton label="重试" onPress={loadFile} theme={theme} variant="primary" />
-        </FeedbackCard>
-      </View>
-    );
-  }
+    if (error) {
+      return (
+        <View style={styles.errorContainer}>
+          <FeedbackCard theme={theme}>
+            <Text style={styles.errorText}>{error}</Text>
+            <PillButton label="重试" onPress={loadFile} theme={theme} variant="primary" />
+          </FeedbackCard>
+        </View>
+      );
+    }
 
-  // 渲染二进制文件提示
-  if (!isText) {
+    if (!isText) {
+      return (
+        <View style={styles.binaryContainer}>
+          <FeedbackCard theme={theme}>
+            <Text style={styles.binaryIcon}>📎</Text>
+            <Text style={styles.binaryTitle}>二进制文件</Text>
+            <Text style={styles.binarySubtitle}>
+              {displayFileName}
+            </Text>
+            <Text style={styles.binarySize}>
+              大小: {fileSize ? (fileSize / 1024).toFixed(2) + ' KB' : '未知'}
+            </Text>
+          </FeedbackCard>
+        </View>
+      );
+    }
+
     return (
-      <View style={styles.binaryContainer}>
-        <FeedbackCard theme={theme}>
-          <Text style={styles.binaryIcon}>📎</Text>
-          <Text style={styles.binaryTitle}>二进制文件</Text>
-          <Text style={styles.binarySubtitle}>
-            {displayFileName}
-          </Text>
-          <Text style={styles.binarySize}>
-            大小: {fileSize ? (fileSize / 1024).toFixed(2) + ' KB' : '未知'}
-          </Text>
-        </FeedbackCard>
-      </View>
+      <>
+        <SurfaceCard theme={theme} style={styles.headerCard} padding="md">
+          <View style={styles.headerTop}>
+            <View style={styles.headerIconWrap}>
+              <Text style={styles.headerIcon}>📄</Text>
+            </View>
+            <View style={styles.headerCopy}>
+              <Text style={styles.headerTitle} numberOfLines={1}>{displayFileName}</Text>
+              <Text style={styles.headerSubtitle} numberOfLines={2}>
+                {filePath || '未知路径'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.infoRow}>
+            <StatusBadge
+              label={isMarkdownFile(resolvedFileName) ? 'Markdown' : isCodeFile(resolvedFileName) ? '代码文件' : '文本文件'}
+              theme={theme}
+              showDot={false}
+              style={styles.infoBadge}
+            />
+            <StatusBadge
+              label={fileSize ? `${(fileSize / 1024).toFixed(1)} KB` : '大小未知'}
+              theme={theme}
+              showDot={false}
+              style={styles.infoBadge}
+            />
+            <StatusBadge
+              label={isEditing ? '编辑中' : '只读'}
+              theme={theme}
+              color={isEditing ? theme.colors.primary : undefined}
+              showDot={false}
+              style={styles.infoBadge}
+            />
+          </View>
+
+          <View style={styles.toolbar}>
+            {isEditing ? (
+              <>
+                <PillButton
+                  label="取消"
+                  onPress={handleCancel}
+                  theme={theme}
+                  variant="ghost"
+                />
+                <PillButton
+                  label="保存"
+                  onPress={handleSave}
+                  disabled={isSaving}
+                  loading={isSaving}
+                  theme={theme}
+                  variant="primary"
+                  style={styles.toolbarButton}
+                />
+              </>
+            ) : (
+              <PillButton label="编辑" onPress={() => setIsEditing(true)} theme={theme} />
+            )}
+          </View>
+        </SurfaceCard>
+
+        {isEditing ? (
+          <TextInput
+            style={styles.editor}
+            value={content}
+            onChangeText={setContent}
+            multiline
+            textAlignVertical="top"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        ) : (
+          <SurfaceCard theme={theme} style={styles.contentCard} contentStyle={styles.contentCardInner} padding="none">
+            <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
+              {isMarkdownFile(resolvedFileName) ? (
+                <Markdown
+                  style={markdownStyles(theme)}
+                >
+                  {content}
+                </Markdown>
+              ) : (
+                <Text style={styles.plainText}>{content}</Text>
+              )}
+            </ScrollView>
+          </SurfaceCard>
+        )}
+      </>
     );
-  }
+  };
 
   return (
     <View style={styles.container}>
-      <SurfaceCard theme={theme} style={[styles.headerCard, { marginTop: insets.top + theme.spacing.md }]} padding="md">
-        <View style={styles.headerTop}>
-          <View style={styles.headerIconWrap}>
-            <Text style={styles.headerIcon}>📄</Text>
-          </View>
-          <View style={styles.headerCopy}>
-            <Text style={styles.headerTitle} numberOfLines={1}>{displayFileName}</Text>
-            <Text style={styles.headerSubtitle} numberOfLines={2}>
-              {filePath || '未知路径'}
+      <SafeAreaView edges={['top']} style={styles.topBarSafeArea}>
+        <View style={styles.topBar}>
+          <IconButton
+            icon="‹"
+            onPress={handleGoBack}
+            theme={theme}
+            variant="ghost"
+            style={styles.topBarButton}
+            iconStyle={styles.topBarIcon}
+          />
+          <View style={styles.topBarCopy}>
+            <Text style={styles.topBarTitle} numberOfLines={1}>文件详情</Text>
+            <Text style={styles.topBarSubtitle} numberOfLines={1}>
+              {displayFileName}
             </Text>
           </View>
+          <View style={styles.topBarSpacer} />
         </View>
-        <View style={styles.infoRow}>
-          <StatusBadge
-            label={isMarkdownFile(resolvedFileName) ? 'Markdown' : isCodeFile(resolvedFileName) ? '代码文件' : '文本文件'}
-            theme={theme}
-            showDot={false}
-            style={styles.infoBadge}
-          />
-          <StatusBadge
-            label={fileSize ? `${(fileSize / 1024).toFixed(1)} KB` : '大小未知'}
-            theme={theme}
-            showDot={false}
-            style={styles.infoBadge}
-          />
-          <StatusBadge
-            label={isEditing ? '编辑中' : '只读'}
-            theme={theme}
-            color={isEditing ? theme.colors.primary : undefined}
-            showDot={false}
-            style={styles.infoBadge}
-          />
-        </View>
-
-        <View style={styles.toolbar}>
-          {isEditing ? (
-            <>
-              <PillButton
-                label="取消"
-                onPress={handleCancel}
-                theme={theme}
-                variant="ghost"
-              />
-              <PillButton
-                label="保存"
-                onPress={handleSave}
-                disabled={isSaving}
-                loading={isSaving}
-                theme={theme}
-                variant="primary"
-                style={styles.toolbarButton}
-              />
-            </>
-          ) : (
-            <PillButton label="编辑" onPress={() => setIsEditing(true)} theme={theme} />
-          )}
-        </View>
-      </SurfaceCard>
-
-      {isEditing ? (
-        <TextInput
-          style={styles.editor}
-          value={content}
-          onChangeText={setContent}
-          multiline
-          textAlignVertical="top"
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-      ) : (
-        <SurfaceCard theme={theme} style={styles.contentCard} contentStyle={styles.contentCardInner} padding="none">
-          <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
-            {isMarkdownFile(resolvedFileName) ? (
-              <Markdown
-                style={markdownStyles(theme)}
-              >
-                {content}
-              </Markdown>
-            ) : (
-              <Text style={styles.plainText}>{content}</Text>
-            )}
-          </ScrollView>
-        </SurfaceCard>
-      )}
+      </SafeAreaView>
+      {renderBody()}
     </View>
   );
 }
@@ -299,6 +332,47 @@ const createStyles = (theme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.surface,
+  },
+  topBarSafeArea: {
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  topBarButton: {
+    width: 36,
+    height: 36,
+    borderWidth: 0,
+  },
+  topBarIcon: {
+    fontSize: 28,
+    lineHeight: 28,
+    color: theme.colors.text,
+    marginTop: -2,
+  },
+  topBarCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: theme.spacing.sm,
+  },
+  topBarTitle: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  topBarSubtitle: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  topBarSpacer: {
+    width: 36,
+    height: 36,
   },
   loadingContainer: {
     flex: 1,
@@ -351,6 +425,7 @@ const createStyles = (theme) => StyleSheet.create({
   },
   headerCard: {
     marginHorizontal: theme.spacing.md,
+    marginTop: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
   headerTop: {
