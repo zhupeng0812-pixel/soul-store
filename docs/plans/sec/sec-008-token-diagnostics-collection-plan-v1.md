@@ -467,12 +467,25 @@ diagnostics usage 可能晚于 lifecycle end 到达，导致 reservation settle 
 
 ### 方案 E：通过 OpenClaw Gateway HTTP API 查询 session usage
 
-OpenClaw gateway 暴露 HTTP API（默认端口 18789），可能提供 session 或 agent run 的 usage 查询接口。CLI `openclaw agent --json` 返回中包含了 `usage.lastCallUsage.promptTokens`，说明 gateway 内部有 usage 数据。
+官方文档确认 Gateway 提供两类可查询 session token 的接口：
 
-**行动**：
-1. 探索 gateway HTTP/WebSocket API，寻找 session usage 查询端点
-2. 在聊天完成后，Core 主动向 gateway 查询该 session 的 usage
-3. 使用已有的 `bridge_connection_pool` 连接通道，通过 gateway WebSocket 发送自定义查询帧
+1. Gateway WebSocket RPC：`sessions.list`
+2. Gateway HTTP API：`POST /tools/invoke`，可调用 `sessions_list` / `session_status`
+
+这些接口能读取 session store 中的累计 token 快照（如 `inputTokens`、`outputTokens`、`totalTokens`、`contextTokens`），但不是每次模型调用的独立 usage ledger API。
+
+**2026-03-14 结论：暂不采用。**
+
+原因：
+1. 本地真实实例验证表明，这类接口只能读到 Gateway 已经落进 session store 的 usage 快照。
+2. 对 `deepseek/google/vertex` 等部分 provider，确实能查到非零 token totals。
+3. 但对当前 `dashscope/glm-5` 路径，`sessions.list` 仍表现为 `totalTokensFresh=false` 或缺失有效 token totals。
+4. 因此，即使通过 bridge-plugin 或 Core 主动查询 gateway API，也**不能保证完整收集**；如果 OpenClaw 自己没有把 usage 写入 session store，这条链路同样无能为力。
+5. 该方案可保留为辅助诊断手段，但不满足 sec-008 对统一、稳定、正式记账口径的要求。
+
+**保留结论**：
+1. 官方确实有 API 面可查 session usage snapshot
+2. 但它不能作为当前正式采集方案
 
 ### 方案 F：LLM API 代理拦截（最可靠）
 
@@ -493,9 +506,9 @@ OpenClaw gateway 暴露 HTTP API（默认端口 18789），可能提供 session 
 ### 推荐优先级
 
 1. **方案 D**（最快验证）：先检查现有 bridge 事件是否已携带 usage，只需添加日志，无代码改动
-2. **方案 E**（中等工作量）：查询 gateway API 获取 usage，利用已有连接通道
-3. **方案 F**（最可靠但工作量大）：API 代理拦截
-4. **方案 G**（长期方案）：等待上游支持
+2. **方案 F**（最可靠但工作量大）：API 代理拦截
+3. **方案 G**（长期方案）：等待上游支持
+4. **方案 E**（已验证但暂不采用）：只能读取 gateway 已有 session 快照，provider 覆盖不完整
 
 ## 12. bridge llm_output hook 实施结果（2026-03-14）
 
@@ -587,9 +600,9 @@ Plugin → Core bridge WebSocket:
 1. 需要把 `llm_output hook` 从主方案降级为兼容链路
 2. 下一轮优先考虑**不依赖 OpenClaw 当前 provider usage 透出质量**的方案
 3. 更值得继续推进的方向仍是：
-   - Gateway / session store 查询真实 usage
    - LLM API 代理拦截响应中的 usage
    - 请求 OpenClaw 上游修复 provider 路径中的 usage 暴露
+4. Gateway / session store 查询可保留为辅助诊断手段，但暂不作为正式采集方案
 
 ### 优势（仅限兼容链路场景）
 

@@ -13,6 +13,8 @@ related_docs:
   - docs/plans/sec/sec-008-token-diagnostics-collection-plan-v1.md
   - docs/plans/sec/sec-008-bridge-llm-hook-technical-note.md
   - docs/plans/sec/sec-014-litellm-sdk-integration-technical-note-v1.md
+  - docs/plans/sec/sec-014-multimodal-gateway-capability-assessment-v1.md
+  - docs/plans/sec/sec-014-image-understanding-gateway-design-v1.md
   - docs/helps/openclaw-model-protocol-reference.md
 ---
 
@@ -217,6 +219,17 @@ related_docs:
 2. Core 内部保留 `client_key_id / user_id / org_id / source_type / instance_id / session_key / run_id`。
 3. LiteLLM 回调或观测插件只作为补充，不作为正式 usage 账本真源。
 4. 即便 LiteLLM 不原生理解这些业务字段，Core 也要在自身账本中完整落盘。
+
+### 5.5 多模态落地边界
+
+`sec-014` 的多模态能力评估见 [docs/plans/sec/sec-014-multimodal-gateway-capability-assessment-v1.md](docs/plans/sec/sec-014-multimodal-gateway-capability-assessment-v1.md)。当前计划先固定以下边界：
+
+1. `文字 + embeddings` 是一期主路径。
+2. `图片理解` 作为第一批多模态扩展，但必须让平台网关 API 本身支持 OpenAI-compatible 的结构化图片输入，可被 `OpenClaw`、playground 和外部应用统一复用。
+3. `图片生成 / 语音转写 / TTS` 在数据模型上提前留口，但不阻塞网关一期上线。
+4. `实时语音 / Live API` 不纳入 `sec-014` 第一批承诺范围。
+
+图片理解专项设计见 [docs/plans/sec/sec-014-image-understanding-gateway-design-v1.md](docs/plans/sec/sec-014-image-understanding-gateway-design-v1.md)。
 
 ## 6. Soul UI 模块与交互设计
 
