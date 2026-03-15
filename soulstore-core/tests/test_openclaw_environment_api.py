@@ -153,6 +153,61 @@ async def test_diagnose_environment_for_skill_recommends_go_recipe(monkeypatch: 
     assert diagnosis['missing_capabilities'][1]['requirement_type'] == 'env'
 
 
+async def test_diagnose_environment_for_unknown_skill_does_not_fallback_to_instance(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fake_get_environment_overview(db, instance):
+        return {
+            'instance_id': instance.id,
+            'instance_name': instance.name,
+            'platform_os': 'linux',
+            'supports_managed_install': True,
+            'available_bins': ['python3'],
+            'available_env': [],
+            'capabilities': [
+                {
+                    'key': 'browser',
+                    'label': 'Chromium',
+                    'installed': False,
+                    'version': None,
+                    'source': 'live_probe',
+                    'health': 'missing',
+                }
+            ],
+            'notes': [],
+        }
+
+    async def fake_list_environment_recipes(db, instance):
+        return [
+            {
+                'recipe_key': 'install-browser-deps',
+                'label': '安装浏览器依赖',
+                'description': '安装 Chromium',
+                'capability_keys': ['browser'],
+                'supported': False,
+                'unavailable_reason': 'browser runtime required',
+                'requires_restart': False,
+                'requires_rebuild': True,
+                'persistence_mode': 'runtime_only',
+            }
+        ]
+
+    monkeypatch.setattr(env_svc, 'get_environment_overview', fake_get_environment_overview)
+    monkeypatch.setattr(env_svc, 'list_environment_recipes', fake_list_environment_recipes)
+
+    diagnosis = await env_svc.diagnose_environment(
+        _FakeDb(None),
+        _fake_instance(),
+        skill_slug='clawhub-1password',
+    )
+    assert diagnosis['scope'] == 'skill'
+    assert diagnosis['skill_slug'] == 'clawhub-1password'
+    assert diagnosis['missing_capabilities'] == []
+    assert diagnosis['unsupported_requirements'] == []
+    assert diagnosis['recommended_recipes'] == []
+    assert any('未纳入平台技能库' in note for note in diagnosis['notes'])
+
+
 async def test_get_openclaw_environment_overview_route(
     client_with_auth: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

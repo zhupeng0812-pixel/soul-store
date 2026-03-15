@@ -540,6 +540,29 @@ async def diagnose_environment(
     unsupported_requirements: list[str] = []
     recommended_recipe_keys: list[str] = []
 
+    requested_skill_slug = str(skill_slug or "").strip() or None
+
+    if scope == "skill" and not skill:
+        notes = list(overview.get("notes") or [])
+        notes.append("目标技能未纳入平台技能库，已跳过结构化依赖诊断。")
+        return {
+            "scope": "skill",
+            "instance_id": instance.id,
+            "instance_name": instance.name,
+            "skill_id": skill_id,
+            "skill_slug": requested_skill_slug,
+            "skill_display_name": None,
+            "platform_os": platform_os,
+            "supports_managed_install": bool(overview.get("supports_managed_install")),
+            "missing_capabilities": [],
+            "unsupported_requirements": [],
+            "recommended_recipes": [],
+            "needs_restart": False,
+            "requires_rebuild": True,
+            "persistence_mode": "runtime_only",
+            "notes": notes,
+        }
+
     if skill:
         for raw_bin in skill.requires_bins or []:
             requirement = str(raw_bin or "").strip()
@@ -626,7 +649,7 @@ async def diagnose_environment(
         "instance_id": instance.id,
         "instance_name": instance.name,
         "skill_id": skill.id if skill else None,
-        "skill_slug": skill.slug if skill else None,
+        "skill_slug": skill.slug if skill else requested_skill_slug,
         "skill_display_name": skill.display_name if skill else None,
         "platform_os": platform_os,
         "supports_managed_install": bool(overview.get("supports_managed_install")),
