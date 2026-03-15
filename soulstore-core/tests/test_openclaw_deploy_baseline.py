@@ -250,6 +250,16 @@ async def test_apply_runtime_config_if_running_restarts_instance(monkeypatch: py
     assert instance.bridge_connected is False
 
 
+@pytest.mark.asyncio
+async def test_resolve_plugin_dir_raises_for_local_ecs_when_plugin_build_missing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(deploy_service, "_resolve_local_plugin_build_dir", lambda: None)
+
+    with pytest.raises(RuntimeError, match="local soul-bridge plugin build not found"):
+        await deploy_service._resolve_plugin_dir(object(), uuid.uuid4(), True)
+
+
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:
     suffix = str(uuid.uuid4())[:8]
     ecs_resp = await client_with_auth.post(

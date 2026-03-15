@@ -1,9 +1,19 @@
+import platform as runtime_platform
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录（soul-store 仓库根），config 位于 soulstore-core/app/config.py
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_DEFAULT_PLUGIN_DIR = str(_REPO_ROOT / "soul-bridge-plugin" / "dist")
+_DEFAULT_SOUL_AGENT_SOURCE_DIR = str(_REPO_ROOT / "soul-agent")
+_DEFAULT_LOCAL_OPENCLAW_RUNTIME_PLATFORM = (
+    "linux/amd64"
+    if runtime_platform.system() == "Darwin"
+    and runtime_platform.machine().lower() in {"arm64", "aarch64"}
+    else ""
+)
 
 
 class Settings(BaseSettings):
@@ -31,7 +41,7 @@ class Settings(BaseSettings):
 
     # soul-bridge-plugin 构建产物目录（相对项目根 soul-bridge-plugin/dist），挂载到容器 /app/plugins/soul-bridge
     # 可通过 SOULSTORE_PLUGIN_DIR 环境变量覆盖
-    plugin_dir: str = str(_REPO_ROOT / "soul-bridge-plugin" / "dist")
+    plugin_dir: str = _DEFAULT_PLUGIN_DIR
 
     # soul-agent sidecar 访问 Core 所用的 HTTP URL
     # 留空时自动从 bridge_ws_url 派生（ws:// → http://，去掉路径 /api/v1/bridge/ws）
@@ -39,8 +49,12 @@ class Settings(BaseSettings):
 
     # soul-agent 源码目录（含 Dockerfile），用于本地构建镜像后传输到 ECS
     # 留空时使用 monorepo 自动检测路径（{repo_root}/soul-agent）
-    soul_agent_source_dir: str = str(_REPO_ROOT / "soul-agent")
+    soul_agent_source_dir: str = _DEFAULT_SOUL_AGENT_SOURCE_DIR
     soul_agent_docker_build_timeout_seconds: int = 1800
+
+    # 本地 Docker Desktop / Apple Silicon 开发时，OpenClaw 运行镜像默认按 amd64 启动
+    # 可通过 SOULSTORE_OPENCLAW_LOCAL_RUNTIME_PLATFORM 覆盖；显式设置为空可关闭
+    openclaw_local_runtime_platform: str = _DEFAULT_LOCAL_OPENCLAW_RUNTIME_PLATFORM
 
     # OpenClaw 镜像归档在 Core 上的受控存储目录
     openclaw_image_storage_dir: str = str(_REPO_ROOT / "output" / "openclaw-images")
@@ -121,6 +135,16 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("plugin_dir", mode="before")
+    @classmethod
+    def normalize_plugin_dir(cls, value: str | None) -> str:
+        return str(value or "").strip() or _DEFAULT_PLUGIN_DIR
+
+    @field_validator("soul_agent_source_dir", mode="before")
+    @classmethod
+    def normalize_soul_agent_source_dir(cls, value: str | None) -> str:
+        return str(value or "").strip() or _DEFAULT_SOUL_AGENT_SOURCE_DIR
 
 
 settings = Settings()
