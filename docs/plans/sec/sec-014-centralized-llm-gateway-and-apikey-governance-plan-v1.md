@@ -482,7 +482,41 @@ related_docs:
 2. 不复用现有 `api_keys` 作为 LLM 正式 key 模型
 3. LiteLLM 运行时配置仅作为平台内部实现细节，不作为对外主 key 模型
 
-## 9. 第一批实施项
+## 9. 发布前待办
+
+以下事项在 `sec-014` 合并到 `main` 后，仍需作为发布前待办继续跟踪，不应被误判为已完全收口：
+
+### 待办 1：`/v1/models` OpenAI 兼容口径补齐
+
+当前平台网关的 `/v1/models` 返回的是平台自定义发布模型结构，便于治理台和用户接入页展示，但并不完全等同于 OpenAI 官方模型列表结构。
+
+待办要求：
+
+1. 评估是否要将 `/api/v1/llm-gateway/v1/models` 收敛为 OpenAI 兼容返回格式，至少明确 `id / object / owned_by` 等基础字段口径。
+2. 如果短期不做完全兼容，则需要在接入文档中明确声明 `/v1/models` 是“平台治理视图”，不能假定所有 OpenAI SDK 的 `models.list()` 逻辑可直接复用。
+3. 在补齐兼容时，同时评估是否把 `input_modalities / output_modalities / supports_image_input` 作为扩展字段显式返回，避免客户端只能依赖试错判断模型能力。
+
+### 待办 2：图片请求的配额预占用模型补强
+
+当前配额预检主要依据 `requested_max_tokens`、模型默认 reservation 和用户 quota 配置，尚未显式计入图片 prompt 在上游侧展开后的 token 成本。
+
+待办要求：
+
+1. 为多模态请求补充预估策略，至少把图片输入的保守 token 预算纳入 reservation，避免用户在接近硬限额时继续大量发送 image-heavy 请求。
+2. 为 `text-only`、`text+image(data url)`、`text+image(remote url)` 三类请求分别补充 quota smoke test。
+3. 在监控和账本视图中增加图片 token 的可见性，便于核对“预占用 vs 实际结算”偏差。
+
+### 待办 3：合并到 `main` 后的集成回归
+
+当前 `dev-llmgateway` 开发期间，`main` 已新增 `client release management` 相关提交。虽然常规 merge 不会自动回退 `main` 上已存在的提交，但在分支整合阶段仍需把这部分作为显式回归项。
+
+待办要求：
+
+1. 合并完成后，重新核对 `client release management` 相关路由、页面和后端接口没有被 `sec-014` 改动意外影响。
+2. 以“平台网关 + OpenClaw + 用户自建应用 + client release management 共存”为口径做一次冒烟。
+3. 避免通过不带历史的手工拣选或覆盖式提交流程整合 `sec-014`，统一使用可追溯的分支 merge 方式。
+
+## 10. 第一批实施项
 
 基于当前已定案的 `Core + LiteLLM Python SDK / Router`，第一批直接进入开发的事项如下：
 
