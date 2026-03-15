@@ -1522,11 +1522,16 @@ export default function ChatScreen() {
     };
 
     const handleKeyboardDidShow = (event) => {
-      const keyboardHeight = Math.max(
+      const frameHeight = Math.max(
         0,
         Math.round((event?.endCoordinates?.height || 0) - insets.bottom)
       );
-      setAndroidKeyboardHeight(keyboardHeight);
+      const screenHeight = Dimensions.get('screen').height;
+      const occludedHeight = typeof event?.endCoordinates?.screenY === 'number'
+        ? Math.max(0, Math.round(screenHeight - event.endCoordinates.screenY))
+        : 0;
+
+      setAndroidKeyboardHeight(Math.max(frameHeight, occludedHeight));
       syncViewportAfterKeyboard();
     };
 
@@ -1712,7 +1717,6 @@ export default function ChatScreen() {
         styles.inputShell,
         {
           paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
-          marginBottom: androidKeyboardOffset,
         },
       ]}
       onLayout={(event) => {
@@ -2059,7 +2063,7 @@ export default function ChatScreen() {
         contentContainerStyle={[
           styles.messagesContainer,
           {
-            paddingBottom: composerHeight + Math.max(insets.bottom, theme.spacing.sm) + theme.spacing.lg,
+            paddingBottom: composerHeight + androidKeyboardOffset + Math.max(insets.bottom, theme.spacing.sm) + theme.spacing.lg,
           },
         ]}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -2098,7 +2102,15 @@ export default function ChatScreen() {
       />
 
       {/* 输入区域 */}
-      {renderInput()}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.inputDock,
+          { bottom: androidKeyboardOffset },
+        ]}
+      >
+        {renderInput()}
+      </View>
 
       {renderSessionDrawer()}
       {renderRenameSessionModal()}
@@ -2211,6 +2223,12 @@ const createStyles = (theme) => StyleSheet.create({
     color: theme.colors.textSecondary,
     textAlign: 'center',
     marginTop: theme.spacing.xs,
+  },
+  inputDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   inputShell: {
     backgroundColor: 'transparent',
