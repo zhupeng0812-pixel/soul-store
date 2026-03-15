@@ -355,6 +355,11 @@ def _build_common_kwargs(target: LiteLLMTarget, request_id: str) -> dict[str, An
     kwargs: dict[str, Any] = {
         "timeout": settings.litellm_timeout_seconds,
         "max_retries": int(target.runtime_overrides.get("max_retries") or 0),
+        # OpenClaw and other agent runtimes can forward extra OpenAI-style params
+        # (for example reasoning_effort) even when the upstream provider does not
+        # accept them. Default to dropping unsupported params unless explicitly
+        # disabled in provider/model/route overrides.
+        "drop_params": True,
     }
     extra_headers = dict(target.runtime_overrides.get("extra_headers") or {})
     extra_headers.setdefault("X-Request-Id", request_id)

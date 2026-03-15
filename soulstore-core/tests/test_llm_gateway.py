@@ -201,6 +201,82 @@ async def test_llm_gateway_stream_records_usage(
 
 
 @pytest.mark.asyncio
+async def test_llm_gateway_accepts_platform_prefixed_model_name(
+    client: AsyncClient,
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_key_response = await client_with_auth.post(
+        "/api/v1/llm-client-keys",
+        json={"name": f"SDK Platform {uuid.uuid4().hex[:6]}"},
+    )
+    assert create_key_response.status_code == 201, create_key_response.text
+    llm_key = create_key_response.json()["key"]
+
+    models_response = await client_with_auth.get("/api/v1/models")
+    assert models_response.status_code == 200, models_response.text
+    model_item = models_response.json()[0]
+    published_model = f"sec014-platform-{uuid.uuid4().hex[:6]}"
+    route_response = await client_with_auth.post(
+        "/api/v1/llm-model-routes",
+        json={
+            "model_id": model_item["id"],
+            "published_name": published_model,
+            "litellm_model": model_item["full_name"],
+        },
+    )
+    assert route_response.status_code == 201, route_response.text
+
+    from app.services import litellm_runtime_service as runtime_svc
+
+    async def _fake_invoke_non_stream(*args, **kwargs):
+        return runtime_svc.LiteLLMInvocationResult(
+            body={
+                "id": "chatcmpl_platform_test",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 2,
+                    "completion_tokens": 3,
+                    "total_tokens": 5,
+                },
+            },
+            status_code=200,
+            upstream_request_id="litellm-platform-request",
+        )
+
+    monkeypatch.setattr(runtime_svc, "invoke_non_stream", _fake_invoke_non_stream)
+
+    gateway_response = await client.post(
+        "/api/v1/llm-gateway/v1/chat/completions",
+        headers={"Authorization": f"Bearer {llm_key}"},
+        json={
+            "model": f"platform/{published_model}",
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+    assert gateway_response.status_code == 200, gateway_response.text
+    assert gateway_response.json()["usage"]["total_tokens"] == 5
+
+    async with async_session() as db:
+        request_row = (
+            await db.execute(
+                select(LLMGatewayRequest).order_by(LLMGatewayRequest.created_at.desc()).limit(1)
+            )
+        ).scalar_one()
+
+    assert request_row.model_requested == f"platform/{published_model}"
+    assert request_row.model_published == published_model
+    assert request_row.record_status == "recorded"
+
+
+@pytest.mark.asyncio
 async def test_llm_model_route_can_be_disabled(
     client_with_auth: AsyncClient,
 ):

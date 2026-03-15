@@ -56,6 +56,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_BASE_DIR = "/opt/soulstore/instances"
 FALLBACK_BASE_DIR = "$HOME/.soulstore/instances"
 DEFAULT_PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
+GATEWAY_PROVIDER_ALIAS = "platform"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
 RUNTIME_ENV_NAME = "runtime.env"
 SIDECAR_ENV_NAME = "soul-agent.env"
@@ -904,6 +905,30 @@ def generate_compose(
     return compose
 
 
+def _build_gateway_provider_config(
+    *,
+    llm_client_key_secret: str,
+    gateway_base_url: str,
+    gateway_headers: dict[str, str],
+) -> dict:
+    return {
+        "apiKey": llm_client_key_secret,
+        "baseUrl": gateway_base_url,
+        "api": "openai-completions",
+        "headers": dict(gateway_headers),
+        "models": [],
+    }
+
+
+def _gateway_published_name(binding, fallback_full_name: str) -> str:
+    config = getattr(binding, "config", None)
+    if isinstance(config, dict):
+        published_name = str(config.get("gateway_published_name") or "").strip()
+        if published_name:
+            return published_name
+    return fallback_full_name
+
+
 def generate_openclaw_config(
     instance: OpenClawInstance,
     core_bridge_ws_url: str,
@@ -1030,6 +1055,16 @@ def generate_openclaw_config(
         providers_map: dict[str, dict] = {}
         default_full_name: str | None = None
         fallback_names: list[str] = []
+        gateway_seen_models: set[str] = set()
+
+        if gateway_mode:
+            if not llm_client_key_secret:
+                raise RuntimeError("gateway mode requires llm client key secret")
+            providers_map[GATEWAY_PROVIDER_ALIAS] = _build_gateway_provider_config(
+                llm_client_key_secret=llm_client_key_secret,
+                gateway_base_url=gateway_base_url,
+                gateway_headers=gateway_headers,
+            )
 
         for runtime_ref in derive_instance_runtime_model_refs(instance_models):
             im = runtime_ref.binding
@@ -1038,37 +1073,44 @@ def generate_openclaw_config(
                 continue
             provider = model.provider
             provider_name = runtime_ref.provider_alias
+            published_name = _gateway_published_name(im, runtime_ref.full_name)
+            model_entry_id = published_name if gateway_mode else runtime_ref.model_id
 
-            if provider_name not in providers_map:
+            if gateway_mode:
+                provider_name = GATEWAY_PROVIDER_ALIAS
+            elif provider_name not in providers_map:
                 p_cfg: dict = {}
-                if gateway_mode:
-                    if not llm_client_key_secret:
-                        raise RuntimeError("gateway mode requires llm client key secret")
-                    p_cfg["apiKey"] = llm_client_key_secret
-                    p_cfg["baseUrl"] = gateway_base_url
-                    p_cfg["api"] = "openai-completions"
-                    p_cfg["headers"] = dict(gateway_headers)
+                # API Key priority: instance_level > provider_level
+                if im.api_key_encrypted:
+                    api_key = decrypt_credential(im.api_key_encrypted)
+                elif provider.api_key_encrypted:
+                    api_key = decrypt_credential(provider.api_key_encrypted)
                 else:
-                    # API Key priority: instance_level > provider_level
-                    if im.api_key_encrypted:
-                        api_key = decrypt_credential(im.api_key_encrypted)
-                    elif provider.api_key_encrypted:
-                        api_key = decrypt_credential(provider.api_key_encrypted)
-                    else:
-                        api_key = ""
-                    if api_key:
-                        p_cfg["apiKey"] = api_key
-                    if provider.base_url:
-                        p_cfg["baseUrl"] = provider.base_url
-                    provider_api = _provider_api_override(provider, provider_name)
-                    if provider_api:
-                        p_cfg["api"] = provider_api
+                    api_key = ""
+                if api_key:
+                    p_cfg["apiKey"] = api_key
+                if provider.base_url:
+                    p_cfg["baseUrl"] = provider.base_url
+                provider_api = _provider_api_override(provider, provider_name)
+                if provider_api:
+                    p_cfg["api"] = provider_api
                 p_cfg["models"] = []
                 providers_map[provider_name] = p_cfg
 
-            model_entry: dict = {"id": runtime_ref.model_id}
+            if gateway_mode and model_entry_id in gateway_seen_models:
+                if im.is_default:
+                    default_full_name = f"{GATEWAY_PROVIDER_ALIAS}/{model_entry_id}"
+                else:
+                    fallback_full_name = f"{GATEWAY_PROVIDER_ALIAS}/{model_entry_id}"
+                    if fallback_full_name not in fallback_names:
+                        fallback_names.append(fallback_full_name)
+                continue
+
+            model_entry: dict = {"id": model_entry_id}
             if model.display_name:
-                model_entry["name"] = model.display_name
+                model_entry["name"] = (
+                    published_name if gateway_mode else model.display_name
+                )
             if model.reasoning:
                 model_entry["reasoning"] = True
             if model.input_modalities:
@@ -1091,9 +1133,19 @@ def generate_openclaw_config(
             providers_map[provider_name]["models"].append(model_entry)
 
             if im.is_default:
-                default_full_name = runtime_ref.full_name
+                default_full_name = (
+                    f"{GATEWAY_PROVIDER_ALIAS}/{model_entry_id}"
+                    if gateway_mode
+                    else runtime_ref.full_name
+                )
             else:
-                fallback_names.append(runtime_ref.full_name)
+                fallback_names.append(
+                    f"{GATEWAY_PROVIDER_ALIAS}/{model_entry_id}"
+                    if gateway_mode
+                    else runtime_ref.full_name
+                )
+            if gateway_mode:
+                gateway_seen_models.add(model_entry_id)
 
         config["models"]["providers"] = providers_map
         if default_full_name:
@@ -1109,10 +1161,11 @@ def generate_openclaw_config(
             if gateway_mode:
                 if not llm_client_key_secret:
                     raise RuntimeError("gateway mode requires llm client key secret")
-                provider_cfg["apiKey"] = llm_client_key_secret
-                provider_cfg["baseUrl"] = gateway_base_url
-                provider_cfg["api"] = "openai-completions"
-                provider_cfg["headers"] = dict(gateway_headers)
+                provider_cfg = _build_gateway_provider_config(
+                    llm_client_key_secret=llm_client_key_secret,
+                    gateway_base_url=gateway_base_url,
+                    gateway_headers=gateway_headers,
+                )
             else:
                 api_key = decrypt_credential(instance.api_key_encrypted or "")
                 if api_key:
@@ -1123,13 +1176,23 @@ def generate_openclaw_config(
                 if base_url:
                     provider_cfg["baseUrl"] = base_url
             model_id = (
-                (instance.model_name or "").split("/", 1)[-1]
-                if "/" in (instance.model_name or "")
-                else instance.model_name
+                (instance.model_name or "").strip()
+                if gateway_mode
+                else (
+                    (instance.model_name or "").split("/", 1)[-1]
+                    if "/" in (instance.model_name or "")
+                    else instance.model_name
+                )
             )
             if model_id:
                 provider_cfg["models"] = [{"id": model_id, "name": model_id}]
-            config["models"]["providers"][provider] = provider_cfg
+                if gateway_mode:
+                    config["agents"]["defaults"]["model"]["primary"] = (
+                        f"{GATEWAY_PROVIDER_ALIAS}/{model_id}"
+                    )
+            config["models"]["providers"][
+                GATEWAY_PROVIDER_ALIAS if gateway_mode else provider
+            ] = provider_cfg
 
     return config_svc.apply_saved_channel_settings(config, instance)
 
@@ -1145,8 +1208,28 @@ async def build_generated_openclaw_config(
         llm_client_key = None
         if instance.llm_client_key_id:
             llm_client_key = await llm_key_svc.get_key(db, key_id=instance.llm_client_key_id)
+            if llm_client_key is not None and instance.owner_id is None:
+                instance.owner_id = llm_client_key.user_id
+                await db.flush()
+        if llm_client_key is None:
+            llm_client_key = await llm_key_svc.find_managed_openclaw_key_for_instance(
+                db,
+                instance_id=instance.id,
+            )
+            if llm_client_key is not None:
+                instance.llm_client_key_id = llm_client_key.id
+                if instance.owner_id is None:
+                    instance.owner_id = llm_client_key.user_id
+                await db.flush()
+        if llm_client_key is None and instance.owner_id is None and instance.soul_id is not None:
+            from app.models.soul import Soul
+
+            soul = await db.get(Soul, instance.soul_id)
+            if soul and soul.owner_id is not None:
+                instance.owner_id = soul.owner_id
+                await db.flush()
         if llm_client_key is None and instance.owner_id is not None:
-            llm_client_key = await llm_key_svc.create_managed_openclaw_key(
+            llm_client_key = await llm_key_svc.ensure_managed_openclaw_key(
                 db,
                 user_id=instance.owner_id,
                 instance_id=instance.id,

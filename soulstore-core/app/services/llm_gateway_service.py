@@ -26,6 +26,16 @@ class GatewayAuthContext:
     request_id: str
 
 
+def normalize_gateway_model_name(value: str | None) -> str:
+    model = (value or "").strip()
+    if not model:
+        return ""
+    provider, sep, remainder = model.partition("/")
+    if sep and provider.strip().lower() == "platform" and remainder.strip():
+        return remainder.strip()
+    return model
+
+
 def parse_uuid_header(value: str | None) -> uuid.UUID | None:
     if not value:
         return None

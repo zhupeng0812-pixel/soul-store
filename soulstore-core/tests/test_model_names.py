@@ -267,6 +267,52 @@ def test_instance_runtime_model_refs_prefer_gateway_published_name():
     assert refs[0].full_name == "gateway/chat-default"
 
 
+def test_generate_openclaw_config_gateway_mode_uses_single_platform_provider():
+    instance = _make_instance(
+        llm_access_mode="gateway",
+        owner_id=uuid4(),
+        org_id=uuid4(),
+    )
+    default = SimpleNamespace(
+        model=_make_model_binding("deepseek", "deepseek-chat", is_default=True).model,
+        is_default=True,
+        api_key_encrypted=None,
+        config={"gateway_published_name": "deepseek/deepseek-chat"},
+    )
+    fallback = SimpleNamespace(
+        model=_make_model_binding("vertex", "google/gemini-3.1-flash-lite-preview").model,
+        is_default=False,
+        api_key_encrypted=None,
+        config={"gateway_published_name": "vertex/google/gemini-3.1-flash-lite-preview"},
+    )
+
+    config = generate_openclaw_config(
+        instance,
+        "ws://core.example/api/v1/bridge/ws",
+        [default, fallback],
+        llm_client_key_secret="slk-platform-key",
+    )
+
+    providers = config["models"]["providers"]
+    assert list(providers.keys()) == ["platform"]
+    assert providers["platform"]["apiKey"] == "slk-platform-key"
+    assert providers["platform"]["baseUrl"] == "ws://core.example/api/v1/llm-gateway/v1".replace("ws://", "http://")
+    assert providers["platform"]["api"] == "openai-completions"
+    assert providers["platform"]["headers"]["X-SoulStore-Source-Type"] == "openclaw"
+    assert providers["platform"]["models"] == [
+        {"id": "deepseek/deepseek-chat", "name": "deepseek/deepseek-chat", "input": ["text"]},
+        {
+            "id": "vertex/google/gemini-3.1-flash-lite-preview",
+            "name": "vertex/google/gemini-3.1-flash-lite-preview",
+            "input": ["text"],
+        },
+    ]
+    assert config["agents"]["defaults"]["model"]["primary"] == "platform/deepseek/deepseek-chat"
+    assert config["agents"]["defaults"]["model"]["fallbacks"] == [
+        "platform/vertex/google/gemini-3.1-flash-lite-preview"
+    ]
+
+
 def test_generate_compose_uses_env_file_not_inline_env():
     instance_id = uuid4()
     ecs_id = uuid4()

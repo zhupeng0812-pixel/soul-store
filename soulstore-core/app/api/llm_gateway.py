@@ -136,9 +136,10 @@ async def _proxy_non_stream_request(
     context = await _get_gateway_context(request, db)
     gateway_svc.ensure_endpoint_allowed(context.client_key, endpoint)
     payload = await request.json()
-    requested_model = payload.get("model")
-    if not isinstance(requested_model, str) or not requested_model.strip():
+    requested_model_raw = payload.get("model")
+    if not isinstance(requested_model_raw, str) or not requested_model_raw.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="model is required")
+    requested_model = gateway_svc.normalize_gateway_model_name(requested_model_raw)
     route = await gateway_svc.resolve_gateway_route_or_404(
         db,
         published_name=requested_model,
@@ -162,7 +163,7 @@ async def _proxy_non_stream_request(
         endpoint=endpoint,
         method=request.method.upper(),
         route=route,
-        model_requested=requested_model,
+        model_requested=requested_model_raw,
         stream=stream,
     )
     started_at = gateway_svc.start_timer()
@@ -226,9 +227,10 @@ async def _proxy_stream_request(
     context = await _get_gateway_context(request, db)
     gateway_svc.ensure_endpoint_allowed(context.client_key, endpoint)
     payload = await request.json()
-    requested_model = payload.get("model")
-    if not isinstance(requested_model, str) or not requested_model.strip():
+    requested_model_raw = payload.get("model")
+    if not isinstance(requested_model_raw, str) or not requested_model_raw.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="model is required")
+    requested_model = gateway_svc.normalize_gateway_model_name(requested_model_raw)
     route = await gateway_svc.resolve_gateway_route_or_404(
         db,
         published_name=requested_model,
@@ -257,7 +259,7 @@ async def _proxy_stream_request(
         endpoint=endpoint,
         method=request.method.upper(),
         route=route,
-        model_requested=requested_model,
+        model_requested=requested_model_raw,
         stream=True,
     )
     started_at = gateway_svc.start_timer()

@@ -70,7 +70,7 @@ async def create_openclaw_instance(
     await db.flush()
 
     if data.llm_access_mode == "gateway" and owner_id is not None:
-        managed_key = await llm_key_svc.create_managed_openclaw_key(
+        managed_key = await llm_key_svc.ensure_managed_openclaw_key(
             db,
             user_id=owner_id,
             instance_id=instance.id,
@@ -174,7 +174,7 @@ async def update_openclaw_instance(
         instance.llm_access_mode = data.llm_access_mode
         instance.deploy_status = "needs_redeploy"
         if data.llm_access_mode == "gateway" and instance.llm_client_key_id is None and instance.owner_id is not None:
-            managed_key = await llm_key_svc.create_managed_openclaw_key(
+            managed_key = await llm_key_svc.ensure_managed_openclaw_key(
                 db,
                 user_id=instance.owner_id,
                 instance_id=instance.id,
@@ -220,7 +220,7 @@ async def patch_openclaw_instance(
         instance.llm_access_mode = data.llm_access_mode
         instance.deploy_status = "needs_redeploy"
         if data.llm_access_mode == "gateway" and instance.llm_client_key_id is None and instance.owner_id is not None:
-            managed_key = await llm_key_svc.create_managed_openclaw_key(
+            managed_key = await llm_key_svc.ensure_managed_openclaw_key(
                 db,
                 user_id=instance.owner_id,
                 instance_id=instance.id,

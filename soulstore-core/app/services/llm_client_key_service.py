@@ -225,5 +225,49 @@ async def create_managed_openclaw_key(
     return key
 
 
+async def find_managed_openclaw_key_for_instance(
+    db: AsyncSession,
+    *,
+    instance_id: uuid.UUID,
+) -> LLMClientKey | None:
+    rows = (
+        await db.execute(
+            select(LLMClientKey)
+            .where(
+                LLMClientKey.source_type == "openclaw_managed",
+                LLMClientKey.status == "active",
+            )
+            .order_by(LLMClientKey.created_at.desc())
+        )
+    ).scalars().all()
+    instance_id_str = str(instance_id)
+    for row in rows:
+        metadata = row.metadata_json or {}
+        if str(metadata.get("instance_id") or "") == instance_id_str:
+            return row
+    return None
+
+
+async def ensure_managed_openclaw_key(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    instance_name: str,
+) -> LLMClientKey:
+    existing = await find_managed_openclaw_key_for_instance(
+        db,
+        instance_id=instance_id,
+    )
+    if existing is not None:
+        return existing
+    return await create_managed_openclaw_key(
+        db,
+        user_id=user_id,
+        instance_id=instance_id,
+        instance_name=instance_name,
+    )
+
+
 def decrypt_client_key_secret(key: LLMClientKey) -> str:
     return decrypt_credential(key.key_secret_encrypted)
