@@ -13,6 +13,7 @@ related_docs:
   - docs/requirements/sec/sec-008-llm-token-governance-requirement.md
   - docs/plans/sec/sec-008-token-diagnostics-collection-plan-v1.md
   - docs/plans/sec/sec-008-bridge-llm-hook-technical-note.md
+  - docs/plans/sec/sec-014-litellm-sdk-integration-technical-note-v1.md
   - docs/helps/openclaw-model-protocol-reference.md
 ---
 
@@ -64,14 +65,15 @@ related_docs:
 本主题在 `2026-03-15` 确认采用以下正式方向：
 
 1. `Core` 作为控制面，负责用户、组织、LLM client key、upstream credential、权限、配额、审计和正式账本。
-2. `LiteLLM` 作为数据面，负责统一 provider 协议适配和上游转发。
+2. `LiteLLM` 以 `Python SDK / Router` 的形式内嵌到 `Core` 运行时，负责统一 provider 协议适配和上游调用。
 3. 对外统一暴露 SoulStore 自己的网关入口，不把 LiteLLM 直接当作最终产品边界。
-4. 托管 `OpenClaw` 的默认目标形态为“调用 SoulStore 网关”，而不是继续直连 provider。
+4. 当前主路径不再采用独立 LiteLLM Proxy / `4000` 端口转发。
+5. 托管 `OpenClaw` 的默认目标形态为“调用 SoulStore 网关”，而不是继续直连 provider。
 
 说明：
 
 1. `Core + LiteLLM` 是当前正式方案，不再把“自研数据面 vs LiteLLM 数据面”作为主线待定项。
-2. `APISIX / Kong / Core 全自研数据面` 仅保留为未来替换或扩展备选，不进入当前主实施路线。
+2. `LiteLLM Proxy`、`APISIX / Kong`、`Core 全自研数据面` 仅保留为未来替换或扩展备选，不进入当前主实施路线。
 
 ## 目标
 
@@ -150,14 +152,14 @@ related_docs:
 1. 首期统一外部契约优先支持 `OpenAI-compatible` 接口
 2. 若某些 provider / runtime 必须保留原生协议，再作为后续扩展能力
 
-### 6. 正式架构采用 `Core + LiteLLM`
+### 6. 正式架构采用 `Core + LiteLLM Python SDK / Router`
 
 当前决策下，各层职责必须清晰拆分：
 
 1. `Core` 负责身份、权限、配额、审计、账本、模型路由真源和对外产品接口。
-2. `LiteLLM` 负责多 provider 适配、流式转发和统一请求形态。
+2. `LiteLLM` 负责多 provider 适配、路由、重试 / fallback、流式转发和统一请求形态。
 3. `Core` 不把治理职责下沉给 LiteLLM。
-4. `LiteLLM` 不直接暴露给最终用户作为平台边界。
+4. `LiteLLM` 不直接暴露给最终用户作为平台边界，也不是一套单独对外服务。
 
 ## 术语定义
 
@@ -252,7 +254,7 @@ related_docs:
    - 平台共享凭据
    - 组织级专用凭据
 4. 用户 BYOK 可作为后续扩展，但不要求首期强制上线。
-5. `LiteLLM` 所需的 provider 凭据下发和刷新必须由 `Core` 控制，不允许形成第二套人工维护入口。
+5. `LiteLLM` 所需的 provider 凭据装配、缓存失效和刷新必须由 `Core` 控制，不允许形成第二套人工维护入口。
 
 ### F4. 模型目录、别名与路由策略
 
@@ -344,7 +346,7 @@ related_docs:
 2. 托管实例配置文件不应包含平台共享 provider key。
 3. key 必须支持过期时间、即时禁用和最小权限范围。
 4. 平台必须对异常 token 激增、异常错误率或滥用行为提供告警基础。
-5. LiteLLM 管理面如被启用，必须只对平台内部开放，不对普通用户暴露。
+5. LiteLLM 调试能力或内部运行时观测如被启用，必须只对平台内部开放，不对普通用户暴露。
 
 ### F11. 兼容与迁移
 
@@ -380,4 +382,4 @@ related_docs:
 5. 用户或 key 超额时，平台能在真正发起上游请求前阻断。
 6. 管理员能按 `user / key / source / provider / model / instance` 维度查看 usage。
 7. 自切换窗口开始，旧 usage 统计方式已停用，正式治理口径只来自网关账本。
-8. `Core + LiteLLM` 的职责边界清晰落地，普通用户不直接接触 LiteLLM 管理面和 provider secret。
+8. `Core + LiteLLM` 的职责边界清晰落地，普通用户不直接接触 LiteLLM 运行时细节和 provider secret。

@@ -6,8 +6,6 @@ import {
   NCard,
   NCheckbox,
   NEmpty,
-  NForm,
-  NFormItem,
   NInput,
   NSelect,
   NSpin,
@@ -18,7 +16,6 @@ import {
 
 import {
   createLLMModelRoute,
-  deleteLLMModelRoute,
   listLLMGatewayRequests,
   listLLMModelRoutes,
   listUserLLMClientKeys,
@@ -35,21 +32,26 @@ import { formatDate } from '../../utils/format'
 const message = useMessage()
 
 const loading = ref(false)
-const saving = ref(false)
-const routes = ref<LLMModelRouteResponse[]>([])
 const requests = ref<LLMGatewayRequestResponse[]>([])
 const keyUsage = ref<TokenUsageByClientKey[]>([])
 const users = ref<UserListResponse[]>([])
-const models = ref<ModelResponse[]>([])
 const selectedUserId = ref<string | null>(null)
 const selectedUserKeys = ref<Array<{ id: string; name: string; key_prefix: string; status: string; last_used_at: string | null }>>([])
+type RouteDraft = {
+  routeId: string | null
+  modelId: string
+  modelName: string
+  modelFullName: string
+  providerLabel: string
+  publishedName: string
+  enabled: boolean
+  originalPublishedName: string
+  originalEnabled: boolean
+  updatedAt: string | null
+  saving: boolean
+}
 
-const editingRouteId = ref<string | null>(null)
-const formModelId = ref<string | null>(null)
-const formPublishedName = ref('')
-const formLitellmModel = ref('')
-const formNotes = ref('')
-const formEnabled = ref(true)
+const routeDrafts = ref<RouteDraft[]>([])
 
 const userOptions = computed(() =>
   users.value.map((user) => ({
@@ -57,12 +59,8 @@ const userOptions = computed(() =>
     value: user.id,
   })),
 )
-const modelOptions = computed(() =>
-  models.value.map((model) => ({
-    label: `${model.full_name} · ${model.display_name}`,
-    value: model.id,
-  })),
-)
+const publishedRouteCount = computed(() => routeDrafts.value.filter((item) => item.routeId).length)
+const enabledRouteCount = computed(() => routeDrafts.value.filter((item) => item.routeId && item.enabled).length)
 
 function formatNumber(value: number | null | undefined): string {
   const num = Number(value ?? 0)
@@ -70,13 +68,32 @@ function formatNumber(value: number | null | undefined): string {
   return Intl.NumberFormat('zh-CN').format(Math.floor(num))
 }
 
-function resetForm() {
-  editingRouteId.value = null
-  formModelId.value = null
-  formPublishedName.value = ''
-  formLitellmModel.value = ''
-  formNotes.value = ''
-  formEnabled.value = true
+function buildRouteDrafts(modelRows: ModelResponse[], routeRows: LLMModelRouteResponse[]): RouteDraft[] {
+  const routeByModelId = new Map(routeRows.map((route) => [route.model_id, route]))
+  return [...modelRows]
+    .sort((left, right) => left.full_name.localeCompare(right.full_name))
+    .map((model) => {
+      const route = routeByModelId.get(model.id)
+      const publishedName = route?.published_name ?? ''
+      const enabled = route?.enabled ?? false
+      return {
+        routeId: route?.id ?? null,
+        modelId: model.id,
+        modelName: model.display_name || model.model_id,
+        modelFullName: model.full_name,
+        providerLabel: model.provider?.display_name || model.provider?.name || '—',
+        publishedName,
+        enabled,
+        originalPublishedName: publishedName,
+        originalEnabled: enabled,
+        updatedAt: route?.updated_at ?? null,
+        saving: false,
+      }
+    })
+}
+
+function isDraftDirty(draft: RouteDraft): boolean {
+  return draft.publishedName.trim() !== draft.originalPublishedName.trim() || draft.enabled !== draft.originalEnabled
 }
 
 async function loadData() {
@@ -89,11 +106,10 @@ async function loadData() {
       listUsers({ limit: 100 }),
       listModels({ enabled: true }),
     ])
-    routes.value = routeRows
     requests.value = requestRows
     keyUsage.value = usageRows
     users.value = userRows.items
-    models.value = modelRows
+    routeDrafts.value = buildRouteDrafts(modelRows, routeRows)
     const firstUser = userRows.items[0]
     if (!selectedUserId.value && firstUser) {
       selectedUserId.value = firstUser.id
@@ -122,61 +138,33 @@ watch(selectedUserId, () => {
   void loadSelectedUserKeys()
 })
 
-watch(formModelId, (value) => {
-  const model = models.value.find((item) => item.id === value)
-  if (!model) return
-  if (!formPublishedName.value.trim()) formPublishedName.value = model.full_name
-  if (!formLitellmModel.value.trim()) formLitellmModel.value = model.full_name
-})
-
-function startEdit(route: LLMModelRouteResponse) {
-  editingRouteId.value = route.id
-  formModelId.value = route.model_id
-  formPublishedName.value = route.published_name
-  formLitellmModel.value = route.litellm_model
-  formNotes.value = route.notes || ''
-  formEnabled.value = route.enabled
-}
-
-async function handleSave() {
-  if (!formPublishedName.value.trim() || !formLitellmModel.value.trim()) {
-    message.warning('请填写 published_name 和 litellm_model')
+async function handleSaveDraft(draft: RouteDraft) {
+  const publishedName = draft.publishedName.trim()
+  if (!publishedName) {
+    message.warning('请填写 published_name；如暂不对外发布，可保留为空不保存')
     return
   }
-  saving.value = true
+  draft.saving = true
   const payload = {
-    model_id: formModelId.value,
-    published_name: formPublishedName.value.trim(),
-    litellm_model: formLitellmModel.value.trim(),
-    notes: formNotes.value.trim() || null,
-    enabled: formEnabled.value,
+    model_id: draft.modelId,
+    published_name: publishedName,
+    litellm_model: draft.modelFullName,
+    notes: null,
+    enabled: draft.enabled,
   }
   try {
-    if (editingRouteId.value) {
-      await updateLLMModelRoute(editingRouteId.value, payload)
-      message.success('路由已更新')
+    if (draft.routeId) {
+      await updateLLMModelRoute(draft.routeId, payload)
+      message.success(`已更新 ${draft.modelFullName}`)
     } else {
       await createLLMModelRoute(payload)
-      message.success('路由已创建')
+      message.success(`已发布 ${draft.modelFullName}`)
     }
-    resetForm()
     await loadData()
   } catch {
     message.error('保存路由失败')
   } finally {
-    saving.value = false
-  }
-}
-
-async function handleDelete(route: LLMModelRouteResponse) {
-  if (!window.confirm(`确认删除路由 ${route.published_name}？`)) return
-  try {
-    await deleteLLMModelRoute(route.id)
-    message.success('路由已删除')
-    if (editingRouteId.value === route.id) resetForm()
-    await loadData()
-  } catch {
-    message.error('删除失败')
+    draft.saving = false
   }
 }
 
@@ -200,45 +188,80 @@ onMounted(() => {
           当前正式口径只认 LLM Gateway 账本。旧 `sec-008` diagnostics / ingest / reconcile 已退出正式链路。
         </NAlert>
 
-        <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr),minmax(0,1fr)]">
-          <NCard title="发布模型路由" size="large">
-            <NForm label-placement="top">
-              <div class="grid gap-4 md:grid-cols-2">
-                <NFormItem label="绑定现有模型">
-                  <NSelect
-                    v-model:value="formModelId"
-                    :options="modelOptions"
-                    clearable
-                    filterable
-                    placeholder="可选，用于自动补齐"
-                  />
-                </NFormItem>
-                <NFormItem label="published_name">
-                  <NInput v-model:value="formPublishedName" placeholder="对外发布名，例如 anthropic/claude-sonnet-4-20250514" />
-                </NFormItem>
-              </div>
-              <div class="grid gap-4 md:grid-cols-2">
-                <NFormItem label="litellm_model">
-                  <NInput v-model:value="formLitellmModel" placeholder="LiteLLM 实际模型标识" />
-                </NFormItem>
-                <NFormItem label="启用">
-                  <div class="flex h-10 items-center">
-                    <NCheckbox v-model:checked="formEnabled">该路由可对外提供</NCheckbox>
+        <NCard title="模型发布配置" size="large">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="text-sm text-slate-500">
+              基于当前已配置模型直接设置对外 `published_name`。`LiteLLM model` 自动跟随现有模型全名，不再单独配置。
+            </div>
+            <div class="flex gap-2">
+              <NTag size="small">已发布 {{ publishedRouteCount }}</NTag>
+              <NTag size="small" type="success">对外启用 {{ enabledRouteCount }}</NTag>
+            </div>
+          </div>
+          <NTable v-if="routeDrafts.length" size="small" :single-line="false">
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>当前模型</th>
+                <th>published_name</th>
+                <th>对外启用</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="draft in routeDrafts" :key="draft.modelId">
+                <td class="text-sm text-slate-600">{{ draft.providerLabel }}</td>
+                <td>
+                  <div class="space-y-1">
+                    <div class="text-sm font-medium text-slate-900">{{ draft.modelName }}</div>
+                    <div class="font-mono text-xs text-slate-500">{{ draft.modelFullName }}</div>
                   </div>
-                </NFormItem>
-              </div>
-              <NFormItem label="备注">
-                <NInput v-model:value="formNotes" type="textarea" placeholder="说明用途、迁移窗口或特定租户策略" />
-              </NFormItem>
-              <div class="flex gap-3">
-                <NButton type="primary" :loading="saving" @click="handleSave">
-                  {{ editingRouteId ? '更新路由' : '创建路由' }}
-                </NButton>
-                <NButton v-if="editingRouteId" @click="resetForm">取消编辑</NButton>
-              </div>
-            </NForm>
-          </NCard>
+                </td>
+                <td class="min-w-[280px]">
+                  <NInput
+                    v-model:value="draft.publishedName"
+                    size="small"
+                    :placeholder="draft.modelFullName"
+                  />
+                </td>
+                <td class="w-[120px]">
+                  <div class="flex items-center">
+                    <NCheckbox v-model:checked="draft.enabled" />
+                  </div>
+                </td>
+                <td>
+                  <div class="space-y-1">
+                    <NTag
+                      size="small"
+                      :type="draft.routeId ? (draft.enabled ? 'success' : 'default') : 'warning'"
+                    >
+                      {{ draft.routeId ? (draft.enabled ? 'enabled' : 'disabled') : 'unpublished' }}
+                    </NTag>
+                    <div v-if="draft.updatedAt" class="text-xs text-slate-400">
+                      {{ formatDate(draft.updatedAt) }}
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <NButton
+                    size="small"
+                    type="primary"
+                    ghost
+                    :loading="draft.saving"
+                    :disabled="!isDraftDirty(draft) && !!draft.routeId"
+                    @click="handleSaveDraft(draft)"
+                  >
+                    {{ draft.routeId ? '保存' : '发布' }}
+                  </NButton>
+                </td>
+              </tr>
+            </tbody>
+          </NTable>
+          <NEmpty v-else description="暂无可配置模型" />
+        </NCard>
 
+        <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr),minmax(0,1fr)]">
           <NCard title="最近网关请求" size="large">
             <NTable v-if="requests.length" size="small" :single-line="false">
               <thead>
@@ -264,42 +287,7 @@ onMounted(() => {
             </NTable>
             <NEmpty v-else description="暂无网关请求" />
           </NCard>
-        </div>
 
-        <NCard title="已发布路由列表" size="large">
-          <NTable v-if="routes.length" size="small" :single-line="false">
-            <thead>
-              <tr>
-                <th>published_name</th>
-                <th>litellm_model</th>
-                <th>来源模型</th>
-                <th>状态</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="route in routes" :key="route.id">
-                <td class="font-mono text-xs text-slate-700">{{ route.published_name }}</td>
-                <td class="font-mono text-xs text-slate-500">{{ route.litellm_model }}</td>
-                <td class="text-sm text-slate-600">{{ route.model_name_snapshot || '—' }}</td>
-                <td>
-                  <NTag size="small" :type="route.enabled ? 'success' : 'default'">
-                    {{ route.enabled ? 'enabled' : 'disabled' }}
-                  </NTag>
-                </td>
-                <td>
-                  <div class="flex gap-2">
-                    <NButton size="small" @click="startEdit(route)">编辑</NButton>
-                    <NButton size="small" secondary type="error" @click="handleDelete(route)">删除</NButton>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </NTable>
-          <NEmpty v-else description="还没有发布模型路由" />
-        </NCard>
-
-        <div class="grid gap-6 xl:grid-cols-[minmax(0,0.9fr),minmax(0,1.1fr)]">
           <NCard title="用户 Key 检视" size="large">
             <div class="space-y-4">
               <NSelect

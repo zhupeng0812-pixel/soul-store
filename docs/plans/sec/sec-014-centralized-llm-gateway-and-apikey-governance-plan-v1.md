@@ -2,7 +2,7 @@
 id: sec-014
 title: Centralized LLM Gateway And API Key Governance Plan
 type: plan
-status: completed
+status: active
 track: sec
 owner: damon
 created: 2026-03-14
@@ -12,13 +12,15 @@ related_docs:
   - docs/requirements/sec/sec-008-llm-token-governance-requirement.md
   - docs/plans/sec/sec-008-token-diagnostics-collection-plan-v1.md
   - docs/plans/sec/sec-008-bridge-llm-hook-technical-note.md
+  - docs/plans/sec/sec-014-litellm-sdk-integration-technical-note-v1.md
   - docs/helps/openclaw-model-protocol-reference.md
 ---
 
 # 统一 LLM 中转服务与 API Key 治理实施计划
 
-> 当前决策：采用 `Core + LiteLLM`。  
-> 当前口径：`Core` 负责控制面与对外产品接口，`LiteLLM` 负责数据面与 provider 适配。
+> 当前决策：采用 `Core + LiteLLM Python SDK / Router`。  
+> 当前口径：`Core` 负责控制面、对外产品接口、正式账本和审计；`LiteLLM` 以 Python SDK / Router 的形式内嵌到 `Core` 运行时，负责 provider 协议适配、重试 / fallback 和流式转发。  
+> 当前补充：不再以独立 `LiteLLM Proxy` 或 `127.0.0.1:4000` 端口作为主调用路径。
 
 ## 1. 先固定的架构原则
 
@@ -30,7 +32,7 @@ related_docs:
 4. 托管 `OpenClaw` 应默认收敛到统一网关模式。
 5. usage 正式口径必须来自网关请求生命周期和上游显式 usage。
 6. 自 `2026-03-15` 起，`sec-008` 现有 usage 采集链路直接作废，不再作为 fallback / reconciliation / 双账本来源。
-7. 当前正式数据面固定为 LiteLLM，不再把数据面技术选型作为主线待定项。
+7. 当前正式 provider 适配层固定为 `LiteLLM Python SDK / Router`，不再把“外置 LiteLLM Proxy vs SDK 内嵌”作为主线待定项。
 
 ## 2. 当前实现为什么不够
 
@@ -41,6 +43,9 @@ related_docs:
 3. 现有 `ApiKey` 是平台 API 身份代理，不是 LLM 专用 key 模型。
 4. 用户自己开发应用时，仍可直接绕开平台访问 provider。
 5. 当 provider usage 暴露不稳定时，平台没有真正的强控制点。
+6. 当前 `llm_gateway.py` 仍按 `litellm_base_url` 通过 HTTP 转发，请求路径依赖额外的 LiteLLM 进程和端口。
+7. 这条外置代理路径已经在本地验收中暴露出问题：`Core` 能启动，但 LiteLLM 进程未运行时，用户调用只会得到不透明的 `503`，而不是一个完整闭环的网关能力。
+8. 只要 LiteLLM 仍是独立服务，就必须额外解决“配置同步、健康检查、灰度升级、端口可达性、代理环境污染”等问题，复杂度高于当前阶段收益。
 
 这意味着如果继续在当前链路上补丁式增强，只会把 `sec-008` 做得更复杂，而不是把问题本身消掉。
 
@@ -48,9 +53,9 @@ related_docs:
 
 本主题正式采用：
 
-1. `Core` 作为控制面
-2. `LiteLLM` 作为数据面
-3. SoulStore 自己的网关域名和 key 体系作为外部产品边界
+1. `Core` 作为控制面和对外产品边界
+2. `LiteLLM Python SDK / Router` 作为 `Core` 内嵌的 provider 适配运行时
+3. SoulStore 自己的网关域名和 key 体系作为唯一外部调用边界
 
 职责拆分如下：
 
@@ -60,21 +65,24 @@ related_docs:
 2. provider 凭据和模型路由真源
 3. 正式 usage 账本和报表
 4. `OpenClaw`、用户应用和后续其它 agent 的统一接入边界
+5. 将 `model_providers + llm_model_routes` 物化为 LiteLLM 运行时配置
+6. 对 LiteLLM 返回的 usage、错误和 request metadata 做归一化并写入正式账本
 
-### 3.2 LiteLLM 职责
+### 3.2 LiteLLM SDK / Router 职责
 
 1. 多 provider 协议适配
-2. 上游请求转发
-3. 流式返回
-4. 标准化 OpenAI-compatible 数据面
+2. 按 `model_list` / alias 做路由、重试和 fallback
+3. 流式返回与统一响应结构
+4. 在 `Core` 进程内承接各类 provider SDK / HTTP 细节
 
 ### 3.3 当前不采用的方向
 
 以下方案不进入当前主实施路线：
 
-1. `Core` 全自研数据面
-2. `Core + APISIX AI Gateway`
-3. `Core + Kong AI Gateway`
+1. `LiteLLM Proxy` 独立部署并通过 `4000` 端口转发，作为主调用路径
+2. `Core` 全自研数据面
+3. `Core + APISIX AI Gateway`
+4. `Core + Kong AI Gateway`
 
 它们保留为未来替换或扩展备选，但不影响当前实施。
 
@@ -84,14 +92,15 @@ related_docs:
 
 目标：
 
-1. 把 `Core + LiteLLM` 固化为正式方案
-2. 完成最小联通验证，确认基本链路可跑通
+1. 把 `Core + LiteLLM Python SDK / Router` 固化为正式方案
+2. 明确废止外置 `LiteLLM Proxy / 4000` 主路径
+3. 形成一份能指导代码重构的技术说明
 
 交付：
 
 1. `sec-014` 需求与计划文档冻结
-2. LiteLLM 部署方式和接入边界说明
-3. 最小验证记录
+2. LiteLLM SDK 接入边界与运行时装配说明
+3. 当前 `4000` 路径问题归因记录
 
 ### Phase 1：控制面数据模型
 
@@ -112,7 +121,7 @@ related_docs:
 
 1. 不建议继续把 LLM gateway key 直接塞进现有 `api_keys`，否则会混淆平台管理 API 和 LLM 调用 API 语义。
 2. 首期 upstream credential 继续沿用 `model_providers.api_key_encrypted` 作为 Core 真源，避免在同一轮里再拆第二套 secret 表。
-3. LiteLLM 所需的虚拟 key、provider 映射和路由配置，不作为平台真源；平台真源仍在 Core 数据库。
+3. LiteLLM 运行时所需的 provider 映射、alias 和路由配置，由 `Core` 在进程内按需物化，不再维护外置代理专用配置真源。
 
 ### Phase 2：Gateway MVP
 
@@ -125,10 +134,10 @@ related_docs:
 
 1. Core 对外提供 `models / chat / responses / embeddings`
 2. Core 完成 key 鉴权、配额预检和上下文注入
-3. Core 将请求转发到 LiteLLM
+3. Core 通过 LiteLLM Python SDK / Router 在进程内完成上游调用，不再经由独立 HTTP Proxy
 4. Core 归一化 LiteLLM 返回的 usage、错误和 request metadata
 5. 流式返回
-6. 审计日志
+6. 审计日志与清晰错误透出
 
 ### Phase 3：OpenClaw 托管模式迁移
 
@@ -157,7 +166,7 @@ related_docs:
 1. 用户 key 管理界面和 API
 2. OpenAI-compatible SDK 接入示例
 3. key 级 usage 查询
-4. 基于 Core 网关的调用示例，而不是直接暴露 LiteLLM 原始入口
+4. 基于 Core 网关的调用示例，而不是直接暴露 LiteLLM 原始入口或内部运行时细节
 
 ### Phase 5：收口与清理
 
@@ -171,33 +180,43 @@ related_docs:
 1. 直连 provider 模式降级为兼容路径
 2. `sec-008` 的 diagnostics / hook / bridge usage 采集正式停用，不再写入正式账本
 3. 托管模式默认新建实例全部走网关
-4. LiteLLM 管理面只保留平台内部访问路径
+4. 移除主路径对 `litellm_base_url / litellm_api_key` 的依赖
 
-## 5. LiteLLM 接入原则
+## 5. LiteLLM SDK 接入原则
 
-### 5.1 不把 LiteLLM 直接当产品边界
+### 5.1 不把 LiteLLM Proxy 当产品边界
 
 要求：
 
 1. 最终用户使用的是 SoulStore 网关 URL 和 SoulStore client key。
-2. LiteLLM 可以部署在内网或受控网络中，不直接暴露为普通用户入口。
+2. `Core` 主调用路径不依赖额外的 LiteLLM HTTP 端口或独立代理进程。
 3. Core 保持对请求上下文、账本和审计的最终控制。
+4. 即便后续为了运维或调试短暂启用 LiteLLM Proxy，它也只能是平台内部工具，不是正式产品边界。
 
-### 5.2 Core 与 LiteLLM 的边界
+### 5.2 Core 与 LiteLLM SDK 的边界
 
 要求：
 
 1. Core 负责认证、授权、配额、审计、账本、实例归属和用户归属。
-2. LiteLLM 负责 provider 协议适配、模型转发、流式转发。
-3. LiteLLM 的 provider 配置变更应由 Core 驱动，不应形成第二套人工操作真源。
+2. LiteLLM SDK / Router 负责 provider 协议适配、路由、重试 / fallback、流式转发。
+3. LiteLLM 运行时配置由 Core 驱动，不应形成第二套人工维护真源。
 
-### 5.3 请求上下文透传
+### 5.3 运行时配置物化
 
 要求：
 
-1. Core 向 LiteLLM 转发时要携带稳定 `request_id`。
-2. Core 内部要保留 `client_key_id / user_id / org_id / source_type / instance_id / session_key / run_id`。
-3. 即便 LiteLLM 不原生理解这些业务字段，Core 也要在自身账本中完整落盘。
+1. `model_providers` 是 provider 凭据真源，LiteLLM 只消费运行时解密后的临时配置。
+2. `llm_model_routes` 是平台模型别名真源，LiteLLM Router 只消费物化后的 `model_list / alias / params`。
+3. 路由和凭据更新后，必须能触发 LiteLLM 运行时缓存失效和重建，而不是推送到另一套独立服务。
+
+### 5.4 请求上下文与账本
+
+要求：
+
+1. Core 在调用 LiteLLM SDK 前生成稳定 `request_id`。
+2. Core 内部保留 `client_key_id / user_id / org_id / source_type / instance_id / session_key / run_id`。
+3. LiteLLM 回调或观测插件只作为补充，不作为正式 usage 账本真源。
+4. 即便 LiteLLM 不原生理解这些业务字段，Core 也要在自身账本中完整落盘。
 
 ## 6. Soul UI 模块与交互设计
 
@@ -206,7 +225,7 @@ related_docs:
 1. `LLM client key`、平台管理 `api_key`、上游 `provider credential` 在前端信息架构中必须明确拆开，不能继续共用同一套页面语义。
 2. 普通用户主要从 `/me`、`/profile`、`/chat`、`/openclaw/:id` 进入 LLM 使用场景；管理员主要从 `/settings/*` 和 `/monitoring/tokens` 进入治理场景。
 3. `sec-014` 的前端目标不是新造一套后台，而是在现有 `soul-ui` 页面上补齐“LLM 接入中心、治理台、监控台、OpenClaw 网关模式”四类模块。
-4. 对普通用户，页面语言要强调“统一 URL + SoulStore LLM Key + 使用量/额度可见”；对管理员，页面语言要强调“路由、凭据、配额、审计、同步状态”。
+4. 对普通用户，页面语言要强调“统一 URL + SoulStore LLM Key + 使用量/额度可见”；对管理员，页面语言要强调“路由、凭据、配额、审计、运行时状态”。
 5. 当前 `/settings/apikeys` 保持平台 API key 语义，不作为 `LLM client key` 的正式入口。
 
 ### 6.2 普通用户模块
@@ -270,20 +289,21 @@ related_docs:
 建议新增独立管理页，例如 `/settings/llm-gateway`，而不是继续把治理能力分散到多个旧页面。该页建议包含以下标签页：
 
 1. `上游凭据`
-2. `模型路由`
-3. `LiteLLM 同步状态`
+2. `模型发布`
+3. `运行时配置`
 4. `网关健康度`
 
 页面职责建议如下：
 
 1. `上游凭据`：首期继续复用现有 `/settings/model-providers` 管理 provider credential 的生命周期、启停、备注和最后校验时间
-2. `模型路由`：管理 `provider -> model -> published alias -> default route` 映射
-3. `LiteLLM 同步状态`：展示 Core 真源与 LiteLLM 实际配置的同步结果、最近一次推送、失败原因
-4. `网关健康度`：展示请求量、错误率、上游超时、同步异常等平台级指标
+2. `模型发布`：围绕“已配置模型”管理 `published_name / 是否对外启用 / provider model / 默认路由参数`
+3. `运行时配置`：展示当前 `Core` 物化后的 LiteLLM runtime 视图、缓存版本、最近重建时间、最近校验错误
+4. `网关健康度`：展示请求量、错误率、上游超时、运行时构建异常等平台级指标
 
 说明：
 
 1. 现有 `/settings/model-providers` 更接近“模型目录/Provider 管理”，后续可以作为 `LLM Gateway 治理台` 的下层资源页保留，但不建议继续承担全部网关治理入口职责。
+2. 在 SDK 内嵌路线下，不再需要单独展示“LiteLLM 同步状态”，因为不存在一套独立代理服务等待 Core 推送配置。
 
 #### 模块 E：用户级 LLM 权限与额度治理
 
@@ -397,7 +417,7 @@ related_docs:
 
 1. `Iteration A`：个人中心 `LLM 接入概览` + `/me/llm-access` + 用户自助 key 管理与接入说明
 2. `Iteration B`：`/monitoring/tokens` 增强为网关监控视图 + `/settings/users` 增加 LLM 权限/额度治理
-3. `Iteration C`：新增 `/settings/llm-gateway`，承接上游凭据、模型路由和 LiteLLM 同步状态
+3. `Iteration C`：新增 `/settings/llm-gateway`，承接上游凭据、模型发布和 LiteLLM 运行时配置
 4. `Iteration D`：`/openclaw/create` 和 `/openclaw/:id` 补齐网关模式配置、迁移状态和实例级 LLM 接入信息
 
 ## 7. 迁移策略
@@ -427,9 +447,9 @@ related_docs:
 
 应对：
 
-1. 把控制面和数据面职责分开
+1. 保持 `API / 账本 / LiteLLM runtime builder` 的代码边界清晰，不把治理逻辑散落到 provider 适配层
 2. 预留水平扩容和无状态部署能力
-3. LiteLLM 和 Core 都按独立服务扩容，不把所有逻辑堆进单进程
+3. 优先通过 Core 实例横向扩容解决吞吐，不再把“再挂一个 LiteLLM Proxy 服务”当默认扩容手段
 
 ### 风险 3：迁移期账本口径冲突
 
@@ -438,20 +458,20 @@ related_docs:
 1. 直接废止旧 usage 统计方式，避免双账本并存
 2. 正式 usage、配额和计费只认网关账本
 
-### 风险 4：用户 key 与平台 API key、LiteLLM key 语义混淆
+### 风险 4：用户 key 与平台 API key、provider credential 语义混淆
 
 应对：
 
 1. 明确拆分数据模型
 2. 不复用现有 `api_keys` 作为 LLM 正式 key 模型
-3. LiteLLM 内部 key 仅作为平台内部实现细节，不作为对外主 key 模型
+3. LiteLLM 运行时配置仅作为平台内部实现细节，不作为对外主 key 模型
 
 ## 9. 第一批实施项
 
-基于当前已定案的 `Core + LiteLLM`，第一批直接进入开发的事项如下：
+基于当前已定案的 `Core + LiteLLM Python SDK / Router`，第一批直接进入开发的事项如下：
 
 1. 冻结 `llm_client_keys / model_providers / llm_model_routes / llm_gateway_requests` 数据模型边界
-2. 明确 LiteLLM 的部署形态、配置来源和与 Core 的调用边界
+2. 落地 LiteLLM SDK runtime builder，明确配置来源、缓存失效和与 Core 的调用边界
 3. 先实现 `models / chat / responses / embeddings` 四类入口
 4. 先让托管 `OpenClaw` 的新实例走统一网关模式
 5. `soul-ui` 先交付 `/me/llm-access`、个人中心 LLM 接入概览和网关接入说明

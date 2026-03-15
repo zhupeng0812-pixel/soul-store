@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.llm_gateway import LLMModelRoute
-from app.models.model_provider import Model
 from app.schemas.llm_gateway import LLMModelRouteCreate, LLMModelRouteUpdate
 from app.services import model_service as model_svc
 from app.utils.model_names import build_model_full_name
@@ -23,6 +23,7 @@ class ResolvedLLMRoute:
     model_id: uuid.UUID | None
     model_name: str | None
     source: str
+    config: dict[str, Any]
 
 
 async def list_routes(
@@ -60,6 +61,7 @@ async def create_route(
     org_id: uuid.UUID | None,
     data: LLMModelRouteCreate,
 ) -> LLMModelRoute:
+    provider_id = data.provider_id
     provider_name_snapshot = None
     model_name_snapshot = None
     published_name = (data.published_name or "").strip()
@@ -67,6 +69,7 @@ async def create_route(
     if data.model_id:
         model = await model_svc.get_model(db, data.model_id, org_id=org_id)
         if model and model.provider:
+            provider_id = provider_id or model.provider.id
             provider_name_snapshot = model.provider.name
             model_name_snapshot = model.display_name or model.model_id
             published_name = published_name or build_model_full_name(
@@ -86,7 +89,7 @@ async def create_route(
         raise ValueError(f"published_name '{published_name}' already exists in this scope")
     route = LLMModelRoute(
         org_id=org_id,
-        provider_id=data.provider_id,
+        provider_id=provider_id,
         model_id=data.model_id,
         published_name=published_name,
         litellm_model=litellm_model,
@@ -163,15 +166,32 @@ async def resolve_route_for_model(
 ) -> ResolvedLLMRoute | None:
     route = await find_route_by_published_name(db, published_name=published_name, org_id=org_id)
     if route and route.enabled:
+        provider_id = route.provider_id
+        provider_name = route.provider_name_snapshot
+        model_name = route.model_name_snapshot
+        if route.model_id is not None and (
+            provider_id is None or provider_name is None or model_name is None
+        ):
+            model = await model_svc.get_model(
+                db,
+                route.model_id,
+                org_id=org_id,
+                enabled_only=False,
+            )
+            if model and model.provider:
+                provider_id = provider_id or model.provider.id
+                provider_name = provider_name or model.provider.name
+                model_name = model_name or model.model_id
         return ResolvedLLMRoute(
             route_id=route.id,
             published_name=route.published_name,
             litellm_model=route.litellm_model,
-            provider_id=route.provider_id,
-            provider_name=route.provider_name_snapshot,
+            provider_id=provider_id,
+            provider_name=provider_name,
             model_id=route.model_id,
-            model_name=route.model_name_snapshot,
+            model_name=model_name,
             source="route",
+            config=route.config or {},
         )
 
     model = await model_svc.get_model_by_full_name(
@@ -192,6 +212,7 @@ async def resolve_route_for_model(
         model_id=model.id,
         model_name=model.model_id,
         source="implicit",
+        config={},
     )
 
 

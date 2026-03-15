@@ -1,19 +1,17 @@
 from __future__ import annotations
 
-import json
 import uuid
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
 from app.auth.access import org_scope
-from app.config import settings
+from app.auth.deps import get_current_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.llm_gateway import LLMGatewayPublishedModel, LLMGatewayRequestResponse
+from app.services import litellm_runtime_service as runtime_svc
 from app.services import llm_client_key_service as key_svc
 from app.services import llm_gateway_service as gateway_svc
 from app.services import llm_model_route_service as route_svc
@@ -59,11 +57,19 @@ async def _get_gateway_context(
     raw_key = _extract_gateway_token(request)
     client_key = await key_svc.verify_llm_client_key(db, raw_key=raw_key)
     if not client_key:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid LLM client key")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid LLM client key",
+        )
     user = await db.get(User, client_key.user_id)
     if not user or user.status != "active":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="LLM key owner is inactive")
-    source_type = request.headers.get("x-soulstore-source-type", "external_app").strip() or "external_app"
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="LLM key owner is inactive",
+        )
+    source_type = (
+        request.headers.get("x-soulstore-source-type", "external_app").strip() or "external_app"
+    )
     instance_id = gateway_svc.parse_uuid_header(request.headers.get("x-soulstore-instance-id"))
     request_id = request.headers.get("x-request-id") or f"gw-{uuid.uuid4().hex[:20]}"
     context = gateway_svc.GatewayAuthContext(
@@ -139,7 +145,13 @@ async def _proxy_non_stream_request(
         org_id=context.user.org_id,
     )
     gateway_svc.ensure_model_allowed(context.client_key, route.published_name)
-    await gateway_svc.enforce_quota(db, context=context, endpoint=endpoint, route=route, payload=payload)
+    await gateway_svc.enforce_quota(
+        db,
+        context=context,
+        endpoint=endpoint,
+        route=route,
+        payload=payload,
+    )
 
     payload = dict(payload)
     payload["model"] = route.litellm_model
@@ -154,50 +166,45 @@ async def _proxy_non_stream_request(
         stream=stream,
     )
     started_at = gateway_svc.start_timer()
-    headers = gateway_svc.build_litellm_headers()
-    headers["X-Request-Id"] = context.request_id
-
-    async with httpx.AsyncClient(timeout=settings.litellm_timeout_seconds) as client:
-        response = await client.post(
-            gateway_svc.build_litellm_url(endpoint),
-            json=payload,
-            headers=headers,
+    try:
+        result = await runtime_svc.invoke_non_stream(
+            db,
+            endpoint=endpoint,
+            route=route,
+            payload=payload,
+            request_id=context.request_id,
+            org_id=context.user.org_id,
         )
-
-    latency_ms = gateway_svc.elapsed_ms(started_at)
-    response_content_type = response.headers.get("content-type", "application/json")
-    upstream_request_id = response.headers.get("x-request-id")
-
-    if response.status_code >= 400:
+    except runtime_svc.LiteLLMRuntimeError as exc:
         await gateway_svc.finalize_gateway_request_error(
             db,
             row=request_row,
-            response_status_code=response.status_code,
-            upstream_status_code=response.status_code,
-            latency_ms=latency_ms,
-            error_type="upstream_error",
-            error_message=response.text,
+            response_status_code=exc.status_code,
+            upstream_status_code=exc.upstream_status_code,
+            latency_ms=gateway_svc.elapsed_ms(started_at),
+            error_type=exc.error_type,
+            error_message=exc.message,
         )
         await gateway_svc.release_quota_for_failed_request(db, request_id=context.request_id)
-        return Response(content=response.content, status_code=response.status_code, media_type=response_content_type)
+        if isinstance(exc.response_body, dict):
+            return JSONResponse(status_code=exc.status_code, content=exc.response_body)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
-    try:
-        body = response.json()
-    except json.JSONDecodeError:
-        body = {}
+    latency_ms = gateway_svc.elapsed_ms(started_at)
+    body = result.body
 
     prompt_tokens, completion_tokens, total_tokens = gateway_svc.extract_usage(endpoint, body)
     await gateway_svc.finalize_gateway_request_success(
         db,
         row=request_row,
-        response_status_code=response.status_code,
-        upstream_status_code=response.status_code,
+        response_status_code=result.status_code,
+        upstream_status_code=result.status_code,
         latency_ms=latency_ms,
         usage_payload=body.get("usage") if isinstance(body, dict) else None,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
-        upstream_request_id=upstream_request_id,
+        upstream_request_id=result.upstream_request_id,
     )
     await gateway_svc.record_usage_from_gateway(
         db,
@@ -207,7 +214,7 @@ async def _proxy_non_stream_request(
         total_tokens=total_tokens,
         usage_payload=body.get("usage") if isinstance(body, dict) else None,
     )
-    return JSONResponse(content=body, status_code=response.status_code, media_type=response_content_type)
+    return JSONResponse(content=body, status_code=result.status_code, media_type=result.media_type)
 
 
 async def _proxy_stream_request(
@@ -228,7 +235,13 @@ async def _proxy_stream_request(
         org_id=context.user.org_id,
     )
     gateway_svc.ensure_model_allowed(context.client_key, route.published_name)
-    await gateway_svc.enforce_quota(db, context=context, endpoint=endpoint, route=route, payload=payload)
+    await gateway_svc.enforce_quota(
+        db,
+        context=context,
+        endpoint=endpoint,
+        route=route,
+        payload=payload,
+    )
 
     payload = dict(payload)
     payload["model"] = route.litellm_model
@@ -247,36 +260,30 @@ async def _proxy_stream_request(
         model_requested=requested_model,
         stream=True,
     )
-    headers = gateway_svc.build_litellm_headers()
-    headers["X-Request-Id"] = context.request_id
     started_at = gateway_svc.start_timer()
-    client = httpx.AsyncClient(timeout=None)
-    stream_ctx = client.stream(
-        "POST",
-        gateway_svc.build_litellm_url(endpoint),
-        json=payload,
-        headers=headers,
-    )
-    upstream_response = await stream_ctx.__aenter__()
-    if upstream_response.status_code >= 400:
-        body = await upstream_response.aread()
-        await stream_ctx.__aexit__(None, None, None)
-        await client.aclose()
+    try:
+        stream_result = await runtime_svc.invoke_stream(
+            db,
+            endpoint=endpoint,
+            route=route,
+            payload=payload,
+            request_id=context.request_id,
+            org_id=context.user.org_id,
+        )
+    except runtime_svc.LiteLLMRuntimeError as exc:
         await gateway_svc.finalize_gateway_request_error(
             db,
             row=request_row,
-            response_status_code=upstream_response.status_code,
-            upstream_status_code=upstream_response.status_code,
+            response_status_code=exc.status_code,
+            upstream_status_code=exc.upstream_status_code,
             latency_ms=gateway_svc.elapsed_ms(started_at),
-            error_type="upstream_error",
-            error_message=body.decode("utf-8", errors="ignore"),
+            error_type=exc.error_type,
+            error_message=exc.message,
         )
         await gateway_svc.release_quota_for_failed_request(db, request_id=context.request_id)
-        return Response(
-            content=body,
-            status_code=upstream_response.status_code,
-            media_type=upstream_response.headers.get("content-type", "application/json"),
-        )
+        if isinstance(exc.response_body, dict):
+            return JSONResponse(status_code=exc.status_code, content=exc.response_body)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
     async def event_stream():
         buffer = ""
@@ -285,15 +292,16 @@ async def _proxy_stream_request(
         usage_total = 0
         stream_failed = False
         stream_error_message = ""
+        stream_error_type = "stream_error"
+        stream_response_status = 502
+        stream_upstream_status = stream_result.status_code
         try:
-            async for chunk in upstream_response.aiter_bytes():
+            async for chunk in stream_result.iterator:
                 buffer += chunk.decode("utf-8", errors="ignore")
                 while "\n\n" in buffer:
                     block, buffer = buffer.split("\n\n", 1)
                     data_lines = [
-                        line[5:].strip()
-                        for line in block.splitlines()
-                        if line.startswith("data:")
+                        line[5:].strip() for line in block.splitlines() if line.startswith("data:")
                     ]
                     if data_lines:
                         usage = gateway_svc.parse_sse_usage_block(endpoint, "\n".join(data_lines))
@@ -302,9 +310,7 @@ async def _proxy_stream_request(
                 yield chunk
             if buffer:
                 data_lines = [
-                    line[5:].strip()
-                    for line in buffer.splitlines()
-                    if line.startswith("data:")
+                    line[5:].strip() for line in buffer.splitlines() if line.startswith("data:")
                 ]
                 if data_lines:
                     usage = gateway_svc.parse_sse_usage_block(endpoint, "\n".join(data_lines))
@@ -313,28 +319,33 @@ async def _proxy_stream_request(
         except Exception as exc:
             stream_failed = True
             stream_error_message = str(exc)
+            if isinstance(exc, runtime_svc.LiteLLMRuntimeError):
+                stream_error_type = exc.error_type
+                stream_response_status = exc.status_code
+                stream_upstream_status = exc.upstream_status_code or exc.status_code
             raise
         finally:
-            await stream_ctx.__aexit__(None, None, None)
-            await client.aclose()
             latency_ms = gateway_svc.elapsed_ms(started_at)
             if stream_failed:
                 await gateway_svc.finalize_gateway_request_error(
                     db,
                     row=request_row,
-                    response_status_code=502,
-                    upstream_status_code=upstream_response.status_code,
+                    response_status_code=stream_response_status,
+                    upstream_status_code=stream_upstream_status,
                     latency_ms=latency_ms,
-                    error_type="stream_error",
+                    error_type=stream_error_type,
                     error_message=stream_error_message or "stream interrupted",
                 )
-                await gateway_svc.release_quota_for_failed_request(db, request_id=context.request_id)
+                await gateway_svc.release_quota_for_failed_request(
+                    db,
+                    request_id=context.request_id,
+                )
             else:
                 await gateway_svc.finalize_gateway_request_success(
                     db,
                     row=request_row,
-                    response_status_code=upstream_response.status_code,
-                    upstream_status_code=upstream_response.status_code,
+                    response_status_code=stream_result.status_code,
+                    upstream_status_code=stream_result.status_code,
                     latency_ms=latency_ms,
                     usage_payload={
                         "prompt_tokens": usage_prompt,
@@ -344,7 +355,7 @@ async def _proxy_stream_request(
                     prompt_tokens=usage_prompt,
                     completion_tokens=usage_completion,
                     total_tokens=usage_total,
-                    upstream_request_id=upstream_response.headers.get("x-request-id"),
+                    upstream_request_id=stream_result.upstream_request_id,
                 )
                 await gateway_svc.record_usage_from_gateway(
                     db,
@@ -361,8 +372,8 @@ async def _proxy_stream_request(
 
     return StreamingResponse(
         event_stream(),
-        status_code=upstream_response.status_code,
-        media_type=upstream_response.headers.get("content-type", "text/event-stream"),
+        status_code=stream_result.status_code,
+        media_type=stream_result.media_type,
     )
 
 

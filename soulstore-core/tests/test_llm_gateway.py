@@ -11,52 +11,6 @@ from app.models.user import User
 from app.services import llm_client_key_service as key_svc
 
 
-class _FakeResponse:
-    def __init__(self, body: dict, status_code: int = 200):
-        self._body = body
-        self.status_code = status_code
-        self.headers = {
-            "content-type": "application/json",
-            "x-request-id": "litellm-test-request",
-        }
-        self.content = b'{"ok":true}'
-        self.text = self.content.decode("utf-8")
-
-    def json(self):
-        return self._body
-
-
-class _FakeAsyncClient:
-    def __init__(self, *args, **kwargs):
-        pass
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return None
-
-    async def post(self, url, json, headers):
-        return _FakeResponse(
-            {
-                "id": "chatcmpl_test",
-                "object": "chat.completion",
-                "choices": [
-                    {
-                        "index": 0,
-                        "message": {"role": "assistant", "content": "ok"},
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 5,
-                    "completion_tokens": 7,
-                    "total_tokens": 12,
-                },
-            }
-        )
-
-
 @pytest.mark.asyncio
 async def test_llm_access_info_creates_default_key(client_with_auth: AsyncClient):
     response = await client_with_auth.get("/api/v1/llm-client-keys/access-info")
@@ -99,9 +53,31 @@ async def test_llm_gateway_chat_records_request_and_usage(
     )
     assert route_response.status_code == 201, route_response.text
 
-    from app.api import llm_gateway as llm_gateway_api
+    from app.services import litellm_runtime_service as runtime_svc
 
-    monkeypatch.setattr(llm_gateway_api.httpx, "AsyncClient", _FakeAsyncClient)
+    async def _fake_invoke_non_stream(*args, **kwargs):
+        return runtime_svc.LiteLLMInvocationResult(
+            body={
+                "id": "chatcmpl_test",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 7,
+                    "total_tokens": 12,
+                },
+            },
+            status_code=200,
+            upstream_request_id="litellm-test-request",
+        )
+
+    monkeypatch.setattr(runtime_svc, "invoke_non_stream", _fake_invoke_non_stream)
 
     gateway_response = await client.post(
         "/api/v1/llm-gateway/v1/chat/completions",
@@ -137,6 +113,91 @@ async def test_llm_gateway_chat_records_request_and_usage(
     assert usage_row.gateway_request_id == request_row.id
     assert usage_row.charged_tokens == 12
     assert usage_row.source_type == "external_app"
+
+
+@pytest.mark.asyncio
+async def test_llm_gateway_stream_records_usage(
+    client: AsyncClient,
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_key_response = await client_with_auth.post(
+        "/api/v1/llm-client-keys",
+        json={"name": f"SDK Stream {uuid.uuid4().hex[:6]}"},
+    )
+    assert create_key_response.status_code == 201, create_key_response.text
+    llm_key = create_key_response.json()["key"]
+
+    models_response = await client_with_auth.get("/api/v1/models")
+    assert models_response.status_code == 200, models_response.text
+    model_item = models_response.json()[0]
+    published_model = f"sec014-stream-{uuid.uuid4().hex[:6]}"
+    route_response = await client_with_auth.post(
+        "/api/v1/llm-model-routes",
+        json={
+            "model_id": model_item["id"],
+            "published_name": published_model,
+            "litellm_model": model_item["full_name"],
+        },
+    )
+    assert route_response.status_code == 201, route_response.text
+
+    from app.services import litellm_runtime_service as runtime_svc
+
+    async def _fake_iterator():
+        yield (
+            b'data: {"id":"chunk-1","object":"chat.completion.chunk","choices":'
+            b'[{"index":0,"delta":{"role":"assistant","content":"ok"},'
+            b'"finish_reason":null}]}\n\n'
+        )
+        yield (
+            b'data: {"id":"chunk-1","object":"chat.completion.chunk","choices":'
+            b'[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":'
+            b'{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}\n\n'
+        )
+        yield b"data: [DONE]\n\n"
+
+    async def _fake_invoke_stream(*args, **kwargs):
+        return runtime_svc.LiteLLMStreamResult(
+            iterator=_fake_iterator(),
+            status_code=200,
+            upstream_request_id="litellm-stream-request",
+        )
+
+    monkeypatch.setattr(runtime_svc, "invoke_stream", _fake_invoke_stream)
+
+    gateway_response = await client.post(
+        "/api/v1/llm-gateway/v1/chat/completions",
+        headers={"Authorization": f"Bearer {llm_key}"},
+        json={
+            "model": published_model,
+            "stream": True,
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+    assert gateway_response.status_code == 200, gateway_response.text
+    assert "data: [DONE]" in gateway_response.text
+
+    async with async_session() as db:
+        request_row = (
+            await db.execute(
+                select(LLMGatewayRequest).order_by(LLMGatewayRequest.created_at.desc()).limit(1)
+            )
+        ).scalar_one()
+        usage_row = (
+            await db.execute(
+                select(TokenUsage)
+                .where(TokenUsage.gateway_request_id == request_row.id)
+                .order_by(TokenUsage.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one()
+
+    assert request_row.stream is True
+    assert request_row.record_status == "recorded"
+    assert request_row.total_tokens == 7
+    assert request_row.upstream_request_id == "litellm-stream-request"
+    assert usage_row.charged_tokens == 7
 
 
 @pytest.mark.asyncio

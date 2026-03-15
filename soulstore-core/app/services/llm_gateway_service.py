@@ -9,7 +9,6 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.models.llm_gateway import LLMClientKey, LLMGatewayRequest
 from app.models.user import User
 from app.services import llm_model_route_service as route_svc
@@ -44,11 +43,15 @@ def extract_usage(endpoint: str, payload: dict | None) -> tuple[int, int, int]:
         completion_tokens = int(usage.get("output_tokens") or 0)
         total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
         response_obj = payload.get("response") or {}
-        if not any((prompt_tokens, completion_tokens, total_tokens)) and isinstance(response_obj, dict):
+        if not any((prompt_tokens, completion_tokens, total_tokens)) and isinstance(
+            response_obj, dict
+        ):
             response_usage = response_obj.get("usage") or {}
             prompt_tokens = int(response_usage.get("input_tokens") or 0)
             completion_tokens = int(response_usage.get("output_tokens") or 0)
-            total_tokens = int(response_usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+            total_tokens = int(
+                response_usage.get("total_tokens") or (prompt_tokens + completion_tokens)
+            )
         return prompt_tokens, completion_tokens, total_tokens
     prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
     completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
@@ -81,17 +84,6 @@ def parse_sse_usage_block(endpoint: str, data_block: str) -> tuple[int, int, int
     if total_tokens <= 0 and prompt_tokens <= 0 and completion_tokens <= 0:
         return None
     return prompt_tokens, completion_tokens, total_tokens
-
-
-def build_litellm_headers() -> dict[str, str]:
-    headers = {"Content-Type": "application/json"}
-    if settings.litellm_api_key.strip():
-        headers["Authorization"] = f"Bearer {settings.litellm_api_key.strip()}"
-    return headers
-
-
-def build_litellm_url(endpoint: str) -> str:
-    return f"{settings.litellm_base_url.rstrip('/')}{endpoint}"
 
 
 async def create_gateway_request(
@@ -212,13 +204,19 @@ async def enforce_quota(
 def ensure_endpoint_allowed(client_key: LLMClientKey, endpoint: str) -> None:
     allowed = list(client_key.allowed_endpoints or [])
     if allowed and endpoint not in allowed:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Endpoint not allowed for this key")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Endpoint not allowed for this key",
+        )
 
 
 def ensure_model_allowed(client_key: LLMClientKey, published_name: str) -> None:
     allowed = [item for item in (client_key.allowed_models or []) if item]
     if allowed and published_name not in allowed:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Model not allowed for this key")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Model not allowed for this key",
+        )
 
 
 async def list_gateway_requests(
@@ -267,9 +265,14 @@ async def resolve_gateway_route_or_404(
     published_name: str,
     org_id: uuid.UUID | None,
 ) -> route_svc.ResolvedLLMRoute:
-    route = await route_svc.resolve_route_for_model(db, published_name=published_name, org_id=org_id)
+    route = await route_svc.resolve_route_for_model(
+        db, published_name=published_name, org_id=org_id
+    )
     if not route:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model route not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Model route not found",
+        )
     return route
 
 
