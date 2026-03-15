@@ -38,6 +38,7 @@ import {
 } from '../api/chat';
 import { getFileDownloadUrl, uploadShellFile } from '../api/files';
 import { getOpenClawInstance, getShell } from '../api/shells';
+import { appendSessionsByKey } from '../utils/chatSessions';
 import dayjs from 'dayjs';
 
 const FILE_ICONS = {
@@ -150,21 +151,6 @@ function formatSessionTime(value) {
     return '';
   }
   return timestamp.format('MM-DD HH:mm');
-}
-
-function mergeSessionsByKey(previousSessions = [], nextSessions = []) {
-  const seen = new Set();
-  const merged = [];
-
-  for (const session of [...nextSessions, ...previousSessions]) {
-    if (!session?.session_key || seen.has(session.session_key)) {
-      continue;
-    }
-    seen.add(session.session_key);
-    merged.push(session);
-  }
-
-  return merged;
 }
 
 function matchesSessionQuery(session, query) {
@@ -963,7 +949,7 @@ export default function ChatScreen() {
       });
 
       const resolvedSessions = append
-        ? mergeSessionsByKey(sessionsRef.current, nextSessions)
+        ? appendSessionsByKey(sessionsRef.current, nextSessions)
         : nextSessions;
 
       setSessions(resolvedSessions);

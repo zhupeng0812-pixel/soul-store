@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import AgentRun, ChatMessage, ChatSession
@@ -147,53 +147,93 @@ async def list_sessions(
     limit: int = 20,
     offset: int = 0,
 ) -> list[dict]:
-    q = select(ChatSession).where(
-        ChatSession.instance_id == instance_id,
-        ChatSession.deleted_at.is_(None),
+    summary_subquery = (
+        select(
+            ChatMessage.session_key.label("session_key"),
+            func.count(ChatMessage.id).label("message_count"),
+            func.max(ChatMessage.created_at).label("last_message_at"),
+            func.sum(func.coalesce(func.char_length(ChatMessage.content), 0)).label("total_chars"),
+        )
+        .where(ChatMessage.instance_id == instance_id)
+        .group_by(ChatMessage.session_key)
+        .subquery()
+    )
+
+    first_user_message_subquery = (
+        select(
+            ChatMessage.session_key.label("session_key"),
+            ChatMessage.content.label("first_message"),
+            func.row_number()
+            .over(
+                partition_by=ChatMessage.session_key,
+                order_by=(ChatMessage.created_at.asc(), ChatMessage.id.asc()),
+            )
+            .label("row_num"),
+        )
+        .where(
+            ChatMessage.instance_id == instance_id,
+            ChatMessage.role == "user",
+        )
+        .subquery()
+    )
+
+    q = (
+        select(
+            ChatSession.session_key,
+            ChatSession.instance_id,
+            ChatSession.owner_id,
+            ChatSession.title,
+            summary_subquery.c.message_count,
+            summary_subquery.c.last_message_at,
+            summary_subquery.c.total_chars,
+            first_user_message_subquery.c.first_message,
+        )
+        .outerjoin(
+            summary_subquery,
+            summary_subquery.c.session_key == ChatSession.session_key,
+        )
+        .outerjoin(
+            first_user_message_subquery,
+            and_(
+                first_user_message_subquery.c.session_key == ChatSession.session_key,
+                first_user_message_subquery.c.row_num == 1,
+            ),
+        )
+        .where(
+            ChatSession.instance_id == instance_id,
+            ChatSession.deleted_at.is_(None),
+        )
+        .order_by(
+            func.coalesce(
+                summary_subquery.c.last_message_at,
+                ChatSession.updated_at,
+                ChatSession.created_at,
+            ).desc(),
+            ChatSession.updated_at.desc(),
+            ChatSession.created_at.desc(),
+            ChatSession.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
     )
     if owner_id is not None:
         q = q.where(ChatSession.owner_id == owner_id)
-    q = q.order_by(ChatSession.updated_at.desc()).offset(offset).limit(limit)
-    result = await db.execute(q)
-    sessions = list(result.scalars().all())
 
+    result = await db.execute(q)
     rows: list[dict] = []
-    for session in sessions:
-        summary_result = await db.execute(
-            select(
-                func.count(ChatMessage.id).label("message_count"),
-                func.max(ChatMessage.created_at).label("last_message_at"),
-                func.sum(func.coalesce(func.char_length(ChatMessage.content), 0)).label("total_chars"),
-            ).where(
-                ChatMessage.instance_id == instance_id,
-                ChatMessage.session_key == session.session_key,
-            )
-        )
-        summary = summary_result.one()
-        first_result = await db.execute(
-            select(ChatMessage.content)
-            .where(
-                ChatMessage.instance_id == instance_id,
-                ChatMessage.session_key == session.session_key,
-                ChatMessage.role == "user",
-            )
-            .order_by(ChatMessage.created_at.asc())
-            .limit(1)
-        )
-        first_message = first_result.scalar_one_or_none()
+    for record in result.all():
         rows.append(
             {
-                "session_key": session.session_key,
-                "instance_id": session.instance_id,
-                "owner_id": session.owner_id,
-                "message_count": summary.message_count or 0,
-                "last_message_at": summary.last_message_at,
-                "first_message": (first_message or "")[:60] or None,
-                "title": session.title,
-                "total_tokens": int((summary.total_chars or 0) // 4),
+                "session_key": record.session_key,
+                "instance_id": record.instance_id,
+                "owner_id": record.owner_id,
+                "message_count": int(record.message_count or 0),
+                "last_message_at": record.last_message_at,
+                "first_message": (record.first_message or "")[:60] or None,
+                "title": record.title,
+                "total_tokens": int((record.total_chars or 0) // 4),
             }
         )
-    rows.sort(key=lambda item: item["last_message_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return rows
 
 
