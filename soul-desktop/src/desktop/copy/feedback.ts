@@ -65,13 +65,13 @@ export const desktopFeedbackCopy = {
     catalogNeedTarget:
       '先选择一个远程实例，再查看 /app/skills。',
     installedNeedTarget:
-      '先选择一个远程实例，再查看已安装技能。',
+      '先选择一个远程实例，再查看已启用技能。',
     rootMissing: (root: string) => `${root} 当前不存在，暂时无法读取技能目录。`,
     filterNoCatalog: '没有匹配当前筛选条件的技能。',
     filterNoInstalled:
-      '没有匹配当前筛选条件的已安装技能。',
+      '没有匹配当前筛选条件的已启用技能。',
     emptyCatalog: '当前 /app/skills 下还没有可展示的技能。',
-    emptyInstalled: '当前 /app/skills 下还没有已安装技能。',
+    emptyInstalled: '当前 agent 配置下还没有已启用技能。',
     toggleEnabledApplied: '配置已写入，重启实例后生效。',
     toggleDisabledApplied:
       '停用配置已写入，重启实例后生效。',

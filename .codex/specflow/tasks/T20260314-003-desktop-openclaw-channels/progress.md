@@ -267,3 +267,32 @@
   - `cd soul-desktop && node --test tests/remote-cron.test.mjs`
   - `cd soul-desktop && npx vue-tsc -b`
 - 状态：DONE
+
+### 工作区冲突与本地 Schema 漂移修复
+- 开始时间：2026-03-15 18:08
+- 改动前说明：
+  - 本步目标：解除 `zhh/dev` 合并 `main` 时遗留的整文件冲突，并处理本地 `soulstore-core` 数据库 schema 落后/版本漂移导致的回归失败。
+  - 关键风险：
+    - Alembic 出现重复 `025` revision，无法稳定升级。
+    - 本地数据库 `alembic_version` 停在 `023`，但部分 `024+` 对象已存在，属于半迁移状态。
+    - `token_governance` 回归依赖的 `token_usages` / quota 表结构与当前 ORM 不一致。
+- 改动后结果：
+  - 已清除 merge conflict，`git diff --name-only --diff-filter=U` 为空。
+  - `soulstore-core/app/api/router.py` 已并集保留 `openclaw_cron` 与 `client_releases` 路由。
+  - `soul-ui/src/api/client.ts` 已并集保留自定义 API 地址能力，并补回 `resolveApiUrl()`。
+  - Alembic revision 链已修正：
+    - `025_llm_gateway_core.py` revision 改为 `025a`
+    - `025_client_release_management.py` revision 改为 `025b`
+    - `026_client_release_management_repair.py` revision 改为 `026a`
+    - 新增 merge migration `027_merge_llm_gateway_and_client_release_heads.py`（revision `027a`）
+  - `024_openclaw_instance_requests.py` 已改为幂等修复型迁移，可处理“表已存在但版本未推进”的历史库。
+  - 新增 `028_token_governance_schema_repair.py`，对 `token_usages`、`token_usage_raw_events`、`user_token_quotas`、`user_token_reservations`、`openclaw_session_token_snapshots` 做 drift repair。
+  - 本地数据库已升级到 `028`。
+- 验证：
+  - `git diff --name-only --diff-filter=U`
+  - `cd soul-ui && npx vue-tsc -b`
+  - `cd soulstore-core && uv run python -m pytest -s tests/test_model_names.py`
+  - `cd soulstore-core && uv run python -m pytest -s tests/test_bridge_event_handler.py`
+  - `cd soulstore-core && uv run python -m pytest -s tests/test_token_governance.py`
+  - `psql postgresql://soulstore:soulstore_dev@localhost:5432/soulstore -Atqc "select version_num from alembic_version;"`
+- 状态：DONE

@@ -143,7 +143,7 @@ const installStateTagType: Record<string, 'default' | 'info' | 'success' | 'warn
 
 const viewOptions: Array<{ key: SkillsCenterView; label: string; description: string }> = [
   { key: 'catalog', label: 'Catalog', description: '/app/skills 全量技能' },
-  { key: 'installed', label: 'Installed', description: '当前实例 /app/skills 中已存在的技能' },
+  { key: 'installed', label: '已启用', description: '当前 agent 配置已启用的技能' },
 ]
 
 const categoryOptions = [
@@ -171,6 +171,7 @@ const installingSkillKey = ref<string | null>(null)
 const savingConfigSkillId = ref<string | null>(null)
 const editingSkill = ref<DesktopRemoteRuntimeSkillPlatformInstall | null>(null)
 const editingConfig = ref('{}')
+const expandedDescriptionKeys = ref<string[]>([])
 const showRuntimeSkillEnableDialog = ref(false)
 const uninstallingSkill = ref<{
   displayName: string
@@ -228,6 +229,47 @@ function formatDateTime(value: string | null | undefined) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString('zh-CN')
+}
+
+function formatCompactDateTime(value: string | null | undefined) {
+  if (!value) return '未记录'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function shouldShowDescriptionToggle(description: string | null | undefined) {
+  return String(description || '').trim().length > 88
+}
+
+function isDescriptionExpanded(key: string) {
+  return expandedDescriptionKeys.value.includes(key)
+}
+
+function toggleDescription(key: string) {
+  if (isDescriptionExpanded(key)) {
+    expandedDescriptionKeys.value = expandedDescriptionKeys.value.filter((value) => value !== key)
+    return
+  }
+  expandedDescriptionKeys.value = [...expandedDescriptionKeys.value, key]
+}
+
+function resetExpandedDescriptions() {
+  expandedDescriptionKeys.value = []
+}
+
+function resolveSkillVersion(item: RuntimeSkillCardEntry) {
+  return item.releaseVersion || item.catalogMatch?.latestApprovedRelease?.version || '未发布'
+}
+
+function resolvePlatformStatus(item: RuntimeSkillCardEntry) {
+  if (!item.platformInstall) return '仅目录存在'
+  return item.enabled ? '平台纳管并启用' : '平台纳管未启用'
 }
 
 function buildInstallDisabledReason(catalogMatch: DesktopRemoteInstanceSkillCatalogItem | null) {
@@ -393,7 +435,7 @@ const filteredCatalogEntries = computed(() =>
 const filteredInstalledEntries = computed(() =>
   runtimeSkillEntries.value.filter(
     (item) =>
-      item.installed &&
+      item.enabled &&
       matchesFilters({
         displayName: item.displayName,
         slug: item.slug,
@@ -423,7 +465,7 @@ const currentViewEntries = computed(() =>
 
 const runtimeSkillCount = computed(() => runtimeSkillEntries.value.length)
 const installedSkillCount = computed(() =>
-  runtimeSkillEntries.value.filter((item) => item.installed).length,
+  runtimeSkillEntries.value.filter((item) => item.enabled).length,
 )
 const uninstalledSkillCount = computed(() => runtimeSkillCount.value - installedSkillCount.value)
 const mismatchCount = computed(() => mismatchEntries.value.length)
@@ -432,13 +474,13 @@ const unmanagedSkillCount = computed(
 )
 
 const currentViewHeading = computed(() =>
-  activeView.value === 'installed' ? 'Installed' : 'Catalog',
+  activeView.value === 'installed' ? '已启用' : 'Catalog',
 )
 
 const currentViewDescription = computed(() =>
   activeView.value === 'installed'
-    ? '只展示当前实例 /app/skills 中已存在的技能。'
-    : '展示 /app/skills 下的全部技能，并按当前配置的启用状态区分已启用 / 未启用。',
+    ? '只展示当前 agent 配置已启用的技能。'
+    : '展示 /app/skills 下的全部技能，并显示当前配置是否启用。',
 )
 
 const currentViewCount = computed(() => currentViewEntries.value.length)
@@ -453,12 +495,12 @@ const catalogEmptyDescription = computed(() => {
 })
 
 const installedEmptyDescription = computed(() => {
-  if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看 Installed'
+  if (!selectedWorkspaceSummary.value) return '请选择一个远程实例查看已启用技能'
   if (!runtimeSnapshot.value?.rootExists) return `${runtimeRoot.value} 当前不存在`
   if (!filteredInstalledEntries.value.length && (searchQuery.value || selectedCategory.value)) {
-    return '没有匹配当前筛选条件的已安装技能'
+    return '没有匹配当前筛选条件的已启用技能'
   }
-  return '当前 /app/skills 下没有可展示的已安装技能'
+  return '当前 agent 配置下还没有已启用技能'
 })
 
 const currentViewEmptyDescription = computed(() =>
@@ -515,6 +557,7 @@ function resetRuntimeState() {
   runtimeSnapshot.value = null
   instanceSkillCatalog.value = []
   selectedInstanceId.value = ''
+  resetExpandedDescriptions()
   installingSkillKey.value = null
   editingSkill.value = null
   showRuntimeSkillEnableDialog.value = false
@@ -537,6 +580,7 @@ async function loadTargetSkills(instanceId: string, options: { silent?: boolean 
       desktopApi.cloud.listInstanceSkillCatalog(normalizedInstanceId),
     ])
     if (normalizeInstanceId(selectedInstanceId.value) !== normalizedInstanceId) return
+    resetExpandedDescriptions()
     runtimeSnapshot.value = snapshot
     instanceSkillCatalog.value = catalog
   } finally {
@@ -855,8 +899,8 @@ onBeforeUnmount(() => {
             <div class="min-w-0">
               <div class="desktop-section-title">技能中心</div>
               <div class="desktop-section-copy mt-1">
-                技能中心以当前实例的 <code>/app/skills</code> 为主数据源，Installed 代表当前实例
-                已存在的技能，是否启用以配置状态为准。
+                技能中心以当前实例的 <code>/app/skills</code> 为主数据源；“已启用”分类只展示当前
+                agent 配置中 <code>enabled</code> 的技能。
               </div>
               <div v-if="!isLoggedIn" class="mt-3 flex flex-wrap gap-2">
                 <NButton
@@ -922,11 +966,11 @@ onBeforeUnmount(() => {
                   <div class="skills-side-stat-value">{{ runtimeSkillCount }}</div>
                 </div>
                 <div class="skills-side-stat">
-                  <div class="skills-side-stat-label">Installed</div>
+                  <div class="skills-side-stat-label">已启用</div>
                   <div class="skills-side-stat-value">{{ installedSkillCount }}</div>
                 </div>
                 <div class="skills-side-stat">
-                  <div class="skills-side-stat-label">Uninstalled</div>
+                  <div class="skills-side-stat-label">未启用</div>
                   <div class="skills-side-stat-value">{{ uninstalledSkillCount }}</div>
                 </div>
                 <div class="skills-side-stat">
@@ -1095,11 +1139,12 @@ onBeforeUnmount(() => {
 
                   <div
                     v-else
-                    :class="
+                    :class="[
+                      'skills-card-collection',
                       activeView === 'installed'
-                        ? 'flex flex-col gap-3'
-                        : 'grid content-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]'
-                    "
+                        ? 'skills-card-collection-list'
+                        : 'skills-card-collection-grid',
+                    ]"
                   >
                     <article
                       v-for="item in currentViewEntries"
@@ -1114,20 +1159,16 @@ onBeforeUnmount(() => {
                           <div class="pt-0.5 text-[30px] leading-none">
                             {{ categoryEmoji[item.category] ?? '📦' }}
                           </div>
-                          <div class="min-w-0 flex-1">
+                          <div class="skills-card-content">
                             <div class="flex flex-wrap items-center gap-2">
                               <div class="truncate text-[15px] font-semibold text-slate-900">
                                 {{ item.displayName }}
                               </div>
                               <NTag
                                 size="small"
-                                :type=" item.installed ? 'info' : 'default'"
+                                :type="item.enabled ? 'success' : 'default'"
                               >
-                                {{
-                                  item.installed
-                                      ? '已安装'
-                                      : '未安装'
-                                }}
+                                {{ item.enabled ? '已启用' : '未启用' }}
                               </NTag>
                               <NTag v-if="item.category" size="small" :bordered="false">
                                 {{ categoryLabel[item.category] ?? item.category }}
@@ -1150,62 +1191,80 @@ onBeforeUnmount(() => {
                               <NTag v-if="item.isBuiltin" size="small" type="info">内置</NTag>
                             </div>
 
-                            <div
-                              v-if="item.description"
-                              class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]"
-                            >
-                              {{ item.description }}
-                            </div>
-
-                            <div class="mt-3 flex flex-wrap gap-2 text-xs text-[var(--desktop-soft)]">
-                              <span>Slug {{ item.slug }}</span>
-                              <span v-if="item.skillId">Skill ID {{ item.skillId }}</span>
-                              <span v-if="item.releaseVersion">Release v{{ item.releaseVersion }}</span>
-                              <span
-                                v-else-if="item.catalogMatch?.latestApprovedRelease?.version"
+                            <div class="skills-card-description-shell">
+                              <div
+                                class="skills-card-description"
+                                :class="{
+                                  'skills-card-description-clamped': !isDescriptionExpanded(item.key),
+                                  'skills-card-description-expanded': isDescriptionExpanded(item.key),
+                                }"
                               >
-                                可安装版本 v{{ item.catalogMatch.latestApprovedRelease.version }}
-                              </span>
-                              <span v-if="item.updatedAt">目录更新 {{ formatDateTime(item.updatedAt) }}</span>
-                              <span v-if="item.installedAt">平台记录 {{ formatDateTime(item.installedAt) }}</span>
-                              <span v-if="item.lastSyncedAt">
-                                最近同步 {{ formatDateTime(item.lastSyncedAt) }}
-                              </span>
+                                {{ item.description || '暂无描述' }}
+                              </div>
+                              <button
+                                v-if="shouldShowDescriptionToggle(item.description)"
+                                type="button"
+                                class="skills-card-expand-button"
+                                @click="toggleDescription(item.key)"
+                              >
+                                {{ isDescriptionExpanded(item.key) ? '收起' : '查看更多内容' }}
+                              </button>
                             </div>
 
-                            <div
-                              class="mt-3 rounded-2xl bg-slate-50 px-3 py-3 text-xs leading-6 text-[var(--desktop-muted)]"
-                            >
-                              目录：{{ item.path }}
+                            <div class="skills-card-meta-grid">
+                              <div class="skills-card-meta-item">
+                                <div class="skills-card-meta-label">平台状态</div>
+                                <div class="skills-card-meta-value">{{ resolvePlatformStatus(item) }}</div>
+                              </div>
+                              <div class="skills-card-meta-item">
+                                <div class="skills-card-meta-label">版本</div>
+                                <div class="skills-card-meta-value">v{{ resolveSkillVersion(item) }}</div>
+                              </div>
                             </div>
 
-                            <div v-if="item.sourceType || item.visibility" class="mt-3 flex flex-wrap gap-2">
-                              <span v-if="item.sourceType" class="skills-meta-chip">
-                                {{ sourceLabel[item.sourceType] ?? item.sourceType }}
-                              </span>
-                              <span v-if="item.visibility" class="skills-meta-chip">
-                                {{ visibilityLabel[item.visibility] ?? item.visibility }}
-                              </span>
+                            <div class="skills-card-path">
+                              <span class="skills-card-meta-label">目录</span>
+                              <div class="skills-card-path-value">{{ item.path }}</div>
                             </div>
 
                             <div
                               v-if="item.managementHint"
-                              class="mt-3 rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
+                              class="skills-card-message skills-card-message-warning"
                             >
                               {{ item.managementHint }}
                             </div>
 
                             <div
                               v-if="item.lastError"
-                              class="mt-3 rounded-2xl bg-rose-50 px-3 py-3 text-xs leading-6 text-rose-900"
+                              class="skills-card-message skills-card-message-error"
                             >
                               {{ item.lastError }}
                             </div>
+
+                            <template v-if="!item.platformInstall">
+                              <div
+                                v-if="item.installDisabledReason"
+                                class="skills-card-callout rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
+                              >
+                                {{ item.installDisabledReason }}
+                              </div>
+                              <div class="skills-card-inline-actions">
+                                <NButton
+                                  size="small"
+                                  type="primary"
+                                  strong
+                                  :loading="installingSkillKey === item.key"
+                                  @click="handleInstallSkill(item)"
+                                >
+                                  检查并启用
+                                </NButton>
+                              </div>
+                            </template>
                           </div>
                         </div>
 
                         <div
-                          v-if="item.platformInstall || !item.enabled"
+                          v-if="item.platformInstall"
                           class="skills-card-actions"
                           :class="{ 'skills-card-actions-stacked': activeView !== 'installed' }"
                         >
@@ -1233,31 +1292,6 @@ onBeforeUnmount(() => {
                               >
                                 移除记录
                               </NButton>
-                            </div>
-                          </template>
-
-                          <template v-else>
-                            <div
-                              v-if="item.installDisabledReason"
-                              class="skills-card-callout rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"
-                              :class="{ 'skills-card-callout-stacked': activeView !== 'installed' }"
-                            >
-                              {{ item.installDisabledReason }}
-                            </div>
-                            <div
-                              class="skills-card-action-row"
-                              :class="{ 'skills-card-action-row-stacked': activeView !== 'installed' }"
-                            >
-                              <NButton
-                                size="small"
-                                type="primary"
-                                strong
-                                :loading="installingSkillKey === item.key"
-                                @click="handleInstallSkill(item)"
-                              >
-                                检查并启用
-                              </NButton>
-                              <NButton size="small" tertiary @click="openEnvironmentSettings">环境配置</NButton>
                             </div>
                           </template>
                         </div>
@@ -1502,8 +1536,27 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
+.skills-card-collection {
+  align-items: stretch;
+}
+
+.skills-card-collection-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+
+.skills-card-collection-list {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .skills-card {
+  display: flex;
+  height: 100%;
   min-width: 0;
+  min-height: 356px;
   border: 1px solid var(--desktop-border);
   background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-strong) 100%);
   border-radius: 20px;
@@ -1520,7 +1573,8 @@ onBeforeUnmount(() => {
 
 .skills-card-layout {
   display: flex;
-  flex-wrap: wrap;
+  height: 100%;
+  flex-wrap: nowrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
@@ -1533,9 +1587,137 @@ onBeforeUnmount(() => {
 .skills-card-main {
   display: flex;
   min-width: 0;
-  flex: 1 1 0%;
+  min-height: 0;
+  flex: 1 1 auto;
   align-items: flex-start;
   gap: 10px;
+}
+
+.skills-card-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.skills-card-description-shell {
+  margin-top: 10px;
+  min-height: 122px;
+}
+
+.skills-card-description {
+  color: var(--desktop-muted);
+  font-size: 14px;
+  line-height: 1.75;
+  min-height: calc(1.75em * 4);
+}
+
+.skills-card-description-clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+.skills-card-description-expanded {
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.skills-card-expand-button {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--desktop-brand-strong);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.skills-card-expand-button:hover {
+  text-decoration: underline;
+}
+
+.skills-card-meta-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 12px;
+}
+
+.skills-card-meta-item {
+  min-width: 0;
+  border: 1px solid var(--desktop-chip-border);
+  background: rgba(248, 250, 252, 0.9);
+  border-radius: 14px;
+  padding: 8px 10px;
+}
+
+.skills-card-meta-label {
+  color: var(--desktop-soft);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.skills-card-meta-value {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--desktop-text);
+  font-size: 12px;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skills-card-path,
+.skills-card-inline-meta {
+  min-width: 0;
+  margin-top: 12px;
+  border: 1px solid var(--desktop-chip-border);
+  background: rgba(248, 250, 252, 0.82);
+  border-radius: 14px;
+  padding: 9px 10px;
+}
+
+.skills-card-path-value,
+.skills-card-inline-value {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--desktop-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skills-card-message {
+  margin-top: 12px;
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.skills-card-message-warning {
+  background: rgb(255 251 235);
+  color: rgb(146 64 14);
+}
+
+.skills-card-message-error {
+  background: rgb(255 241 242);
+  color: rgb(159 18 57);
+}
+
+.skills-card-inline-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: auto;
+  padding-top: 12px;
 }
 
 .skills-card-actions {
@@ -1545,6 +1727,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-end;
+  justify-content: flex-start;
   gap: 10px;
 }
 
@@ -1552,6 +1735,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   align-items: flex-start;
+  min-height: auto;
 }
 
 .skills-card-action-row {
@@ -1566,7 +1750,8 @@ onBeforeUnmount(() => {
 }
 
 .skills-card-callout {
-  max-width: 240px;
+  margin-top: 12px;
+  max-width: none;
 }
 
 .skills-card-callout-stacked {
@@ -1617,6 +1802,34 @@ onBeforeUnmount(() => {
   .skills-list-header {
     grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
     align-items: end;
+  }
+}
+
+@media (max-width: 960px) {
+  .skills-card {
+    min-height: 0;
+  }
+
+  .skills-card-layout {
+    flex-direction: column;
+  }
+
+  .skills-card-actions {
+    width: 100%;
+    min-width: 0;
+    min-height: auto;
+    padding-left: 0;
+    align-items: flex-start;
+  }
+
+  .skills-card-action-row {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 720px) {
+  .skills-card-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

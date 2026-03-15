@@ -13,7 +13,9 @@ MANUAL_SECRET_ENV_KEY = "manual_secret_env"
 OPENCLAW_CHANNEL_KEYS = ("feishu", "dingtalk", "discord")
 
 DINGTALK_CONNECTOR_NAME = "dingtalk-connector"
-DINGTALK_CONNECTOR_SPEC = "https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector"
+DINGTALK_CONNECTOR_PACKAGE = "@dingtalk-real-ai/dingtalk-connector"
+DINGTALK_CONNECTOR_VERSION = "0.7.9"
+DINGTALK_CONNECTOR_SPEC = f"{DINGTALK_CONNECTOR_PACKAGE}@{DINGTALK_CONNECTOR_VERSION}"
 DINGTALK_CONNECTOR_PATH = "/home/node/.openclaw/extensions/dingtalk-connector"
 
 

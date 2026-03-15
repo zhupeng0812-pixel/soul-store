@@ -44,3 +44,23 @@ test('desktop cron view preserves updated jobs when the refreshed list omits the
   assert.match(source, /<aside class="desktop-panel-strong flex min-h-0 flex-col overflow-hidden p-4">/)
   assert.match(source, /<div class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">/)
 })
+
+test('desktop cron view keeps only simplified detail fields in the main panel', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/views/DesktopCronView.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /const scheduleValuePlaceholder = computed\(/)
+  assert.match(source, /const scheduleValueHint = computed\(/)
+  assert.match(source, /调度方式/)
+  assert.match(source, /调度规则/)
+  assert.match(source, /时区/)
+  assert.match(source, /任务说明/)
+  assert.match(source, /最近运行/)
+  assert.doesNotMatch(source, /Session Target/)
+  assert.doesNotMatch(source, /Delivery JSON/)
+  assert.doesNotMatch(source, /Advanced Raw Patch JSON/)
+  assert.doesNotMatch(source, /原始数据/)
+  assert.doesNotMatch(source, /openSourceContext/)
+})

@@ -1274,6 +1274,56 @@ def _instance_runtime_paths(base_dir: str, instance_id: uuid.UUID) -> dict[str, 
     }
 
 
+def _requires_dingtalk_connector(config: dict[str, object]) -> bool:
+    channels = config.get("channels")
+    if not isinstance(channels, dict):
+        return False
+    return isinstance(channels.get(config_svc.DINGTALK_CONNECTOR_NAME), dict)
+
+
+async def _ensure_runtime_plugins_on_remote(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    config: dict,
+    *,
+    base_dir: str | None = None,
+) -> str | None:
+    if not instance.ecs_id or not _requires_dingtalk_connector(config):
+        return None
+
+    if base_dir is None:
+        base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    paths = _instance_runtime_paths(base_dir, instance.id)
+    config_dir = paths["config_dir"]
+    extensions_dir = f"{config_dir}/extensions"
+    manifest_path = f"{extensions_dir}/{config_svc.DINGTALK_CONNECTOR_NAME}/openclaw.plugin.json"
+    runtime_image = _resolve_instance_image_ref(instance)
+    install_command = (
+        f"node openclaw.mjs --yes plugins install "
+        f"{shlex.quote(config_svc.DINGTALK_CONNECTOR_SPEC)} --pin"
+    )
+    remote_command = (
+        f"{SSH_PATH_PREFIX} && "
+        f"mkdir -p {shlex.quote(extensions_dir)} && "
+        f"if [ ! -f {shlex.quote(manifest_path)} ]; then "
+        f"docker run --rm --user 1000:1000 -e HOME=/home/node "
+        f"-v {shlex.quote(config_dir)}:/home/node/.openclaw "
+        f"{shlex.quote(runtime_image)} "
+        f"sh -lc {shlex.quote(install_command)}; "
+        f"fi && "
+        f"chown -R 1000:1000 {shlex.quote(extensions_dir)} 2>/dev/null || true"
+    )
+    result = await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        remote_command,
+        timeout=180,
+    )
+    if result.exit_code != 0:
+        return result.stderr.strip() or result.stdout.strip() or "ensure runtime plugins failed"
+    return None
+
+
 async def _write_instance_runtime_files_to_remote(
     db: AsyncSession,
     instance: OpenClawInstance,
@@ -1383,6 +1433,7 @@ async def sync_effective_openclaw_config_to_remote(
     config: dict,
     *,
     seed_runtime_env: dict[str, str] | None = None,
+    ensure_plugins: bool = False,
 ) -> tuple[str | None, str | None]:
     remote_path, remote_error = await _write_instance_runtime_files_to_remote(
         db,
@@ -1391,6 +1442,8 @@ async def sync_effective_openclaw_config_to_remote(
         config_svc.get_config_mode(instance),
         seed_runtime_env=seed_runtime_env,
     )
+    if remote_path and not remote_error and ensure_plugins:
+        remote_error = await _ensure_runtime_plugins_on_remote(db, instance, config)
     if (instance.llm_access_mode or "gateway") == "gateway":
         instance.llm_last_synced_at = datetime.now(timezone.utc)
         instance.llm_sync_error = remote_error
@@ -1731,6 +1784,19 @@ async def deploy_instance(
                 instance.health = {"error": f"Runtime file sync failed: {remote_error[:500]}"}
                 await oc_svc.update_deploy_status(db, instance, "failed")
                 log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path or '-'}\n{remote_error}")
+                await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
+                return False
+            plugin_error = await _ensure_runtime_plugins_on_remote(
+                db,
+                inst,
+                effective_config,
+                base_dir=base_dir,
+            )
+            if plugin_error:
+                logger.error(f"[deploy] runtime plugin ensure failed for {inst.id}: {plugin_error}")
+                instance.health = {"error": f"Runtime plugin ensure failed: {plugin_error[:500]}"}
+                await oc_svc.update_deploy_status(db, instance, "failed")
+                log_parts.append(f"=== ensure-runtime-plugins:{inst.id} ===\n{plugin_error}")
                 await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
                 return False
             log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path}")

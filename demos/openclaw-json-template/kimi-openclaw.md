@@ -192,7 +192,7 @@
       },
       "dingtalk-connector": {
         "source": "npm",
-        "spec": "https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector",
+        "spec": "@dingtalk-real-ai/dingtalk-connector@0.7.9",
         "installPath": "/root/.openclaw/extensions/dingtalk-connector",
         "version": "0.6.0",
         "installedAt": "2026-02-14T16:41:33.851Z"

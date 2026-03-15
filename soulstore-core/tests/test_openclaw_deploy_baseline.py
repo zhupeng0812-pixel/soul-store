@@ -23,6 +23,7 @@ def _make_instance(**kwargs):
         "image": None,
         "model_provider": None,
         "model_name": None,
+        "llm_access_mode": "gateway",
         "api_key_encrypted": "",
         "deploy_status": "online",
         "bridge_connected": True,
@@ -248,6 +249,48 @@ async def test_apply_runtime_config_if_running_restarts_instance(monkeypatch: py
     assert error is None
     assert instance.deploy_status == "deployed"
     assert instance.bridge_connected is False
+
+
+@pytest.mark.asyncio
+async def test_sync_effective_openclaw_config_to_remote_can_ensure_runtime_plugins(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance = _make_instance(ecs_id=uuid.uuid4())
+    config = {"channels": {config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True}}}
+    ensured: list[dict] = []
+
+    class _FakeDB:
+        async def flush(self):
+            return None
+
+    async def fake_write_instance_runtime_files_to_remote(*args, **kwargs):
+        return "/opt/soulstore/instances/runtime/openclaw.json", None
+
+    async def fake_ensure_runtime_plugins_on_remote(db, inst, effective_config, *, base_dir=None):
+        ensured.append(effective_config)
+        return None
+
+    monkeypatch.setattr(
+        deploy_service,
+        "_write_instance_runtime_files_to_remote",
+        fake_write_instance_runtime_files_to_remote,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "_ensure_runtime_plugins_on_remote",
+        fake_ensure_runtime_plugins_on_remote,
+    )
+
+    remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
+        _FakeDB(),
+        instance,
+        config,
+        ensure_plugins=True,
+    )
+
+    assert remote_path == "/opt/soulstore/instances/runtime/openclaw.json"
+    assert remote_error is None
+    assert ensured == [config]
 
 
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:

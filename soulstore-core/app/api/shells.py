@@ -546,6 +546,7 @@ async def update_openclaw_channel_settings(
         instance,
         effective_config,
         seed_runtime_env=seed_runtime_env,
+        ensure_plugins=was_running,
     )
     runtime_applied = False
     runtime_apply_action: str | None = None
@@ -774,6 +775,7 @@ async def update_openclaw_json_config(
         instance,
         effective_config,
         seed_runtime_env=seed_runtime_env,
+        ensure_plugins=was_running,
     )
     runtime_applied = False
     runtime_apply_action: str | None = None

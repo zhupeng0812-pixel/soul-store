@@ -47,7 +47,7 @@ async def test_list_openclaw_cron_jobs_normalizes_and_enriches(
                             "id": "job-daily-summary",
                             "name": "每日汇总",
                             "enabled": True,
-                            "schedule": {"type": "cron", "value": "0 9 * * *"},
+                            "schedule": {"kind": "cron", "expr": "0 9 * * *", "tz": "Asia/Shanghai"},
                             "nextRunAt": "2026-03-15T01:00:00Z",
                             "lastRun": {
                                 "finishedAt": "2026-03-14T01:00:00Z",
@@ -71,6 +71,7 @@ async def test_list_openclaw_cron_jobs_normalizes_and_enriches(
     assert data[0]["name"] == "每日汇总"
     assert data[0]["schedule_type"] == "cron"
     assert data[0]["schedule_value"] == "0 9 * * *"
+    assert data[0]["timezone"] == "Asia/Shanghai"
     assert data[0]["next_run_at"].startswith("2026-03-15T01:00:00")
     assert data[0]["last_run_status"] == "success"
     assert data[0]["source_session_key"] == "session-alpha"
@@ -100,6 +101,9 @@ async def test_list_openclaw_cron_jobs_treats_paused_false_as_enabled(
                     ]
                 }
             )
+        if frame["method"] == "cron.runs":
+            assert frame["params"] == {"limit": 20}
+            return _ok_result({"runs": []})
         raise AssertionError(f"unexpected method {frame['method']}")
 
     monkeypatch.setattr(bridge_pool, "send_and_wait", fake_send_and_wait)
@@ -120,20 +124,24 @@ async def test_get_openclaw_cron_job_reads_from_list_all(
 
     async def fake_send_and_wait(instance_id: str, frame: dict, timeout: float = 60.0):
         assert instance_id == str(INSTANCE_ID)
-        assert frame["method"] == "cron.list"
-        assert frame["params"] == {}
-        return _ok_result(
-            {
-                "jobs": [
-                    {
-                        "id": "job-paused-daily",
-                        "name": "暂停日报",
-                        "paused": True,
-                        "schedule": {"type": "cron", "value": "0 9 * * *"},
-                    }
-                ]
-            }
-        )
+        if frame["method"] == "cron.list":
+            assert frame["params"] == {}
+            return _ok_result(
+                {
+                    "jobs": [
+                        {
+                            "id": "job-paused-daily",
+                            "name": "暂停日报",
+                            "paused": True,
+                            "schedule": {"type": "cron", "value": "0 9 * * *"},
+                        }
+                    ]
+                }
+            )
+        if frame["method"] == "cron.runs":
+            assert frame["params"] == {"limit": 20}
+            return _ok_result({"runs": []})
+        raise AssertionError(f"unexpected method {frame['method']}")
 
     monkeypatch.setattr(bridge_pool, "send_and_wait", fake_send_and_wait)
 
@@ -145,6 +153,57 @@ async def test_get_openclaw_cron_job_reads_from_list_all(
     assert data["id"] == "job-paused-daily"
     assert data["name"] == "暂停日报"
     assert data["enabled"] is False
+
+
+async def test_list_openclaw_cron_jobs_backfills_recent_result_and_next_run(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(oc_svc, "get_openclaw_instance", _fake_get_instance)
+    monkeypatch.setattr(bridge_pool, "is_connected", lambda instance_id: True)
+
+    async def fake_send_and_wait(instance_id: str, frame: dict, timeout: float = 60.0):
+        assert instance_id == str(INSTANCE_ID)
+        if frame["method"] == "cron.list":
+            assert frame["params"] == {}
+            return _ok_result(
+                {
+                    "jobs": [
+                        {
+                            "id": "job-water-reminder",
+                            "name": "喝水提醒",
+                            "enabled": True,
+                            "schedule": {"kind": "cron", "expr": "18 15 * * *", "tz": "UTC"},
+                        }
+                    ]
+                }
+            )
+        if frame["method"] == "cron.runs":
+            assert frame["params"] == {"limit": 20}
+            return _ok_result(
+                {
+                    "runs": [
+                        {
+                            "id": "run-water-001",
+                            "jobId": "job-water-reminder",
+                            "status": "success",
+                            "finishedAt": "2026-03-15T15:18:07Z",
+                            "durationMs": 7400,
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"unexpected method {frame['method']}")
+
+    monkeypatch.setattr(bridge_pool, "send_and_wait", fake_send_and_wait)
+
+    response = await client_with_auth.get(f"/api/v1/openclaw/{INSTANCE_ID}/cron/jobs")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["last_run_status"] == "success"
+    assert data[0]["last_run_at"].startswith("2026-03-15T15:18:07")
+    assert data[0]["next_run_at"] is not None
 
 
 
@@ -164,8 +223,7 @@ async def test_update_openclaw_cron_job_forwards_patch_payload(
                 "id": "job-daily-summary",
                 "name": "新的日报",
                 "enabled": False,
-                "schedule": {"type": "every", "value": "30m"},
-                "timezone": "Asia/Shanghai",
+                "schedule": {"kind": "every", "everyMs": 1800000, "tz": "Asia/Shanghai"},
                 "sessionTarget": "main",
             }
         )
@@ -192,26 +250,27 @@ async def test_update_openclaw_cron_job_forwards_patch_payload(
         "patch": {
             "name": "新的日报",
             "enabled": False,
-            "timezone": "Asia/Shanghai",
             "sessionTarget": "main",
             "schedule": {
-                "type": "every",
-                "value": "30m",
+                "kind": "every",
+                "everyMs": 1800000,
+                "tz": "Asia/Shanghai",
             },
             "customFlag": True,
         },
     }
     assert captured["params"]["patch"]["name"] == "新的日报"
     assert captured["params"]["patch"]["enabled"] is False
-    assert captured["params"]["patch"]["timezone"] == "Asia/Shanghai"
     assert captured["params"]["patch"]["sessionTarget"] == "main"
-    assert captured["params"]["patch"]["schedule"]["type"] == "every"
-    assert captured["params"]["patch"]["schedule"]["value"] == "30m"
+    assert captured["params"]["patch"]["schedule"]["kind"] == "every"
+    assert captured["params"]["patch"]["schedule"]["everyMs"] == 1800000
+    assert captured["params"]["patch"]["schedule"]["tz"] == "Asia/Shanghai"
     assert captured["params"]["patch"]["customFlag"] is True
     assert data["name"] == "新的日报"
     assert data["enabled"] is False
     assert data["schedule_type"] == "every"
     assert data["schedule_value"] == "30m"
+    assert data["timezone"] == "Asia/Shanghai"
 
 
 async def test_run_and_list_openclaw_cron_runs(
