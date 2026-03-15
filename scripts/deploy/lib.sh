@@ -20,6 +20,14 @@ POSTGRES_ENV_EXAMPLE="$REPO_ROOT/deploy/env/postgres.env.example"
 CORE_ENV_EXAMPLE="$REPO_ROOT/deploy/env/soulstore-core.env.example"
 UI_ENV_EXAMPLE="$REPO_ROOT/deploy/env/soul-ui.env.example"
 
+# Make common user-level package manager bins visible to non-login shells.
+for candidate in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/bin"; do
+  if [[ -d "$candidate" && ":$PATH:" != *":$candidate:"* ]]; then
+    PATH="$candidate:$PATH"
+  fi
+done
+export PATH
+
 log() {
   echo "==> $*"
 }
