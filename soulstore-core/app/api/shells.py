@@ -539,6 +539,7 @@ async def update_openclaw_channel_settings(
             db,
             instance,
             was_running=was_running,
+            config=effective_config,
         )
     await db.commit()
     return OpenClawChannelSettingsResponse(
@@ -634,6 +635,7 @@ async def update_openclaw_json_config(
             db,
             instance,
             was_running=was_running,
+            config=effective_config,
         )
     await db.commit()
     return OpenClawJsonConfigResponse(
@@ -737,7 +739,13 @@ async def restart_openclaw_instance(
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
 
-    ok = await deploy_service.restart_instance(db, instance)
+    bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
+    _, _, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
+        db,
+        instance,
+        bridge_ws_url,
+    )
+    ok = await deploy_service.restart_instance(db, instance, config=effective_config)
     if not ok:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Restart failed")
 

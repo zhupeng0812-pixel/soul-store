@@ -60,6 +60,9 @@ GATEWAY_PROVIDER_ALIAS = "platform"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
 RUNTIME_ENV_NAME = "runtime.env"
 SIDECAR_ENV_NAME = "soul-agent.env"
+DEFAULT_OPENCLAW_MEM_LIMIT = "2G"
+FEISHU_OPENCLAW_MEM_LIMIT = "4G"
+FEISHU_NODE_OPTIONS = "--max-old-space-size=3072"
 
 SSH_PATH_PREFIX = "export PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
 
@@ -817,6 +820,16 @@ def generate_compose(
         inst_short = _short_id(inst.id)
         runtime_image = _resolve_instance_image_ref(inst)
         instance_network = _instance_network_name(inst.id)
+        has_feishu = _instance_has_enabled_feishu_channel(inst)
+        runtime_mem_limit = FEISHU_OPENCLAW_MEM_LIMIT if has_feishu else DEFAULT_OPENCLAW_MEM_LIMIT
+        node_options_line = f"\n      NODE_OPTIONS: {json.dumps(FEISHU_NODE_OPTIONS)}" if has_feishu else ""
+        healthcheck_cmd = (
+            "node -e "
+            "\"const net=require('node:net');"
+            "const socket=net.connect({host:'127.0.0.1',port:18789},()=>{socket.end();process.exit(0)});"
+            "socket.on('error',()=>process.exit(1));"
+            "setTimeout(()=>process.exit(1),3000);\""
+        )
         if instance_network not in seen_networks:
             seen_networks.add(instance_network)
             networks.append(instance_network)
@@ -833,7 +846,7 @@ def generate_compose(
     environment:
       HOME: /home/node
       TERM: xterm-256color
-      NODE_ENV: production
+      NODE_ENV: production{node_options_line}
     volumes:
       - {base_dir}/{inst.id}/config:/home/node/.openclaw
       - {base_dir}/{inst.id}/config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
@@ -847,25 +860,25 @@ def generate_compose(
     cap_drop:
       - ALL
     cpus: 2.0
-    mem_limit: 2G
-    memswap_limit: 2G
+    mem_limit: {runtime_mem_limit}
+    memswap_limit: {runtime_mem_limit}
     stop_grace_period: 30s
     deploy:
       resources:
         limits:
           cpus: "2.0"
-          memory: 2G
+          memory: {runtime_mem_limit}
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD-SHELL", "node openclaw.mjs health --token \\"$$OPENCLAW_GATEWAY_TOKEN\\" 2>/dev/null || exit 1"]
+      test: ["CMD-SHELL", {json.dumps(healthcheck_cmd)}]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 3
-      start_period: 20s"""
+      start_period: 45s"""
 
         services.append(svc_block)
 
@@ -905,6 +918,29 @@ def generate_compose(
     network_blocks = "\n".join(f"  {network_name}:\n    driver: bridge" for network_name in networks)
     compose += f"\n\nnetworks:\n{network_blocks}\n"
     return compose
+
+
+def _instance_has_enabled_feishu_channel(instance: OpenClawInstance) -> bool:
+    for raw in (
+        getattr(instance, "openclaw_config", None),
+        getattr(instance, "provision", None),
+    ):
+        if not isinstance(raw, dict):
+            continue
+
+        channels = raw.get("channels")
+        if not isinstance(channels, dict):
+            settings = raw.get(config_svc.OPENCLAW_SETTINGS_KEY)
+            if isinstance(settings, dict):
+                channels = settings.get("channels")
+        if not isinstance(channels, dict):
+            continue
+
+        feishu = channels.get("feishu")
+        if isinstance(feishu, dict) and feishu.get("enabled") is True:
+            return True
+
+    return False
 
 
 def _build_gateway_provider_config(
@@ -1274,6 +1310,181 @@ def _instance_runtime_paths(base_dir: str, instance_id: uuid.UUID) -> dict[str, 
         "runtime_env": f"{instance_root}/{RUNTIME_ENV_NAME}",
         "sidecar_env": f"{instance_root}/{SIDECAR_ENV_NAME}",
     }
+
+
+def _resolve_required_channel_plugins(config: dict) -> list[tuple[str, str | None]]:
+    channels = config.get("channels", {})
+    if not isinstance(channels, dict):
+        return []
+
+    required: list[tuple[str, str | None]] = []
+    if isinstance(channels.get(config_svc.DINGTALK_CONNECTOR_NAME), dict):
+        required.append((config_svc.DINGTALK_CONNECTOR_NAME, config_svc.DINGTALK_CONNECTOR_SPEC))
+    return required
+
+
+def _channel_plugin_install_path(plugin_id: str) -> str | None:
+    if plugin_id == config_svc.DINGTALK_CONNECTOR_NAME:
+        return config_svc.DINGTALK_CONNECTOR_PATH
+    return None
+
+
+async def _remove_channel_plugin_dir_on_ecs(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    config_dir: str,
+    plugin_id: str,
+) -> None:
+    if not instance.ecs_id:
+        return
+    quoted_plugin_dir = shlex.quote(f"{config_dir}/extensions/{plugin_id}")
+    cleanup_cmd = f"{SSH_PATH_PREFIX} && rm -rf {quoted_plugin_dir}"
+    await ssh_service.execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
+
+
+def _build_plugin_cli_container_cmd(
+    *,
+    config_dir: str,
+    runtime_env_path: str,
+    plugin_dir: str,
+    runtime_image: str,
+    cli_args: str,
+) -> str:
+    quoted_config_dir = shlex.quote(config_dir)
+    quoted_runtime_env = shlex.quote(runtime_env_path)
+    quoted_plugin_dir = shlex.quote(plugin_dir)
+    quoted_image = shlex.quote(runtime_image)
+    inner = shlex.quote(f"node openclaw.mjs {cli_args}")
+    return (
+        f"{SSH_PATH_PREFIX} && "
+        f"docker run --rm -e HOME=/home/node --env-file {quoted_runtime_env} -w /app "
+        f"-v {quoted_config_dir}:/home/node/.openclaw "
+        f"-v {quoted_plugin_dir}:/app/plugins/soul-bridge:ro "
+        f"--entrypoint sh {quoted_image} -lc {inner}"
+    )
+
+
+async def _is_channel_plugin_available_on_ecs(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    config_dir: str,
+    runtime_env_path: str,
+    plugin_dir: str,
+    runtime_image: str,
+    plugin_id: str,
+) -> bool:
+    if not instance.ecs_id:
+        return False
+    probe_cmd = _build_plugin_cli_container_cmd(
+        config_dir=config_dir,
+        runtime_env_path=runtime_env_path,
+        plugin_dir=plugin_dir,
+        runtime_image=runtime_image,
+        cli_args=f"plugins info {plugin_id} --json >/dev/null 2>&1",
+    )
+    result = await ssh_service.execute_command(db, instance.ecs_id, probe_cmd, timeout=60)
+    return result.exit_code == 0
+
+
+async def ensure_channel_plugins_ready(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    config: dict,
+    base_dir: str | None = None,
+    plugin_dir: str | None = None,
+) -> str:
+    if not instance.ecs_id:
+        return ""
+
+    channels = config.get("channels", {})
+    if not isinstance(channels, dict):
+        channels = {}
+
+    lines: list[str] = []
+    if isinstance(channels.get("feishu"), dict):
+        resolved_base_dir = base_dir or await _resolve_base_dir(db, instance.ecs_id)
+        paths = _instance_runtime_paths(resolved_base_dir, instance.id)
+        await _remove_channel_plugin_dir_on_ecs(
+            db,
+            instance,
+            config_dir=paths["config_dir"],
+            plugin_id=config_svc.FEISHU_PLUGIN_ID,
+        )
+        lines.append("feishu: bundled")
+
+    required_plugins = _resolve_required_channel_plugins(config)
+    if not required_plugins:
+        return "\n".join(lines) if lines else "no channel plugins required"
+
+    resolved_base_dir = base_dir or await _resolve_base_dir(db, instance.ecs_id)
+    paths = _instance_runtime_paths(resolved_base_dir, instance.id)
+    config_dir = paths["config_dir"]
+    runtime_env_path = paths["runtime_env"]
+    if plugin_dir is None:
+        is_local = await _is_local_ecs(db, instance.ecs_id)
+        plugin_dir = await _resolve_plugin_dir(db, instance.ecs_id, is_local)
+    runtime_image = _resolve_instance_image_ref(instance)
+
+    for plugin_id, plugin_spec in required_plugins:
+        available = await _is_channel_plugin_available_on_ecs(
+            db,
+            instance,
+            config_dir=config_dir,
+            runtime_env_path=runtime_env_path,
+            plugin_dir=plugin_dir,
+            runtime_image=runtime_image,
+            plugin_id=plugin_id,
+        )
+        if available:
+            lines.append(f"{plugin_id}: available")
+            continue
+
+        install_cmd = _build_plugin_cli_container_cmd(
+            config_dir=config_dir,
+            runtime_env_path=runtime_env_path,
+            plugin_dir=plugin_dir,
+            runtime_image=runtime_image,
+            cli_args=f"plugins install --pin {plugin_spec}",
+        )
+        result = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
+        output = (result.stdout or "") + (result.stderr or "")
+        lines.append(f"{plugin_id}: install attempted")
+        if result.exit_code != 0:
+            install_path = _channel_plugin_install_path(plugin_id)
+            if install_path and "plugin already exists:" in output:
+                await _remove_channel_plugin_dir_on_ecs(
+                    db,
+                    instance,
+                    config_dir=config_dir,
+                    plugin_id=plugin_id,
+                )
+                retry = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
+                retry_output = (retry.stdout or "") + (retry.stderr or "")
+                lines.append(f"{plugin_id}: install retried after cleanup")
+                if retry.exit_code == 0:
+                    output = retry_output
+                else:
+                    raise RuntimeError(f"install plugin {plugin_id} failed: {(retry_output or '').strip()[:500]}")
+            else:
+                raise RuntimeError(f"install plugin {plugin_id} failed: {(output or '').strip()[:500]}")
+
+        available = await _is_channel_plugin_available_on_ecs(
+            db,
+            instance,
+            config_dir=config_dir,
+            runtime_env_path=runtime_env_path,
+            plugin_dir=plugin_dir,
+            runtime_image=runtime_image,
+            plugin_id=plugin_id,
+        )
+        if not available:
+            raise RuntimeError(f"plugin {plugin_id} is still unavailable after install")
+        lines.append(f"{plugin_id}: installed")
+
+    return "\n".join(lines)
 
 
 async def _write_instance_runtime_files_to_remote(
@@ -1768,6 +1979,22 @@ async def deploy_instance(
 
         openclaw_mode, openclaw_config = effective_configs.get(instance.id, ("generated", {}))
 
+        try:
+            plugin_log = await ensure_channel_plugins_ready(
+                db,
+                instance,
+                config=openclaw_config,
+                base_dir=base_dir,
+                plugin_dir=plugin_dir,
+            )
+            log_parts.append(f"=== ensure-channel-plugins ===\n{plugin_log}")
+        except Exception as e:
+            logger.error(f"[deploy] channel plugin prepare failed: {e}")
+            instance.health = {"error": f"Channel plugin prepare failed: {str(e)[:500]}"}
+            await oc_svc.update_deploy_status(db, instance, "failed")
+            await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts + [f"=== ensure-channel-plugins ===\n{e}"]))
+            return False
+
         # 2. Inject Soul content into workspace
         await _inject_soul_to_workspace(db, instance, base_dir)
         await ssh_service.execute_command(
@@ -1909,11 +2136,12 @@ async def apply_runtime_config_if_running(
     instance: OpenClawInstance,
     *,
     was_running: bool,
+    config: dict | None = None,
 ) -> tuple[bool, str | None, str | None]:
     if not was_running:
         return False, None, None
 
-    ok = await restart_instance(db, instance)
+    ok = await restart_instance(db, instance, config=config)
     if ok:
         return True, "restart", None
 
@@ -1921,19 +2149,40 @@ async def apply_runtime_config_if_running(
     return False, "restart", health_error or "instance restart failed"
 
 
-async def restart_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
+async def restart_instance(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    config: dict | None = None,
+) -> bool:
     if not instance.ecs_id:
         return False
     deploy_log = await _create_deploy_log(db, instance.id, "restart")
     inst_short = _short_id(instance.id)
     compose_file = await _find_compose_file(db, instance.ecs_id)
+    log_text = ""
+    if config is not None:
+        try:
+            base_dir = await _resolve_base_dir(db, instance.ecs_id)
+            plugin_log = await ensure_channel_plugins_ready(
+                db,
+                instance,
+                config=config,
+                base_dir=base_dir,
+            )
+            log_text += f"=== ensure-channel-plugins ===\n{plugin_log}\n"
+        except Exception as exc:
+            instance.health = {"error": f"Restart failed: {str(exc)[:500]}"}
+            await db.flush()
+            await _finish_deploy_log(db, deploy_log, False, log_text + f"=== ensure-channel-plugins ===\n{exc}\n")
+            return False
     cmd = (
         f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d "
         f"--force-recreate --no-deps openclaw-{inst_short}"
     )
 
     result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
-    log_text = result.stdout + result.stderr
+    log_text += (result.stdout or "") + (result.stderr or "")
     if result.exit_code != 0:
         logger.error(f"[deploy] restart failed: {result.stderr}")
         instance.health = {"error": f"Restart failed: {result.stderr[:500]}"}

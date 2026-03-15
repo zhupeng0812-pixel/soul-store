@@ -640,6 +640,8 @@ class TestGenerateCompose:
             api_key_encrypted = ""
             soul_agent_token = None
             soul_agent_container_name = None
+            openclaw_config = {}
+            provision = {}
 
         return MockInstance()
 
@@ -710,6 +712,28 @@ class TestGenerateCompose:
         assert "init: true" in result
         assert 'max-size: "10m"' in result
         assert "no-new-privileges:true" in result
+
+    def test_compose_feishu_instances_raise_node_heap_and_memory_limit(self):
+        """启用飞书渠道时，应提高 Node heap 和容器内存上限，避免 gateway 启动期 OOM。"""
+        import sys
+        sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
+        from app.services.deploy_service import FEISHU_NODE_OPTIONS, generate_compose
+        ecs_id = uuid.uuid4()
+        inst = self._make_mock_instance(with_soul=False)
+        inst.provision = {
+            "openclaw_settings": {
+                "channels": {
+                    "feishu": {
+                        "enabled": True,
+                    }
+                }
+            }
+        }
+        result = generate_compose([inst], ecs_id)
+        assert f'NODE_OPTIONS: "{FEISHU_NODE_OPTIONS}"' in result
+        assert "mem_limit: 4G" in result
+        assert "memswap_limit: 4G" in result
+        assert 'memory: 4G' in result
 
     def test_compose_sidecar_host_port_mapping(self):
         """sidecar 应将 8081 映射到 host 上的固定端口（127.0.0.1:xxxxx:8081），

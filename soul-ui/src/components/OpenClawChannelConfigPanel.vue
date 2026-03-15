@@ -3,8 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import {
   NAlert,
   NButton,
-  NCard,
   NCheckbox,
+  NCollapse,
+  NCollapseItem,
   NForm,
   NFormItem,
   NInput,
@@ -12,6 +13,7 @@ import {
   NSelect,
   NSpin,
   NSpace,
+  NTag,
   useMessage,
 } from 'naive-ui'
 import {
@@ -29,6 +31,7 @@ const emit = defineEmits<{ updated: [message: string] }>()
 const message = useMessage()
 const loading = ref(true)
 const saving = ref(false)
+const expandedPanels = ref<string[]>(['feishu'])
 const syncResult = ref<Pick<OpenClawChannelSettingsResponse, 'remote_synced' | 'remote_sync_error' | 'remote_path' | 'runtime_applied' | 'runtime_apply_action' | 'runtime_apply_error'> | null>(null)
 
 function createDefaultSettings(): OpenClawChannelSettings {
@@ -72,6 +75,12 @@ function hydrateForm(data: OpenClawChannelSettingsResponse) {
     discord: { ...createDefaultSettings().discord, ...data.discord },
     dingtalk: { ...createDefaultSettings().dingtalk, ...data.dingtalk },
   }
+  const enabledPanels = ['feishu', 'discord', 'dingtalk'].filter((key) => {
+    if (key === 'feishu') return form.value.feishu.enabled
+    if (key === 'discord') return form.value.discord.enabled
+    return form.value.dingtalk.enabled
+  })
+  expandedPanels.value = enabledPanels.length ? enabledPanels : ['feishu']
   syncResult.value = {
     remote_synced: data.remote_synced,
     remote_sync_error: data.remote_sync_error,
@@ -147,6 +156,10 @@ const discordGroupModeOptions = [
   { label: 'disabled', value: 'disabled' },
 ]
 
+function channelTagType(enabled: boolean) {
+  return enabled ? 'success' as const : 'default' as const
+}
+
 async function load() {
   loading.value = true
   try {
@@ -209,127 +222,151 @@ onMounted(load)
         {{ syncResultText(syncResult) }}
       </NAlert>
 
-      <NCard title="飞书">
-        <template #header-extra>
-          <a href="https://docs.openclaw.ai/zh-CN/channels/feishu" target="_blank" rel="noreferrer" class="text-sm text-blue-600 hover:underline">
-            官方文档
-          </a>
-        </template>
-        <NForm label-placement="top">
-          <NFormItem>
-            <NCheckbox v-model:checked="form.feishu.enabled">启用飞书渠道</NCheckbox>
-          </NFormItem>
-          <div class="grid gap-4 md:grid-cols-2">
-            <NFormItem label="App ID">
-              <NInput v-model:value="form.feishu.app_id" placeholder="cli_xxx" />
-            </NFormItem>
-            <NFormItem label="App Secret">
-              <NInput v-model:value="form.feishu.app_secret" type="password" show-password-on="click" placeholder="飞书应用密钥" />
-            </NFormItem>
-            <NFormItem label="Bot 名称">
-              <NInput v-model:value="form.feishu.bot_name" placeholder="可选，显示名称覆盖" />
-            </NFormItem>
-            <NFormItem label="自定义 Domain">
-              <NInput v-model:value="form.feishu.domain" placeholder="可选，自定义飞书 OpenAPI 域名" />
-            </NFormItem>
-            <NFormItem label="连接模式">
-              <NSelect v-model:value="form.feishu.connection_mode" :options="[{ label: 'websocket', value: 'websocket' }, { label: 'webhook', value: 'webhook' }]" />
-            </NFormItem>
-            <NFormItem label="Verification Token">
-              <NInput v-model:value="form.feishu.verification_token" placeholder="Webhook 模式必填" />
-            </NFormItem>
-          </div>
-          <div class="grid gap-4 md:grid-cols-2">
-            <NFormItem label="Encrypt Key">
-              <NInput v-model:value="form.feishu.encrypt_key" placeholder="可选，用于加密事件回调" />
-            </NFormItem>
-            <NFormItem label="私聊策略">
-              <NSelect v-model:value="form.feishu.dm_policy" :options="feishuDmPolicyOptions" />
-            </NFormItem>
-            <NFormItem label="私聊 allowFrom">
-              <NInput
-                v-model:value="feishuAllowFromText"
-                type="textarea"
-                :autosize="{ minRows: 3, maxRows: 6 }"
-                placeholder="每行一个 ID 或名称"
-              />
-            </NFormItem>
-            <NFormItem label="群聊策略">
-              <NSelect v-model:value="form.feishu.group_policy" :options="feishuGroupPolicyOptions" />
-            </NFormItem>
-            <NFormItem label="群聊 groupAllowFrom" class="md:col-span-2">
-              <NInput
-                v-model:value="feishuGroupAllowFromText"
-                type="textarea"
-                :autosize="{ minRows: 3, maxRows: 6 }"
-                placeholder="每行一个群 ID；更复杂规则请用 openclaw.json 编辑器"
-              />
-            </NFormItem>
-          </div>
-        </NForm>
-      </NCard>
+      <NCollapse v-model:expanded-names="expandedPanels">
+        <NCollapseItem name="feishu">
+          <template #header>
+            <div class="flex min-w-0 flex-wrap items-center gap-3 py-1" @click.stop>
+              <NCheckbox v-model:checked="form.feishu.enabled" @click.stop>
+                启用飞书
+              </NCheckbox>
+              <span class="font-medium">飞书</span>
+              <NTag size="small" :type="channelTagType(form.feishu.enabled)">
+                {{ form.feishu.enabled ? '已启用' : '未启用' }}
+              </NTag>
+            </div>
+          </template>
+          <template #header-extra>
+            <a href="https://docs.openclaw.ai/zh-CN/channels/feishu" target="_blank" rel="noreferrer" class="text-sm text-blue-600 hover:underline">
+              官方文档
+            </a>
+          </template>
+          <NForm label-placement="top" size="small" class="pt-2">
+            <div class="grid gap-4 md:grid-cols-2">
+              <NFormItem label="App ID">
+                <NInput v-model:value="form.feishu.app_id" placeholder="cli_xxx" />
+              </NFormItem>
+              <NFormItem label="App Secret">
+                <NInput v-model:value="form.feishu.app_secret" type="password" show-password-on="click" placeholder="飞书应用密钥" />
+              </NFormItem>
+              <NFormItem label="Bot 名称">
+                <NInput v-model:value="form.feishu.bot_name" placeholder="可选，显示名称覆盖" />
+              </NFormItem>
+              <NFormItem label="自定义 Domain">
+                <NInput v-model:value="form.feishu.domain" placeholder="可选，自定义飞书 OpenAPI 域名" />
+              </NFormItem>
+              <NFormItem label="连接模式">
+                <NSelect v-model:value="form.feishu.connection_mode" :options="[{ label: 'websocket', value: 'websocket' }, { label: 'webhook', value: 'webhook' }]" />
+              </NFormItem>
+              <NFormItem label="Verification Token">
+                <NInput v-model:value="form.feishu.verification_token" placeholder="Webhook 模式必填" />
+              </NFormItem>
+              <NFormItem label="Encrypt Key">
+                <NInput v-model:value="form.feishu.encrypt_key" placeholder="可选，用于加密事件回调" />
+              </NFormItem>
+              <NFormItem label="私聊策略">
+                <NSelect v-model:value="form.feishu.dm_policy" :options="feishuDmPolicyOptions" />
+              </NFormItem>
+              <NFormItem label="私聊 allowFrom">
+                <NInput
+                  v-model:value="feishuAllowFromText"
+                  type="textarea"
+                  :autosize="{ minRows: 3, maxRows: 6 }"
+                  placeholder="每行一个 ID 或名称"
+                />
+              </NFormItem>
+              <NFormItem label="群聊策略">
+                <NSelect v-model:value="form.feishu.group_policy" :options="feishuGroupPolicyOptions" />
+              </NFormItem>
+              <NFormItem label="群聊 groupAllowFrom" class="md:col-span-2">
+                <NInput
+                  v-model:value="feishuGroupAllowFromText"
+                  type="textarea"
+                  :autosize="{ minRows: 3, maxRows: 6 }"
+                  placeholder="每行一个群 ID；更复杂规则请用 openclaw.json 编辑器"
+                />
+              </NFormItem>
+            </div>
+          </NForm>
+        </NCollapseItem>
 
-      <NCard title="Discord">
-        <template #header-extra>
-          <a href="https://docs.openclaw.ai/zh-CN/channels/discord" target="_blank" rel="noreferrer" class="text-sm text-blue-600 hover:underline">
-            官方文档
-          </a>
-        </template>
-        <NForm label-placement="top">
-          <NFormItem>
-            <NCheckbox v-model:checked="form.discord.enabled">启用 Discord 渠道</NCheckbox>
-          </NFormItem>
-          <div class="grid gap-4 md:grid-cols-2">
-            <NFormItem label="Bot Token">
-              <NInput v-model:value="form.discord.token" type="password" show-password-on="click" placeholder="Discord Bot Token" />
+        <NCollapseItem name="discord">
+          <template #header>
+            <div class="flex min-w-0 flex-wrap items-center gap-3 py-1" @click.stop>
+              <NCheckbox v-model:checked="form.discord.enabled" @click.stop>
+                启用 Discord
+              </NCheckbox>
+              <span class="font-medium">Discord</span>
+              <NTag size="small" :type="channelTagType(form.discord.enabled)">
+                {{ form.discord.enabled ? '已启用' : '未启用' }}
+              </NTag>
+            </div>
+          </template>
+          <template #header-extra>
+            <a href="https://docs.openclaw.ai/zh-CN/channels/discord" target="_blank" rel="noreferrer" class="text-sm text-blue-600 hover:underline">
+              官方文档
+            </a>
+          </template>
+          <NForm label-placement="top" size="small" class="pt-2">
+            <div class="grid gap-4 md:grid-cols-2">
+              <NFormItem label="Bot Token">
+                <NInput v-model:value="form.discord.token" type="password" show-password-on="click" placeholder="Discord Bot Token" />
+              </NFormItem>
+              <NFormItem label="私聊策略">
+                <NSelect v-model:value="form.discord.dm_policy" :options="discordDmPolicyOptions" />
+              </NFormItem>
+              <NFormItem label="私聊 allowFrom">
+                <NInput
+                  v-model:value="discordAllowFromText"
+                  type="textarea"
+                  :autosize="{ minRows: 3, maxRows: 6 }"
+                  placeholder="每行一个用户 ID；更复杂 allowlist 请用 openclaw.json 编辑器"
+                />
+              </NFormItem>
+              <NFormItem label="群聊模式">
+                <NSelect v-model:value="form.discord.group_mode" :options="discordGroupModeOptions" />
+              </NFormItem>
+            </div>
+            <NFormItem>
+              <NCheckbox v-model:checked="form.discord.require_mention">
+                群聊默认要求 @ 提及机器人
+              </NCheckbox>
             </NFormItem>
-            <NFormItem label="私聊策略">
-              <NSelect v-model:value="form.discord.dm_policy" :options="discordDmPolicyOptions" />
-            </NFormItem>
-            <NFormItem label="私聊 allowFrom">
-              <NInput
-                v-model:value="discordAllowFromText"
-                type="textarea"
-                :autosize="{ minRows: 3, maxRows: 6 }"
-                placeholder="每行一个用户 ID；更复杂 allowlist 请用 openclaw.json 编辑器"
-              />
-            </NFormItem>
-            <NFormItem label="群聊模式">
-              <NSelect v-model:value="form.discord.group_mode" :options="discordGroupModeOptions" />
-            </NFormItem>
-          </div>
-          <NFormItem>
-            <NCheckbox v-model:checked="form.discord.require_mention">
-              群聊默认要求 @ 提及机器人
-            </NCheckbox>
-          </NFormItem>
-        </NForm>
-      </NCard>
+          </NForm>
+        </NCollapseItem>
 
-      <NCard title="钉钉">
-        <template #header-extra>
-          <span class="text-sm text-gray-500">基于仓库现有 connector 模板实现</span>
-        </template>
-        <NForm label-placement="top">
-          <NFormItem>
-            <NCheckbox v-model:checked="form.dingtalk.enabled">启用钉钉渠道</NCheckbox>
-          </NFormItem>
-          <div class="grid gap-4 md:grid-cols-2">
-            <NFormItem label="Client ID">
-              <NInput v-model:value="form.dingtalk.client_id" placeholder="钉钉应用 clientId" />
-            </NFormItem>
-            <NFormItem label="Client Secret">
-              <NInput v-model:value="form.dingtalk.client_secret" type="password" show-password-on="click" placeholder="钉钉应用 clientSecret" />
-            </NFormItem>
-            <NFormItem label="Session Timeout (ms)">
-              <NInputNumber v-model:value="form.dingtalk.session_timeout_ms" :min="1000" :step="60000" class="w-full" />
-            </NFormItem>
-          </div>
-          <NAlert type="warning" size="small">
-            平台会自动把实例的 gateway token 注入钉钉 connector，并在部署配置里补齐 dingtalk connector 的插件安装信息。
-          </NAlert>
-        </NForm>
-      </NCard>
+        <NCollapseItem name="dingtalk">
+          <template #header>
+            <div class="flex min-w-0 flex-wrap items-center gap-3 py-1" @click.stop>
+              <NCheckbox v-model:checked="form.dingtalk.enabled" @click.stop>
+                启用钉钉
+              </NCheckbox>
+              <span class="font-medium">钉钉</span>
+              <NTag size="small" :type="channelTagType(form.dingtalk.enabled)">
+                {{ form.dingtalk.enabled ? '已启用' : '未启用' }}
+              </NTag>
+            </div>
+          </template>
+          <template #header-extra>
+            <span class="text-sm text-gray-500">connector</span>
+          </template>
+          <NForm label-placement="top" size="small" class="pt-2">
+            <div class="grid gap-4 md:grid-cols-2">
+              <NFormItem label="Client ID">
+                <NInput v-model:value="form.dingtalk.client_id" placeholder="钉钉应用 clientId" />
+              </NFormItem>
+              <NFormItem label="Client Secret">
+                <NInput v-model:value="form.dingtalk.client_secret" type="password" show-password-on="click" placeholder="钉钉应用 clientSecret" />
+              </NFormItem>
+              <NFormItem label="Session Timeout (ms)">
+                <NInputNumber v-model:value="form.dingtalk.session_timeout_ms" :min="1000" :step="60000" class="w-full" />
+              </NFormItem>
+            </div>
+            <NAlert type="warning" size="small">
+              平台会自动把实例的 gateway token 注入钉钉 connector，并在部署配置里补齐 dingtalk connector 的插件安装信息。
+            </NAlert>
+          </NForm>
+        </NCollapseItem>
+      </NCollapse>
 
       <NSpace justify="end">
         <NButton @click="load">重新加载</NButton>

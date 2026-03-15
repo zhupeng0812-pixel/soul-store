@@ -12,6 +12,9 @@ OPENCLAW_SETTINGS_KEY = "openclaw_settings"
 MANUAL_SECRET_ENV_KEY = "manual_secret_env"
 OPENCLAW_CHANNEL_KEYS = ("feishu", "dingtalk", "discord")
 
+FEISHU_PLUGIN_ID = "feishu"
+FEISHU_DEFAULT_ACCOUNT_ID = "default"
+
 DINGTALK_CONNECTOR_NAME = "dingtalk-connector"
 DINGTALK_CONNECTOR_SPEC = "https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector"
 DINGTALK_CONNECTOR_PATH = "/home/node/.openclaw/extensions/dingtalk-connector"
@@ -123,6 +126,42 @@ def save_manual_secret_env(
     instance.provision = provision
 
 
+def _ensure_plugin_runtime(
+    config: dict[str, Any],
+    *,
+    plugin_id: str,
+    install_spec: str | None = None,
+    install_path: str | None = None,
+) -> None:
+    plugins = config.setdefault("plugins", {})
+    allow = plugins.setdefault("allow", [])
+    if plugin_id not in allow:
+        allow.append(plugin_id)
+
+    entries = plugins.setdefault("entries", {})
+    entry = _copy_mapping(entries.get(plugin_id))
+    entry["enabled"] = True
+    entries[plugin_id] = entry
+
+    if install_spec and install_path:
+        installs = plugins.setdefault("installs", {})
+        install = _copy_mapping(installs.get(plugin_id))
+        install.update(
+            {
+                "source": "npm",
+                "spec": install_spec,
+                "installPath": install_path,
+            }
+        )
+        installs[plugin_id] = install
+    else:
+        installs = plugins.get("installs")
+        if isinstance(installs, dict):
+            installs.pop(plugin_id, None)
+            if not installs:
+                plugins.pop("installs", None)
+
+
 def apply_saved_channel_settings(
     base_config: dict[str, Any],
     instance: OpenClawInstance,
@@ -134,6 +173,10 @@ def apply_saved_channel_settings(
     feishu = _build_feishu_channel(saved.get("feishu") or {})
     if feishu:
         runtime_channels["feishu"] = feishu
+        _ensure_plugin_runtime(
+            config,
+            plugin_id=FEISHU_PLUGIN_ID,
+        )
 
     discord = _build_discord_channel(saved.get("discord") or {})
     if discord:
@@ -142,15 +185,12 @@ def apply_saved_channel_settings(
     dingtalk = _build_dingtalk_channel(saved.get("dingtalk") or {}, instance)
     if dingtalk:
         runtime_channels[DINGTALK_CONNECTOR_NAME] = dingtalk
-        plugins = config.setdefault("plugins", {})
-        entries = plugins.setdefault("entries", {})
-        entries[DINGTALK_CONNECTOR_NAME] = {"enabled": True}
-        installs = plugins.setdefault("installs", {})
-        installs[DINGTALK_CONNECTOR_NAME] = {
-            "source": "npm",
-            "spec": DINGTALK_CONNECTOR_SPEC,
-            "installPath": DINGTALK_CONNECTOR_PATH,
-        }
+        _ensure_plugin_runtime(
+            config,
+            plugin_id=DINGTALK_CONNECTOR_NAME,
+            install_spec=DINGTALK_CONNECTOR_SPEC,
+            install_path=DINGTALK_CONNECTOR_PATH,
+        )
 
     if runtime_channels:
         config["channels"] = runtime_channels
@@ -189,22 +229,22 @@ def _build_feishu_channel(raw: dict[str, Any]) -> dict[str, Any] | None:
     if encrypt_key:
         account["encryptKey"] = encrypt_key
 
+    dm_policy = str(raw.get("dm_policy") or "pairing").strip() or "pairing"
+    group_policy = str(raw.get("group_policy") or "open").strip() or "open"
     channel: dict[str, Any] = {
         "enabled": True,
-        "accounts": {"main": account},
+        "defaultAccount": FEISHU_DEFAULT_ACCOUNT_ID,
+        "dmPolicy": dm_policy,
+        "groupPolicy": group_policy,
+        "accounts": {FEISHU_DEFAULT_ACCOUNT_ID: account},
     }
 
-    dm_policy = str(raw.get("dm_policy") or "pairing").strip() or "pairing"
-    dm: dict[str, Any] = {"policy": dm_policy}
     allow_from = _clean_string_list(raw.get("allow_from"))
+    if dm_policy == "open" and "*" not in allow_from:
+        allow_from = [*allow_from, "*"] if allow_from else ["*"]
     if allow_from:
-        dm["allowFrom"] = allow_from
-    if dm_policy != "pairing" or allow_from:
-        channel["dm"] = dm
+        channel["allowFrom"] = allow_from
 
-    group_policy = str(raw.get("group_policy") or "open").strip() or "open"
-    if group_policy != "open":
-        channel["groupPolicy"] = group_policy
     group_allow_from = _clean_string_list(raw.get("group_allow_from"))
     if group_allow_from:
         channel["groupAllowFrom"] = group_allow_from
@@ -225,12 +265,10 @@ def _build_discord_channel(raw: dict[str, Any]) -> dict[str, Any] | None:
     }
 
     dm_policy = str(raw.get("dm_policy") or "open").strip() or "open"
-    dm: dict[str, Any] = {"policy": dm_policy}
+    channel["dmPolicy"] = dm_policy
     allow_from = _clean_string_list(raw.get("allow_from"))
     if allow_from:
-        dm["allowFrom"] = allow_from
-    if dm_policy != "open" or allow_from:
-        channel["dm"] = dm
+        channel["allowFrom"] = allow_from
 
     group_mode = str(raw.get("group_mode") or "open").strip() or "open"
     channel["groupPolicy"] = "open" if group_mode == "open" else "disabled"
