@@ -963,26 +963,15 @@ onUnmounted(() => {
                 <NDescriptionsItem label="LLM 接入模式">
                   <div class="flex flex-col gap-2">
                     <div class="flex items-center gap-2">
-                      <template v-if="canManageInstance">
-                        <NRadioGroup
-                          :value="llmAccessMode"
-                          :disabled="llmModeSaving"
-                          @update:value="updateLlmAccessMode"
-                        >
-                          <NSpace>
-                            <NRadio value="gateway">平台网关</NRadio>
-                            <NRadio value="direct">直连 Provider</NRadio>
-                          </NSpace>
-                        </NRadioGroup>
-                      </template>
-                      <template v-else>
-                        <NTag :type="instance.llm_access_mode === 'gateway' ? 'success' : 'warning'" size="small">
-                          {{ instance.llm_access_mode === 'gateway' ? '平台网关' : '直连 Provider' }}
-                        </NTag>
-                      </template>
+                      <NTag :type="instance.llm_access_mode === 'gateway' ? 'success' : 'warning'" size="small">
+                        {{ instance.llm_access_mode === 'gateway' ? '平台网关' : '直连 Provider' }}
+                      </NTag>
                     </div>
                     <div class="text-xs text-gray-500">
                       client key：{{ instance.llm_client_key_id ? `${instance.llm_client_key_id.slice(0, 8)}…` : '未绑定' }}
+                    </div>
+                    <div v-if="canManageInstance" class="text-xs text-gray-400">
+                      可在“模型配置”页签中切换接入模式。
                     </div>
                   </div>
                 </NDescriptionsItem>
@@ -1017,6 +1006,41 @@ onUnmounted(() => {
 
           <!-- Model Config Tab -->
           <NTabPane v-if="canManageInstance" name="models" tab="模型配置">
+            <NCard title="LLM 接入模式" size="small" class="mb-3">
+              <div class="space-y-3">
+                <div class="flex flex-wrap items-center gap-3">
+                  <NRadioGroup
+                    :value="llmAccessMode"
+                    :disabled="llmModeSaving"
+                    @update:value="updateLlmAccessMode"
+                  >
+                    <NSpace>
+                      <NRadio value="gateway">平台网关</NRadio>
+                      <NRadio value="direct">直连 Provider</NRadio>
+                    </NSpace>
+                  </NRadioGroup>
+                  <NTag :type="llmAccessMode === 'gateway' ? 'success' : 'warning'" size="small">
+                    {{ llmAccessMode === 'gateway' ? '统一走 Core Gateway' : '实例直连 Provider' }}
+                  </NTag>
+                </div>
+                <div class="grid gap-2 text-xs text-gray-500 md:grid-cols-2">
+                  <div>
+                    当前模式说明：{{ llmAccessMode === 'gateway' ? '模型列表只展示已发布且启用的网关模型，实例复用平台托管的用户 client key。' : '模型列表展示实例可直连的模型目录，实例自行持有 provider key。' }}
+                  </div>
+                  <div>
+                    当前绑定：client key {{ instance?.llm_client_key_id ? `${instance.llm_client_key_id.slice(0, 8)}…` : '未绑定' }}，
+                    最近同步 {{ instance?.llm_last_synced_at ? formatDate(instance.llm_last_synced_at) : '尚未同步' }}
+                  </div>
+                </div>
+                <NAlert v-if="llmAccessMode === 'gateway'" type="info" size="small">
+                  平台网关模式下，下面的模型清单只允许选择“模型发布配置”中已启用的发布模型。
+                </NAlert>
+                <NAlert v-else type="warning" size="small">
+                  直连模式下，实例将直接持有 provider key。平台配额治理和统一审计能力会下降。
+                </NAlert>
+              </div>
+            </NCard>
+
             <NCard title="当前模型配置" size="small">
               <template #header-extra>
                 <NButton size="small" type="primary" @click="openAddModelModal">
