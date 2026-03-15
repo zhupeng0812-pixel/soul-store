@@ -412,3 +412,66 @@ flowchart LR
 6. `app/services/deploy_service.py`
 
 这样能从“入口 -> 治理 -> 路由 -> 数据面 -> OpenClaw 接入”完整串起来。
+
+## 15. OpenClaw 渠道插件差异
+
+### 15.1 飞书与钉钉不是同一条模型调用链
+
+虽然飞书和钉钉都作为 `OpenClaw` 渠道插件运行，但它们收到渠道消息后进入模型调用的方式并不相同。
+
+#### 飞书
+
+飞书走的是 OpenClaw 内部 reply pipeline：
+
+1. 飞书插件将消息组装成内部 `ctxPayload`
+2. 创建 `reply dispatcher`
+3. 调用 `core.channel.reply.dispatchReplyFromConfig()`
+
+这意味着飞书不会自己构造 `POST /v1/chat/completions` 请求，也不依赖 OpenClaw 本地 Gateway HTTP endpoint 是否打开。
+
+#### 钉钉
+
+钉钉插件走的是“本地 Gateway HTTP bridge”：
+
+1. 入站消息仍然来自 DingTalk Stream WebSocket
+2. 插件把消息转成 OpenAI-compatible `chat/completions` 请求
+3. 直接请求本地 OpenClaw Gateway：
+   `POST http://127.0.0.1:18789/v1/chat/completions`
+4. 再把流式 chunk 回写到钉钉 AI Card
+
+所以钉钉会额外依赖：
+
+1. `dingtalk-connector` 插件已安装成功
+2. OpenClaw 本地 Gateway 已开启 `gateway.http.endpoints.chatCompletions.enabled`
+
+### 15.2 为什么钉钉不是直接打 Core
+
+当前钉钉插件不是直接请求 `Core /api/v1/llm-gateway/v1/chat/completions`，而是先请求实例内的 OpenClaw Gateway。
+
+这样设计的直接原因是：
+
+1. 插件作者复用了 OpenClaw 自己的 agent/session/memory 路由能力
+2. 通过 `X-OpenClaw-Agent-Id` 与 `user=sessionKey`，让本地 Gateway 继续负责 agent 选择、会话承接和上下文归属
+3. OpenClaw 再依据实例模型配置，把请求转到平台网关模式下的 `platform/*` provider
+
+所以在平台网关模式下，钉钉的真实链路是：
+
+```mermaid
+flowchart LR
+    A[DingTalk Stream WebSocket] --> B[dingtalk-connector]
+    B --> C[Local OpenClaw Gateway /v1/chat/completions]
+    C --> D[OpenClaw platform model]
+    D --> E[Core /api/v1/llm-gateway/v1]
+    E --> F[LiteLLM Runtime]
+    F --> G[Upstream Provider]
+```
+
+### 15.3 平台侧需要为钉钉补的治理项
+
+由于钉钉这条链路依赖本地 Gateway HTTP endpoint，平台除了生成 `platform provider` 外，还需要额外保证：
+
+1. 启用钉钉渠道时自动补齐 `gateway.http.endpoints.chatCompletions.enabled = true`
+2. 渠道配置页暴露钉钉插件真实支持的关键参数，而不是只有 `client_id / client_secret`
+3. 外部插件安装不要直接使用正式 `openclaw.json` 做首次校验，应通过 bootstrap config 先完成安装
+
+上述三点已在当前本地实现中补齐。

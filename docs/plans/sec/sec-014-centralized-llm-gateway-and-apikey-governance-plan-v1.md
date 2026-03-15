@@ -516,6 +516,18 @@ related_docs:
 2. 以“平台网关 + OpenClaw + 用户自建应用 + client release management 共存”为口径做一次冒烟。
 3. 避免通过不带历史的手工拣选或覆盖式提交流程整合 `sec-014`，统一使用可追溯的分支 merge 方式。
 
+### 待办 4：外部渠道插件安装链路上线前加固
+
+当前 `dingtalk-connector` 走的是“部署时按需安装”的外部插件链路，已通过 bootstrap config 解决了“未安装插件先触发配置校验”的死锁，但上线后仍需继续加固安装稳定性。
+
+待办要求：
+
+1. 将插件 spec 固定到明确版本，例如 `@dingtalk-real-ai/dingtalk-connector@0.7.x`，避免直接跟随 `latest` 引入上游行为漂移。
+2. 评估将 `plugins install` 超时从当前 `300s` 调整为更保守的生产值，并区分“首次冷安装”和“已缓存热安装”两类超时策略。
+3. 为生产服务器补充 npm registry / DNS / TLS / egress 连通性预检，避免部署时才暴露网络问题。
+4. 强化“已安装”判定逻辑。当前仅检查 `openclaw.plugin.json` 文件存在，仍可能把半安装状态误判为可用；上线前应补一个更强的 probe。
+5. 控制并发部署与重复安装竞争，避免多次重部署同时写同一实例 `extensions/` 目录造成脏状态。
+
 ## 10. 第一批实施项
 
 基于当前已定案的 `Core + LiteLLM Python SDK / Router`，第一批直接进入开发的事项如下：

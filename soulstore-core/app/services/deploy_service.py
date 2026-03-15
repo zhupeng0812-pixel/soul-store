@@ -1307,9 +1307,22 @@ def _instance_runtime_paths(base_dir: str, instance_id: uuid.UUID) -> dict[str, 
         "config_dir": config_dir,
         "workspace_dir": f"{instance_root}/workspace",
         "openclaw_json": f"{config_dir}/openclaw.json",
+        "plugin_bootstrap_json": f"{config_dir}/openclaw.plugins-bootstrap.json",
         "runtime_env": f"{instance_root}/{RUNTIME_ENV_NAME}",
         "sidecar_env": f"{instance_root}/{SIDECAR_ENV_NAME}",
     }
+
+
+def _build_channel_plugin_bootstrap_config(
+    config: dict,
+    *,
+    plugin_ids: list[str],
+) -> dict:
+    bootstrap = deepcopy(config)
+    if plugin_ids:
+        bootstrap.pop("channels", None)
+        bootstrap.pop("plugins", None)
+    return bootstrap
 
 
 def _resolve_required_channel_plugins(config: dict) -> list[tuple[str, str | None]]:
@@ -1350,18 +1363,85 @@ def _build_plugin_cli_container_cmd(
     plugin_dir: str,
     runtime_image: str,
     cli_args: str,
+    bootstrap_config_path: str | None = None,
 ) -> str:
     quoted_config_dir = shlex.quote(config_dir)
     quoted_runtime_env = shlex.quote(runtime_env_path)
     quoted_plugin_dir = shlex.quote(plugin_dir)
     quoted_image = shlex.quote(runtime_image)
     inner = shlex.quote(f"node openclaw.mjs {cli_args}")
-    return (
-        f"{SSH_PATH_PREFIX} && "
+    docker_cmd = (
         f"docker run --rm -e HOME=/home/node --env-file {quoted_runtime_env} -w /app "
         f"-v {quoted_config_dir}:/home/node/.openclaw "
         f"-v {quoted_plugin_dir}:/app/plugins/soul-bridge:ro "
         f"--entrypoint sh {quoted_image} -lc {inner}"
+    )
+    if not bootstrap_config_path:
+        return f"{SSH_PATH_PREFIX} && {docker_cmd}"
+
+    quoted_openclaw_json = shlex.quote(f"{config_dir}/openclaw.json")
+    quoted_bootstrap_json = shlex.quote(bootstrap_config_path)
+    quoted_backup_json = shlex.quote(f"{config_dir}/openclaw.plugins-live.bak")
+    swap_cmd = shlex.quote(
+        "\n".join(
+            [
+                f"orig={quoted_openclaw_json}",
+                f"bootstrap={quoted_bootstrap_json}",
+                f"backup={quoted_backup_json}",
+                "cleanup() {",
+                '  if [ -f "$backup" ]; then mv -f "$backup" "$orig"; fi',
+                "}",
+                "trap cleanup EXIT",
+                'rm -f "$backup"',
+                'if [ -f "$orig" ]; then cp "$orig" "$backup"; fi',
+                'cp "$bootstrap" "$orig"',
+                docker_cmd,
+            ]
+        )
+    )
+    return f"{SSH_PATH_PREFIX} && sh -lc {swap_cmd}"
+
+
+async def _write_channel_plugin_bootstrap_config_to_remote(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    config: dict,
+    config_path: str,
+    plugin_ids: list[str],
+) -> None:
+    bootstrap_config = _build_channel_plugin_bootstrap_config(
+        config,
+        plugin_ids=plugin_ids,
+    )
+    temp_paths: list[str] = []
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
+            json.dump(bootstrap_config, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            _flush_temp_file(handle)
+            temp_paths.append(handle.name)
+            await ssh_service.upload_file(db, instance.ecs_id, handle.name, config_path)
+    finally:
+        for temp_path in temp_paths:
+            if temp_path and os.path.exists(temp_path):
+                os.unlink(temp_path)
+
+
+async def _remove_remote_channel_plugin_bootstrap_config(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    config_path: str,
+) -> None:
+    if not instance.ecs_id:
+        return
+    quoted_path = shlex.quote(config_path)
+    await ssh_service.execute_command(
+        db,
+        instance.ecs_id,
+        f"{SSH_PATH_PREFIX} && rm -f {quoted_path}",
+        timeout=30,
     )
 
 
@@ -1370,19 +1450,14 @@ async def _is_channel_plugin_available_on_ecs(
     instance: OpenClawInstance,
     *,
     config_dir: str,
-    runtime_env_path: str,
-    plugin_dir: str,
-    runtime_image: str,
     plugin_id: str,
 ) -> bool:
     if not instance.ecs_id:
         return False
-    probe_cmd = _build_plugin_cli_container_cmd(
-        config_dir=config_dir,
-        runtime_env_path=runtime_env_path,
-        plugin_dir=plugin_dir,
-        runtime_image=runtime_image,
-        cli_args=f"plugins info {plugin_id} --json >/dev/null 2>&1",
+    quoted_manifest_path = shlex.quote(f"{config_dir}/extensions/{plugin_id}/openclaw.plugin.json")
+    probe_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"test -f {quoted_manifest_path}"
     )
     result = await ssh_service.execute_command(db, instance.ecs_id, probe_cmd, timeout=60)
     return result.exit_code == 0
@@ -1423,66 +1498,76 @@ async def ensure_channel_plugins_ready(
     paths = _instance_runtime_paths(resolved_base_dir, instance.id)
     config_dir = paths["config_dir"]
     runtime_env_path = paths["runtime_env"]
+    bootstrap_config_path = paths["plugin_bootstrap_json"]
     if plugin_dir is None:
         is_local = await _is_local_ecs(db, instance.ecs_id)
         plugin_dir = await _resolve_plugin_dir(db, instance.ecs_id, is_local)
     runtime_image = _resolve_instance_image_ref(instance)
 
-    for plugin_id, plugin_spec in required_plugins:
-        available = await _is_channel_plugin_available_on_ecs(
-            db,
-            instance,
-            config_dir=config_dir,
-            runtime_env_path=runtime_env_path,
-            plugin_dir=plugin_dir,
-            runtime_image=runtime_image,
-            plugin_id=plugin_id,
-        )
-        if available:
-            lines.append(f"{plugin_id}: available")
-            continue
+    await _write_channel_plugin_bootstrap_config_to_remote(
+        db,
+        instance,
+        config=config,
+        config_path=bootstrap_config_path,
+        plugin_ids=[plugin_id for plugin_id, _ in required_plugins],
+    )
+    try:
+        for plugin_id, plugin_spec in required_plugins:
+            available = await _is_channel_plugin_available_on_ecs(
+                db,
+                instance,
+                config_dir=config_dir,
+                plugin_id=plugin_id,
+            )
+            if available:
+                lines.append(f"{plugin_id}: available")
+                continue
 
-        install_cmd = _build_plugin_cli_container_cmd(
-            config_dir=config_dir,
-            runtime_env_path=runtime_env_path,
-            plugin_dir=plugin_dir,
-            runtime_image=runtime_image,
-            cli_args=f"plugins install --pin {plugin_spec}",
-        )
-        result = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
-        output = (result.stdout or "") + (result.stderr or "")
-        lines.append(f"{plugin_id}: install attempted")
-        if result.exit_code != 0:
-            install_path = _channel_plugin_install_path(plugin_id)
-            if install_path and "plugin already exists:" in output:
-                await _remove_channel_plugin_dir_on_ecs(
-                    db,
-                    instance,
-                    config_dir=config_dir,
-                    plugin_id=plugin_id,
-                )
-                retry = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
-                retry_output = (retry.stdout or "") + (retry.stderr or "")
-                lines.append(f"{plugin_id}: install retried after cleanup")
-                if retry.exit_code == 0:
-                    output = retry_output
+            install_cmd = _build_plugin_cli_container_cmd(
+                config_dir=config_dir,
+                runtime_env_path=runtime_env_path,
+                plugin_dir=plugin_dir,
+                runtime_image=runtime_image,
+                cli_args=f"plugins install --pin {plugin_spec}",
+                bootstrap_config_path=bootstrap_config_path,
+            )
+            result = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
+            output = (result.stdout or "") + (result.stderr or "")
+            lines.append(f"{plugin_id}: install attempted")
+            if result.exit_code != 0:
+                install_path = _channel_plugin_install_path(plugin_id)
+                if install_path and "plugin already exists:" in output:
+                    await _remove_channel_plugin_dir_on_ecs(
+                        db,
+                        instance,
+                        config_dir=config_dir,
+                        plugin_id=plugin_id,
+                    )
+                    retry = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
+                    retry_output = (retry.stdout or "") + (retry.stderr or "")
+                    lines.append(f"{plugin_id}: install retried after cleanup")
+                    if retry.exit_code == 0:
+                        output = retry_output
+                    else:
+                        raise RuntimeError(f"install plugin {plugin_id} failed: {(retry_output or '').strip()[:500]}")
                 else:
-                    raise RuntimeError(f"install plugin {plugin_id} failed: {(retry_output or '').strip()[:500]}")
-            else:
-                raise RuntimeError(f"install plugin {plugin_id} failed: {(output or '').strip()[:500]}")
+                    raise RuntimeError(f"install plugin {plugin_id} failed: {(output or '').strip()[:500]}")
 
-        available = await _is_channel_plugin_available_on_ecs(
+            available = await _is_channel_plugin_available_on_ecs(
+                db,
+                instance,
+                config_dir=config_dir,
+                plugin_id=plugin_id,
+            )
+            if not available:
+                raise RuntimeError(f"plugin {plugin_id} is still unavailable after install")
+            lines.append(f"{plugin_id}: installed")
+    finally:
+        await _remove_remote_channel_plugin_bootstrap_config(
             db,
             instance,
-            config_dir=config_dir,
-            runtime_env_path=runtime_env_path,
-            plugin_dir=plugin_dir,
-            runtime_image=runtime_image,
-            plugin_id=plugin_id,
+            config_path=bootstrap_config_path,
         )
-        if not available:
-            raise RuntimeError(f"plugin {plugin_id} is still unavailable after install")
-        lines.append(f"{plugin_id}: installed")
 
     return "\n".join(lines)
 

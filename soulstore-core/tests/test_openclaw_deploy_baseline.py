@@ -141,6 +141,35 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["clientSecret"] == "${OPENCLAW_DINGTALK_CLIENT_SECRET}"
 
 
+def test_build_channel_plugin_bootstrap_config_strips_external_plugin_refs():
+    config = {
+        "channels": {
+            "feishu": {"enabled": True},
+            config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True},
+        },
+        "plugins": {
+            "allow": ["soul-bridge", config_svc.DINGTALK_CONNECTOR_NAME],
+            "entries": {
+                "soul-bridge": {"enabled": True},
+                config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True},
+            },
+            "installs": {
+                config_svc.DINGTALK_CONNECTOR_NAME: {
+                    "spec": config_svc.DINGTALK_CONNECTOR_SPEC,
+                }
+            },
+        },
+    }
+
+    bootstrap = deploy_service._build_channel_plugin_bootstrap_config(
+        config,
+        plugin_ids=[config_svc.DINGTALK_CONNECTOR_NAME],
+    )
+
+    assert "channels" not in bootstrap
+    assert "plugins" not in bootstrap
+
+
 def test_build_runtime_config_artifacts_manual_mode_reuses_saved_placeholder_env():
     instance = _make_instance(
         provision={
@@ -311,31 +340,62 @@ async def test_ensure_channel_plugins_ready_installs_missing_external_plugin(mon
 
     async def fake_execute_command(db, ecs_id, command, timeout=0):
         executed.append(command)
-        if "plugins info dingtalk-connector" in command:
+        if f"rm -f /opt/soulstore/instances/{instance.id}/config/openclaw.plugins-bootstrap.json" in command:
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+        if f"test -f /opt/soulstore/instances/{instance.id}/config/extensions/{config_svc.DINGTALK_CONNECTOR_NAME}/openclaw.plugin.json" in command:
             return SimpleNamespace(
                 exit_code=0 if seen["dingtalk"] else 1,
                 stdout="",
                 stderr="",
             )
-        if "plugins install --pin https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector" in command:
+        if f"plugins install --pin {config_svc.DINGTALK_CONNECTOR_SPEC}" in command:
             seen["dingtalk"] = True
             return SimpleNamespace(exit_code=0, stdout="installed", stderr="")
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
     monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+    uploaded: dict[str, dict] = {}
+
+    async def fake_upload_file(db, ecs_id, local_path, remote_path):
+        uploaded[remote_path] = json.loads(open(local_path, encoding="utf-8").read())
+
+    monkeypatch.setattr(deploy_service.ssh_service, "upload_file", fake_upload_file)
 
     log = await deploy_service.ensure_channel_plugins_ready(
         object(),
         instance,
-        config={"channels": {config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True}}},
+        config={
+            "channels": {
+                config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True},
+                "feishu": {"enabled": True},
+            },
+            "plugins": {
+                "allow": ["soul-bridge", config_svc.DINGTALK_CONNECTOR_NAME],
+                "entries": {
+                    "soul-bridge": {"enabled": True},
+                    config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True},
+                },
+                "installs": {
+                    config_svc.DINGTALK_CONNECTOR_NAME: {
+                        "spec": config_svc.DINGTALK_CONNECTOR_SPEC,
+                    }
+                },
+            },
+        },
         base_dir="/opt/soulstore/instances",
         plugin_dir="/opt/soulstore/plugins/soul-bridge",
     )
 
     assert f"{config_svc.DINGTALK_CONNECTOR_NAME}: install attempted" in log
     assert f"{config_svc.DINGTALK_CONNECTOR_NAME}: installed" in log
-    assert any("plugins install --pin https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector" in item for item in executed)
+    assert any(f"plugins install --pin {config_svc.DINGTALK_CONNECTOR_SPEC}" in item for item in executed)
     assert any("--env-file /opt/soulstore/instances/" in item for item in executed)
+    assert any("openclaw.plugins-bootstrap.json" in item for item in executed)
+    assert any(f"test -f /opt/soulstore/instances/{instance.id}/config/extensions/{config_svc.DINGTALK_CONNECTOR_NAME}/openclaw.plugin.json" in item for item in executed)
+    bootstrap_remote_path = f"/opt/soulstore/instances/{instance.id}/config/openclaw.plugins-bootstrap.json"
+    assert bootstrap_remote_path in uploaded
+    assert "channels" not in uploaded[bootstrap_remote_path]
+    assert "plugins" not in uploaded[bootstrap_remote_path]
 
 
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:

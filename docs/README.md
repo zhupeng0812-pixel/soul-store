@@ -28,6 +28,7 @@
 - `soulstore-core` 100 并发性能评估：`docs/issues/iss-002-soulstore-core-100-concurrency-performance-assessment-20260309.md`
 - OpenClaw 部署 SSH 连接池竞态问题：`docs/issues/iss-003-openclaw-deploy-ssh-pool-race-20260310.md`
 - OpenClaw 飞书渠道启动期 OOM 问题：`docs/issues/iss-011-openclaw-feishu-gateway-oom-on-startup-20260315.md`
+- OpenClaw 钉钉渠道插件安装与本地 Gateway 桥接问题：`docs/issues/iss-012-openclaw-dingtalk-channel-gateway-bridge-20260315.md`
 - 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
 - MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
 - 产品路线图：`docs/pmm/product-roadmap-20260307.md`
