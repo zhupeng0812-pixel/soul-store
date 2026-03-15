@@ -161,8 +161,9 @@ async function handleSaveDraft(draft: RouteDraft) {
       message.success(`已发布 ${draft.modelFullName}`)
     }
     await loadData()
-  } catch {
-    message.error('保存路由失败')
+  } catch (error: any) {
+    const detail = error?.response?.data?.detail
+    message.error(detail ? `保存路由失败：${detail}` : '保存路由失败')
   } finally {
     draft.saving = false
   }

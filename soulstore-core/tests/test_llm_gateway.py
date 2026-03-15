@@ -201,6 +201,38 @@ async def test_llm_gateway_stream_records_usage(
 
 
 @pytest.mark.asyncio
+async def test_llm_model_route_can_be_disabled(
+    client_with_auth: AsyncClient,
+):
+    models_response = await client_with_auth.get("/api/v1/models")
+    assert models_response.status_code == 200, models_response.text
+    model_item = models_response.json()[0]
+    published_model = f"sec014-disable-{uuid.uuid4().hex[:6]}"
+
+    create_response = await client_with_auth.post(
+        "/api/v1/llm-model-routes",
+        json={
+            "model_id": model_item["id"],
+            "published_name": published_model,
+            "litellm_model": model_item["full_name"],
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+    route_id = create_response.json()["id"]
+
+    update_response = await client_with_auth.put(
+        f"/api/v1/llm-model-routes/{route_id}",
+        json={
+            "published_name": published_model,
+            "litellm_model": model_item["full_name"],
+            "enabled": False,
+        },
+    )
+    assert update_response.status_code == 200, update_response.text
+    assert update_response.json()["enabled"] is False
+
+
+@pytest.mark.asyncio
 async def test_openclaw_managed_key_requires_bound_instance(
     client: AsyncClient,
     client_with_auth: AsyncClient,

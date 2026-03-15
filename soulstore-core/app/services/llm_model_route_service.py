@@ -101,6 +101,7 @@ async def create_route(
     )
     db.add(route)
     await db.flush()
+    await db.refresh(route)
     return route
 
 
@@ -132,6 +133,7 @@ async def update_route(
     if data.config is not None:
         route.config = data.config
     await db.flush()
+    await db.refresh(route)
     return route
 
 

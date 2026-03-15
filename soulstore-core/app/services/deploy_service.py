@@ -1011,16 +1011,19 @@ def generate_openclaw_config(
             },
         }
 
-    gateway_mode = (instance.llm_access_mode or "gateway") == "gateway" and bool(llm_client_key_secret)
+    llm_access_mode = getattr(instance, "llm_access_mode", "gateway") or "gateway"
+    gateway_mode = llm_access_mode == "gateway" and bool(llm_client_key_secret)
     gateway_base_url = f"{_derive_core_url(core_bridge_ws_url).rstrip('/')}/api/v1/llm-gateway/v1"
+    owner_id = getattr(instance, "owner_id", None)
+    org_id = getattr(instance, "org_id", None)
     gateway_headers = {
         "X-SoulStore-Source-Type": "openclaw",
         "X-SoulStore-Instance-Id": str(instance.id),
     }
-    if instance.owner_id:
-        gateway_headers["X-SoulStore-Owner-Id"] = str(instance.owner_id)
-    if instance.org_id:
-        gateway_headers["X-SoulStore-Org-Id"] = str(instance.org_id)
+    if owner_id:
+        gateway_headers["X-SoulStore-Owner-Id"] = str(owner_id)
+    if org_id:
+        gateway_headers["X-SoulStore-Org-Id"] = str(org_id)
 
     if instance_models:
         # New multi-provider multi-model format

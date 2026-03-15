@@ -241,6 +241,32 @@ def test_instance_runtime_model_refs_keep_builtin_and_custom_google_distinct():
     ]
 
 
+def test_instance_runtime_model_refs_prefer_gateway_published_name():
+    provider = SimpleNamespace(
+        id=uuid4(),
+        name="deepseek",
+        is_builtin=False,
+    )
+    model = SimpleNamespace(
+        provider=provider,
+        model_id="deepseek-chat",
+    )
+    bindings = [
+        SimpleNamespace(
+            id=uuid4(),
+            model=model,
+            config={"gateway_published_name": "gateway/chat-default"},
+        )
+    ]
+
+    refs = derive_instance_runtime_model_refs(bindings)
+
+    assert len(refs) == 1
+    assert refs[0].provider_alias == "gateway"
+    assert refs[0].model_id == "chat-default"
+    assert refs[0].full_name == "gateway/chat-default"
+
+
 def test_generate_compose_uses_env_file_not_inline_env():
     instance_id = uuid4()
     ecs_id = uuid4()

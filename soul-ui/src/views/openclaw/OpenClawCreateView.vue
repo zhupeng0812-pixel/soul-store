@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NAlert,
@@ -28,6 +28,7 @@ import { listOpenClawImages } from '../../api/openclawImages'
 import { listEcs } from '../../api/ecs'
 import { listModels, setInstanceModels } from '../../api/models'
 import { listProviders } from '../../api/modelProviders'
+import { listLLMModelRoutes, type LLMModelRouteResponse } from '../../api/llmGateway'
 import type {
   EcsListResponse,
   InstanceModelItem,
@@ -51,6 +52,7 @@ const ecsOptions = ref<Array<{ label: string; value: string }>>([])
 const imageList = ref<OpenClawImageResponse[]>([])
 const catalogModels = ref<ModelResponse[]>([])
 const catalogProviders = ref<ModelProviderResponse[]>([])
+const gatewayRoutes = ref<LLMModelRouteResponse[]>([])
 const selectedSoul = ref<SoulListResponse | null>(null)
 const selectedSoulNameHint = ref('')
 
@@ -97,19 +99,47 @@ const selectedImageRefLabel = computed(() =>
   selectedImage.value?.source_type === 'registry' ? '镜像引用' : '加载后镜像名',
 )
 
+const enabledGatewayRoutes = computed(() =>
+  gatewayRoutes.value.filter((route) => route.enabled && !!route.model_id),
+)
+
+const gatewayRouteByModelId = computed(() => {
+  const map = new Map<string, LLMModelRouteResponse>()
+  for (const model of catalogModels.value) {
+    const matches = enabledGatewayRoutes.value.filter((route) => route.model_id === model.id)
+    if (!matches.length) continue
+    const preferred = matches.find((route) => route.published_name === model.full_name) || matches[0]
+    if (preferred) {
+      map.set(model.id, preferred)
+    }
+  }
+  return map
+})
+
+const visibleCatalogModels = computed(() => {
+  const enabledModels = catalogModels.value.filter((model) => model.enabled)
+  if (!gatewayMode.value) {
+    return enabledModels
+  }
+  return enabledModels.filter((model) => gatewayRouteByModelId.value.has(model.id))
+})
+
 const modelsByProvider = computed(() => {
   const map = new Map<string, ModelResponse[]>()
   for (const p of catalogProviders.value) {
     map.set(p.id, [])
   }
-  for (const m of catalogModels.value) {
-    if (!m.enabled) continue
+  for (const m of visibleCatalogModels.value) {
     const list = map.get(m.provider_id)
     if (list) list.push(m)
     else map.set(m.provider_id, [m])
   }
   return map
 })
+
+const visibleProviders = computed(() =>
+  catalogProviders.value.filter((provider) => (modelsByProvider.value.get(provider.id) || []).length > 0),
+)
 
 interface ProviderPreset {
   id: string
@@ -163,7 +193,8 @@ const providerPresets: ProviderPreset[] = [
   },
 ]
 
-const hasCatalogModels = computed(() => catalogModels.value.some((m) => m.enabled))
+const showCatalogModels = computed(() => gatewayMode.value || visibleCatalogModels.value.length > 0)
+const hasVisibleCatalogModels = computed(() => visibleCatalogModels.value.length > 0)
 const selectedModelIds = ref<string[]>([])
 const defaultModelId = ref<string>('')
 const modelApiKeys = ref<Record<string, string>>({})
@@ -195,7 +226,8 @@ const providerRadioOptions = computed(() => [
 
 const basicValid = computed(() => form.name.trim() && form.ecs_id && form.image_id)
 const modelValid = computed(() => {
-  if (hasCatalogModels.value) {
+  if (showCatalogModels.value) {
+    if (!hasVisibleCatalogModels.value) return false
     return selectedModelIds.value.length > 0 && !!defaultModelId.value
   }
   if (!form.model_id) return false
@@ -215,8 +247,8 @@ const basicSummary = computed(() => {
 })
 
 const modelSummary = computed(() => {
-  if (hasCatalogModels.value) {
-    const defaultName = getModelById(defaultModelId.value)?.display_name || '未选默认模型'
+  if (showCatalogModels.value) {
+    const defaultName = getSelectedModelLabel(defaultModelId.value) || '未选默认模型'
     return `${selectedModelIds.value.length} 个模型 · 默认 ${defaultName}`
   }
   return resolvedModelName.value || '未配置模型'
@@ -244,10 +276,32 @@ function getModelById(id: string): ModelResponse | undefined {
   return catalogModels.value.find((m) => m.id === id)
 }
 
+function getGatewayRoute(modelId: string): LLMModelRouteResponse | undefined {
+  return gatewayRouteByModelId.value.get(modelId)
+}
+
+function getSelectedModelLabel(modelId: string): string {
+  const model = getModelById(modelId)
+  const route = getGatewayRoute(modelId)
+  if (gatewayMode.value && route) {
+    return route.published_name
+  }
+  if (!model) return modelId || '—'
+  return `${model.display_name} (${model.model_id})`
+}
+
+function getSelectedModelSubtitle(modelId: string): string {
+  const model = getModelById(modelId)
+  if (!model) return ''
+  if (gatewayMode.value) {
+    return `${model.display_name} · ${model.full_name}`
+  }
+  return model.full_name
+}
+
 function getDefaultModelDisplayName(): string {
-  if (hasCatalogModels.value) {
-    const m = getModelById(defaultModelId.value)
-    return m ? `${m.display_name} (${m.model_id})` : '—'
+  if (showCatalogModels.value) {
+    return getSelectedModelLabel(defaultModelId.value) || '—'
   }
   return resolvedModelName.value || '—'
 }
@@ -275,6 +329,21 @@ const fallbackIds = computed(() =>
   selectedModelIds.value.filter((id) => id !== defaultModelId.value),
 )
 
+const visibleModelIds = computed(() => visibleCatalogModels.value.map((model) => model.id))
+
+watch(visibleModelIds, (ids) => {
+  const allowed = new Set(ids)
+  const nextSelected = selectedModelIds.value.filter((id) => allowed.has(id))
+  if (nextSelected.length !== selectedModelIds.value.length) {
+    selectedModelIds.value = nextSelected
+  }
+  if (defaultModelId.value && !allowed.has(defaultModelId.value)) {
+    defaultModelId.value = nextSelected[0] || ''
+  } else if (!defaultModelId.value && nextSelected.length > 0) {
+    defaultModelId.value = nextSelected[0] || ''
+  }
+}, { immediate: true })
+
 function moveSelectedModel(index: number, direction: 'up' | 'down') {
   // Operate on fallback list, then rebuild selectedModelIds keeping default first
   const list = [...fallbackIds.value]
@@ -300,12 +369,13 @@ async function handleCreate(deploy: boolean) {
     let modelName = ''
     let apiKey: string | undefined
 
-    if (hasCatalogModels.value) {
+    if (showCatalogModels.value) {
       const defaultModel = getModelById(defaultModelId.value)
       if (defaultModel) {
         const provider = catalogProviders.value.find((p) => p.id === defaultModel.provider_id)
-        modelProvider = provider?.name || ''
-        modelName = defaultModel.full_name || `${provider?.name || ''}/${defaultModel.model_id}`
+        const route = gatewayMode.value ? getGatewayRoute(defaultModel.id) : undefined
+        modelProvider = route?.provider_name_snapshot || provider?.name || ''
+        modelName = route?.published_name || defaultModel.full_name || `${provider?.name || ''}/${defaultModel.model_id}`
         apiKey = directMode.value ? (modelApiKeys.value[defaultModelId.value] || undefined) : undefined
       }
     } else {
@@ -325,7 +395,7 @@ async function handleCreate(deploy: boolean) {
       api_key: apiKey,
     })
 
-    if (hasCatalogModels.value && selectedModelIds.value.length > 0) {
+    if (showCatalogModels.value && selectedModelIds.value.length > 0) {
       try {
         const items: InstanceModelItem[] = selectedModelIds.value.map((mid) => ({
           model_id: mid,
@@ -382,21 +452,23 @@ onMounted(async () => {
   }
 
   try {
-    const [ecsData, modelData, providerData, imageData] = await Promise.all([
+    const [ecsData, modelData, providerData, imageData, routeData] = await Promise.all([
       listEcs(),
       listModels({ enabled: true }).catch(() => [] as ModelResponse[]),
       listProviders({ enabled: true }).catch(() => [] as ModelProviderResponse[]),
       listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
+      listLLMModelRoutes().catch(() => [] as LLMModelRouteResponse[]),
     ])
     ecsList.value = ecsData
     catalogModels.value = modelData
     catalogProviders.value = providerData
     imageList.value = imageData
+    gatewayRoutes.value = routeData
     ecsOptions.value = ecsData.map((e) => ({ label: `${e.name} (${e.region || '—'})`, value: e.id }))
     const defaultImage = imageData.find((image) => image.is_builtin) || imageData[0]
     form.image_id = defaultImage?.id || ''
 
-    if (!hasCatalogModels.value) {
+    if (!showCatalogModels.value) {
       const preset = providerPresets.find((p) => p.id === form.provider_mode)
       form.model_id = preset?.models[0]?.id || ''
     }
@@ -499,19 +571,22 @@ onMounted(async () => {
             </NForm>
 
             <NAlert v-if="gatewayMode" type="success" class="mb-4">
-              当前实例默认通过 SoulStore Gateway 调用模型，正式 usage、配额和审计都从网关账本统一统计。
+              当前实例默认通过 SoulStore Gateway 调用模型，只展示“模型发布配置”中已启用的发布模型；正式 usage、配额和审计都从网关账本统一统计。
             </NAlert>
             <NAlert v-else type="warning" class="mb-4">
               直连模式只作为兼容路径保留。此模式下实例会直接持有 provider key，平台治理能力会下降。
             </NAlert>
 
-            <template v-if="hasCatalogModels">
+            <template v-if="showCatalogModels">
               <p class="mb-3 text-sm text-slate-500">
-                从模型目录中选择实例可用的模型，并指定默认模型。
+                {{ gatewayMode ? '从已发布且启用的网关模型中选择实例可用模型，并指定默认模型。' : '从模型目录中选择实例可用的模型，并指定默认模型。' }}
               </p>
-              <NCollapse :default-expanded-names="catalogProviders.map((p) => p.id)">
+              <div v-if="gatewayMode && !hasVisibleCatalogModels" class="rounded border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-700">
+                当前没有可供 OpenClaw 使用的已发布模型。请先到 `/settings/llm-gateway` 启用至少一个模型路由。
+              </div>
+              <NCollapse v-else :default-expanded-names="visibleProviders.map((p) => p.id)">
                 <NCollapseItem
-                  v-for="prov in catalogProviders"
+                  v-for="prov in visibleProviders"
                   :key="prov.id"
                   :name="prov.id"
                 >
@@ -538,12 +613,17 @@ onMounted(async () => {
                       />
                       <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-2">
-                          <span class="text-sm font-medium">{{ m.display_name }}</span>
+                          <span class="text-sm font-medium">
+                            {{ gatewayMode ? (getGatewayRoute(m.id)?.published_name || m.display_name) : m.display_name }}
+                          </span>
+                          <NTag v-if="gatewayMode" size="small" type="success" :bordered="false">published</NTag>
                           <code class="rounded bg-slate-100 px-1 text-xs">{{ m.model_id }}</code>
                           <NTag v-if="m.reasoning" size="small" type="warning" :bordered="false">reasoning</NTag>
                           <NTag v-if="m.input_modalities.includes('image')" size="small" type="info" :bordered="false">vision</NTag>
                         </div>
-                        <div v-if="m.description" class="truncate text-xs text-slate-400">{{ m.description }}</div>
+                        <div class="truncate text-xs text-slate-400">
+                          {{ gatewayMode ? `${m.display_name} · ${m.full_name}` : (m.description || m.full_name) }}
+                        </div>
                       </div>
                       <div class="flex shrink-0 items-center gap-2">
                         <NRadioGroup
@@ -621,8 +701,8 @@ onMounted(async () => {
                       </NButton>
                     </div>
                     <NTag size="small">备选 {{ idx + 1 }}</NTag>
-                    <span class="text-sm">{{ getModelById(fid)?.display_name || fid }}</span>
-                    <span class="text-xs text-slate-400">{{ getModelById(fid)?.full_name }}</span>
+                    <span class="text-sm">{{ getSelectedModelLabel(fid) }}</span>
+                    <span class="text-xs text-slate-400">{{ getSelectedModelSubtitle(fid) }}</span>
                   </div>
                 </div>
               </div>
@@ -735,7 +815,7 @@ onMounted(async () => {
                   {{ gatewayMode ? '平台网关' : '直连 Provider' }}
                 </NTag>
               </NDescriptionsItem>
-              <template v-if="hasCatalogModels">
+              <template v-if="showCatalogModels">
                 <NDescriptionsItem label="默认模型">
                   <NTag size="small" type="primary">{{ getDefaultModelDisplayName() }}</NTag>
                 </NDescriptionsItem>

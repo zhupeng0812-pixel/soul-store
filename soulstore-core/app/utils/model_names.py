@@ -41,6 +41,20 @@ class InstanceRuntimeModelRef:
     full_name: str
 
 
+def _derive_gateway_published_ref(binding: Any) -> tuple[str, str] | None:
+    config = getattr(binding, "config", None)
+    if not isinstance(config, dict):
+        return None
+    published_name = str(config.get("gateway_published_name") or "").strip()
+    if not published_name or "/" not in published_name:
+        return None
+    provider_part, model_part = published_name.split("/", 1)
+    provider_alias = _sanitize_provider_key(provider_part)
+    if not provider_alias or not model_part:
+        return None
+    return provider_alias, model_part
+
+
 def derive_openclaw_model_ref(
     provider_name: str | None,
     model_id: str | None,
@@ -80,6 +94,22 @@ def derive_instance_runtime_model_refs(
         model = getattr(binding, "model", None)
         provider = getattr(model, "provider", None)
         if not model or not provider:
+            continue
+
+        gateway_ref = _derive_gateway_published_ref(binding)
+        if gateway_ref is not None:
+            provider_alias, model_id = gateway_ref
+            provider_lookup_key = ("gateway", provider_alias)
+            provider_aliases[provider_lookup_key] = provider_alias
+            used_aliases.add(provider_alias)
+            refs.append(
+                InstanceRuntimeModelRef(
+                    binding=binding,
+                    provider_alias=provider_alias,
+                    model_id=model_id,
+                    full_name=f"{provider_alias}/{model_id}",
+                )
+            )
             continue
 
         model_ref = derive_openclaw_model_ref(
