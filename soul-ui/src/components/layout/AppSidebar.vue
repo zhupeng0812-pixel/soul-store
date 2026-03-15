@@ -84,6 +84,7 @@ const iconMap: Record<string, string> = {
   orgs: '🏢',            // 组织与部门 — 楼宇
   roles: '🎭',           // 角色 — 面具/权限
   apikeys: '🔑',         // API Key — 钥匙
+  'client-releases': '📦', // 客户端发布 — 安装包
 
   // 其他
   monitoring: '📈',
@@ -222,6 +223,7 @@ const menuOptions = computed(() => {
         { label: '组织与部门', key: 'orgs', path: '/settings/orgs', icon: renderIcon('orgs') },
         { label: '角色', key: 'roles', path: '/settings/roles', icon: renderIcon('roles') },
         { label: 'API Key', key: 'apikeys', path: '/settings/apikeys', icon: renderIcon('apikeys') },
+        { label: '客户端发布', key: 'client-releases', path: '/settings/client-releases', icon: renderIcon('client-releases') },
       ],
     })
   }
@@ -254,6 +256,7 @@ const keyToPath: Record<string, string> = {
   orgs: '/settings/orgs',
   roles: '/settings/roles',
   apikeys: '/settings/apikeys',
+  'client-releases': '/settings/client-releases',
   'model-providers': '/settings/model-providers',
   'llm-gateway': '/settings/llm-gateway',
   'openclaw-images': '/openclaw/images',
@@ -292,6 +295,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/settings/orgs')) return 'orgs'
   if (path.startsWith('/settings/roles')) return 'roles'
   if (path.startsWith('/settings/apikeys')) return 'apikeys'
+  if (path.startsWith('/settings/client-releases')) return 'client-releases'
   return 'dashboard'
 })
 

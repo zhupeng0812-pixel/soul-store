@@ -31,6 +31,8 @@ from app.models.token_usage import TokenUsage
 from app.models.org_dingtalk_config import OrgDingtalkConfig
 from app.models.dingtalk_sync_job import DingtalkSyncJob
 from app.models.dingtalk_desktop_login import DingtalkDesktopLogin
+from app.models.client_release import ClientRelease
+from app.models.client_release_asset import ClientReleaseAsset
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

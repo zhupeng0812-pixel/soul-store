@@ -81,6 +81,7 @@ const routes = [
       { path: 'settings/roles', name: 'RoleList', component: () => import('../views/settings/RoleListView.vue'), meta: { title: '角色权限', adminOnly: true } },
       { path: 'settings/apikeys', name: 'ApiKeys', component: () => import('../views/settings/ApiKeyListView.vue'), meta: { title: 'API Key' } },
       { path: 'settings/llm-gateway', name: 'LlmGatewaySettings', component: () => import('../views/settings/LlmGatewaySettingsView.vue'), meta: { title: 'LLM Gateway', adminOnly: true } },
+      { path: 'settings/client-releases', name: 'ClientReleases', component: () => import('../views/settings/ClientReleaseListView.vue'), meta: { title: '客户端发布', adminOnly: true } },
       { path: 'settings/openclaw-images', redirect: { name: 'OpenClawImages' } },
       { path: 'profile', name: 'Profile', component: () => import('../views/ProfileView.vue'), meta: { title: '个人设置' } },
       { path: 'skills', name: 'SkillList', component: () => import('../views/skills/SkillList.vue'), meta: { title: '技能库' } },
