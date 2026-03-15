@@ -10,6 +10,7 @@ import {
   Modal,
   Pressable,
   StyleSheet,
+  Keyboard,
   KeyboardAvoidingView,
   Dimensions,
   Platform,
@@ -35,7 +36,7 @@ import {
   deleteChatSession,
   updateChatSessionTitle,
 } from '../api/chat';
-import { getFileDownloadUrl, listShellFiles, uploadShellFile } from '../api/files';
+import { getFileDownloadUrl, uploadShellFile } from '../api/files';
 import { getOpenClawInstance, getShell } from '../api/shells';
 import dayjs from 'dayjs';
 
@@ -105,15 +106,6 @@ function formatFileSize(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
-}
-
-function sortEntries(entries = []) {
-  return [...entries].sort((a, b) => {
-    if (a.is_dir === b.is_dir) {
-      return a.name.localeCompare(b.name, 'zh-Hans-CN');
-    }
-    return a.is_dir ? -1 : 1;
-  });
 }
 
 function hasMarkdownSyntax(content = '') {
@@ -496,17 +488,13 @@ export default function ChatScreen() {
   const [renameSessionTarget, setRenameSessionTarget] = useState(null);
   const [renameSessionTitle, setRenameSessionTitle] = useState('');
   const [isRenamingSession, setIsRenamingSession] = useState(false);
-  const [isFilesDrawerVisible, setIsFilesDrawerVisible] = useState(false);
-  const [drawerPath, setDrawerPath] = useState('');
-  const [drawerFiles, setDrawerFiles] = useState([]);
-  const [isDrawerLoading, setIsDrawerLoading] = useState(false);
-  const [drawerError, setDrawerError] = useState(null);
   const [pendingAttachments, setPendingAttachments] = useState([]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [imagePreview, setImagePreview] = useState(null);
   const [isAttachmentMenuVisible, setIsAttachmentMenuVisible] = useState(false);
   const [composerHeight, setComposerHeight] = useState(88);
   const [composerInputHeight, setComposerInputHeight] = useState(COMPOSER_MIN_INPUT_HEIGHT);
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
   const [isMessageListLoading, setIsMessageListLoading] = useState(true);
   
   const flatListRef = useRef(null);
@@ -523,7 +511,6 @@ export default function ChatScreen() {
   const isUserDraggingRef = useRef(false);
   const drawerWidth = Math.min(Dimensions.get('window').width * 0.82, 360);
   const sessionDrawerTranslateX = useRef(new Animated.Value(-drawerWidth)).current;
-  const drawerTranslateX = useRef(new Animated.Value(drawerWidth)).current;
   messageCountRef.current = messages.length;
   messagesRef.current = messages;
   sessionsRef.current = sessions;
@@ -659,22 +646,6 @@ export default function ChatScreen() {
     }
   }, []);
 
-  const loadDrawerFiles = useCallback(async (path = drawerPath) => {
-    setIsDrawerLoading(true);
-    setDrawerError(null);
-
-    try {
-      const data = await listShellFiles(shellId, path);
-      setDrawerPath(path);
-      setDrawerFiles(sortEntries(data.entries || []));
-    } catch (error) {
-      console.log('Load drawer files error:', error);
-      setDrawerError(error.message || '加载文件失败');
-    } finally {
-      setIsDrawerLoading(false);
-    }
-  }, [drawerPath, shellId]);
-
   const resetChatViewport = useCallback(() => {
     hasInitialScrollRef.current = false;
     autoScrollEnabledRef.current = true;
@@ -713,57 +684,20 @@ export default function ChatScreen() {
     setRenameSessionTitle(targetSession?.title || getSessionTitle(targetSession));
   }, []);
 
-  const closeFilesDrawer = useCallback(() => {
-    Animated.timing(drawerTranslateX, {
-      toValue: drawerWidth,
-      duration: 180,
-      useNativeDriver: true,
-    }).start(() => {
-      setIsFilesDrawerVisible(false);
-    });
-  }, [drawerTranslateX, drawerWidth]);
+  const openFileBrowser = useCallback(() => {
+    const params = {
+      shellId,
+      shellName,
+      initialPath: '',
+    };
 
-  const dismissFilesDrawerImmediately = useCallback(() => {
-    drawerTranslateX.stopAnimation();
-    drawerTranslateX.setValue(drawerWidth);
-    setIsFilesDrawerVisible(false);
-  }, [drawerTranslateX, drawerWidth]);
-
-  const openFilesDrawer = useCallback(() => {
-    setIsFilesDrawerVisible(true);
-    drawerTranslateX.setValue(drawerWidth);
-    Animated.timing(drawerTranslateX, {
-      toValue: 0,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-    loadDrawerFiles(drawerPath);
-  }, [drawerPath, drawerTranslateX, drawerWidth, loadDrawerFiles]);
-
-  const handleDrawerItemPress = useCallback((item) => {
-    const itemPath = drawerPath ? `${drawerPath}/${item.name}` : (item.path || item.name);
-
-    if (item.is_dir) {
-      loadDrawerFiles(itemPath);
+    if (typeof navigation.push === 'function') {
+      navigation.push('FileBrowser', params);
       return;
     }
 
-    dismissFilesDrawerImmediately();
-    navigation.navigate('FileViewer', {
-      shellId,
-      filePath: itemPath,
-      fileName: item.name,
-      fileSize: item.size,
-    });
-  }, [dismissFilesDrawerImmediately, drawerPath, loadDrawerFiles, navigation, shellId]);
-
-  const handleDrawerBack = useCallback(() => {
-    if (!drawerPath) return;
-
-    const parts = drawerPath.split('/');
-    parts.pop();
-    loadDrawerFiles(parts.join('/'));
-  }, [drawerPath, loadDrawerFiles]);
+    navigation.navigate('FileBrowser', params);
+  }, [navigation, shellId, shellName]);
 
   const handleGoBack = useCallback(() => {
     if (navigation.canGoBack()) {
@@ -1413,12 +1347,19 @@ export default function ChatScreen() {
       return;
     }
 
-    navigation.navigate('FileViewer', {
+    const params = {
       shellId,
       filePath: attachment.path,
       fileName: attachment.name,
       fileSize: attachment.size,
-    });
+    };
+
+    if (typeof navigation.push === 'function') {
+      navigation.push('FileViewer', params);
+      return;
+    }
+
+    navigation.navigate('FileViewer', params);
   }, [navigation, shellId]);
 
   // 发送消息
@@ -1567,29 +1508,50 @@ export default function ChatScreen() {
     hasInitialScrollRef.current = true;
   }, [isStreaming, messages.length, scrollToBottom]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+
+    const syncViewportAfterKeyboard = () => {
+      if (!hasInitialScrollRef.current || autoScrollEnabledRef.current) {
+        InteractionManager.runAfterInteractions(() => {
+          scrollToBottom(false);
+        });
+      }
+    };
+
+    const handleKeyboardDidShow = (event) => {
+      const keyboardHeight = Math.max(
+        0,
+        Math.round((event?.endCoordinates?.height || 0) - insets.bottom)
+      );
+      setAndroidKeyboardHeight(keyboardHeight);
+      syncViewportAfterKeyboard();
+    };
+
+    const handleKeyboardDidHide = () => {
+      setAndroidKeyboardHeight(0);
+      syncViewportAfterKeyboard();
+    };
+
+    const showSubscription = Keyboard.addListener('keyboardDidShow', handleKeyboardDidShow);
+    const hideSubscription = Keyboard.addListener('keyboardDidHide', handleKeyboardDidHide);
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [insets.bottom, scrollToBottom]);
+
   const styles = createStyles(theme);
   const headerStatus = getHeaderStatus(shell, shellType);
   const currentSession = sessions.find((session) => session.session_key === sessionKey) || null;
   const currentSessionTitle = getSessionTitle(currentSession);
   const filteredSessions = sessions.filter((session) => matchesSessionQuery(session, sessionSearchQuery));
-  const renderDrawerFileItem = ({ item }) => (
-    <TouchableOpacity
-      style={styles.drawerFileItem}
-      onPress={() => handleDrawerItemPress(item)}
-      activeOpacity={0.7}
-    >
-      <Text style={styles.drawerFileIcon}>{getFileIcon(item.name, item.is_dir)}</Text>
-      <View style={styles.drawerFileInfo}>
-        <Text style={styles.drawerFileName} numberOfLines={1}>
-          {item.name}
-        </Text>
-        <Text style={styles.drawerFileMeta}>
-          {item.is_dir ? '文件夹' : formatFileSize(item.size)}
-        </Text>
-      </View>
-      <Text style={styles.drawerFileArrow}>›</Text>
-    </TouchableOpacity>
-  );
+  const androidKeyboardOffset = Platform.OS === 'android'
+    ? androidKeyboardHeight
+    : 0;
 
   const renderPendingAttachment = (attachment, index) => (
     <View
@@ -1748,7 +1710,10 @@ export default function ChatScreen() {
     <View
       style={[
         styles.inputShell,
-        { paddingBottom: Math.max(insets.bottom, theme.spacing.sm) },
+        {
+          paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
+          marginBottom: androidKeyboardOffset,
+        },
       ]}
       onLayout={(event) => {
         setComposerHeight(event.nativeEvent.layout.height);
@@ -2022,97 +1987,10 @@ export default function ChatScreen() {
     </Modal>
   );
 
-  const renderFilesDrawer = () => (
-    <Modal
-      transparent
-      visible={isFilesDrawerVisible}
-      animationType="none"
-      onRequestClose={closeFilesDrawer}
-    >
-      <View style={styles.drawerModal}>
-        <Pressable style={styles.drawerOverlay} onPress={closeFilesDrawer} />
-        <Animated.View
-          style={[
-            styles.drawerPanel,
-            {
-              width: drawerWidth,
-              backgroundColor: theme.colors.surface,
-              borderLeftColor: theme.colors.border,
-              transform: [{ translateX: drawerTranslateX }],
-            },
-          ]}
-        >
-          <SafeAreaView edges={['top']} style={styles.drawerSafeArea}>
-            <View style={styles.drawerHeader}>
-              <View style={styles.drawerHeaderText}>
-                <Text style={styles.drawerTitle}>实例文件</Text>
-                <Text style={styles.drawerPath} numberOfLines={2}>
-                  {drawerPath || '根目录'}
-                </Text>
-              </View>
-              <IconButton
-                icon="✕"
-                onPress={closeFilesDrawer}
-                theme={theme}
-                size={32}
-                iconStyle={styles.drawerCloseIcon}
-              />
-            </View>
-
-            <View style={styles.drawerToolbar}>
-              <PillButton
-                label="根目录"
-                onPress={() => loadDrawerFiles('')}
-                theme={theme}
-                size="sm"
-              />
-              <PillButton
-                label="上级"
-                onPress={handleDrawerBack}
-                disabled={!drawerPath}
-                theme={theme}
-                size="sm"
-              />
-            </View>
-
-            {isDrawerLoading ? (
-              <View style={styles.drawerLoading}>
-                <ActivityIndicator size="large" color={theme.colors.primary} />
-                <Text style={styles.drawerLoadingText}>加载文件中...</Text>
-              </View>
-            ) : drawerError ? (
-              <View style={styles.drawerError}>
-                <Text style={styles.drawerErrorText}>{drawerError}</Text>
-                <PillButton
-                  label="重试"
-                  onPress={() => loadDrawerFiles(drawerPath)}
-                  theme={theme}
-                  variant="primary"
-                />
-              </View>
-            ) : (
-              <FlatList
-                data={drawerFiles}
-                keyExtractor={(item) => String(item.path)}
-                renderItem={renderDrawerFileItem}
-                contentContainerStyle={styles.drawerListContent}
-                ListEmptyComponent={
-                  <View style={styles.drawerEmpty}>
-                    <Text style={styles.drawerEmptyIcon}>📂</Text>
-                    <Text style={styles.drawerEmptyText}>当前目录为空</Text>
-                  </View>
-                }
-              />
-            )}
-          </SafeAreaView>
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      enabled={Platform.OS === 'ios'}
       style={styles.container}
       keyboardVerticalOffset={0}
     >
@@ -2152,7 +2030,7 @@ export default function ChatScreen() {
             <View style={styles.headerActions}>
               <IconButton
                 icon="📁"
-                onPress={openFilesDrawer}
+                onPress={openFileBrowser}
                 theme={theme}
                 variant="ghost"
                 style={styles.headerActionButton}
@@ -2224,7 +2102,6 @@ export default function ChatScreen() {
 
       {renderSessionDrawer()}
       {renderRenameSessionModal()}
-      {renderFilesDrawer()}
       {renderImagePreview()}
     </KeyboardAvoidingView>
   );
