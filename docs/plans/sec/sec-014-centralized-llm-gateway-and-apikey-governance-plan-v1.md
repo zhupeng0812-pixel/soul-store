@@ -13,6 +13,7 @@ related_docs:
   - docs/plans/sec/sec-008-token-diagnostics-collection-plan-v1.md
   - docs/plans/sec/sec-008-bridge-llm-hook-technical-note.md
   - docs/plans/sec/sec-014-litellm-sdk-integration-technical-note-v1.md
+  - docs/plans/sec/sec-014-gateway-request-lifecycle-technical-note-v1.md
   - docs/plans/sec/sec-014-multimodal-gateway-capability-assessment-v1.md
   - docs/plans/sec/sec-014-image-understanding-gateway-design-v1.md
   - docs/helps/openclaw-model-protocol-reference.md
@@ -230,6 +231,8 @@ related_docs:
 4. `实时语音 / Live API` 不纳入 `sec-014` 第一批承诺范围。
 
 图片理解专项设计见 [docs/plans/sec/sec-014-image-understanding-gateway-design-v1.md](docs/plans/sec/sec-014-image-understanding-gateway-design-v1.md)。
+
+平台网关请求的实际代码链路、请求账本与 `OpenClaw -> Core Gateway -> LiteLLM` 关系，见 [docs/plans/sec/sec-014-gateway-request-lifecycle-technical-note-v1.md](docs/plans/sec/sec-014-gateway-request-lifecycle-technical-note-v1.md)。
 
 ## 6. Soul UI 模块与交互设计
 
