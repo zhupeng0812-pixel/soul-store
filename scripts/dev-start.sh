@@ -36,7 +36,15 @@ uv run alembic upgrade head
 echo "==> 5. 初始化种子数据（superadmin + 内置模板）..."
 PYTHONIOENCODING=utf-8 uv run python -m seeds.seed 2>/dev/null || true
 
-echo "==> 6. 启动 API 服务 (http://127.0.0.1:8000)..."
+echo "==> 6. 清理旧 API 进程..."
+existing_pids="$(lsof -tiTCP:8000 -sTCP:LISTEN 2>/dev/null || true)"
+if [ -n "$existing_pids" ]; then
+  echo "    关闭旧的 8000 监听进程: $existing_pids"
+  kill $existing_pids 2>/dev/null || true
+  sleep 1
+fi
+
+echo "==> 7. 启动 API 服务 (http://127.0.0.1:8000)..."
 echo "    接口文档: http://127.0.0.1:8000/docs"
 echo "    默认账号: admin / admin123"
 echo ""
