@@ -89,6 +89,7 @@ class OpenClawInstanceCreate(BaseModel):
     soul_id: uuid.UUID | None = None
     org_id: uuid.UUID | None = None
     image_id: uuid.UUID | None = None
+    llm_access_mode: Literal["gateway", "direct"] = "gateway"
 
     # AI 模型配置
     model_provider: str = "anthropic"
@@ -108,6 +109,7 @@ class OpenClawInstanceUpdate(BaseModel):
     name: str | None = None
     soul_id: uuid.UUID | None = None
     image_id: uuid.UUID | None = None
+    llm_access_mode: Literal["gateway", "direct"] | None = None
     model_provider: str | None = None
     model_name: str | None = None
     api_key: str | None = None
@@ -123,6 +125,10 @@ class OpenClawInstanceResponse(ShellResponse):
     image_name: str | None = None
     image_source_type: str | None = None
     image_ref: str | None = None
+    llm_access_mode: str = "gateway"
+    llm_client_key_id: uuid.UUID | None = None
+    llm_last_synced_at: datetime | None = None
+    llm_sync_error: str | None = None
     model_provider: str | None = None
     model_name: str | None = None
     deploy_status: str = "pending"
@@ -137,6 +143,8 @@ class OpenClawInstanceListResponse(ShellListResponse):
     image_name: str | None = None
     image_source_type: str | None = None
     image_ref: str | None = None
+    llm_access_mode: str = "gateway"
+    llm_client_key_id: uuid.UUID | None = None
     deploy_status: str = "pending"
     bridge_connected: bool = False
     model_provider: str | None = None

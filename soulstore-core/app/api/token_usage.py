@@ -8,15 +8,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user, require_admin_user
-from app.config import settings
 from app.db.database import get_db
-from app.models.token_usage import OpenClawSessionTokenSnapshot, TokenUsage, UserTokenQuota
+from app.models.token_usage import TokenUsage, UserTokenQuota
 from app.models.user import User
 from app.services import token_governance_service as quota_svc
 
@@ -31,22 +30,13 @@ def _is_admin(user: User) -> bool:
     return user.type in {"superadmin", "admin"}
 
 
-async def _require_ingest_token(
-    x_ingest_token: str | None = Header(default=None, alias="X-Ingest-Token"),
-) -> None:
-    expected = settings.token_governance_ingest_token.strip()
-    if not expected or x_ingest_token != expected:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid ingest token",
-        )
-
-
 class TokenUsageRecord(BaseModel):
     id: uuid.UUID
     instance_id: Optional[uuid.UUID] = None
     user_id: Optional[uuid.UUID] = None
     org_id: Optional[uuid.UUID] = None
+    client_key_id: Optional[uuid.UUID] = None
+    gateway_request_id: Optional[uuid.UUID] = None
     session_key: Optional[str] = None
     run_id: Optional[str] = None
     source_request_id: Optional[str] = None
@@ -107,6 +97,14 @@ class TokenUsageByProvider(BaseModel):
 
 class TokenUsageByModel(BaseModel):
     model: str
+    total_tokens: int
+    prompt_tokens: int
+    completion_tokens: int
+    call_count: int
+
+
+class TokenUsageByClientKey(BaseModel):
+    client_key_id: uuid.UUID
     total_tokens: int
     prompt_tokens: int
     completion_tokens: int
@@ -241,6 +239,8 @@ async def record_token_usage(
     org_id: uuid.UUID | None = None,
     instance_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
+    client_key_id: uuid.UUID | None = None,
+    gateway_request_id: uuid.UUID | None = None,
     session_key: str | None = None,
     run_id: str | None = None,
     source_request_id: str | None = None,
@@ -263,6 +263,8 @@ async def record_token_usage(
         org_id=org_id,
         instance_id=instance_id,
         user_id=user_id,
+        client_key_id=client_key_id,
+        gateway_request_id=gateway_request_id,
         session_key=session_key,
         run_id=run_id,
         source_request_id=source_request_id,
@@ -309,7 +311,7 @@ async def list_my_usage(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin_user("monitor:read")),
+    current_user: User = Depends(get_current_user),
 ):
     q = select(TokenUsage).order_by(TokenUsage.created_at.desc())
     if not _is_admin(current_user):
@@ -557,6 +559,42 @@ async def summary_by_model(
     ]
 
 
+@router.get("/by-client-key", response_model=list[TokenUsageByClientKey])
+async def summary_by_client_key(
+    days: int = Query(7, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_user("monitor:read")),
+):
+    period_start = datetime.now(timezone.utc) - timedelta(days=days)
+    q = (
+        select(
+            TokenUsage.client_key_id,
+            func.sum(_charged_tokens_expr()).label("total_tokens"),
+            func.sum(TokenUsage.prompt_tokens).label("prompt_tokens"),
+            func.sum(TokenUsage.completion_tokens).label("completion_tokens"),
+            func.count(TokenUsage.id).label("call_count"),
+        )
+        .where(
+            TokenUsage.created_at >= period_start,
+            TokenUsage.record_status == "recorded",
+            TokenUsage.client_key_id.is_not(None),
+        )
+        .group_by(TokenUsage.client_key_id)
+        .order_by(func.sum(_charged_tokens_expr()).desc())
+    )
+    rows = (await db.execute(q)).all()
+    return [
+        TokenUsageByClientKey(
+            client_key_id=row.client_key_id,
+            total_tokens=int(row.total_tokens or 0),
+            prompt_tokens=int(row.prompt_tokens or 0),
+            completion_tokens=int(row.completion_tokens or 0),
+            call_count=int(row.call_count or 0),
+        )
+        for row in rows
+    ]
+
+
 @router.get("/quotas", response_model=list[UserQuotaListItemResponse])
 async def list_user_quotas(
     db: AsyncSession = Depends(get_db),
@@ -662,90 +700,32 @@ async def reconcile_sessions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin_user("quota:read")),
 ):
-    rows = await quota_svc.reconcile_latest_session_snapshots(
-        db,
-        instance_id=instance_id,
-        limit=limit,
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy reconciliation is disabled; official usage only comes from llm gateway",
     )
-    if only_mismatched:
-        rows = [item for item in rows if item["status"] != "balanced"]
-    return [ReconciliationResult(**item) for item in rows]
 
 
-@router.post("/ingest/openclaw/usage", response_model=IngestResult, dependencies=[Depends(_require_ingest_token)])
+@router.post("/ingest/openclaw/usage", response_model=IngestResult)
 async def ingest_openclaw_usage(
     body: OpenClawUsageIngestBatch,
     db: AsyncSession = Depends(get_db),
 ):
-    ingested = 0
-    deduped = 0
-    for item in body.events:
-        before = (
-            await db.execute(
-                select(TokenUsage).where(TokenUsage.source_event_id == item.event_id)
-            )
-        ).scalar_one_or_none()
-        await quota_svc.ingest_openclaw_usage_event(
-            db,
-            event_id=item.event_id,
-            instance_id=item.instance_id,
-            session_key=item.session_key,
-            session_id=item.session_id,
-            run_id=item.run_id,
-            provider=item.provider,
-            model=item.model,
-            prompt_tokens=item.prompt_tokens,
-            completion_tokens=item.completion_tokens,
-            total_tokens=item.total_tokens,
-            source_request_id=item.source_request_id,
-            trace_id=item.trace_id,
-            span_id=item.span_id,
-            cost_usd_snapshot=item.cost_usd_snapshot,
-            payload_json=item.payload_json,
-            observed_at=item.observed_at,
-        )
-        if before:
-            deduped += 1
-        else:
-            ingested += 1
-    return IngestResult(ingested=ingested, deduped=deduped)
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy OpenClaw usage ingest is disabled; use llm gateway ledger instead",
+    )
 
 
 @router.post(
     "/ingest/openclaw/session-snapshots",
     response_model=IngestResult,
-    dependencies=[Depends(_require_ingest_token)],
 )
 async def ingest_openclaw_session_snapshots(
     body: OpenClawSessionSnapshotIngestBatch,
     db: AsyncSession = Depends(get_db),
 ):
-    ingested = 0
-    deduped = 0
-    for item in body.snapshots:
-        existing = (
-            await db.execute(
-                select(OpenClawSessionTokenSnapshot).where(
-                    OpenClawSessionTokenSnapshot.snapshot_id == item.snapshot_id
-                )
-            )
-        ).scalar_one_or_none()
-        await quota_svc.ingest_openclaw_session_snapshot(
-            db,
-            snapshot_id=item.snapshot_id,
-            instance_id=item.instance_id,
-            session_key=item.session_key,
-            provider=item.provider,
-            model=item.model,
-            input_tokens=item.input_tokens,
-            output_tokens=item.output_tokens,
-            total_tokens=item.total_tokens,
-            context_tokens=item.context_tokens,
-            payload_json=item.payload_json,
-            observed_at=item.observed_at,
-        )
-        if existing:
-            deduped += 1
-        else:
-            ingested += 1
-    return IngestResult(ingested=ingested, deduped=deduped)
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy OpenClaw session snapshot ingest is disabled; use llm gateway ledger instead",
+    )

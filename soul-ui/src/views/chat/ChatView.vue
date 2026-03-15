@@ -32,7 +32,10 @@ import { getOpenClawInstance } from '../../api/openclaw'
 import type {
   ChatAttachment,
   ChatMessageResponse,
+  ChatReasoningEventPayload,
   ChatSessionResponse,
+  ChatStatusEventPayload,
+  ChatToolEventPayload,
   OpenClawInstanceResponse,
 } from '../../types'
 import { formatDate } from '../../utils/format'
@@ -75,12 +78,38 @@ const loading = ref(true)
 const scrollbarRef = ref<InstanceType<typeof NScrollbar> | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
 const inputRef = ref<InstanceType<typeof NInput> | null>(null)
+const chatViewportRef = ref<HTMLElement | null>(null)
 const waitingReply = ref(false)
 const streamingBubble = ref('')
 const sseReconnecting = ref(false)
 const isComposing = ref(false)
 const shareMode = ref(false)
 const selectedMessageIds = ref<string[]>([])
+const thinkingInput = ref('')
+const reasoningLevel = ref('')
+const verboseLevel = ref('')
+
+interface RuntimeToolEntry {
+  key: string
+  runId: string | null
+  toolCallId: string
+  toolName: string
+  phase: string
+  isError: boolean
+  argsSummary: string | null
+  resultSummary: string | null
+  startedAt: number | null
+  updatedAt: number | null
+  durationMs: number | null
+  expanded: boolean
+}
+
+const runtimeStatus = ref<ChatStatusEventPayload | null>(null)
+const runtimeTools = ref<RuntimeToolEntry[]>([])
+const runtimeReasoning = ref('')
+const runtimeReasoningPhase = ref<string | null>(null)
+const runtimePanelEnabled = ref(true)
+const runtimeViewportWidth = ref(0)
 
 // C11: 失败消息重试
 interface FailedMessage {
@@ -124,6 +153,8 @@ let chatContextToken = 0
 let skipNextSessionReloadKey: string | null = null
 let streamBuffer = ''
 let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
+let runtimeViewportObserver: ResizeObserver | null = null
+const RUNTIME_PANEL_MIN_WIDTH = 360
 
 const breadcrumbItems = computed(() => [
   isAdmin(auth.user)
@@ -145,12 +176,49 @@ const selectedMessages = computed(() =>
   messages.value.filter((msg) => selectedMessageIds.value.includes(msg.id)),
 )
 const shareSelectionCount = computed(() => selectedMessageIds.value.length)
+const runtimeTraceAvailable = computed(() =>
+  Boolean(runtimeStatus.value) || runtimeTools.value.length > 0 || runtimeReasoning.value.trim().length > 0,
+)
+const runtimeViewportHostWidth = computed(() => runtimeViewportWidth.value || windowWidth.value)
+const runtimePanelMode = computed<'side' | 'full'>(() =>
+  runtimeViewportHostWidth.value < RUNTIME_PANEL_MIN_WIDTH ? 'full' : 'side',
+)
+const runtimePanelVisible = computed(() =>
+  runtimeTraceAvailable.value && runtimePanelEnabled.value,
+)
+const runtimeStatusLabel = computed(() => {
+  const phase = runtimeStatus.value?.phase
+  switch (phase) {
+    case 'sent':
+      return '已发送'
+    case 'start':
+      return '正在思考'
+    case 'tool':
+      return '工具处理中'
+    case 'answering':
+      return '答案输出中'
+    case 'end':
+      return '运行结束'
+    case 'error':
+      return '运行失败'
+    default:
+      return phase ? `状态: ${phase}` : ''
+  }
+})
+const runtimeReasoningLabel = computed(() =>
+  runtimeReasoningPhase.value === 'final' ? '显式思考输出' : '显式思考流',
+)
 const streamStatusText = computed(() => {
   if (sseReconnecting.value) return '重连中…'
   if (streamingBubble.value) return '正在回复…'
+  if (runtimeStatusLabel.value) return runtimeStatusLabel.value
   if (waitingReply.value) return '等待回复…'
   return ''
 })
+
+function syncRuntimeViewportWidth() {
+  runtimeViewportWidth.value = chatViewportRef.value?.clientWidth ?? 0
+}
 
 // ===== Markdown 渲染（C5 代码复制 + C12 用户消息也渲染） =====
 function renderMarkdown(content: string): string {
@@ -169,6 +237,59 @@ function renderMarkdown(content: string): string {
 // C12: 用户消息是否包含 Markdown（代码块或链接等）
 function hasMarkdownSyntax(text: string): boolean {
   return /```|`[^`]+`|\[.+\]\(.+\)|^#{1,6}\s|^\*\*|^\- /m.test(text)
+}
+
+function appendUniqueText(base: string, nextChunk: string): string {
+  if (!nextChunk) return base
+  if (!base) return nextChunk
+  if (base.endsWith(nextChunk)) return base
+  const maxOverlap = Math.min(base.length, nextChunk.length)
+  for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
+    if (base.slice(-overlap) === nextChunk.slice(0, overlap)) {
+      return base + nextChunk.slice(overlap)
+    }
+  }
+  return base + nextChunk
+}
+
+function formatRuntimeToolPhase(phase: string, isError: boolean): string {
+  if (isError) return '失败'
+  switch (phase) {
+    case 'start':
+      return '开始'
+    case 'update':
+      return '进行中'
+    case 'result':
+      return '完成'
+    default:
+      return phase || '进行中'
+  }
+}
+
+function formatRuntimeToolDuration(durationMs: number | null): string {
+  if (durationMs === null || durationMs < 0) return ''
+  if (durationMs < 1000) return `${durationMs} ms`
+  return `${(durationMs / 1000).toFixed(1)} s`
+}
+
+function runtimeToolTextIsLong(text: string | null): boolean {
+  if (!text) return false
+  return text.length > 180 || text.split('\n').length > 4
+}
+
+function runtimeToolNeedsExpansion(tool: RuntimeToolEntry): boolean {
+  return runtimeToolTextIsLong(tool.argsSummary) || runtimeToolTextIsLong(tool.resultSummary)
+}
+
+function toggleRuntimeToolExpanded(key: string) {
+  const entryIndex = runtimeTools.value.findIndex((item) => item.key === key)
+  if (entryIndex === -1) return
+  const existing = runtimeTools.value[entryIndex]!
+  runtimeTools.value[entryIndex] = {
+    ...existing,
+    expanded: !existing.expanded,
+  }
+  runtimeTools.value = [...runtimeTools.value]
 }
 
 function clearStreamFlushTimer() {
@@ -209,6 +330,87 @@ function clearShareSelection() {
   selectedMessageIds.value = []
 }
 
+function resetRuntimeTrace() {
+  runtimeStatus.value = null
+  runtimeTools.value = []
+  runtimeReasoning.value = ''
+  runtimeReasoningPhase.value = null
+}
+
+function setRuntimeStatus(payload: ChatStatusEventPayload) {
+  runtimeStatus.value = payload
+}
+
+function setLocalRuntimeStatus(phase: ChatStatusEventPayload['phase'], messageText?: string) {
+  runtimeStatus.value = {
+    phase,
+    source: 'local',
+    message: messageText ?? null,
+  }
+}
+
+function handleRuntimeToolEvent(payload: ChatToolEventPayload) {
+  const key = `${payload.runId ?? 'run'}:${payload.toolCallId}`
+  const ts = typeof payload.ts === 'number' ? payload.ts : Date.now()
+  const entryIndex = runtimeTools.value.findIndex((item) => item.key === key)
+  const nextToolName = payload.toolName?.trim() || 'tool'
+  const nextArgsSummary = payload.argsSummary?.trim() || null
+  const nextResultSummary = payload.resultSummary?.trim() || null
+  const nextPhase = payload.phase || 'update'
+  const nextIsError = Boolean(payload.isError)
+
+  if (entryIndex === -1) {
+    runtimeTools.value = [
+      ...runtimeTools.value,
+      {
+        key,
+        runId: payload.runId ?? null,
+        toolCallId: payload.toolCallId,
+        toolName: nextToolName,
+        phase: nextPhase,
+        isError: nextIsError,
+        argsSummary: nextArgsSummary,
+        resultSummary: nextResultSummary,
+        startedAt: ts,
+        updatedAt: ts,
+        durationMs: null,
+        expanded: false,
+      },
+    ]
+    return
+  }
+
+  const existing = runtimeTools.value[entryIndex]!
+  const startedAt = existing.startedAt ?? ts
+  const durationMs =
+    nextPhase === 'result' || nextIsError
+      ? Math.max(0, ts - startedAt)
+      : existing.durationMs
+
+  runtimeTools.value[entryIndex] = {
+    ...existing,
+    toolName: nextToolName || existing.toolName,
+    phase: nextPhase,
+    isError: nextIsError,
+    argsSummary: nextArgsSummary ?? existing.argsSummary,
+    resultSummary:
+      nextResultSummary ??
+      (nextPhase === 'result' && !nextIsError ? '工具调用完成' : existing.resultSummary),
+    startedAt,
+    updatedAt: ts,
+    durationMs,
+    expanded: existing.expanded,
+  }
+  runtimeTools.value = [...runtimeTools.value]
+}
+
+function handleRuntimeReasoningEvent(payload: ChatReasoningEventPayload) {
+  runtimeReasoningPhase.value = payload.phase
+  const chunk = (payload.delta ?? payload.text ?? '').trim()
+  if (!chunk) return
+  runtimeReasoning.value = appendUniqueText(runtimeReasoning.value, chunk)
+}
+
 function toggleShareMode() {
   if (shareMode.value) {
     clearShareSelection()
@@ -216,6 +418,10 @@ function toggleShareMode() {
     shareMode.value = true
     selectedMessageIds.value = []
   }
+}
+
+function toggleRuntimePanel() {
+  runtimePanelEnabled.value = !runtimePanelEnabled.value
 }
 
 function toggleMessageSelection(messageId: string) {
@@ -489,9 +695,16 @@ function startSSE(sessionKey: string, token = chatContextToken, preserveWaitingR
     },
     onToken(delta) {
       if (!isActiveChatContext(token, sessionKey, id)) return
+      if (runtimeStatus.value?.phase !== 'answering') {
+        setRuntimeStatus({
+          phase: 'answering',
+          source: 'chat',
+          rawPhase: 'delta',
+        })
+      }
       queueStreamDelta(delta)
     },
-    onMessage(content) {
+    onMessage(content, payload) {
       if (!isActiveChatContext(token, sessionKey, id)) return
       if (streamBuffer) {
         streamingBubble.value += streamBuffer
@@ -507,13 +720,20 @@ function startSSE(sessionKey: string, token = chatContextToken, preserveWaitingR
           role: 'assistant',
           content,
           metadata_json: null,
-          run_id: null,
+          run_id: payload?.runId ?? null,
           parent_message_id: null,
           created_at: new Date().toISOString(),
         })
       }
       streamingBubble.value = ''
       waitingReply.value = false
+      if (!runtimeStatus.value || runtimeStatus.value.phase === 'sent') {
+        setRuntimeStatus({
+          phase: 'answering',
+          source: 'chat',
+          runId: payload?.runId ?? null,
+        })
+      }
 
       const session = sessions.value.find((s) => s.session_key === sessionKey)
       if (session) {
@@ -527,8 +747,46 @@ function startSSE(sessionKey: string, token = chatContextToken, preserveWaitingR
       if (!isActiveChatContext(token, sessionKey, id)) return
       if (msg && msg !== 'AbortError') {
         message.warning(`SSE: ${msg}`)
+        setRuntimeStatus({
+          phase: 'error',
+          source: 'chat',
+          message: msg,
+          isError: true,
+        })
       }
       resetStreamingState()
+    },
+    onStatus(payload) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
+      setRuntimeStatus(payload)
+      if (payload.phase === 'end' || payload.phase === 'error') {
+        waitingReply.value = false
+      }
+    },
+    onTool(payload) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
+      if (!runtimeStatus.value || runtimeStatus.value.phase === 'sent' || runtimeStatus.value.phase === 'start') {
+        setRuntimeStatus({
+          phase: 'tool',
+          source: 'tool',
+          rawPhase: payload.phase,
+          runId: payload.runId ?? null,
+          toolName: payload.toolName ?? null,
+          isError: Boolean(payload.isError),
+        })
+      }
+      handleRuntimeToolEvent(payload)
+    },
+    onReasoning(payload) {
+      if (!isActiveChatContext(token, sessionKey, id)) return
+      if (!runtimeStatus.value || runtimeStatus.value.phase === 'sent') {
+        setRuntimeStatus({
+          phase: 'start',
+          source: 'reasoning',
+          runId: payload.runId ?? null,
+        })
+      }
+      handleRuntimeReasoningEvent(payload)
     },
     onReconnecting(attempt) {
       if (!isActiveChatContext(token, sessionKey, id)) return
@@ -547,12 +805,21 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
   const attachments = retryAttachments ?? [...pendingAttachments.value]
   if (!text && attachments.length === 0) return
 
+  resetRuntimeTrace()
+  setLocalRuntimeStatus('sent')
   sending.value = true
   try {
     const result = await sendChatMessage({
       instance_id: id,
       message: text || '（发送了附件）',
       session_key: activeSessionKey || undefined,
+      thinking: thinkingInput.value.trim() || undefined,
+      reasoning_level: reasoningLevel.value
+        ? (reasoningLevel.value as 'on' | 'off' | 'stream')
+        : undefined,
+      verbose_level: verboseLevel.value
+        ? (verboseLevel.value as 'off' | 'on' | 'full')
+        : undefined,
       attachments: attachments,
     })
 
@@ -617,6 +884,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
     const err = e as { response?: { data?: { detail?: string } } }
     const errorMsg = err.response?.data?.detail ?? '发送失败'
     message.error(errorMsg)
+    setLocalRuntimeStatus('error', typeof errorMsg === 'string' ? errorMsg : '发送失败')
 
     // C11: 记录失败消息，在气泡上显示重试
     if (!retryMsgId) {
@@ -657,6 +925,7 @@ function handleNewSession() {
   loadingMore.value = false
   loading.value = false
   clearShareSelection()
+  resetRuntimeTrace()
   stopSSE()
   resetStreamingState()
   showSessionDrawer.value = false
@@ -886,6 +1155,7 @@ async function resetAndLoadChat() {
   sessions.value = []
   currentSessionKey.value = null
   resetStreamingState()
+  resetRuntimeTrace()
   clearShareSelection()
   pendingAttachments.value = []
   failedMessages.value.clear()
@@ -902,11 +1172,22 @@ async function resetAndLoadChat() {
 }
 
 onMounted(() => {
+  syncRuntimeViewportWidth()
+  if (typeof ResizeObserver !== 'undefined') {
+    runtimeViewportObserver = new ResizeObserver(() => {
+      syncRuntimeViewportWidth()
+    })
+    if (chatViewportRef.value) {
+      runtimeViewportObserver.observe(chatViewportRef.value)
+    }
+  }
   resetAndLoadChat()
 })
 
 onUnmounted(() => {
   stopSSE()
+  runtimeViewportObserver?.disconnect()
+  runtimeViewportObserver = null
   if (scrollThrottleTimer) clearTimeout(scrollThrottleTimer)
   clearStreamFlushTimer()
 })
@@ -940,6 +1221,7 @@ watch(currentSessionKey, (key, prevKey) => {
   loadingMore.value = false
   hasMoreMessages.value = true
   resetStreamingState()
+  resetRuntimeTrace()
   loading.value = true
   stopSSE()
 
@@ -1058,6 +1340,17 @@ watch(currentSessionKey, (key, prevKey) => {
           </NSpace>
           <NSpace :size="8">
             <NButton size="small" @click="handleNewSession">新建会话</NButton>
+            <button
+              type="button"
+              data-testid="chat-runtime-toggle"
+              class="inline-flex items-center rounded-md border px-3 py-1 text-sm transition"
+              :class="runtimePanelVisible
+                ? 'border-blue-500 bg-blue-50 text-blue-700'
+                : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900'"
+              @click="toggleRuntimePanel"
+            >
+              运行过程
+            </button>
             <NButton
               v-if="messages.length > 0"
               size="small"
@@ -1119,136 +1412,246 @@ watch(currentSessionKey, (key, prevKey) => {
           检查部署状态。
         </div>
 
-        <!-- Messages -->
-        <NScrollbar ref="scrollbarRef" class="flex-1 px-3 py-2" style="min-height: 0" @scroll="handleScroll">
-          <NSpin v-if="loading" class="flex h-full items-center justify-center" />
-          <template v-else>
-            <div v-if="loadingMore" class="mb-3 flex justify-center">
-              <NSpin size="small" />
-            </div>
-            <div
-              v-else-if="hasMoreMessages && messages.length >= PAGE_SIZE"
-              class="mb-3 flex justify-center"
-            >
-              <NButton text size="small" @click="loadOlderMessages">
-                加载更早消息
-              </NButton>
-            </div>
-
-            <NEmpty
-              v-if="messages.length === 0 && !waitingReply"
-              description="发送一条消息开始聊天"
-              class="mt-8"
-            />
-            <div
-              v-for="msg in messages"
-              :key="msg.id"
-              class="mb-2 flex gap-2"
-            >
-              <button
-                v-if="shareMode"
-                type="button"
-                class="share-select-indicator mt-1 shrink-0"
-                :aria-pressed="isMessageSelected(msg.id)"
-                @click="toggleMessageSelection(msg.id)"
-              >
-                <span
-                  class="share-select-mark"
-                  :class="isMessageSelected(msg.id) ? 'is-selected' : ''"
-                />
-              </button>
+        <div ref="chatViewportRef" class="chat-stage">
+          <!-- Messages -->
+          <NScrollbar
+            ref="scrollbarRef"
+            class="h-full px-3 py-2"
+            style="min-height: 0; height: 100%;"
+            @scroll="handleScroll"
+          >
+            <NSpin v-if="loading" class="flex h-full items-center justify-center" />
+            <template v-else>
+              <div v-if="loadingMore" class="mb-3 flex justify-center">
+                <NSpin size="small" />
+              </div>
               <div
-                class="message-card min-w-0 overflow-hidden rounded-lg px-2.5 py-1.5 text-sm"
-                :class="[
-                  msg.role === 'user'
-                    ? failedMessages.has(msg.id) ? 'border border-red-300 bg-red-100 text-red-800' : 'bg-green-500 text-white'
-                    : 'bg-gray-100 text-gray-800',
-                  'w-full',
-                ]"
-                :data-share-mode="shareMode"
-                :data-role="msg.role"
-                :data-selected="shareMode ? isMessageSelected(msg.id) : false"
-                :tabindex="shareMode ? 0 : undefined"
-                @click="handleShareCardClick(msg.id)"
-                @keydown="handleShareCardKeydown(msg.id, $event)"
+                v-else-if="hasMoreMessages && messages.length >= PAGE_SIZE"
+                class="mb-3 flex justify-center"
               >
-                <!-- C12: assistant 和包含 Markdown 的 user 消息都渲染 Markdown -->
-                <div
-                  v-if="msg.content && (msg.role !== 'user' || hasMarkdownSyntax(msg.content))"
-                  class="prose prose-sm max-w-none"
-                  :class="msg.role === 'user' ? 'prose-user' : ''"
-                  v-html="renderMarkdown(msg.content)"
-                />
-                <div
-                  v-else
-                  class="whitespace-pre-wrap break-words"
-                  style="overflow-wrap: anywhere; word-break: break-word"
+                <NButton text size="small" @click="loadOlderMessages">
+                  加载更早消息
+                </NButton>
+              </div>
+
+              <NEmpty
+                v-if="messages.length === 0 && !waitingReply"
+                description="发送一条消息开始聊天"
+                class="mt-8"
+              />
+              <div
+                v-for="msg in messages"
+                :key="msg.id"
+                class="mb-2 flex gap-2"
+              >
+                <button
+                  v-if="shareMode"
+                  type="button"
+                  class="share-select-indicator mt-1 shrink-0"
+                  :aria-pressed="isMessageSelected(msg.id)"
+                  @click="toggleMessageSelection(msg.id)"
                 >
-                  {{ msg.content }}
-                </div>
-                <!-- 附件展示 -->
-                <template v-if="msg.attachments && msg.attachments.length > 0">
-                  <ChatFileCard
-                    v-for="(att, idx) in msg.attachments"
-                    :key="idx"
-                    :attachment="att"
-                    :instance-id="instanceId"
-                    :role="msg.role as 'user' | 'assistant'"
+                  <span
+                    class="share-select-mark"
+                    :class="isMessageSelected(msg.id) ? 'is-selected' : ''"
                   />
-                </template>
-                <div class="mt-2 flex items-center gap-2 text-xs">
-                  <div class="opacity-60">
-                    {{ formatDate(msg.created_at) }}
-                  </div>
-                  <div v-if="!shareMode" class="message-actions inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      class="message-text-btn"
-                      title="复制"
-                      aria-label="复制"
-                      @click="handleCopyMessage(msg)"
-                    >
-                      复制
-                    </button>
-                    <button
-                      type="button"
-                      class="message-text-btn"
-                      title="引用"
-                      aria-label="引用"
-                      @click="handleQuoteMessage(msg)"
-                    >
-                      引用
-                    </button>
-                  </div>
-                </div>
-                <!-- C11: 发送失败重试按钮 -->
-                <div v-if="failedMessages.has(msg.id)" class="mt-1 flex items-center gap-2">
-                  <span class="text-xs text-red-600">发送失败</span>
-                  <NButton size="tiny" type="error" ghost @click="retryMessage(msg.id)">
-                    重试
-                  </NButton>
-                </div>
-              </div>
-            </div>
-            <!-- Streaming bubble / waiting indicator -->
-            <div v-if="streamingBubble || waitingReply" class="mb-2 flex">
-              <div class="message-card inline-block max-w-full overflow-hidden rounded-lg bg-gray-100 px-2.5 py-1.5 text-sm text-gray-800 md:max-w-[85%]">
+                </button>
                 <div
-                  v-if="streamingBubble"
-                  class="prose prose-sm max-w-none"
-                  v-html="renderMarkdown(streamingBubble + '▋')"
-                />
-                <span v-else class="inline-flex items-center gap-2 text-gray-400">
-                  <span class="typing-dots">
-                    <span></span><span></span><span></span>
-                  </span>
-                  {{ streamStatusText }}
-                </span>
+                  class="message-card min-w-0 overflow-hidden rounded-lg px-2.5 py-1.5 text-sm"
+                  :class="[
+                    msg.role === 'user'
+                      ? failedMessages.has(msg.id) ? 'border border-red-300 bg-red-100 text-red-800' : 'bg-green-500 text-white'
+                      : 'bg-gray-100 text-gray-800',
+                    'w-full',
+                  ]"
+                  :data-share-mode="shareMode"
+                  :data-role="msg.role"
+                  :data-selected="shareMode ? isMessageSelected(msg.id) : false"
+                  :tabindex="shareMode ? 0 : undefined"
+                  @click="handleShareCardClick(msg.id)"
+                  @keydown="handleShareCardKeydown(msg.id, $event)"
+                >
+                  <!-- C12: assistant 和包含 Markdown 的 user 消息都渲染 Markdown -->
+                  <div
+                    v-if="msg.content && (msg.role !== 'user' || hasMarkdownSyntax(msg.content))"
+                    class="prose prose-sm max-w-none"
+                    :class="msg.role === 'user' ? 'prose-user' : ''"
+                    v-html="renderMarkdown(msg.content)"
+                  />
+                  <div
+                    v-else
+                    class="whitespace-pre-wrap break-words"
+                    style="overflow-wrap: anywhere; word-break: break-word"
+                  >
+                    {{ msg.content }}
+                  </div>
+                  <!-- 附件展示 -->
+                  <template v-if="msg.attachments && msg.attachments.length > 0">
+                    <ChatFileCard
+                      v-for="(att, idx) in msg.attachments"
+                      :key="idx"
+                      :attachment="att"
+                      :instance-id="instanceId"
+                      :role="msg.role as 'user' | 'assistant'"
+                    />
+                  </template>
+                  <div class="mt-2 flex items-center gap-2 text-xs">
+                    <div class="opacity-60">
+                      {{ formatDate(msg.created_at) }}
+                    </div>
+                    <div v-if="!shareMode" class="message-actions inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        class="message-text-btn"
+                        title="复制"
+                        aria-label="复制"
+                        @click="handleCopyMessage(msg)"
+                      >
+                        复制
+                      </button>
+                      <button
+                        type="button"
+                        class="message-text-btn"
+                        title="引用"
+                        aria-label="引用"
+                        @click="handleQuoteMessage(msg)"
+                      >
+                        引用
+                      </button>
+                    </div>
+                  </div>
+                  <!-- C11: 发送失败重试按钮 -->
+                  <div v-if="failedMessages.has(msg.id)" class="mt-1 flex items-center gap-2">
+                    <span class="text-xs text-red-600">发送失败</span>
+                    <NButton size="tiny" type="error" ghost @click="retryMessage(msg.id)">
+                      重试
+                    </NButton>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div ref="messageEndRef" class="h-px w-full" />
-          </template>
-        </NScrollbar>
+              <!-- Streaming bubble / waiting indicator -->
+              <div v-if="streamingBubble || waitingReply" class="mb-2 flex">
+                <div class="message-card inline-block max-w-full overflow-hidden rounded-lg bg-gray-100 px-2.5 py-1.5 text-sm text-gray-800 md:max-w-[85%]">
+                  <div
+                    v-if="streamingBubble"
+                    class="prose prose-sm max-w-none"
+                    v-html="renderMarkdown(streamingBubble + '▋')"
+                  />
+                  <span v-else class="inline-flex items-center gap-2 text-gray-400">
+                    <span class="typing-dots">
+                      <span></span><span></span><span></span>
+                    </span>
+                    {{ streamStatusText }}
+                  </span>
+                </div>
+              </div>
+              <div ref="messageEndRef" class="h-px w-full" />
+            </template>
+          </NScrollbar>
+
+          <Transition name="runtime-panel">
+            <aside
+              v-if="runtimePanelVisible"
+              data-testid="chat-runtime-panel"
+              class="runtime-floating-panel"
+              :class="runtimePanelMode === 'full' ? 'runtime-floating-panel--full' : ''"
+            >
+              <div class="runtime-floating-shell">
+                <div class="runtime-floating-header">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-medium text-slate-900">运行过程</span>
+                    <span
+                      v-if="runtimeStatusLabel"
+                      class="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-slate-700"
+                      :data-runtime-phase="runtimeStatus?.phase ?? 'idle'"
+                    >
+                      {{ runtimeStatusLabel }}
+                    </span>
+                    <span v-if="runtimeStatus?.toolName" class="text-xs text-slate-500">
+                      {{ runtimeStatus.toolName }}
+                    </span>
+                    <span v-if="runtimeStatus?.message" class="text-xs text-slate-500">
+                      {{ runtimeStatus.message }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="runtime-floating-body">
+                  <div
+                    v-if="runtimeReasoning"
+                    class="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900"
+                  >
+                    <div class="mb-1 font-medium">{{ runtimeReasoningLabel }}</div>
+                    <div class="whitespace-pre-wrap break-words">{{ runtimeReasoning }}</div>
+                  </div>
+
+                  <div v-if="runtimeTools.length > 0" class="space-y-2">
+                    <div class="text-xs font-medium text-slate-600">工具调用</div>
+                  <div
+                    v-for="tool in runtimeTools"
+                    :key="tool.key"
+                    data-testid="chat-runtime-tool"
+                    class="rounded-md border border-slate-200 bg-white px-2.5 py-2"
+                    >
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-medium text-slate-800">{{ tool.toolName }}</span>
+                        <span
+                          class="rounded-full px-2 py-0.5 text-[11px]"
+                          :class="tool.isError ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-600'"
+                        >
+                          {{ formatRuntimeToolPhase(tool.phase, tool.isError) }}
+                        </span>
+                        <span v-if="tool.durationMs !== null" class="text-[11px] text-slate-400">
+                          {{ formatRuntimeToolDuration(tool.durationMs) }}
+                        </span>
+                      </div>
+                      <div v-if="tool.argsSummary" class="mt-2">
+                        <div class="mb-1 text-[11px] font-medium uppercase tracking-[0.08em] text-slate-400">
+                          参数
+                        </div>
+                        <div
+                          class="runtime-tool-text text-slate-600"
+                          :class="{
+                            'is-collapsed': runtimeToolNeedsExpansion(tool) && !tool.expanded,
+                            'is-scrollable': runtimeToolNeedsExpansion(tool) && tool.expanded,
+                          }"
+                        >
+                          {{ tool.argsSummary }}
+                        </div>
+                      </div>
+                      <div v-if="tool.resultSummary" class="mt-2">
+                        <div class="mb-1 text-[11px] font-medium uppercase tracking-[0.08em] text-slate-400">
+                          {{ tool.isError ? '错误' : '结果' }}
+                        </div>
+                        <div
+                          class="runtime-tool-text"
+                          :class="[
+                            tool.isError ? 'text-red-600 runtime-tool-text--error' : 'text-slate-700',
+                            {
+                              'is-collapsed': runtimeToolNeedsExpansion(tool) && !tool.expanded,
+                              'is-scrollable': runtimeToolNeedsExpansion(tool) && tool.expanded,
+                            },
+                          ]"
+                        >
+                          {{ tool.resultSummary }}
+                        </div>
+                      </div>
+                      <div v-if="runtimeToolNeedsExpansion(tool)" class="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          class="runtime-tool-toggle"
+                          @click="toggleRuntimeToolExpanded(tool.key)"
+                        >
+                          {{ tool.expanded ? '收起' : '展开' }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </Transition>
+        </div>
 
         <!-- Input -->
         <div
@@ -1256,6 +1659,45 @@ watch(currentSessionKey, (key, prevKey) => {
           @dragover="handleDragOver"
           @drop="handleDrop"
         >
+          <div class="mb-2 grid gap-2 md:grid-cols-3">
+            <label class="flex flex-col gap-1 text-xs text-gray-500">
+              <span>思考覆盖</span>
+              <input
+                v-model="thinkingInput"
+                data-testid="chat-thinking-input"
+                type="text"
+                placeholder="如 low / high / xhigh"
+                class="rounded-md border border-gray-200 px-2 py-1 text-sm text-gray-700 outline-none transition focus:border-blue-400"
+              />
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-gray-500">
+              <span>Reasoning</span>
+              <select
+                v-model="reasoningLevel"
+                data-testid="chat-reasoning-select"
+                class="rounded-md border border-gray-200 bg-white px-2 py-1 text-sm text-gray-700 outline-none transition focus:border-blue-400"
+              >
+                <option value="">跟随默认</option>
+                <option value="off">off</option>
+                <option value="on">on</option>
+                <option value="stream">stream</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-gray-500">
+              <span>Verbose</span>
+              <select
+                v-model="verboseLevel"
+                data-testid="chat-verbose-select"
+                class="rounded-md border border-gray-200 bg-white px-2 py-1 text-sm text-gray-700 outline-none transition focus:border-blue-400"
+              >
+                <option value="">跟随默认</option>
+                <option value="off">off</option>
+                <option value="on">on</option>
+                <option value="full">full</option>
+              </select>
+            </label>
+          </div>
+
           <div v-if="pendingAttachments.length > 0" class="mb-2 flex flex-wrap gap-2">
             <div
               v-for="(att, idx) in pendingAttachments"
@@ -1606,6 +2048,118 @@ watch(currentSessionKey, (key, prevKey) => {
 .split-panel-leave-to {
   opacity: 0;
   transform: translateX(20px);
+}
+
+.runtime-panel-enter-active,
+.runtime-panel-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.runtime-panel-enter-from,
+.runtime-panel-leave-to {
+  opacity: 0;
+  transform: translateX(12px);
+}
+
+.chat-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.runtime-floating-panel {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  width: 360px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.runtime-floating-panel--full {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+}
+
+.runtime-floating-shell {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  background: rgba(248, 250, 252, 0.96);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.runtime-floating-panel--full .runtime-floating-shell {
+  border-radius: 0;
+  border-right: 0;
+  border-left: 0;
+}
+
+.runtime-floating-header {
+  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+  padding: 0.85rem 1rem 0.75rem;
+}
+
+.runtime-floating-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow: auto;
+  padding: 0.9rem 1rem 1rem;
+}
+
+.runtime-tool-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+}
+
+.runtime-tool-text.is-collapsed {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.runtime-tool-text.is-scrollable {
+  max-height: 9rem;
+  overflow: auto;
+}
+
+.runtime-tool-text--error {
+  background: #fef2f2;
+}
+
+.runtime-tool-toggle {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #475569;
+  cursor: pointer;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.runtime-tool-toggle:hover {
+  color: #0f172a;
 }
 
 .message-card {

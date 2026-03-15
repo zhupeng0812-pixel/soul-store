@@ -255,6 +255,117 @@ export interface PaginatedShellListResponse {
   items: ShellListResponse[]
 }
 
+export type ClientReleaseProduct = 'desktop' | 'mobile'
+export type ClientReleaseChannel = 'stable' | 'beta' | 'internal'
+export type ClientReleaseStatus = 'draft' | 'published' | 'archived'
+export type ClientReleasePlatform = 'windows' | 'macos' | 'android' | 'ios'
+export type ClientReleaseAssetRole = 'installer' | 'package' | 'store_link' | 'manifest' | 'blockmap'
+export type ClientReleaseAssetDeliveryType = 'uploaded_file' | 'external_url'
+export type ClientReleaseStorageBackend = 'local' | 'aliyun_oss' | 'external'
+export type PublicDownloadStatus = 'ready' | 'beta' | 'coming_soon'
+
+export interface ClientReleaseCreate {
+  product: ClientReleaseProduct
+  version: string
+  build_number?: number | null
+  channel: ClientReleaseChannel
+  title?: string | null
+  release_notes_markdown?: string | null
+  upgrade_notes_markdown?: string | null
+  force_update?: boolean
+}
+
+export interface ClientReleaseUpdate {
+  product?: ClientReleaseProduct
+  version?: string
+  build_number?: number | null
+  channel?: ClientReleaseChannel
+  title?: string | null
+  release_notes_markdown?: string | null
+  upgrade_notes_markdown?: string | null
+  force_update?: boolean
+}
+
+export interface ClientReleaseAssetResponse {
+  id: string
+  release_id: string
+  platform: ClientReleasePlatform
+  asset_role: ClientReleaseAssetRole
+  delivery_type: ClientReleaseAssetDeliveryType
+  is_primary: boolean
+  is_public: boolean
+  label: string | null
+  original_file_name: string | null
+  storage_backend: ClientReleaseStorageBackend
+  external_url: string | null
+  content_type: string | null
+  file_size_bytes: number | null
+  file_sha256: string | null
+  sort_order: number
+  note: string | null
+  download_url: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ClientReleaseResponse {
+  id: string
+  product: ClientReleaseProduct
+  version: string
+  build_number: number | null
+  channel: ClientReleaseChannel
+  status: ClientReleaseStatus
+  title: string | null
+  release_notes_markdown: string
+  upgrade_notes_markdown: string
+  force_update: boolean
+  published_at: string | null
+  created_by: string | null
+  created_by_name: string | null
+  updated_by: string | null
+  updated_by_name: string | null
+  asset_count: number
+  assets: ClientReleaseAssetResponse[]
+  created_at: string
+  updated_at: string
+}
+
+export interface PublicClientDownloadItemResponse {
+  product: ClientReleaseProduct
+  platform: ClientReleasePlatform
+  status: PublicDownloadStatus
+  version: string | null
+  build_number: number | null
+  channel: ClientReleaseChannel | null
+  label: string
+  title: string | null
+  note: string | null
+  download_url: string | null
+  published_at: string | null
+  force_update: boolean
+}
+
+export interface PublicClientDownloadCatalogResponse {
+  desktop: Record<string, PublicClientDownloadItemResponse>
+  mobile: Record<string, PublicClientDownloadItemResponse>
+}
+
+export interface ClientUpdateCheckResponse {
+  product: ClientReleaseProduct
+  platform: ClientReleasePlatform
+  channel: ClientReleaseChannel
+  current_version: string | null
+  current_build_number: number | null
+  has_update: boolean
+  latest_version: string | null
+  latest_build_number: number | null
+  published_at: string | null
+  force_update: boolean
+  upgrade_notes: string | null
+  download_url: string | null
+  download_page_url: string | null
+}
+
 // User
 export interface UserCreate {
   username: string
@@ -500,6 +611,7 @@ export interface OpenClawInstanceCreate {
   ecs_id: string
   soul_id?: string | null
   image_id?: string | null
+  llm_access_mode?: 'gateway' | 'direct'
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -509,6 +621,7 @@ export interface OpenClawInstanceUpdate {
   name?: string
   soul_id?: string | null
   image_id?: string | null
+  llm_access_mode?: 'gateway' | 'direct'
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -539,6 +652,10 @@ export interface OpenClawInstanceResponse {
   image_name: string | null
   image_source_type: OpenClawImageSourceType | null
   image_ref: string | null
+  llm_access_mode: 'gateway' | 'direct'
+  llm_client_key_id: string | null
+  llm_last_synced_at: string | null
+  llm_sync_error: string | null
   model_provider: string | null
   model_name: string | null
   deploy_status: string
@@ -565,6 +682,8 @@ export interface OpenClawInstanceListResponse {
   image_name: string | null
   image_source_type: OpenClawImageSourceType | null
   image_ref: string | null
+  llm_access_mode: 'gateway' | 'direct'
+  llm_client_key_id: string | null
   deploy_status: string
   bridge_connected: boolean
   model_provider: string | null
@@ -650,6 +769,10 @@ export interface ChatSendRequest {
   instance_id: string
   message: string
   session_key?: string
+  model?: string
+  thinking?: string
+  reasoning_level?: 'on' | 'off' | 'stream'
+  verbose_level?: 'off' | 'on' | 'full'
   attachments?: ChatAttachment[]
 }
 
@@ -680,6 +803,49 @@ export interface ChatSessionResponse {
   first_message: string | null
   title: string | null
   total_tokens: number
+}
+
+export interface ChatStatusEventPayload {
+  instanceId?: string
+  sessionKey?: string
+  runId?: string | null
+  phase: string
+  source?: string | null
+  rawPhase?: string | null
+  message?: string | null
+  toolName?: string | null
+  isError?: boolean | null
+  seq?: number | null
+  ts?: number | null
+}
+
+export interface ChatToolEventPayload {
+  instanceId?: string
+  sessionKey?: string
+  runId?: string | null
+  toolCallId: string
+  toolName?: string | null
+  phase: string
+  isError?: boolean | null
+  args?: unknown
+  argsSummary?: string | null
+  result?: unknown
+  partialResult?: unknown
+  resultSummary?: string | null
+  meta?: Record<string, unknown> | null
+  seq?: number | null
+  ts?: number | null
+}
+
+export interface ChatReasoningEventPayload {
+  instanceId?: string
+  sessionKey?: string
+  runId?: string | null
+  phase: string
+  text?: string | null
+  delta?: string | null
+  seq?: number | null
+  ts?: number | null
 }
 
 // Sync

@@ -5,7 +5,6 @@ GET  /chat/stream   SSE 实时消息推送
 GET  /chat/messages  获取消息历史
 GET  /chat/sessions  获取会话列表
 """
-import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -29,6 +28,7 @@ from app.services import model_service as model_svc
 from app.services import openclaw_service as oc_svc
 from app.services import session_registry
 from app.services import sse_manager
+from app.services import token_governance_service as quota_svc
 from app.services.bridge_connection_pool import bridge_pool
 from app.utils.model_names import derive_instance_runtime_model_refs
 
@@ -58,6 +58,18 @@ def _raise_for_bridge_response(
         if error_code == "INVALID_REQUEST"
         else status.HTTP_502_BAD_GATEWAY,
         detail=error_message,
+    )
+
+
+def _quota_limit_http_exception(exc: quota_svc.QuotaLimitExceededError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail={
+            "message": "Token quota exceeded",
+            "used": exc.summary.used_tokens,
+            "budget": exc.summary.monthly_budget_tokens,
+            "reset_at": exc.summary.period_end.isoformat(),
+        },
     )
 
 
@@ -96,6 +108,22 @@ async def send_message(
             )
 
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
+    request_id = f"chat-{uuid.uuid4().hex[:8]}"
+
+    try:
+        await quota_svc.reserve_user_quota(
+            db,
+            user_id=current_user.id,
+            org_id=current_user.org_id,
+            source_type="bridge_llm_hook",
+            source_request_id=request_id,
+            instance_id=instance.id,
+            session_key=session_key,
+            model=body.model,
+        )
+    except quota_svc.QuotaLimitExceededError as exc:
+        raise _quota_limit_http_exception(exc) from exc
+
     session = await chat_service.ensure_session(
         db,
         instance_id=instance.id,
@@ -115,6 +143,12 @@ async def send_message(
         metadata["attachments"] = attachments_data
     if body.model:
         metadata["requested_model"] = body.model
+    if body.thinking:
+        metadata["requested_thinking"] = body.thinking
+    if body.reasoning_level:
+        metadata["requested_reasoning_level"] = body.reasoning_level
+    if body.verbose_level:
+        metadata["requested_verbose_level"] = body.verbose_level
     metadata = metadata or None
 
     # Persist user message（附件存入 metadata_json）
@@ -126,6 +160,7 @@ async def send_message(
         content=body.message,
         metadata_json=metadata,
     )
+    await db.commit()
 
     # 构建发送给 AI 的消息内容（附件信息注入到消息文本）
     ai_message = body.message
@@ -138,50 +173,92 @@ async def send_message(
                 attachment_notes.append(f"[文件: {att.name} 已上传到 {att.path}，大小: {att.size} 字节]")
         ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
 
-    if body.model:
-        patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
-        patch_frame = {
-            "type": "req",
-            "id": patch_request_id,
-            "method": "sessions.patch",
-            "params": {
-                "key": session_key,
-                "model": body.model,
-            },
+    try:
+        if body.model:
+            patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
+            patch_frame = {
+                "type": "req",
+                "id": patch_request_id,
+                "method": "sessions.patch",
+                "params": {
+                    "key": session_key,
+                    "model": body.model,
+                },
+            }
+            patch_response = await bridge_pool.send_and_wait(
+                instance_id_str,
+                patch_frame,
+                timeout=8.0,
+            )
+            _raise_for_bridge_response(
+                patch_response,
+                timeout_detail="Failed to switch model on instance",
+                rejected_detail="Instance rejected model switch request",
+            )
+
+        if body.reasoning_level or body.verbose_level:
+            runtime_patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
+            runtime_patch_params: dict[str, str] = {"key": session_key}
+            if body.reasoning_level:
+                runtime_patch_params["reasoningLevel"] = body.reasoning_level
+            if body.verbose_level:
+                runtime_patch_params["verboseLevel"] = body.verbose_level
+            runtime_patch_frame = {
+                "type": "req",
+                "id": runtime_patch_request_id,
+                "method": "sessions.patch",
+                "params": runtime_patch_params,
+            }
+            runtime_patch_response = await bridge_pool.send_and_wait(
+                instance_id_str,
+                runtime_patch_frame,
+                timeout=8.0,
+            )
+            _raise_for_bridge_response(
+                runtime_patch_response,
+                timeout_detail="Failed to update session runtime settings",
+                rejected_detail="Instance rejected runtime settings update",
+            )
+
+        # Build OpenClaw req frame and send via bridge
+        params = {
+            "message": ai_message,
+            "sessionKey": session_key,
+            "idempotencyKey": request_id,
+            "attachments": attachments_data,
         }
-        patch_response = await bridge_pool.send_and_wait(
-            instance_id_str,
-            patch_frame,
-            timeout=8.0,
-        )
+        if body.thinking:
+            params["thinking"] = body.thinking
+
+        req_frame = {
+            "type": "req",
+            "id": request_id,
+            "method": "chat.send",
+            "params": params,
+        }
+
+        response_frame = await bridge_pool.send_and_wait(instance_id_str, req_frame, timeout=8.0)
         _raise_for_bridge_response(
-            patch_response,
-            timeout_detail="Failed to switch model on instance",
-            rejected_detail="Instance rejected model switch request",
+            response_frame,
+            timeout_detail="Failed to send message to instance",
+            rejected_detail="Instance rejected chat request",
         )
-
-    # Build OpenClaw req frame and send via bridge
-    request_id = f"chat-{uuid.uuid4().hex[:8]}"
-    params = {
-        "message": ai_message,
-        "sessionKey": session_key,
-        "idempotencyKey": request_id,
-        "attachments": attachments_data,
-    }
-
-    req_frame = {
-        "type": "req",
-        "id": request_id,
-        "method": "chat.send",
-        "params": params,
-    }
-
-    response_frame = await bridge_pool.send_and_wait(instance_id_str, req_frame, timeout=8.0)
-    _raise_for_bridge_response(
-        response_frame,
-        timeout_detail="Failed to send message to instance",
-        rejected_detail="Instance rejected chat request",
-    )
+    except HTTPException:
+        await quota_svc.release_reservation_by_request_id(
+            db,
+            source_request_id=request_id,
+            reason="bridge_send_failed",
+        )
+        await db.commit()
+        raise
+    except Exception:
+        await quota_svc.release_reservation_by_request_id(
+            db,
+            source_request_id=request_id,
+            reason="bridge_send_failed",
+        )
+        await db.commit()
+        raise
 
     return ChatSendResponse(message_id=user_msg.id, session_key=session_key)
 

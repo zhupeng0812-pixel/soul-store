@@ -4,6 +4,9 @@ import type {
   ChatSendResponse,
   ChatMessageResponse,
   ChatSessionResponse,
+  ChatStatusEventPayload,
+  ChatToolEventPayload,
+  ChatReasoningEventPayload,
 } from '../types'
 
 export async function sendChatMessage(
@@ -67,8 +70,11 @@ export async function updateChatSessionTitle(params: {
 export interface ChatStreamHandlers {
   onConnected: () => void
   onToken: (delta: string) => void
-  onMessage: (content: string) => void
+  onMessage: (content: string, payload?: { runId?: string | null; sessionKey?: string }) => void
   onError: (msg: string) => void
+  onStatus?: (payload: ChatStatusEventPayload) => void
+  onTool?: (payload: ChatToolEventPayload) => void
+  onReasoning?: (payload: ChatReasoningEventPayload) => void
   onReconnecting?: (attempt: number) => void
 }
 
@@ -136,7 +142,7 @@ export function openChatStream(
             } else if (currentEvent === 'chat.message') {
               try {
                 const parsed = JSON.parse(rawData)
-                handlers.onMessage(parsed.content ?? rawData)
+                handlers.onMessage(parsed.content ?? rawData, parsed)
               } catch {
                 handlers.onMessage(rawData)
               }
@@ -146,6 +152,24 @@ export function openChatStream(
                 handlers.onError(parsed.message ?? parsed.detail ?? rawData)
               } catch {
                 handlers.onError(rawData)
+              }
+            } else if (currentEvent === 'chat.status') {
+              try {
+                handlers.onStatus?.(JSON.parse(rawData) as ChatStatusEventPayload)
+              } catch {
+                // ignore malformed status payloads
+              }
+            } else if (currentEvent === 'chat.tool') {
+              try {
+                handlers.onTool?.(JSON.parse(rawData) as ChatToolEventPayload)
+              } catch {
+                // ignore malformed tool payloads
+              }
+            } else if (currentEvent === 'chat.reasoning') {
+              try {
+                handlers.onReasoning?.(JSON.parse(rawData) as ChatReasoningEventPayload)
+              } catch {
+                // ignore malformed reasoning payloads
               }
             }
             currentEvent = ''

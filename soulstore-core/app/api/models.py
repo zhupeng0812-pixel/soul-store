@@ -12,6 +12,7 @@ from app.db.database import get_db
 from app.models.user import User
 from app.schemas.model import (
     InstanceModelResponse,
+    InstanceModelItem,
     InstanceModelsSet,
     ModelResponse,
     ModelTestCompletionRequest,
@@ -22,6 +23,7 @@ from app.schemas.model import (
 from app.services import model_provider_service as provider_svc
 from app.services import model_service as model_svc
 from app.services import openclaw_service as oc_svc
+from app.services import llm_model_route_service as route_svc
 from app.services.llm_adapter import llm_adapter
 from app.utils.crypto import decrypt_credential
 from app.utils.model_names import build_model_full_name, derive_instance_runtime_model_refs
@@ -83,6 +85,20 @@ def _instance_model_to_response(im, runtime_full_name: str | None = None) -> Ins
         config=im.config or {},
         sort_order=im.sort_order,
     )
+
+
+def _select_gateway_route_for_model(model, routes):
+    provider = getattr(model, "provider", None)
+    full_name = build_model_full_name(provider.name if provider else None, model.model_id)
+    candidates = [
+        route
+        for route in routes
+        if route.enabled and route.model_id == model.id
+    ]
+    if not candidates:
+        return None
+    exact = next((route for route in candidates if route.published_name == full_name), None)
+    return exact or candidates[0]
 
 
 # ── Model CRUD ──────────────────────────────────────────────────
@@ -247,6 +263,7 @@ async def set_instance_models(
 ):
     """Replace all model bindings for an instance."""
     resolved_models = {}
+    selected_routes_by_model_id = {}
     instance = await oc_svc.get_openclaw_instance(
         db,
         instance_id,
@@ -265,15 +282,49 @@ async def set_instance_models(
         if not model:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
         resolved_models[item.model_id] = model
-    await model_svc.set_instance_models(db, instance_id, body.models)
+    if body.models and (instance.llm_access_mode or "gateway") == "gateway":
+        routes = await route_svc.list_routes(
+            db,
+            org_id=org_scope(current_user),
+            enabled_only=True,
+        )
+        for item in body.models:
+            model = resolved_models.get(item.model_id)
+            if model is None:
+                continue
+            route = _select_gateway_route_for_model(model, routes)
+            if route is not None:
+                selected_routes_by_model_id[item.model_id] = route
+
+    normalized_items = []
+    for item in body.models:
+        config = dict(item.config or {})
+        if (instance.llm_access_mode or "gateway") == "gateway":
+            route = selected_routes_by_model_id.get(item.model_id)
+            if route is not None:
+                config["gateway_published_name"] = route.published_name
+            else:
+                config.pop("gateway_published_name", None)
+        normalized_items.append(
+            InstanceModelItem(
+                model_id=item.model_id,
+                is_default=item.is_default,
+                api_key=item.api_key,
+                config=config,
+            )
+        )
+
+    await model_svc.set_instance_models(db, instance_id, normalized_items)
     if body.models:
         default_item = next((item for item in body.models if item.is_default), body.models[0])
         default_model = resolved_models.get(default_item.model_id)
         if default_model and default_model.provider:
             instance.model_provider = default_model.provider.name
-            instance.model_name = build_model_full_name(
-                default_model.provider.name,
-                default_model.model_id,
+            default_route = selected_routes_by_model_id.get(default_item.model_id)
+            instance.model_name = (
+                default_route.published_name
+                if default_route is not None
+                else build_model_full_name(default_model.provider.name, default_model.model_id)
             )
             instance.deploy_status = "needs_redeploy"
             await db.flush()

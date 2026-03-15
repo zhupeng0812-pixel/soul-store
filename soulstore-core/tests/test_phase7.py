@@ -7,6 +7,7 @@ Phase-7 Sprint-1 ~ Sprint-4 测试用例
 """
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
@@ -274,6 +275,22 @@ class TestChatAttachmentSchema:
         )
         assert req.attachments == []
 
+    def test_runtime_observability_fields_are_optional(self):
+        """测试聊天请求支持可选运行时观测控制项。"""
+        from app.schemas.chat import ChatSendRequest
+
+        req = ChatSendRequest(
+            instance_id="00000000-0000-0000-0000-000000000001",
+            message="hello",
+            thinking="high",
+            reasoning_level="stream",
+            verbose_level="full",
+        )
+
+        assert req.thinking == "high"
+        assert req.reasoning_level == "stream"
+        assert req.verbose_level == "full"
+
 
 class TestChatMessageWithAttachments:
     """ChatMessageResponse 附件字段测试"""
@@ -474,6 +491,11 @@ class TestChatAttachmentAPI:
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
         monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
         monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+        monkeypatch.setattr(
+            chat_api.quota_svc,
+            "reserve_user_quota",
+            AsyncMock(return_value=(None, None)),
+        )
 
         response = await client_with_auth.post(
             "/api/v1/chat/send",
@@ -499,6 +521,73 @@ class TestChatAttachmentAPI:
         assert captured["calls"][1]["params"]["message"] == "hello"
         assert captured["calls"][1]["params"]["sessionKey"] == response.json()["session_key"]
         assert "model" not in captured["calls"][1]["params"]
+
+    async def test_send_message_passes_runtime_observability_controls(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试聊天请求会透传 thinking / reasoning / verbose 控制项。"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        message_id = uuid.uuid4()
+        instance = SimpleNamespace(id=instance_id)
+        captured = {"calls": []}
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_ensure_session(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_create_message(*args, **kwargs):
+            captured["metadata_json"] = kwargs.get("metadata_json")
+            return SimpleNamespace(id=message_id)
+
+        async def fake_send_and_wait(instance_key, frame, timeout=8.0):
+            captured["instance_key"] = instance_key
+            captured["calls"].append(frame)
+            return {"type": "res", "id": frame["id"], "ok": True}
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
+        monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
+        monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+        monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+        monkeypatch.setattr(
+            chat_api.quota_svc,
+            "reserve_user_quota",
+            AsyncMock(return_value=(None, None)),
+        )
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "thinking": "high",
+                "reasoning_level": "stream",
+                "verbose_level": "full",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert captured["instance_key"] == str(instance_id)
+        assert [frame["method"] for frame in captured["calls"]] == [
+            "sessions.patch",
+            "chat.send",
+        ]
+        assert captured["calls"][0]["params"] == {
+            "key": response.json()["session_key"],
+            "reasoningLevel": "stream",
+            "verboseLevel": "full",
+        }
+        assert captured["calls"][1]["params"]["thinking"] == "high"
+        assert captured["metadata_json"]["requested_thinking"] == "high"
+        assert captured["metadata_json"]["requested_reasoning_level"] == "stream"
+        assert captured["metadata_json"]["requested_verbose_level"] == "full"
 
     async def test_send_message_returns_model_switch_error_details(
         self,
@@ -549,6 +638,11 @@ class TestChatAttachmentAPI:
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
         monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
         monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+        monkeypatch.setattr(
+            chat_api.quota_svc,
+            "reserve_user_quota",
+            AsyncMock(return_value=(None, None)),
+        )
 
         response = await client_with_auth.post(
             "/api/v1/chat/send",
@@ -599,6 +693,11 @@ class TestChatAttachmentAPI:
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
         monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
         monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+        monkeypatch.setattr(
+            chat_api.quota_svc,
+            "reserve_user_quota",
+            AsyncMock(return_value=(None, None)),
+        )
 
         response = await client_with_auth.post(
             "/api/v1/chat/send",

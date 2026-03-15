@@ -9,13 +9,13 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useRoute, useNavigation } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { listShellFiles, deleteShellFile, uploadShellFile } from '../api/files';
 import { useTheme } from '../contexts/ThemeContext';
-import { SurfaceCard } from '../components/ui/Cards';
+import { IconButton, PillButton } from '../components/ui/Actions';
 
 // 文件类型图标
 const FILE_ICONS = {
@@ -127,37 +127,13 @@ function FileItem({ item, onPress, onLongPress, theme }) {
   );
 }
 
-// 面包屑导航
-function Breadcrumb({ paths, onNavigate, theme }) {
-  const styles = createBreadcrumbStyles(theme);
-  
-  return (
-    <View style={styles.container}>
-      <TouchableOpacity onPress={() => onNavigate('')}>
-        <Text style={styles.root}>根目录</Text>
-      </TouchableOpacity>
-      {paths.map((path, index) => (
-        <View key={index} style={styles.item}>
-          <Text style={styles.separator}>›</Text>
-          <TouchableOpacity onPress={() => onNavigate(paths.slice(0, index + 1).join('/'))}>
-            <Text style={index === paths.length - 1 ? styles.current : styles.path}>
-              {path}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 export default function FileBrowserScreen() {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
   const route = useRoute();
   const navigation = useNavigation();
-  const { shellId, shellName } = route.params || {};
-  
-  const [currentPath, setCurrentPath] = useState('');
+  const { shellId, shellName, initialPath = '' } = route.params || {};
+  const currentPath = initialPath;
+
   const [files, setFiles] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -201,36 +177,54 @@ export default function FileBrowserScreen() {
 
   // 首次加载
   useEffect(() => {
-    void loadFiles('');
-  }, [loadFiles, shellId]);
+    void loadFiles(currentPath);
+  }, [currentPath, loadFiles]);
 
-  // 导航到某个路径
-  const navigateToPath = (path) => {
-    setCurrentPath(path);
-    loadFiles(path);
-  };
+  const pushFileBrowser = useCallback((path) => {
+    const params = {
+      shellId,
+      shellName,
+      initialPath: path,
+    };
+
+    if (typeof navigation.push === 'function') {
+      navigation.push('FileBrowser', params);
+      return;
+    }
+
+    navigation.navigate('FileBrowser', params);
+  }, [navigation, shellId, shellName]);
 
   // 点击文件/文件夹
   const handleItemPress = (item) => {
     if (item.is_dir) {
-      // 进入文件夹
       const newPath = currentPath 
         ? `${currentPath}/${item.name}` 
         : item.name;
-      navigateToPath(newPath);
-    } else {
-      // 打开文件
-      const filePath = currentPath 
-        ? `${currentPath}/${item.name}` 
-        : item.name;
-      
-      navigation.navigate('FileViewer', {
-        shellId,
-        filePath,
-        fileName: item.name,
-        fileSize: item.size,
-      });
+      pushFileBrowser(newPath);
+      return;
     }
+
+    const filePath = currentPath 
+      ? `${currentPath}/${item.name}` 
+      : item.name;
+
+    const params = {
+      shellId,
+      filePath,
+      fileName: item.name,
+      fileSize: item.size,
+      returnTo: 'file_browser',
+      browserPath: currentPath,
+      browserShellName: shellName,
+    };
+
+    if (typeof navigation.push === 'function') {
+      navigation.push('FileViewer', params);
+      return;
+    }
+
+    navigation.navigate('FileViewer', params);
   };
 
   // 长按删除
@@ -265,16 +259,6 @@ export default function FileBrowserScreen() {
         },
       ]
     );
-  };
-
-  // 返回上一级
-  const handleGoBack = () => {
-    if (!currentPath) return;
-    
-    const parts = currentPath.split('/');
-    parts.pop();
-    const parentPath = parts.join('/');
-    navigateToPath(parentPath);
   };
 
   const uploadCandidates = useCallback(async (items) => {
@@ -382,56 +366,76 @@ export default function FileBrowserScreen() {
     }
   }, [uploadCandidates]);
 
+  const handlePickFiles = useCallback(() => {
+    Alert.alert(
+      '导入文件',
+      '选择导入方式',
+      [
+        {
+          text: '图片',
+          onPress: () => {
+            void handlePickImages();
+          },
+        },
+        {
+          text: '文件',
+          onPress: () => {
+            void handlePickDocuments();
+          },
+        },
+        { text: '取消', style: 'cancel' },
+      ]
+    );
+  }, [handlePickDocuments, handlePickImages]);
+
+  const handleCloseScreen = useCallback(() => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+
+    navigation.navigate('Main');
+  }, [navigation]);
+
   const styles = createStyles(theme);
-  const pathParts = currentPath ? currentPath.split('/') : [];
+  const displayPath = currentPath || '根目录';
 
   return (
     <View style={styles.container}>
-      <SurfaceCard theme={theme} style={[styles.headerCard, { marginTop: insets.top + theme.spacing.md }]} padding="md">
-        <View style={styles.headerTop}>
-          <View style={styles.headerIconWrap}>
-            <Text style={styles.headerIcon}>📚</Text>
+      <SafeAreaView edges={['top']} style={styles.topBarSafeArea}>
+        <View style={styles.topBar}>
+          <IconButton
+            icon="‹"
+            onPress={handleCloseScreen}
+            theme={theme}
+            variant="ghost"
+            style={styles.topBarButton}
+            iconStyle={styles.topBarIcon}
+          />
+          <View style={styles.topBarCopy}>
+            <Text style={styles.topBarPath} numberOfLines={1}>
+              {displayPath}
+            </Text>
           </View>
-          <View style={styles.headerCopy}>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {shellName || '实例文件'}
-            </Text>
-            <Text style={styles.headerSubtitle}>
-              {currentPath || '根目录'}
-            </Text>
+          <View style={styles.topBarActions}>
+            <PillButton
+              label="+文件"
+              onPress={handlePickFiles}
+              disabled={isUploading}
+              theme={theme}
+              size="sm"
+            />
+            <PillButton
+              label="刷新"
+              onPress={() => void loadFiles(currentPath)}
+              disabled={isUploading}
+              theme={theme}
+              variant="ghost"
+              size="sm"
+            />
           </View>
         </View>
-
-        <Breadcrumb
-          paths={pathParts}
-          onNavigate={navigateToPath}
-          theme={theme}
-        />
-
-        <View style={styles.toolbar}>
-          <TouchableOpacity
-            style={styles.toolbarPrimaryButton}
-            onPress={() => void handlePickImages()}
-            disabled={isUploading}
-          >
-            <Text style={styles.toolbarPrimaryButtonText}>+ 图片</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.toolbarSecondaryButton}
-            onPress={() => void handlePickDocuments()}
-            disabled={isUploading}
-          >
-            <Text style={styles.toolbarSecondaryButtonText}>+ 文件</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.toolbarSecondaryButton}
-            onPress={() => void loadFiles(currentPath)}
-            disabled={isUploading}
-          >
-            <Text style={styles.toolbarSecondaryButtonText}>刷新</Text>
-          </TouchableOpacity>
-        </View>
-      </SurfaceCard>
+      </SafeAreaView>
 
       {isUploading ? (
         <View style={styles.uploadingBar}>
@@ -477,13 +481,6 @@ export default function FileBrowserScreen() {
           showsVerticalScrollIndicator={false}
         />
       )}
-      
-      {/* 返回按钮（当不在根目录时显示） */}
-      {currentPath ? (
-        <TouchableOpacity style={styles.fab} onPress={handleGoBack}>
-          <Text style={styles.fabText}>←</Text>
-        </TouchableOpacity>
-      ) : null}
     </View>
   );
 }
@@ -493,39 +490,43 @@ const createStyles = (theme) => StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.surface,
   },
-  headerCard: {
-    marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.md,
+  topBarSafeArea: {
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
   },
-  headerTop: {
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: theme.spacing.md,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
   },
-  headerIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surfaceVariant,
-    marginRight: theme.spacing.md,
+  topBarButton: {
+    width: 36,
+    height: 36,
+    borderWidth: 0,
   },
-  headerIcon: {
-    fontSize: 22,
+  topBarIcon: {
+    fontSize: 28,
+    lineHeight: 28,
+    color: theme.colors.text,
+    marginTop: -2,
   },
-  headerCopy: {
+  topBarCopy: {
     flex: 1,
     minWidth: 0,
+    paddingHorizontal: theme.spacing.sm,
   },
-  headerTitle: {
-    ...theme.typography.h3,
+  topBarPath: {
+    ...theme.typography.body,
     color: theme.colors.text,
+    fontWeight: '700',
   },
-  headerSubtitle: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.textSecondary,
-    marginTop: 4,
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginLeft: theme.spacing.sm,
   },
   loadingContainer: {
     flex: 1,
@@ -533,43 +534,16 @@ const createStyles = (theme) => StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: theme.spacing.lg,
   },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    flexWrap: 'wrap',
-  },
-  toolbarPrimaryButton: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.primary,
-  },
-  toolbarPrimaryButtonText: {
-    ...theme.typography.bodySmall,
-    color: '#fff',
-    fontWeight: '700',
-  },
-  toolbarSecondaryButton: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surfaceVariant,
-  },
-  toolbarSecondaryButtonText: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.text,
-    fontWeight: '700',
-  },
   uploadingBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
     marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.md,
+    marginTop: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.borderRadius.lg,
+    paddingVertical: theme.spacing.xs + 2,
+    borderRadius: theme.borderRadius.md,
     backgroundColor: `${theme.colors.primary}10`,
     borderWidth: 1,
     borderColor: `${theme.colors.primary}20`,
@@ -602,8 +576,9 @@ const createStyles = (theme) => StyleSheet.create({
   },
   listContent: {
     flexGrow: 1,
-    paddingHorizontal: theme.spacing.md,
-    paddingBottom: theme.spacing.xl * 2,
+    paddingHorizontal: theme.spacing.sm,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.xl,
   },
   emptyContainer: {
     alignItems: 'center',
@@ -629,91 +604,41 @@ const createStyles = (theme) => StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
   },
-  fab: {
-    position: 'absolute',
-    right: theme.spacing.lg,
-    bottom: theme.spacing.lg,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: theme.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
-  },
-  fabText: {
-    color: '#fff',
-    fontSize: 24,
-  },
 });
 
 const createItemStyles = (theme) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: theme.spacing.md,
+    paddingHorizontal: theme.spacing.sm + 2,
+    paddingVertical: theme.spacing.sm,
     backgroundColor: theme.colors.background,
-    borderRadius: theme.borderRadius.lg,
+    borderRadius: theme.borderRadius.md,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    marginBottom: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
   },
   icon: {
-    fontSize: 24,
-    marginRight: theme.spacing.md,
-    width: 32,
+    fontSize: 20,
+    marginRight: theme.spacing.sm,
+    width: 24,
     textAlign: 'center',
   },
   info: {
     flex: 1,
   },
   name: {
-    ...theme.typography.body,
+    ...theme.typography.bodySmall,
     color: theme.colors.text,
-    marginBottom: 2,
+    fontWeight: '600',
   },
   meta: {
     ...theme.typography.caption,
     color: theme.colors.textTertiary,
+    marginTop: 1,
   },
   arrow: {
-    fontSize: 20,
+    fontSize: 18,
     color: theme.colors.textTertiary,
-  },
-});
-
-const createBreadcrumbStyles = (theme) => StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    marginBottom: theme.spacing.md,
-  },
-  root: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.primary,
-    fontWeight: '600',
-  },
-  item: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  separator: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.textTertiary,
-    marginHorizontal: theme.spacing.xs,
-  },
-  path: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.textSecondary,
-  },
-  current: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.text,
-    fontWeight: '600',
   },
 });

@@ -4,6 +4,7 @@ from app.api.apikeys import router as apikeys_router
 from app.api.auth import router as auth_router
 from app.api.bridge import router as bridge_router
 from app.api.chat import router as chat_router
+from app.api.client_releases import router as client_releases_router
 from app.api.dashboard import router as dashboard_router
 from app.api.health_monitor import router as health_monitor_router
 from app.api.model_providers import router as model_providers_router
@@ -17,6 +18,9 @@ from app.api.token_usage import router as token_usage_router
 from app.api.departments import router as departments_router
 from app.api.graph import router as graph_router
 from app.api.integrations import router as integrations_router
+from app.api.llm_client_keys import router as llm_client_keys_router
+from app.api.llm_gateway import router as llm_gateway_router
+from app.api.llm_model_routes import router as llm_model_routes_router
 from app.api.ecs import router as ecs_router
 from app.api.openclaw_files import router as openclaw_files_router
 from app.api.openclaw_images import router as openclaw_images_router
@@ -44,9 +48,13 @@ api.include_router(shell_files_router)
 api.include_router(sync_router)
 api.include_router(possessions_router)
 api.include_router(apikeys_router)
+api.include_router(llm_client_keys_router)
+api.include_router(llm_model_routes_router)
+api.include_router(llm_gateway_router)
 api.include_router(bridge_router)
 api.include_router(chat_router)
 api.include_router(openclaw_cron_router)
+api.include_router(client_releases_router)
 api.include_router(openclaw_files_router)
 api.include_router(openclaw_images_router)
 api.include_router(openclaw_instance_requests_router)

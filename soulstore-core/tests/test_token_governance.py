@@ -324,44 +324,14 @@ async def test_chat_send_blocked_when_quota_exceeded(
 
 
 @pytest.mark.asyncio
-async def test_diagnostics_ingest_replaces_legacy_bridge_and_reconciles(
+async def test_legacy_usage_endpoints_are_disabled(
     client_with_auth: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(settings, "token_governance_ingest_token", "ingest-secret")
-
-    async with async_session() as db:
-        admin = (await db.execute(select(User).where(User.username == "admin"))).scalar_one()
-        instance = OpenClawInstance(
-            id=uuid.uuid4(),
-            name=f"diag-{uuid.uuid4().hex[:6]}",
-            shell_type="openclaw",
-            model_provider="openai",
-            model_name="gpt-4o-mini",
-        )
-        db.add(instance)
-        await db.flush()
-
-        session_key = f"session-{uuid.uuid4().hex[:8]}"
-        run_id = f"run-{uuid.uuid4().hex[:8]}"
-        db.add(ChatSession(instance_id=instance.id, owner_id=admin.id, session_key=session_key))
-        await db.flush()
-
-        await record_token_usage(
-            db,
-            org_id=admin.org_id,
-            instance_id=instance.id,
-            user_id=admin.id,
-            session_key=session_key,
-            run_id=run_id,
-            provider="openai",
-            model="gpt-4o-mini",
-            source_type="legacy_bridge",
-            record_status="recorded",
-            prompt_tokens=10,
-            completion_tokens=20,
-        )
-        await db.commit()
+    instance_id = uuid.uuid4()
+    session_key = "legacy-disabled-session"
+    run_id = "legacy-disabled-run"
 
     ingest_resp = await client_with_auth.post(
         "/api/v1/token-usage/ingest/openclaw/usage",
@@ -370,7 +340,7 @@ async def test_diagnostics_ingest_replaces_legacy_bridge_and_reconciles(
             "events": [
                 {
                     "event_id": f"evt-{uuid.uuid4().hex[:8]}",
-                    "instance_id": str(instance.id),
+                    "instance_id": str(instance_id),
                     "session_key": session_key,
                     "run_id": run_id,
                     "provider": "openai",
@@ -382,8 +352,8 @@ async def test_diagnostics_ingest_replaces_legacy_bridge_and_reconciles(
             ]
         },
     )
-    assert ingest_resp.status_code == 200, ingest_resp.text
-    assert ingest_resp.json()["ingested"] == 1
+    assert ingest_resp.status_code == 410, ingest_resp.text
+    assert "disabled" in ingest_resp.text
 
     snapshot_resp = await client_with_auth.post(
         "/api/v1/token-usage/ingest/openclaw/session-snapshots",
@@ -392,7 +362,7 @@ async def test_diagnostics_ingest_replaces_legacy_bridge_and_reconciles(
             "snapshots": [
                 {
                     "snapshot_id": f"snap-{uuid.uuid4().hex[:8]}",
-                    "instance_id": str(instance.id),
+                    "instance_id": str(instance_id),
                     "session_key": session_key,
                     "provider": "openai",
                     "model": "gpt-4o-mini",
@@ -404,26 +374,12 @@ async def test_diagnostics_ingest_replaces_legacy_bridge_and_reconciles(
             ]
         },
     )
-    assert snapshot_resp.status_code == 200, snapshot_resp.text
+    assert snapshot_resp.status_code == 410, snapshot_resp.text
+    assert "disabled" in snapshot_resp.text
 
     reconcile_resp = await client_with_auth.post(
         "/api/v1/token-usage/reconcile",
         params={"only_mismatched": True},
     )
-    assert reconcile_resp.status_code == 200, reconcile_resp.text
-    mismatches = reconcile_resp.json()
-    assert any(item["instance_id"] == str(instance.id) and item["diff_tokens"] == 10 for item in mismatches)
-
-    async with async_session() as db:
-        rows = (
-            await db.execute(
-                select(TokenUsage)
-                .where(TokenUsage.instance_id == instance.id, TokenUsage.session_key == session_key)
-                .order_by(TokenUsage.created_at.asc())
-            )
-        ).scalars().all()
-        assert len(rows) == 2
-        assert rows[0].source_type == "legacy_bridge"
-        assert rows[0].record_status == "replaced"
-        assert rows[1].source_type == "openclaw_diagnostics"
-        assert rows[1].record_status == "recorded"
+    assert reconcile_resp.status_code == 410, reconcile_resp.text
+    assert "official usage only comes from llm gateway" in reconcile_resp.text

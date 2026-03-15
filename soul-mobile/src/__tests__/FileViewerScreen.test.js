@@ -1,15 +1,17 @@
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
-import { useRoute } from '@react-navigation/native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 
 import FileViewerScreen from '../screens/FileViewerScreen';
 import { getShellFile } from '../api/files';
 
 jest.mock('@react-navigation/native', () => ({
   useRoute: jest.fn(),
+  useNavigation: jest.fn(),
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }) => children,
   useSafeAreaInsets: () => ({
     top: 0,
     right: 0,
@@ -78,10 +80,26 @@ function renderWithTheme(ui) {
 
 describe('FileViewerScreen', () => {
   let consoleLogSpy;
+  let navigation;
 
   beforeEach(() => {
     jest.clearAllMocks();
     consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    navigation = {
+      addListener: jest.fn(() => jest.fn()),
+      canGoBack: jest.fn(() => true),
+      goBack: jest.fn(),
+      getState: jest.fn(() => ({
+        routes: [
+          { key: 'chat-1', name: 'Chat' },
+          { key: 'browser-1', name: 'FileBrowser' },
+          { key: 'viewer-1', name: 'FileViewer' },
+        ],
+      })),
+      navigate: jest.fn(),
+      reset: jest.fn(),
+    };
+    useNavigation.mockReturnValue(navigation);
   });
 
   afterEach(() => {
@@ -116,6 +134,37 @@ describe('FileViewerScreen', () => {
     await waitFor(() => {
       expect(getByText('文件参数缺失')).toBeTruthy();
       expect(getByText('重试')).toBeTruthy();
+    });
+  });
+
+  test('returns to file browser when opened from file management', async () => {
+    useRoute.mockReturnValue({
+      params: {
+        shellId: 'shell-1',
+        filePath: 'workspace/README.md',
+        fileName: 'README.md',
+        fileSize: 128,
+        returnTo: 'file_browser',
+        browserPath: 'workspace',
+        browserShellName: 'Demo Shell',
+      },
+    });
+    getShellFile.mockResolvedValue('# Hello world');
+
+    const { getByText } = renderWithTheme(<FileViewerScreen />);
+
+    await waitFor(() => {
+      expect(getByText('# Hello world')).toBeTruthy();
+    });
+
+    fireEvent.press(getByText('‹'));
+
+    expect(navigation.reset).toHaveBeenCalledWith({
+      index: 1,
+      routes: [
+        { key: 'chat-1', name: 'Chat' },
+        { key: 'browser-1', name: 'FileBrowser' },
+      ],
     });
   });
 });

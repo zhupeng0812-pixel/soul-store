@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.openclaw_image import OpenClawImage
 from app.models.openclaw_instance import OpenClawInstance
+from app.services import llm_client_key_service as llm_key_svc
 from app.services import openclaw_config_service as config_svc
 from app.schemas.shell import OpenClawInstanceCreate, OpenClawInstanceUpdate
 from app.services import openclaw_image_service as image_svc
@@ -55,8 +56,10 @@ async def create_openclaw_instance(
         ecs_id=data.ecs_id,
         soul_id=data.soul_id,
         image_id=image.id if image else None,
+        llm_client_key_id=None,
         gateway_token=encrypt_credential(gateway_token),
         bridge_token=bridge_token,
+        llm_access_mode=data.llm_access_mode,
         model_provider=data.model_provider,
         model_name=data.model_name,
         api_key_encrypted=api_key_encrypted,
@@ -65,6 +68,16 @@ async def create_openclaw_instance(
     )
     db.add(instance)
     await db.flush()
+
+    if data.llm_access_mode == "gateway" and owner_id is not None:
+        managed_key = await llm_key_svc.ensure_managed_openclaw_key(
+            db,
+            user_id=owner_id,
+            instance_id=instance.id,
+            instance_name=data.name,
+        )
+        instance.llm_client_key_id = managed_key.id
+        await db.flush()
 
     # Return gateway_token in plain text on the response so caller can use it.
     # It's stored encrypted; we stash the plain value on a transient attribute.
@@ -157,6 +170,17 @@ async def update_openclaw_instance(
     if data.image_id is not None:
         instance.image_id = data.image_id
         instance.deploy_status = "needs_redeploy"
+    if data.llm_access_mode is not None:
+        instance.llm_access_mode = data.llm_access_mode
+        instance.deploy_status = "needs_redeploy"
+        if data.llm_access_mode == "gateway" and instance.llm_client_key_id is None and instance.owner_id is not None:
+            managed_key = await llm_key_svc.ensure_managed_openclaw_key(
+                db,
+                user_id=instance.owner_id,
+                instance_id=instance.id,
+                instance_name=instance.name,
+            )
+            instance.llm_client_key_id = managed_key.id
     if data.model_provider is not None:
         instance.model_provider = data.model_provider
     if data.model_name is not None:
@@ -192,6 +216,17 @@ async def patch_openclaw_instance(
     if "image_id" in fields_set:
         instance.image_id = data.image_id
         instance.deploy_status = "needs_redeploy"
+    if "llm_access_mode" in fields_set and data.llm_access_mode is not None:
+        instance.llm_access_mode = data.llm_access_mode
+        instance.deploy_status = "needs_redeploy"
+        if data.llm_access_mode == "gateway" and instance.llm_client_key_id is None and instance.owner_id is not None:
+            managed_key = await llm_key_svc.ensure_managed_openclaw_key(
+                db,
+                user_id=instance.owner_id,
+                instance_id=instance.id,
+                instance_name=instance.name,
+            )
+            instance.llm_client_key_id = managed_key.id
     if "model_provider" in fields_set and data.model_provider is not None:
         instance.model_provider = data.model_provider
     if "model_name" in fields_set and data.model_name is not None:

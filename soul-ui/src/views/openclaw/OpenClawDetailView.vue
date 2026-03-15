@@ -41,6 +41,7 @@ import { listSouls } from '../../api/souls'
 import { deleteShell } from '../../api/shells'
 import { getInstanceModels, setInstanceModels, listModels } from '../../api/models'
 import { listProviders } from '../../api/modelProviders'
+import { listLLMModelRoutes, type LLMModelRouteResponse } from '../../api/llmGateway'
 import { useAuthStore } from '../../stores/auth'
 import type {
   OpenClawInstanceResponse, SoulListResponse, DeployLogResponse,
@@ -116,11 +117,29 @@ const imageOptions = computed(() => {
 })
 
 const redeployNotice = ref('')
+const llmModeSaving = ref(false)
+const llmAccessMode = computed(() => instance.value?.llm_access_mode || 'gateway')
+
+async function updateLlmAccessMode(value: 'gateway' | 'direct') {
+  if (!instance.value) return
+  llmModeSaving.value = true
+  try {
+    const updated = await patchOpenClawInstance(instanceId, { llm_access_mode: value })
+    instance.value = updated
+    redeployNotice.value = 'LLM 接入模式已更新，实例需重新部署才能生效。'
+    message.success(value === 'gateway' ? '已切换到平台网关模式' : '已切换到直连模式')
+  } catch {
+    message.error('切换 LLM 接入模式失败')
+  } finally {
+    llmModeSaving.value = false
+  }
+}
 
 // ── Model Config Tab ─────────────────────────────────────────
 const instanceModels = ref<InstanceModelResponse[]>([])
 const catalogModels = ref<ModelResponse[]>([])
 const catalogProviders = ref<ModelProviderResponse[]>([])
+const gatewayRoutes = ref<LLMModelRouteResponse[]>([])
 const modelsLoading = ref(false)
 const modelsSaving = ref(false)
 const showAddModelModal = ref(false)
@@ -129,13 +148,37 @@ const showAddModelModal = ref(false)
 const pendingChecked = ref<Set<string>>(new Set())
 const pendingDefault = ref<string>('')
 
+const enabledGatewayRoutes = computed(() =>
+  gatewayRoutes.value.filter((route) => route.enabled && !!route.model_id),
+)
+
+const gatewayRouteByModelId = computed(() => {
+  const map = new Map<string, LLMModelRouteResponse>()
+  for (const model of catalogModels.value) {
+    const matches = enabledGatewayRoutes.value.filter((route) => route.model_id === model.id)
+    if (!matches.length) continue
+    const preferred = matches.find((route) => route.published_name === model.full_name) || matches[0]
+    if (preferred) {
+      map.set(model.id, preferred)
+    }
+  }
+  return map
+})
+
+const visibleCatalogModels = computed(() => {
+  const enabledModels = catalogModels.value.filter((model) => model.enabled)
+  if (llmAccessMode.value !== 'gateway') {
+    return enabledModels
+  }
+  return enabledModels.filter((model) => gatewayRouteByModelId.value.has(model.id))
+})
+
 const modelsByProvider = computed(() => {
   const map = new Map<string, { provider: ModelProviderResponse; models: ModelResponse[] }>()
   for (const p of catalogProviders.value) {
     map.set(p.id, { provider: p, models: [] })
   }
-  for (const m of catalogModels.value) {
-    if (!m.enabled) continue
+  for (const m of visibleCatalogModels.value) {
     const entry = map.get(m.provider_id)
     if (entry) entry.models.push(m)
   }
@@ -151,6 +194,10 @@ const addablePending = computed(() =>
   })).filter((g) => g.models.length > 0)
 )
 
+function getGatewayRoute(modelId: string): LLMModelRouteResponse | undefined {
+  return gatewayRouteByModelId.value.get(modelId)
+}
+
 async function loadInstanceModels() {
   modelsLoading.value = true
   try {
@@ -163,9 +210,16 @@ async function openAddModelModal() {
   pendingChecked.value = new Set()
   pendingDefault.value = ''
   if (!catalogModels.value.length) {
-    const [models, providers] = await Promise.all([listModels({ enabled: true }), listProviders({ enabled: true })])
+    const [models, providers, routes] = await Promise.all([
+      listModels({ enabled: true }),
+      listProviders({ enabled: true }),
+      listLLMModelRoutes().catch(() => [] as LLMModelRouteResponse[]),
+    ])
     catalogModels.value = models
     catalogProviders.value = providers
+    gatewayRoutes.value = routes
+  } else if (!gatewayRoutes.value.length) {
+    gatewayRoutes.value = await listLLMModelRoutes().catch(() => [] as LLMModelRouteResponse[])
   }
   showAddModelModal.value = true
 }
@@ -906,6 +960,34 @@ onUnmounted(() => {
                     {{ currentImageRefLabel }}：{{ instance.image_ref || '—' }}
                   </div>
                 </NDescriptionsItem>
+                <NDescriptionsItem label="LLM 接入模式">
+                  <div class="flex flex-col gap-2">
+                    <div class="flex items-center gap-2">
+                      <NTag :type="instance.llm_access_mode === 'gateway' ? 'success' : 'warning'" size="small">
+                        {{ instance.llm_access_mode === 'gateway' ? '平台网关' : '直连 Provider' }}
+                      </NTag>
+                    </div>
+                    <div class="text-xs text-gray-500">
+                      client key：{{ instance.llm_client_key_id ? `${instance.llm_client_key_id.slice(0, 8)}…` : '未绑定' }}
+                    </div>
+                    <div v-if="canManageInstance" class="text-xs text-gray-400">
+                      可在“模型配置”页签中切换接入模式。
+                    </div>
+                  </div>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="LLM 同步状态">
+                  <div class="space-y-1 text-sm">
+                    <div>
+                      {{ instance.llm_last_synced_at ? formatDate(instance.llm_last_synced_at) : '尚未同步' }}
+                    </div>
+                    <div v-if="instance.llm_sync_error" class="text-xs text-rose-500">
+                      {{ instance.llm_sync_error }}
+                    </div>
+                    <div v-else class="text-xs text-gray-400">
+                      {{ instance.llm_access_mode === 'gateway' ? '网关配置已纳入实例运行时文件' : '直连模式下不跟踪网关同步' }}
+                    </div>
+                  </div>
+                </NDescriptionsItem>
                 <NDescriptionsItem label="模型提供商">
                   {{ instance.model_provider || '—' }}
                 </NDescriptionsItem>
@@ -924,6 +1006,41 @@ onUnmounted(() => {
 
           <!-- Model Config Tab -->
           <NTabPane v-if="canManageInstance" name="models" tab="模型配置">
+            <NCard title="LLM 接入模式" size="small" class="mb-3">
+              <div class="space-y-3">
+                <div class="flex flex-wrap items-center gap-3">
+                  <NRadioGroup
+                    :value="llmAccessMode"
+                    :disabled="llmModeSaving"
+                    @update:value="updateLlmAccessMode"
+                  >
+                    <NSpace>
+                      <NRadio value="gateway">平台网关</NRadio>
+                      <NRadio value="direct">直连 Provider</NRadio>
+                    </NSpace>
+                  </NRadioGroup>
+                  <NTag :type="llmAccessMode === 'gateway' ? 'success' : 'warning'" size="small">
+                    {{ llmAccessMode === 'gateway' ? '统一走 Core Gateway' : '实例直连 Provider' }}
+                  </NTag>
+                </div>
+                <div class="grid gap-2 text-xs text-gray-500 md:grid-cols-2">
+                  <div>
+                    当前模式说明：{{ llmAccessMode === 'gateway' ? '模型列表只展示已发布且启用的网关模型，实例复用平台托管的用户 client key。' : '模型列表展示实例可直连的模型目录，实例自行持有 provider key。' }}
+                  </div>
+                  <div>
+                    当前绑定：client key {{ instance?.llm_client_key_id ? `${instance.llm_client_key_id.slice(0, 8)}…` : '未绑定' }}，
+                    最近同步 {{ instance?.llm_last_synced_at ? formatDate(instance.llm_last_synced_at) : '尚未同步' }}
+                  </div>
+                </div>
+                <NAlert v-if="llmAccessMode === 'gateway'" type="info" size="small">
+                  平台网关模式下，下面的模型清单只允许选择“模型发布配置”中已启用的发布模型。
+                </NAlert>
+                <NAlert v-else type="warning" size="small">
+                  直连模式下，实例将直接持有 provider key。平台配额治理和统一审计能力会下降。
+                </NAlert>
+              </div>
+            </NCard>
+
             <NCard title="当前模型配置" size="small">
               <template #header-extra>
                 <NButton size="small" type="primary" @click="openAddModelModal">
@@ -1097,6 +1214,9 @@ onUnmounted(() => {
   <!-- Add Model Modal -->
   <NModal v-model:show="showAddModelModal" preset="card" title="从模型目录添加" style="width: 620px">
     <div class="space-y-4 max-h-96 overflow-y-auto pr-1">
+      <NAlert v-if="llmAccessMode === 'gateway'" type="info" size="small">
+        平台网关模式下，只展示“模型发布配置”中已启用的发布模型。
+      </NAlert>
       <div v-for="group in addablePending" :key="group.provider.id">
         <div class="mb-1 text-sm font-semibold text-gray-600">{{ group.provider.display_name }}</div>
         <div
@@ -1109,13 +1229,20 @@ onUnmounted(() => {
             :checked="pendingChecked.has(m.id)"
             @update:checked="(v: boolean) => v ? pendingChecked.add(m.id) : pendingChecked.delete(m.id)"
           />
-          <span class="flex-1 text-sm">{{ m.display_name }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm">
+              {{ llmAccessMode === 'gateway' ? (getGatewayRoute(m.id)?.published_name || m.display_name) : m.display_name }}
+            </div>
+            <div class="truncate text-xs text-gray-400">
+              {{ llmAccessMode === 'gateway' ? `${m.display_name} · ${m.full_name}` : m.full_name }}
+            </div>
+          </div>
           <span class="text-xs text-gray-400">{{ m.model_id }}</span>
           <NTag v-if="m.reasoning" size="small" type="warning">推理</NTag>
         </div>
       </div>
       <div v-if="!addablePending.length" class="py-6 text-center text-gray-400">
-        所有可用模型均已添加
+        {{ llmAccessMode === 'gateway' ? '没有更多已发布且启用的模型可添加' : '所有可用模型均已添加' }}
       </div>
     </div>
     <NDivider v-if="pendingChecked.size > 0" />
@@ -1128,7 +1255,7 @@ onUnmounted(() => {
           class="mb-1"
         >
           <NRadio :value="id">
-            {{ catalogModels.find((m) => m.id === id)?.display_name || id }}
+            {{ llmAccessMode === 'gateway' ? (getGatewayRoute(id)?.published_name || catalogModels.find((m) => m.id === id)?.display_name || id) : (catalogModels.find((m) => m.id === id)?.display_name || id) }}
           </NRadio>
         </div>
       </NRadioGroup>

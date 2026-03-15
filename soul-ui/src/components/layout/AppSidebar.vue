@@ -69,6 +69,7 @@ const iconMap: Record<string, string> = {
   'model-providers': '🔌', // 模型管理 — 插件/供应商
   playground: '🧪',      // 模型测试 — 实验烧杯
   'token-usage': '📊',   // Token 统计 — 图表
+  'llm-gateway': '🛰️',   // LLM Gateway — 中转台
 
   // 数据图 子项
   'graph-topology': '🌐', // 关系图 — 全球网络
@@ -83,6 +84,7 @@ const iconMap: Record<string, string> = {
   orgs: '🏢',            // 组织与部门 — 楼宇
   roles: '🎭',           // 角色 — 面具/权限
   apikeys: '🔑',         // API Key — 钥匙
+  'client-releases': '📦', // 客户端发布 — 安装包
 
   // 其他
   monitoring: '📈',
@@ -186,6 +188,7 @@ const menuOptions = computed(() => {
     const modelChildren: Array<{ label: string; key: string; path: string; icon?: () => unknown }> = []
     if (canAccessSettings(auth.user)) {
       modelChildren.push({ label: '模型管理', key: 'model-providers', path: '/settings/model-providers', icon: renderIcon('model-providers') })
+      modelChildren.push({ label: 'LLM Gateway', key: 'llm-gateway', path: '/settings/llm-gateway', icon: renderIcon('llm-gateway') })
     }
     modelChildren.push({ label: '模型测试', key: 'playground', path: '/playground', icon: renderIcon('playground') })
     if (canAccessMonitoring(auth.user)) {
@@ -220,6 +223,7 @@ const menuOptions = computed(() => {
         { label: '组织与部门', key: 'orgs', path: '/settings/orgs', icon: renderIcon('orgs') },
         { label: '角色', key: 'roles', path: '/settings/roles', icon: renderIcon('roles') },
         { label: 'API Key', key: 'apikeys', path: '/settings/apikeys', icon: renderIcon('apikeys') },
+        { label: '客户端发布', key: 'client-releases', path: '/settings/client-releases', icon: renderIcon('client-releases') },
       ],
     })
   }
@@ -252,7 +256,9 @@ const keyToPath: Record<string, string> = {
   orgs: '/settings/orgs',
   roles: '/settings/roles',
   apikeys: '/settings/apikeys',
+  'client-releases': '/settings/client-releases',
   'model-providers': '/settings/model-providers',
+  'llm-gateway': '/settings/llm-gateway',
   'openclaw-images': '/openclaw/images',
   playground: '/playground',
   profile: '/profile',
@@ -276,6 +282,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/skills')) return path === '/skills' ? 'skills-list' : path === '/skills/new' ? 'skills-new' : 'skills-list'
   // 模型
   if (path.startsWith('/settings/model-providers')) return 'model-providers'
+  if (path.startsWith('/settings/llm-gateway')) return 'llm-gateway'
   if (path.startsWith('/playground')) return 'playground'
   if (path.startsWith('/monitoring/tokens')) return 'token-usage'
   // 数据图
@@ -288,6 +295,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/settings/orgs')) return 'orgs'
   if (path.startsWith('/settings/roles')) return 'roles'
   if (path.startsWith('/settings/apikeys')) return 'apikeys'
+  if (path.startsWith('/settings/client-releases')) return 'client-releases'
   return 'dashboard'
 })
 

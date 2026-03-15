@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   sendChatMessage: vi.fn(),
   listChatMessages: vi.fn(),
   listChatSessions: vi.fn(),
-  openChatStream: vi.fn(() => vi.fn()),
+  openChatStream: vi.fn<(instanceId: string, sessionKey: string, handlers: unknown) => () => void>(() => vi.fn()),
   deleteChatSession: vi.fn(),
   updateChatSessionTitle: vi.fn(),
   uploadOpenClawFile: vi.fn(),
@@ -331,5 +331,93 @@ describe('ChatView', () => {
 
     expect(clipboardWriteText).toHaveBeenCalledTimes(1)
     expect(clipboardWriteText.mock.calls[0]?.[0]).toContain('聊天分享：Instance One')
+  })
+
+  it('sends runtime observability controls and renders runtime events', async () => {
+    let streamHandlers: Record<string, (...args: unknown[]) => void> | null = null
+    const longArgs = '{"path":"MEMORY.md","content":"' + 'x'.repeat(240) + '"}'
+    mocks.openChatStream.mockImplementation((_instanceId: string, _sessionKey: string, handlers: unknown) => {
+      streamHandlers = handlers as Record<string, (...args: unknown[]) => void>
+      return vi.fn()
+    })
+    mocks.sendChatMessage.mockResolvedValue({
+      message_id: 'msg-runtime',
+      session_key: 'session-a',
+    })
+
+    const wrapper = await mountChatView()
+
+    await wrapper.get('[data-testid="chat-thinking-input"]').setValue('high')
+    await wrapper.get('[data-testid="chat-reasoning-select"]').setValue('stream')
+    await wrapper.get('[data-testid="chat-verbose-select"]').setValue('full')
+
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue('请先读文件再回答')
+    await textarea.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(mocks.sendChatMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instance_id: 'inst-1',
+        message: '请先读文件再回答',
+        session_key: 'session-a',
+        thinking: 'high',
+        reasoning_level: 'stream',
+        verbose_level: 'full',
+      }),
+    )
+
+    expect(streamHandlers).toBeTruthy()
+    streamHandlers!.onStatus?.({
+      phase: 'start',
+      source: 'lifecycle',
+      runId: 'run-1',
+    })
+    streamHandlers!.onTool?.({
+      runId: 'run-1',
+      toolCallId: 'tool-1',
+      toolName: 'read',
+      phase: 'start',
+      argsSummary: longArgs,
+    })
+    streamHandlers!.onReasoning?.({
+      runId: 'run-1',
+      phase: 'delta',
+      text: '先整理上下文',
+      delta: '先整理上下文',
+    })
+    streamHandlers!.onTool?.({
+      runId: 'run-1',
+      toolCallId: 'tool-1',
+      toolName: 'read',
+      phase: 'result',
+      resultSummary: 'done',
+    })
+    streamHandlers!.onMessage?.('最终答案', { runId: 'run-1' })
+    await flushPromises()
+
+    const runtimePanel = wrapper.get('[data-testid="chat-runtime-panel"]')
+    expect(runtimePanel.text()).toContain('运行过程')
+    expect(runtimePanel.text()).toContain('工具调用')
+    expect(runtimePanel.text()).toContain('read')
+    expect(runtimePanel.text()).toContain('MEMORY.md')
+    expect(runtimePanel.text()).toContain('done')
+    expect(runtimePanel.text()).toContain('先整理上下文')
+    expect(runtimePanel.text()).toContain('展开')
+
+    await runtimePanel.get('button.runtime-tool-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="chat-runtime-panel"]').text()).toContain('收起')
+
+    const runtimeToggle = wrapper.get('[data-testid="chat-runtime-toggle"]')
+    await runtimeToggle.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="chat-runtime-panel"]').exists()).toBe(false)
+
+    await runtimeToggle.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="chat-runtime-panel"]').text()).toContain('运行过程')
   })
 })

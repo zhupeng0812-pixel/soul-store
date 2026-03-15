@@ -528,6 +528,45 @@ async def test_deploy_endpoint_does_not_queue_duplicate_background_task(
 
 
 @pytest.mark.asyncio
+async def test_build_generated_openclaw_config_recovers_managed_key_from_instance_metadata(
+    client_with_auth: AsyncClient,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        expected_key_id = instance.llm_client_key_id
+        assert expected_key_id is not None
+        instance.owner_id = None
+        instance.llm_client_key_id = None
+        await db.commit()
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        config = await deploy_service.build_generated_openclaw_config(
+            db,
+            instance,
+            "ws://core.example/api/v1/bridge/ws",
+        )
+        await db.commit()
+
+    assert "platform" in config["models"]["providers"]
+    assert config["models"]["providers"]["platform"]["api"] == "openai-completions"
+    assert config["agents"]["defaults"]["model"]["primary"].startswith("platform/")
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.owner_id is not None
+        assert reloaded.llm_client_key_id == expected_key_id
+
+
+@pytest.mark.asyncio
 async def test_background_deploy_marks_instance_failed_when_task_crashes(
     client_with_auth: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

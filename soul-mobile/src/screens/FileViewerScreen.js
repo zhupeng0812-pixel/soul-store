@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,14 +9,14 @@ import {
   Alert,
   Platform,
 } from 'react-native';
-import { useRoute } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Markdown from 'react-native-markdown-display';
 import Toast from 'react-native-toast-message';
 import { getShellFile, putShellFile } from '../api/files';
 import { useTheme } from '../contexts/ThemeContext';
-import { FeedbackCard, SurfaceCard } from '../components/ui/Cards';
-import { PillButton, StatusBadge } from '../components/ui/Actions';
+import { FeedbackCard } from '../components/ui/Cards';
+import { IconButton, PillButton } from '../components/ui/Actions';
 
 // 判断文件是否为文本文件
 function isTextFile(filename) {
@@ -40,25 +40,19 @@ function isMarkdownFile(filename) {
   return typeof filename === 'string' && filename.toLowerCase().endsWith('.md');
 }
 
-// 判断文件是否为代码文件
-function isCodeFile(filename) {
-  if (typeof filename !== 'string' || !filename.trim()) {
-    return false;
-  }
-  const codeExts = [
-    'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'go', 'rs', 'c', 'cpp', 'h', 'hpp',
-    'html', 'css', 'scss', 'sass', 'less',
-    'sh', 'bash', 'zsh', 'fish',
-  ];
-  const ext = filename.split('.').pop()?.toLowerCase();
-  return codeExts.includes(ext);
-}
-
 export default function FileViewerScreen() {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const route = useRoute();
-  const { shellId, filePath, fileName, fileSize } = route.params || {};
+  const {
+    shellId,
+    filePath,
+    fileName,
+    fileSize,
+    returnTo,
+    browserPath = '',
+    browserShellName = '',
+  } = route.params || {};
   const resolvedFileName = typeof fileName === 'string' && fileName.trim()
     ? fileName
     : (typeof filePath === 'string' && filePath.trim() ? filePath.split('/').pop() || filePath : '');
@@ -70,6 +64,11 @@ export default function FileViewerScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
   const [isText, setIsText] = useState(true);
+  const isHandlingBrowserReturn = useRef(false);
+  const formattedFileSize = fileSize ? `${(fileSize / 1024).toFixed(1)} KB` : '';
+  const displayTitle = formattedFileSize
+    ? `${displayFileName}（${formattedFileSize}）`
+    : displayFileName;
 
   // 加载文件内容
   useEffect(() => {
@@ -161,112 +160,133 @@ export default function FileViewerScreen() {
     );
   };
 
+  const returnToFileBrowser = useCallback(() => {
+    if (isHandlingBrowserReturn.current) {
+      return;
+    }
+
+    isHandlingBrowserReturn.current = true;
+
+    const state = typeof navigation.getState === 'function' ? navigation.getState() : undefined;
+    const routes = state?.routes || [];
+    const browserIndex = routes.map((item) => item.name).lastIndexOf('FileBrowser');
+
+    if (typeof navigation.reset === 'function') {
+      if (browserIndex >= 0) {
+        const browserRoutes = routes.slice(0, browserIndex + 1);
+        navigation.reset({
+          index: browserRoutes.length - 1,
+          routes: browserRoutes,
+        });
+        return;
+      }
+
+      const nextRoutes = [
+        ...routes.slice(0, Math.max(routes.length - 1, 0)),
+        {
+          name: 'FileBrowser',
+          params: {
+            shellId,
+            shellName: browserShellName,
+            initialPath: browserPath,
+          },
+        },
+      ];
+
+      navigation.reset({
+        index: nextRoutes.length - 1,
+        routes: nextRoutes,
+      });
+      return;
+    }
+
+    navigation.navigate('FileBrowser', {
+      shellId,
+      shellName: browserShellName,
+      initialPath: browserPath,
+    });
+
+    setTimeout(() => {
+      isHandlingBrowserReturn.current = false;
+    }, 0);
+  }, [browserPath, browserShellName, navigation, shellId]);
+
+  useEffect(() => {
+    if (returnTo !== 'file_browser' || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+
+    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
+      if (isHandlingBrowserReturn.current) {
+        return;
+      }
+
+      event.preventDefault();
+      returnToFileBrowser();
+    });
+
+    return unsubscribe;
+  }, [navigation, returnTo, returnToFileBrowser]);
+
+  const handleGoBack = () => {
+    if (returnTo === 'file_browser') {
+      returnToFileBrowser();
+      return;
+    }
+
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+
+    navigation.navigate('Main');
+  };
+
   const styles = createStyles(theme);
+  const canEdit = !isLoading && !error && isText;
 
-  // 渲染加载状态
-  if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <FeedbackCard theme={theme}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>正在读取文件内容…</Text>
-        </FeedbackCard>
-      </View>
-    );
-  }
+  const renderBody = () => {
+    if (isLoading) {
+      return (
+        <View style={styles.loadingContainer}>
+          <FeedbackCard theme={theme}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={styles.loadingText}>正在读取文件内容…</Text>
+          </FeedbackCard>
+        </View>
+      );
+    }
 
-  // 渲染错误状态
-  if (error) {
-    return (
-      <View style={styles.errorContainer}>
-        <FeedbackCard theme={theme}>
-          <Text style={styles.errorText}>{error}</Text>
-          <PillButton label="重试" onPress={loadFile} theme={theme} variant="primary" />
-        </FeedbackCard>
-      </View>
-    );
-  }
+    if (error) {
+      return (
+        <View style={styles.errorContainer}>
+          <FeedbackCard theme={theme}>
+            <Text style={styles.errorText}>{error}</Text>
+            <PillButton label="重试" onPress={loadFile} theme={theme} variant="primary" />
+          </FeedbackCard>
+        </View>
+      );
+    }
 
-  // 渲染二进制文件提示
-  if (!isText) {
-    return (
-      <View style={styles.binaryContainer}>
-        <FeedbackCard theme={theme}>
-          <Text style={styles.binaryIcon}>📎</Text>
-          <Text style={styles.binaryTitle}>二进制文件</Text>
-          <Text style={styles.binarySubtitle}>
-            {displayFileName}
-          </Text>
-          <Text style={styles.binarySize}>
-            大小: {fileSize ? (fileSize / 1024).toFixed(2) + ' KB' : '未知'}
-          </Text>
-        </FeedbackCard>
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.container}>
-      <SurfaceCard theme={theme} style={[styles.headerCard, { marginTop: insets.top + theme.spacing.md }]} padding="md">
-        <View style={styles.headerTop}>
-          <View style={styles.headerIconWrap}>
-            <Text style={styles.headerIcon}>📄</Text>
-          </View>
-          <View style={styles.headerCopy}>
-            <Text style={styles.headerTitle} numberOfLines={1}>{displayFileName}</Text>
-            <Text style={styles.headerSubtitle} numberOfLines={2}>
-              {filePath || '未知路径'}
+    if (!isText) {
+      return (
+        <View style={styles.binaryContainer}>
+          <FeedbackCard theme={theme}>
+            <Text style={styles.binaryIcon}>📎</Text>
+            <Text style={styles.binaryTitle}>二进制文件</Text>
+            <Text style={styles.binarySubtitle}>
+              {displayFileName}
             </Text>
-          </View>
+            <Text style={styles.binarySize}>
+              大小: {formattedFileSize || '未知'}
+            </Text>
+          </FeedbackCard>
         </View>
-        <View style={styles.infoRow}>
-          <StatusBadge
-            label={isMarkdownFile(resolvedFileName) ? 'Markdown' : isCodeFile(resolvedFileName) ? '代码文件' : '文本文件'}
-            theme={theme}
-            showDot={false}
-            style={styles.infoBadge}
-          />
-          <StatusBadge
-            label={fileSize ? `${(fileSize / 1024).toFixed(1)} KB` : '大小未知'}
-            theme={theme}
-            showDot={false}
-            style={styles.infoBadge}
-          />
-          <StatusBadge
-            label={isEditing ? '编辑中' : '只读'}
-            theme={theme}
-            color={isEditing ? theme.colors.primary : undefined}
-            showDot={false}
-            style={styles.infoBadge}
-          />
-        </View>
+      );
+    }
 
-        <View style={styles.toolbar}>
-          {isEditing ? (
-            <>
-              <PillButton
-                label="取消"
-                onPress={handleCancel}
-                theme={theme}
-                variant="ghost"
-              />
-              <PillButton
-                label="保存"
-                onPress={handleSave}
-                disabled={isSaving}
-                loading={isSaving}
-                theme={theme}
-                variant="primary"
-                style={styles.toolbarButton}
-              />
-            </>
-          ) : (
-            <PillButton label="编辑" onPress={() => setIsEditing(true)} theme={theme} />
-          )}
-        </View>
-      </SurfaceCard>
-
-      {isEditing ? (
+    return (
+      isEditing ? (
         <TextInput
           style={styles.editor}
           value={content}
@@ -277,20 +297,68 @@ export default function FileViewerScreen() {
           autoCorrect={false}
         />
       ) : (
-        <SurfaceCard theme={theme} style={styles.contentCard} contentStyle={styles.contentCardInner} padding="none">
-          <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
-            {isMarkdownFile(resolvedFileName) ? (
-              <Markdown
-                style={markdownStyles(theme)}
-              >
-                {content}
-              </Markdown>
-            ) : (
-              <Text style={styles.plainText}>{content}</Text>
-            )}
-          </ScrollView>
-        </SurfaceCard>
-      )}
+        <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
+          {isMarkdownFile(resolvedFileName) ? (
+            <Markdown
+              style={markdownStyles(theme)}
+            >
+              {content}
+            </Markdown>
+          ) : (
+            <Text style={styles.plainText}>{content}</Text>
+          )}
+        </ScrollView>
+      )
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      <SafeAreaView edges={['top']} style={styles.topBarSafeArea}>
+        <View style={styles.topBar}>
+          <IconButton
+            icon="‹"
+            onPress={handleGoBack}
+            theme={theme}
+            variant="ghost"
+            style={styles.topBarButton}
+            iconStyle={styles.topBarIcon}
+          />
+        <View style={styles.topBarCopy}>
+          <Text style={styles.topBarTitle} numberOfLines={1}>{displayTitle}</Text>
+        </View>
+          <View style={styles.topBarActions}>
+            {isEditing ? (
+              <>
+                <PillButton
+                  label="取消"
+                  onPress={handleCancel}
+                  theme={theme}
+                  variant="ghost"
+                  size="sm"
+                />
+                <PillButton
+                  label="保存"
+                  onPress={handleSave}
+                  disabled={isSaving}
+                  loading={isSaving}
+                  theme={theme}
+                  variant="primary"
+                  size="sm"
+                />
+              </>
+            ) : canEdit ? (
+              <PillButton
+                label="编辑"
+                onPress={() => setIsEditing(true)}
+                theme={theme}
+                size="sm"
+              />
+            ) : null}
+          </View>
+        </View>
+      </SafeAreaView>
+      {renderBody()}
     </View>
   );
 }
@@ -299,6 +367,44 @@ const createStyles = (theme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.surface,
+  },
+  topBarSafeArea: {
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.xs + 2,
+  },
+  topBarButton: {
+    width: 36,
+    height: 36,
+    borderWidth: 0,
+  },
+  topBarIcon: {
+    fontSize: 28,
+    lineHeight: 28,
+    color: theme.colors.text,
+    marginTop: -2,
+  },
+  topBarCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: theme.spacing.sm,
+  },
+  topBarTitle: {
+    ...theme.typography.body,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginLeft: theme.spacing.sm,
   },
   loadingContainer: {
     flex: 1,
@@ -349,80 +455,20 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.bodySmall,
     color: theme.colors.textTertiary,
   },
-  headerCard: {
-    marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.md,
-  },
-  headerTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surfaceVariant,
-    marginRight: theme.spacing.md,
-  },
-  headerIcon: {
-    fontSize: 22,
-  },
-  headerCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  headerTitle: {
-    ...theme.typography.h3,
-    color: theme.colors.text,
-  },
-  headerSubtitle: {
-    ...theme.typography.bodySmall,
-    color: theme.colors.textSecondary,
-    marginTop: 4,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: theme.spacing.md,
-  },
-  infoBadge: {
-    marginRight: theme.spacing.sm,
-    marginBottom: theme.spacing.sm,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginTop: theme.spacing.sm,
-  },
-  toolbarButton: {
-    marginLeft: theme.spacing.sm,
-  },
-  contentCard: {
-    flex: 1,
-    marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.md,
-    overflow: 'hidden',
-  },
-  contentCardInner: {
-    flex: 1,
-  },
   content: {
     flex: 1,
   },
   contentInner: {
-    padding: theme.spacing.md,
+    paddingHorizontal: theme.spacing.md,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.xl,
   },
   editor: {
     flex: 1,
-    marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.md,
-    padding: theme.spacing.md,
-    borderRadius: theme.borderRadius.xl || theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.background,
+    paddingHorizontal: theme.spacing.md,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.lg,
+    backgroundColor: theme.colors.surface,
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.text,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
@@ -432,7 +478,7 @@ const createStyles = (theme) => StyleSheet.create({
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.text,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    lineHeight: 24,
+    lineHeight: 22,
   },
 });
 

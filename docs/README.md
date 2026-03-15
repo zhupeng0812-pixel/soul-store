@@ -36,6 +36,10 @@
 - OpenClaw 镜像治理：`docs/requirements/sec/sec-003-openclaw-image-governance-requirement.md`
 - 用户资源概览需求：`docs/requirements/sec/sec-006-user-resource-overview-requirement.md`
 - LLM Token 用量治理与用户配额需求：`docs/requirements/sec/sec-008-llm-token-governance-requirement.md`
+- 统一 LLM 中转服务与 API Key 治理需求：`docs/requirements/sec/sec-014-centralized-llm-gateway-and-apikey-governance-requirement.md`
+- 统一 LLM 中转服务 LiteLLM SDK 集成技术说明：`docs/plans/sec/sec-014-litellm-sdk-integration-technical-note-v1.md`
+- 统一 LLM 中转服务与 API Key 治理验收记录：`docs/tests/sec/sec-014-centralized-llm-gateway-and-apikey-governance-acceptance-log-20260315.md`
+- 统一 LLM 中转服务与 API Key 治理总结：`docs/summary/sec-014-centralized-llm-gateway-and-apikey-governance-summary-20260315.md`
 - 个人中心与管理员协助实例开通需求：`docs/requirements/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-requirement.md`
 - 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`
@@ -53,6 +57,8 @@
 - OpenClaw 镜像管理计划：`docs/plans/openclaw/openclaw-001-image-management-plan-v1.md`
 - 用户资源概览计划：`docs/plans/sec/sec-006-user-resource-overview-plan-v1.md`
 - LLM Token 用量治理与用户配额计划：`docs/plans/sec/sec-008-llm-token-governance-plan-v1.md`
+- 统一 LLM 中转服务与 API Key 治理计划：`docs/plans/sec/sec-014-centralized-llm-gateway-and-apikey-governance-plan-v1.md`
+- 统一 LLM 中转服务 LiteLLM SDK 集成技术说明：`docs/plans/sec/sec-014-litellm-sdk-integration-technical-note-v1.md`
 - 个人中心与管理员协助实例开通计划：`docs/plans/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-plan-v1.md`
 - LLM Token 用量治理验收记录：`docs/tests/sec/sec-008-token-governance-acceptance-log-20260309.md`
 - LLM Token 用量治理真实联调指南：`docs/tests/sec/sec-008-real-openclaw-validation-guide-20260309.md`
@@ -63,6 +69,8 @@
 - Soul UI Introduce 落地页计划：`docs/plans/soul-ui/soul-ui-002-introduce-landing-page-plan-v1.md`
 - Soul UI 聊天与文件管理体验增强需求：`docs/requirements/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-requirement.md`
 - Soul UI 聊天与文件管理体验增强计划：`docs/plans/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-plan-v1.md`
+- Soul UI 客户端发布文件管理需求：`docs/requirements/soul-ui/soul-ui-004-client-release-management-requirement.md`
+- Soul UI 客户端发布文件管理计划：`docs/plans/soul-ui/soul-ui-004-client-release-management-plan-v1.md`
 - Soul UI 聊天与文件管理体验增强验收记录：`docs/tests/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-acceptance-log-20260312.md`
 - Soul UI 聊天与文件管理体验增强总结：`docs/summary/soul-ui-003-chat-and-file-experience-enhancement-summary-20260312.md`
 - 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`

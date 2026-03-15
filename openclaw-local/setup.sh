@@ -66,11 +66,19 @@ render_config() {
 
     INSTANCE_ID=$(curl -sf "$CORE_URL/api/v1/shells/openclaw/list" \
         -H "Authorization: Bearer $token" | python3 -c "
-import sys,json
-instances = json.load(sys.stdin)
-for i in instances:
-    if i.get('name') == 'local-dev-agent':
-        print(i['id'])
+import sys, json
+
+payload = json.load(sys.stdin)
+if isinstance(payload, dict):
+    instances = payload.get('items', [])
+elif isinstance(payload, list):
+    instances = payload
+else:
+    instances = []
+
+for item in instances:
+    if isinstance(item, dict) and item.get('name') == 'local-dev-agent':
+        print(item.get('id', ''))
         break
 else:
     print('')

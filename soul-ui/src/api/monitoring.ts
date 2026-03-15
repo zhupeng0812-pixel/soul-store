@@ -7,6 +7,8 @@ export interface TokenUsageRecord {
   instance_id?: string
   user_id?: string
   org_id?: string
+  client_key_id?: string
+  gateway_request_id?: string
   session_key?: string
   run_id?: string
   source_request_id?: string
@@ -57,6 +59,14 @@ export interface TokenUsageByUser {
 
 export interface TokenUsageByProvider {
   provider: string
+  total_tokens: number
+  prompt_tokens: number
+  completion_tokens: number
+  call_count: number
+}
+
+export interface TokenUsageByClientKey {
+  client_key_id: string
   total_tokens: number
   prompt_tokens: number
   completion_tokens: number
@@ -140,6 +150,10 @@ export const getTokenUsageByUser = (days = 7) =>
 
 export const getTokenUsageByProvider = (days = 7) =>
   apiClient.get<TokenUsageByProvider[]>('/api/v1/token-usage/by-provider', { params: { days } })
+    .then(r => r.data)
+
+export const getTokenUsageByClientKey = (days = 7) =>
+  apiClient.get<TokenUsageByClientKey[]>('/api/v1/token-usage/by-client-key', { params: { days } })
     .then(r => r.data)
 
 export const listUserQuotas = () =>
