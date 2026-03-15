@@ -62,12 +62,8 @@ import {
   deleteRemoteInstanceRequest,
   getRemoteInstanceRequest,
   getRemoteChannelSettings,
-  getRemoteEnvironmentOverview,
-  getRemoteEnvironmentTask,
   getRemoteLogSummary,
   listRemoteAppSkills,
-  listRemoteEnvironmentRecipes,
-  listRemoteEnvironmentTasks,
   listRemoteInstanceSkillCatalog,
   listRemoteRuntimeSkills,
   installRemoteSkill,
@@ -89,8 +85,6 @@ import {
   runRemoteCronJob,
   deleteRemoteCronJob,
   listRemoteCronRuns,
-  diagnoseRemoteEnvironment,
-  createRemoteEnvironmentTask,
   mkdirRemoteFile,
   openRemoteWorkspace,
   readRemoteFile,
@@ -113,6 +107,7 @@ import {
   deleteRemoteFile,
   exchangeDingtalkDesktopLogin,
 } from './cloud-manager.mjs'
+import * as cloudManager from './cloud-manager.mjs'
 import { exportDesktopHandoff } from './handoff-manager.mjs'
 import {
   disposeOfficeSyncSessions,
@@ -734,12 +729,12 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))
-  ipcMain.handle('desktop:cloud:get-environment-overview', (_event, instanceId) => getRemoteEnvironmentOverview(instanceId))
-  ipcMain.handle('desktop:cloud:list-environment-recipes', (_event, instanceId) => listRemoteEnvironmentRecipes(instanceId))
-  ipcMain.handle('desktop:cloud:diagnose-environment', (_event, instanceId, payload) => diagnoseRemoteEnvironment(instanceId, payload))
-  ipcMain.handle('desktop:cloud:create-environment-task', (_event, instanceId, payload) => createRemoteEnvironmentTask(instanceId, payload))
-  ipcMain.handle('desktop:cloud:list-environment-tasks', (_event, instanceId) => listRemoteEnvironmentTasks(instanceId))
-  ipcMain.handle('desktop:cloud:get-environment-task', (_event, instanceId, taskId) => getRemoteEnvironmentTask(instanceId, taskId))
+  ipcMain.handle('desktop:cloud:get-environment-overview', (_event, instanceId) => cloudManager.getRemoteEnvironmentOverview(instanceId))
+  ipcMain.handle('desktop:cloud:list-environment-recipes', (_event, instanceId) => cloudManager.listRemoteEnvironmentRecipes(instanceId))
+  ipcMain.handle('desktop:cloud:diagnose-environment', (_event, instanceId, payload) => cloudManager.diagnoseRemoteEnvironment(instanceId, payload))
+  ipcMain.handle('desktop:cloud:create-environment-task', (_event, instanceId, payload) => cloudManager.createRemoteEnvironmentTask(instanceId, payload))
+  ipcMain.handle('desktop:cloud:list-environment-tasks', (_event, instanceId) => cloudManager.listRemoteEnvironmentTasks(instanceId))
+  ipcMain.handle('desktop:cloud:get-environment-task', (_event, instanceId, taskId) => cloudManager.getRemoteEnvironmentTask(instanceId, taskId))
   ipcMain.handle('desktop:cloud:list-app-skills', (_event, instanceId) => listRemoteAppSkills(instanceId))
   ipcMain.handle('desktop:cloud:list-runtime-skills', (_event, instanceId) =>
     listRemoteRuntimeSkills(instanceId),

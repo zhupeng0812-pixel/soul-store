@@ -1,15 +1,88 @@
 import axios, { type AxiosError } from 'axios'
 import type { TokenResponse } from '../types'
 
-// 开发时留空则走 Vite 代理 /api -> Core
-const baseURL =
-  (import.meta.env.VITE_API_BASE_URL as string)?.trim() || ''
+const API_BASE_URL_STORAGE_KEY = 'soul_ui_api_base_url'
+const DEFAULT_API_BASE_URL = normalizeApiBaseUrl(
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) || '',
+)
+
+function inferProtocol(serverUrl: string) {
+  const host = serverUrl.trim().toLowerCase()
+  if (
+    host.startsWith('localhost') ||
+    host.startsWith('127.0.0.1') ||
+    host.startsWith('0.0.0.0') ||
+    /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/.*)?$/.test(host)
+  ) {
+    return 'http'
+  }
+  if (typeof window !== 'undefined' && window.location.protocol === 'http:') {
+    return 'http'
+  }
+  return 'https'
+}
+
+export function normalizeApiBaseUrl(value: string | null | undefined): string {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return ''
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `${inferProtocol(trimmed)}://${trimmed}`
+  return normalized.replace(/\/+$/, '')
+}
+
+function readStoredApiBaseUrl() {
+  try {
+    if (typeof localStorage === 'undefined') return ''
+    return normalizeApiBaseUrl(localStorage.getItem(API_BASE_URL_STORAGE_KEY))
+  } catch {
+    return ''
+  }
+}
+
+function resolveActiveApiBaseUrl() {
+  return readStoredApiBaseUrl() || DEFAULT_API_BASE_URL || ''
+}
+
+function buildApiUrl(pathname: string) {
+  const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`
+  const base = getApiBaseUrl()
+  return base ? `${base}${normalizedPath}` : normalizedPath
+}
 
 export const apiClient = axios.create({
-  baseURL,
+  baseURL: resolveActiveApiBaseUrl(),
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
 })
+
+export function getDefaultApiBaseUrl(): string {
+  return DEFAULT_API_BASE_URL
+}
+
+export function getApiBaseUrl(): string {
+  return normalizeApiBaseUrl((apiClient.defaults.baseURL as string | undefined) || '')
+}
+
+export function isUsingCustomApiBaseUrl(): boolean {
+  return getApiBaseUrl() !== DEFAULT_API_BASE_URL
+}
+
+export function setApiBaseUrl(baseUrl: string | null | undefined) {
+  const normalized = normalizeApiBaseUrl(baseUrl)
+  const nextBaseUrl = normalized || DEFAULT_API_BASE_URL || ''
+  apiClient.defaults.baseURL = nextBaseUrl
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (normalized && normalized !== DEFAULT_API_BASE_URL) {
+        localStorage.setItem(API_BASE_URL_STORAGE_KEY, normalized)
+      } else {
+        localStorage.removeItem(API_BASE_URL_STORAGE_KEY)
+      }
+    }
+  } catch {
+    // ignore storage write failures and keep the in-memory client state
+  }
+  return nextBaseUrl
+}
 
 /** 将后端返回的头像路径转为可请求的完整 URL（相对路径会加上 API baseURL） */
 export function resolveAvatarUrl(avatar: string | null | undefined): string | undefined {
@@ -50,7 +123,7 @@ let refreshPromise: Promise<string> | null = null
 async function doRefresh(): Promise<string> {
   const refresh = getRefreshToken()
   if (!refresh) throw new Error('No refresh token')
-  const { data } = await axios.post<TokenResponse>(`${baseURL}/api/v1/auth/refresh`, {
+  const { data } = await axios.post<TokenResponse>(buildApiUrl('/api/v1/auth/refresh'), {
     refresh_token: refresh,
   })
   setTokens(data.access_token, data.refresh_token)
@@ -108,7 +181,7 @@ apiClient.interceptors.response.use(
   async (err: AxiosError) => {
     const { response, config, message: axiosMessage } = err
     const status = response?.status
-    
+
     // 处理 401 - Token 过期
     if (status === 401) {
       const original = config
@@ -117,7 +190,7 @@ apiClient.interceptors.response.use(
         unauthorizedCallback?.()
         return Promise.reject(err)
       }
-      
+
       try {
         if (!refreshPromise) refreshPromise = doRefresh()
         const token = await refreshPromise
@@ -132,7 +205,7 @@ apiClient.interceptors.response.use(
         return Promise.reject(err)
       }
     }
-    
+
     // 处理 422 - 表单校验错误
     if (status === 422) {
       const detail = (response?.data as { detail?: string | string[] })?.detail
@@ -140,7 +213,7 @@ apiClient.interceptors.response.use(
       errorMessageCallback?.(msg)
       return Promise.reject(err)
     }
-    
+
     // 处理其他 HTTP 错误
     if (status && errorMessages[status]) {
       errorMessageCallback?.(errorMessages[status])
@@ -152,7 +225,7 @@ apiClient.interceptors.response.use(
         errorMessageCallback?.('网络连接失败，请检查网络')
       }
     }
-    
+
     return Promise.reject(err)
   }
 )

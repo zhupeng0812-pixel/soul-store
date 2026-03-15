@@ -128,3 +128,22 @@
   - `npx vue-tsc -b`
   - `rg -n "\\btitle=\\\"|\\b:title=\\\"|\\btitle='|\\b:title='" soul-desktop/src/desktop`
 - 状态：DONE
+
+### Windows Desktop Dev 启动兼容修复
+- 开始时间：2026-03-14 23:00
+- 改动前说明：
+  - 本步目标：在 Windows 上拉起 Desktop dev 模式，并修复阻塞启动的 Electron 主进程导入兼容问题。
+  - 预计修改文件：`soul-desktop/electron/main.mjs`、当前 `progress.md`。
+  - 明确不修改边界：不调整业务功能，不改 Desktop UI 行为，只处理 dev 启动链路与主进程注册兼容性。
+  - 风险与回滚点：主要风险是改坏 Electron 主进程导入与 IPC 注册；若有问题可回退本次 `main.mjs` 兼容补丁。
+- 改动后结果：
+  - 为 Windows Electron 启动兼容性，将环境任务相关的 `cloud-manager` 调用改为命名空间访问，避免命名导出解析失败导致主进程直接崩溃。
+  - 通过 Windows PowerShell 脚本成功拉起 Desktop dev：Vite 监听 `127.0.0.1:7175`，Electron 成功加载 `/desktop/home` 并跳转登录页。
+  - 最新 stderr 仅剩 Electron 开发态的 CSP 警告，不再有 `createRemoteEnvironmentTask` 导致的启动失败。
+- 验证：
+  - `node --check soul-desktop/electron/main.mjs`
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\\code\\soul-store\\soul-desktop\\scripts\\start-windows-electron.ps1"`
+  - `Get-NetTCPConnection -State Listen -LocalPort 7175`
+  - `tail -n 40 soul-desktop/.logs/electron-20260314-230342.log`
+  - `tail -n 80 soul-desktop/.logs/electron-20260314-230342.stderr.log`
+- 状态：DONE

@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSelect, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
 import { useAuthStore } from '../../stores/auth'
-import { ensureAccessToken } from '../../api/client'
+import { clearTokens, ensureAccessToken, getApiBaseUrl, getDefaultApiBaseUrl, isUsingCustomApiBaseUrl, setApiBaseUrl } from '../../api/client'
 import { completeDesktopDingtalkLogin, getDingtalkConfig, getDingtalkLoginOptions } from '../../api/auth'
 import { normalizeDingtalkBridgeCallbackPath } from '../../router'
 import type { DingtalkConfig, DingtalkLoginOption } from '../../types'
@@ -27,6 +27,11 @@ const auth = useAuthStore()
 const username = ref('')
 const password = ref('')
 const loading = ref(false)
+const showServerConfig = ref(false)
+const savingServerUrl = ref(false)
+const configuredServerUrl = ref(getApiBaseUrl())
+const serverUrlDraft = ref(configuredServerUrl.value)
+const defaultServerUrl = getDefaultApiBaseUrl()
 
 // 钉钉配置
 const loginTab = ref('password')
@@ -78,6 +83,14 @@ const dingtalkOrgSelectOptions = computed(() =>
   dingtalkOptions.value.map((item) => ({ label: item.org_name, value: item.org_id })),
 )
 const needsOrgSelection = computed(() => hasOrgScopedDingtalk.value && !selectedDingtalkOrgId.value)
+const serverUrlSummary = computed(() => configuredServerUrl.value || '默认同源地址 / 构建配置')
+const serverUrlStateText = computed(() =>
+  isUsingCustomApiBaseUrl() ? '当前使用自定义服务地址' : '当前使用默认服务地址',
+)
+const hasServerUrlChanges = computed(() => {
+  const normalize = (value: string) => value.trim().replace(/\/+$/, '')
+  return normalize(serverUrlDraft.value) !== normalize(configuredServerUrl.value)
+})
 
 function encodeStateSegment(value: string) {
   return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
@@ -299,31 +312,12 @@ async function completeDesktopBridge(authCode: string, rawState: string) {
 }
 
 onMounted(async () => {
+  configuredServerUrl.value = getApiBaseUrl()
+  serverUrlDraft.value = configuredServerUrl.value
   try {
     const callbackHandled = await handleDingtalkCallback()
     if (callbackHandled) return
-
-    const options = await getDingtalkLoginOptions()
-    dingtalkOptions.value = options.organizations || []
-    if (typeof route.query.org_id === 'string') {
-      const matchedOrg = dingtalkOptions.value.find((item) => item.org_id === route.query.org_id)
-      if (matchedOrg) {
-        selectedDingtalkOrgId.value = matchedOrg.org_id
-        await loadSelectedDingtalkConfig()
-        return
-      }
-    }
-    if (dingtalkOptions.value.length === 1) {
-      const [firstOrg] = dingtalkOptions.value
-      if (firstOrg) {
-        selectedDingtalkOrgId.value = firstOrg.org_id
-        await loadSelectedDingtalkConfig()
-      }
-    } else if (dingtalkOptions.value.length === 0) {
-      dingtalkConfig.value = await getDingtalkConfig()
-    } else {
-      dingtalkConfig.value = null
-    }
+    await loadLoginCapabilities()
   } catch {
     // 获取配置失败，隐藏钉钉 tab
   }
@@ -344,6 +338,93 @@ async function loadSelectedDingtalkConfig() {
     message.error(String(msg))
   } finally {
     dingtalkConfigLoading.value = false
+  }
+}
+
+async function loadLoginCapabilities(announceErrors = false) {
+  resetDingtalkQrState()
+  dingtalkOptions.value = []
+  dingtalkConfig.value = null
+
+  const preferredOrgId =
+    (typeof route.query.org_id === 'string' ? route.query.org_id : null) || selectedDingtalkOrgId.value
+
+  try {
+    const options = await getDingtalkLoginOptions()
+    dingtalkOptions.value = options.organizations || []
+
+    if (preferredOrgId) {
+      const matchedOrg = dingtalkOptions.value.find((item) => item.org_id === preferredOrgId)
+      if (matchedOrg) {
+        selectedDingtalkOrgId.value = matchedOrg.org_id
+        await loadSelectedDingtalkConfig()
+        return
+      }
+    }
+
+    selectedDingtalkOrgId.value = null
+    if (dingtalkOptions.value.length === 1) {
+      const [firstOrg] = dingtalkOptions.value
+      if (firstOrg) {
+        selectedDingtalkOrgId.value = firstOrg.org_id
+        await loadSelectedDingtalkConfig()
+      }
+    } else if (dingtalkOptions.value.length === 0) {
+      dingtalkConfig.value = await getDingtalkConfig()
+    }
+  } catch (e: unknown) {
+    dingtalkOptions.value = []
+    dingtalkConfig.value = null
+    selectedDingtalkOrgId.value = null
+    if (announceErrors) {
+      const err = e as { response?: { data?: { detail?: string } } }
+      const msg = err.response?.data?.detail ?? '服务地址已保存，但当前地址暂时不可用'
+      message.warning(String(msg))
+    }
+  }
+}
+
+function toggleServerConfig() {
+  showServerConfig.value = !showServerConfig.value
+  if (showServerConfig.value) {
+    serverUrlDraft.value = configuredServerUrl.value
+  }
+}
+
+function resetServerUrlDraft() {
+  serverUrlDraft.value = ''
+}
+
+async function saveServerUrl() {
+  if (savingServerUrl.value) return
+  savingServerUrl.value = true
+  try {
+    setApiBaseUrl(serverUrlDraft.value)
+    clearTokens()
+    configuredServerUrl.value = getApiBaseUrl()
+    serverUrlDraft.value = configuredServerUrl.value
+    password.value = ''
+    dingtalkConsumedCode.value = null
+    dingtalkProcessingCode.value = null
+    await loadLoginCapabilities(true)
+    if (loginTab.value === 'dingtalk' && dingtalkEnabled.value) {
+      await nextTick()
+      initDingtalkQR()
+    }
+    showServerConfig.value = false
+    message.success(
+      configuredServerUrl.value
+        ? '服务地址已更新'
+        : defaultServerUrl
+          ? '已恢复为默认服务地址'
+          : '已恢复为当前站点默认地址',
+    )
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } } }
+    const msg = err.response?.data?.detail ?? (e instanceof Error ? e.message : '保存服务地址失败')
+    message.error(String(msg))
+  } finally {
+    savingServerUrl.value = false
   }
 }
 
@@ -497,7 +578,12 @@ onBeforeUnmount(() => {
     <div class="login-grid">
       <NCard class="login-card" title="SoulStore 登录">
         <template #header-extra>
-          <NTag v-if="dingtalkEnabled" size="small" type="success" :bordered="false">DingTalk Ready</NTag>
+          <div class="login-card__header-tools">
+            <NTag v-if="dingtalkEnabled" size="small" type="success" :bordered="false">DingTalk Ready</NTag>
+            <NButton quaternary size="tiny" class="login-card__config-trigger" @click="toggleServerConfig">
+              {{ showServerConfig ? '收起配置' : '配置' }}
+            </NButton>
+          </div>
         </template>
 
         <NAlert
@@ -526,6 +612,33 @@ onBeforeUnmount(() => {
         >
           {{ desktopBridgeMessage || mobileBridgeMessage }}
         </NAlert>
+
+        <div v-if="showServerConfig" class="login-card__server-config">
+          <div class="login-card__server-config-head">
+            <div>
+              <div class="login-card__server-config-title">服务地址</div>
+              <div class="login-card__server-config-hint">{{ serverUrlStateText }}</div>
+            </div>
+            <div class="login-card__server-config-current">{{ serverUrlSummary }}</div>
+          </div>
+          <NInput
+            v-model:value="serverUrlDraft"
+            clearable
+            placeholder="留空则沿用默认地址，例如 http://127.0.0.1:8000"
+          />
+          <div class="login-card__server-config-actions">
+            <NButton quaternary size="small" @click="resetServerUrlDraft">恢复默认</NButton>
+            <NButton
+              secondary
+              size="small"
+              :disabled="!hasServerUrlChanges"
+              :loading="savingServerUrl"
+              @click="saveServerUrl"
+            >
+              保存
+            </NButton>
+          </div>
+        </div>
 
         <NTabs
           v-if="dingtalkEnabled"
@@ -688,6 +801,58 @@ onBeforeUnmount(() => {
   box-shadow:
     0 28px 80px rgba(15, 23, 42, 0.12),
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.login-card__header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-card__config-trigger {
+  opacity: 0.72;
+}
+
+.login-card__server-config {
+  margin-bottom: 18px;
+  border: 1px dashed rgba(148, 163, 184, 0.28);
+  border-radius: 16px;
+  padding: 12px;
+  background: rgba(248, 250, 252, 0.75);
+}
+
+.login-card__server-config-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.login-card__server-config-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.login-card__server-config-hint,
+.login-card__server-config-current {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.login-card__server-config-current {
+  max-width: 48%;
+  text-align: right;
+  word-break: break-all;
+}
+
+.login-card__server-config-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .login-card__footer {
