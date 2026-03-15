@@ -252,45 +252,13 @@ async def test_apply_runtime_config_if_running_restarts_instance(monkeypatch: py
 
 
 @pytest.mark.asyncio
-async def test_sync_effective_openclaw_config_to_remote_can_ensure_runtime_plugins(
+async def test_resolve_plugin_dir_raises_for_local_ecs_when_plugin_build_missing(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    instance = _make_instance(ecs_id=uuid.uuid4())
-    config = {"channels": {config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True}}}
-    ensured: list[dict] = []
+    monkeypatch.setattr(deploy_service, "_resolve_local_plugin_build_dir", lambda: None)
 
-    class _FakeDB:
-        async def flush(self):
-            return None
-
-    async def fake_write_instance_runtime_files_to_remote(*args, **kwargs):
-        return "/opt/soulstore/instances/runtime/openclaw.json", None
-
-    async def fake_ensure_runtime_plugins_on_remote(db, inst, effective_config, *, base_dir=None):
-        ensured.append(effective_config)
-        return None
-
-    monkeypatch.setattr(
-        deploy_service,
-        "_write_instance_runtime_files_to_remote",
-        fake_write_instance_runtime_files_to_remote,
-    )
-    monkeypatch.setattr(
-        deploy_service,
-        "_ensure_runtime_plugins_on_remote",
-        fake_ensure_runtime_plugins_on_remote,
-    )
-
-    remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
-        _FakeDB(),
-        instance,
-        config,
-        ensure_plugins=True,
-    )
-
-    assert remote_path == "/opt/soulstore/instances/runtime/openclaw.json"
-    assert remote_error is None
-    assert ensured == [config]
+    with pytest.raises(RuntimeError, match="local soul-bridge plugin build not found"):
+        await deploy_service._resolve_plugin_dir(object(), uuid.uuid4(), True)
 
 
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:

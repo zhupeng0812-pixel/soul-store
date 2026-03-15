@@ -335,6 +335,26 @@ def test_generate_compose_uses_env_file_not_inline_env():
     assert "GEMINI_API_KEY" not in compose
 
 
+def test_generate_compose_includes_runtime_platform_when_provided():
+    instance_id = uuid4()
+    ecs_id = uuid4()
+    inst = SimpleNamespace(
+        id=instance_id,
+        gateway_token=encrypt_credential("gateway-token"),
+        api_key_encrypted=None,
+        model_provider=None,
+        image=SimpleNamespace(image_ref="ghcr.io/openclaw/openclaw:latest"),
+        soul_id=None,
+        soul_agent_token=None,
+        soul_agent_container_name=f"soul-agent-{str(instance_id).replace('-', '')[:12]}",
+        openclaw_config={},
+    )
+
+    compose = generate_compose([inst], ecs_id, runtime_platform="linux/amd64")
+
+    assert "platform: linux/amd64" in compose
+
+
 # ── SEC-013: openclaw.json 配置加固测试 ──
 
 

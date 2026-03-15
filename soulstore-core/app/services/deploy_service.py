@@ -798,6 +798,7 @@ def generate_compose(
     plugin_dir: str = DEFAULT_PLUGIN_DIR,
     soul_agent_tokens: dict[uuid.UUID, str] | None = None,
     core_url_for_sidecar: str = "",
+    runtime_platform: str | None = None,
 ) -> str:
     """为一台 ECS 生成包含所有实例的 docker-compose.yml。
 
@@ -820,10 +821,11 @@ def generate_compose(
             seen_networks.add(instance_network)
             networks.append(instance_network)
 
+        platform_line = f"    platform: {runtime_platform}\n" if runtime_platform else ""
         svc_block = f"""\
   openclaw-{inst_short}:
     image: {json.dumps(runtime_image)}
-    container_name: openclaw-{inst_short}
+{platform_line}    container_name: openclaw-{inst_short}
     restart: unless-stopped
     init: true
     env_file:
@@ -1463,14 +1465,31 @@ async def _is_local_ecs(db: AsyncSession, ecs_id: uuid.UUID) -> bool:
 def _resolve_local_plugin_build_dir() -> Path | None:
     from app.config import settings as app_settings
 
-    plugin_dir = Path(app_settings.plugin_dir)
-    if not plugin_dir.is_dir():
-        return None
-    if not (plugin_dir / "index.js").exists():
-        return None
-    if not (plugin_dir / "openclaw.plugin.json").exists():
-        return None
-    return plugin_dir
+    candidates: list[Path] = []
+    configured = str(app_settings.plugin_dir or "").strip()
+    if configured:
+        candidates.append(Path(configured))
+
+    default_dir = Path(__file__).resolve().parents[3] / "soul-bridge-plugin" / "dist"
+    try:
+        default_resolved = default_dir.resolve()
+    except OSError:
+        default_resolved = default_dir
+    if all(
+        (candidate.resolve() if candidate.exists() else candidate) != default_resolved
+        for candidate in candidates
+    ):
+        candidates.append(default_dir)
+
+    for plugin_dir in candidates:
+        if not plugin_dir.is_dir():
+            continue
+        if not (plugin_dir / "index.js").exists():
+            continue
+        if not (plugin_dir / "openclaw.plugin.json").exists():
+            continue
+        return plugin_dir
+    return None
 
 
 async def _sync_remote_plugin_dir(
@@ -1502,6 +1521,10 @@ async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: boo
     local_plugin_dir = _resolve_local_plugin_build_dir()
     if is_local and local_plugin_dir is not None:
         return str(local_plugin_dir)
+    if is_local:
+        raise RuntimeError(
+            "local soul-bridge plugin build not found; expected soul-bridge-plugin/dist with index.js and openclaw.plugin.json"
+        )
     if not is_local and local_plugin_dir is not None:
         return await _sync_remote_plugin_dir(db, ecs_id, local_plugin_dir)
 
@@ -1692,8 +1715,16 @@ async def deploy_instance(
             actual_bridge_url = core_bridge_ws_url
             if is_local:
                 actual_bridge_url = _normalize_bridge_ws_url_for_local_ecs(actual_bridge_url)
+        runtime_platform = (
+            str(app_settings.openclaw_local_runtime_platform or "").strip()
+            if is_local
+            else ""
+        )
 
-        logger.info(f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, bridge_url={actual_bridge_url}")
+        logger.info(
+            f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, "
+            f"bridge_url={actual_bridge_url}, runtime_platform={runtime_platform or '-'}"
+        )
 
         # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
         try:
@@ -1821,6 +1852,7 @@ async def deploy_instance(
             plugin_dir=plugin_dir,
             soul_agent_tokens=soul_agent_tokens,
             core_url_for_sidecar=core_url,
+            runtime_platform=runtime_platform or None,
         )
         compose_hash = hashlib.sha256(compose_content.encode()).hexdigest()[:16]
 
