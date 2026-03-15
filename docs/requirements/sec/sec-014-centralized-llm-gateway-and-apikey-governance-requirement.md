@@ -84,7 +84,7 @@ related_docs:
 5. 支持按 `org / user / client_key / source / provider / model / instance` 做权限控制和 usage 归口。
 6. 让管理员可以做即时的启停、封禁、换 key、模型白名单和配额治理。
 7. 在托管模式下，不再把上游 provider key 分发给 `OpenClaw` 实例运行时。
-8. 支持从当前直连模式平滑迁移，不要求一次性切断全部历史链路。
+8. 自 `2026-03-15` 起，旧 usage 统计方式直接作废，正式计费与治理口径只认 `Core LLM Gateway` 账本。
 
 ## 非目标
 
@@ -130,7 +130,7 @@ related_docs:
 结论：
 
 1. 托管 `OpenClaw` 应优先改为调用 `Core LLM Gateway`
-2. 直连 provider 模式只保留为迁移期兼容和特殊例外
+2. 直连 provider 模式即便因迁移短暂存在，也不再进入正式 usage 和计费口径
 
 ### 4. usage 结算必须继续依赖显式 usage，不能回退到字符估算
 
@@ -175,7 +175,7 @@ related_docs:
 
 ### Direct Provider Mode
 
-迁移兼容模式。实例或应用仍直接访问 provider，本平台只能做部分治理或补采。
+历史兼容模式。实例或应用仍直接访问 provider，但不再进入平台正式 usage、计费和审计口径。
 
 ## 角色与典型场景
 
@@ -282,7 +282,7 @@ related_docs:
    - `prompt_tokens / completion_tokens / total_tokens`
    - `latency / status / error_type`
 3. 账本必须支持按 `user / key / source / provider / model / instance` 汇总。
-4. 现有 `token_usages` 可复用或升级，但新口径必须以网关链路为主。
+4. 现有 `token_usages` 可复用或升级，但正式 usage 账本必须完全以网关链路为准，旧采集链路不得继续写入正式 settlement。
 5. LiteLLM 返回的 usage、错误和 request metadata 必须被 Core 归一化后再进入正式账本。
 
 ### F6. 配额与权限控制
@@ -308,7 +308,7 @@ related_docs:
 1. `deploy_service` 生成的托管配置应支持“使用 Core 统一 LLM Gateway”。
 2. 托管模式下，`openclaw.json` 不再需要逐个 provider 的原始 key。
 3. 请求链路必须把 `instance_id / session_key / run_id / owner` 等归属信息带到平台网关侧。
-4. 直连 provider 模式在迁移期仍可保留，但不再是主推荐路径。
+4. 托管 `OpenClaw` 不再允许继续依赖旧 usage 统计方式；未切到网关的直连实例不进入正式计费范围。
 5. 托管模式下，OpenClaw 只需要感知 SoulStore 网关地址和实例/用户级 client key，不直接感知 LiteLLM 部署细节。
 
 ### F8. 用户自建应用接入
@@ -350,9 +350,9 @@ related_docs:
 
 最低要求：
 
-1. 当前 `sec-008` 采集链路在迁移期继续保留，但降级为 fallback / reconciliation。
-2. 新旧模式必须可以并存，避免一次性切流。
-3. 迁移完成后，usage 正式口径应以网关账本为准。
+1. 自 `2026-03-15` 决策生效起，`sec-008` 的 diagnostics / hook / bridge usage 统计链路不再作为正式口径。
+2. 存量实例可以分批切换到网关，但正式 usage、配额和计费从切换窗口开始只认网关账本，不做双写、不做对账。
+3. 任何绕过网关的调用都视为未纳管调用，不能进入正式 billing、quota 和审计报表。
 
 ## 数据与接口要求
 
@@ -379,5 +379,5 @@ related_docs:
 4. 对至少三类 provider / protocol 组合，网关都能拿到稳定的显式 usage 并入账。
 5. 用户或 key 超额时，平台能在真正发起上游请求前阻断。
 6. 管理员能按 `user / key / source / provider / model / instance` 维度查看 usage。
-7. 迁移期内旧实例仍可工作，但正式治理口径已开始向网关账本收敛。
+7. 自切换窗口开始，旧 usage 统计方式已停用，正式治理口径只来自网关账本。
 8. `Core + LiteLLM` 的职责边界清晰落地，普通用户不直接接触 LiteLLM 管理面和 provider secret。

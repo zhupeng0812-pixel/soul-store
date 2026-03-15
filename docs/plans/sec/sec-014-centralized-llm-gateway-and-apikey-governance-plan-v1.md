@@ -29,7 +29,7 @@ related_docs:
 3. `client key` 和 `upstream credential` 必须分层。
 4. 托管 `OpenClaw` 应默认收敛到统一网关模式。
 5. usage 正式口径必须来自网关请求生命周期和上游显式 usage。
-6. `sec-008` 现有采集链路仅作为迁移期 fallback / reconciliation。
+6. 自 `2026-03-15` 起，`sec-008` 现有 usage 采集链路直接作废，不再作为 fallback / reconciliation / 双账本来源。
 7. 当前正式数据面固定为 LiteLLM，不再把数据面技术选型作为主线待定项。
 
 ## 2. 当前实现为什么不够
@@ -141,7 +141,7 @@ related_docs:
 1. `deploy_service.py` 支持生成网关模式 provider 配置
 2. `instance -> gateway` 的归属上下文字段约定
 3. 托管模式灰度开关
-4. 与 `sec-008` 账本做双写对账
+4. 停用 `sec-008` 的 diagnostics / hook / bridge usage 写入路径
 5. 托管模式下不再向实例下发平台共享 provider key
 
 ### Phase 4：用户自建应用接入
@@ -168,7 +168,7 @@ related_docs:
 最低交付：
 
 1. 直连 provider 模式降级为兼容路径
-2. `sec-008` 的 diagnostics / hook / bridge 采集只保留 fallback / reconciliation 角色
+2. `sec-008` 的 diagnostics / hook / bridge usage 采集正式停用，不再写入正式账本
 3. 托管模式默认新建实例全部走网关
 4. LiteLLM 管理面只保留平台内部访问路径
 
@@ -198,21 +198,222 @@ related_docs:
 2. Core 内部要保留 `client_key_id / user_id / org_id / source_type / instance_id / session_key / run_id`。
 3. 即便 LiteLLM 不原生理解这些业务字段，Core 也要在自身账本中完整落盘。
 
-## 6. 迁移策略
+## 6. Soul UI 模块与交互设计
 
-迁移不建议一次性切全量，建议三步走：
+### 6.1 信息架构原则
 
-1. `新建实例默认走网关，存量实例保持原样`
-2. `存量实例灰度切换，并做 usage 双写/对账`
-3. `完成稳定性验证后，再逐步停用托管模式下的 provider 直连`
+1. `LLM client key`、平台管理 `api_key`、上游 `provider credential` 在前端信息架构中必须明确拆开，不能继续共用同一套页面语义。
+2. 普通用户主要从 `/me`、`/profile`、`/chat`、`/openclaw/:id` 进入 LLM 使用场景；管理员主要从 `/settings/*` 和 `/monitoring/tokens` 进入治理场景。
+3. `sec-014` 的前端目标不是新造一套后台，而是在现有 `soul-ui` 页面上补齐“LLM 接入中心、治理台、监控台、OpenClaw 网关模式”四类模块。
+4. 对普通用户，页面语言要强调“统一 URL + SoulStore LLM Key + 使用量/额度可见”；对管理员，页面语言要强调“路由、凭据、配额、审计、同步状态”。
+5. 当前 `/settings/apikeys` 保持平台 API key 语义，不作为 `LLM client key` 的正式入口。
+
+### 6.2 普通用户模块
+
+#### 模块 A：个人中心 LLM 接入概览
+
+基于现有 `/me` 页面扩展一个 `LLM 接入概览` 卡片，至少展示：
+
+1. 默认 `LLM client key` 状态
+2. 当前计费周期 `quota / used / remaining`
+3. 最近一次调用时间和最近活跃来源
+4. 快捷操作：`查看接入信息`、`创建额外 Key`、`轮换默认 Key`
+
+这个卡片应与现有 token 配额卡片并排或上下相邻，避免用户还需要跳到后台设置页才能知道如何接入平台网关。
+
+#### 模块 B：用户自助 LLM 接入中心
+
+建议新增独立页面，例如 `/me/llm-access`，作为普通用户正式入口。页面至少拆成四块：
+
+1. `我的 LLM Keys`
+2. `接入说明`
+3. `用量与额度`
+4. `最近调用记录`
+
+其中 `我的 LLM Keys` 需要支持：
+
+1. 展示系统默认 key 与用户额外 key 的区分
+2. 展示 `name / key_prefix / status / created_at / last_used_at / source_tag`
+3. 创建额外 key
+4. 吊销 key
+5. 轮换默认 key
+6. 首次创建后仅展示一次完整 secret
+
+其中 `接入说明` 需要直接给出：
+
+1. SoulStore Gateway Base URL
+2. 支持的 OpenAI-compatible 端点
+3. `curl` 示例
+4. Python / TypeScript SDK 示例
+5. `OpenClaw` 托管实例接入说明链接
+
+说明：
+
+1. 首期不建议把 `LLM client key` 挂到 `/profile` 中，`/profile` 继续聚焦账号资料即可。
+2. 如果后续需要“申请额外 key”的审批流，仍以该页面为唯一入口，首期可先实现为自助创建。
+
+#### 模块 C：用户视角用量与额度
+
+现有个人中心已经有 quota summary 能力，但 `sec-014` 需要补成更接近“网关账本”的用户视图：
+
+1. 按 key 查看 usage
+2. 按模型查看 usage
+3. 按来源查看 usage，例如 `openclaw / external_app / playground`
+4. 查看最近失败请求和失败原因
+5. 从用量视图直接跳转到“哪一个 key 在消耗”
+
+### 6.3 管理员治理模块
+
+#### 模块 D：LLM Gateway 治理台
+
+建议新增独立管理页，例如 `/settings/llm-gateway`，而不是继续把治理能力分散到多个旧页面。该页建议包含以下标签页：
+
+1. `上游凭据`
+2. `模型路由`
+3. `LiteLLM 同步状态`
+4. `网关健康度`
+
+页面职责建议如下：
+
+1. `上游凭据`：管理 provider credential 的生命周期、启停、备注、最后校验时间
+2. `模型路由`：管理 `provider -> model -> published alias -> default route` 映射
+3. `LiteLLM 同步状态`：展示 Core 真源与 LiteLLM 实际配置的同步结果、最近一次推送、失败原因
+4. `网关健康度`：展示请求量、错误率、上游超时、同步异常等平台级指标
+
+说明：
+
+1. 现有 `/settings/model-providers` 更接近“模型目录/Provider 管理”，后续可以作为 `LLM Gateway 治理台` 的下层资源页保留，但不建议继续承担全部网关治理入口职责。
+
+#### 模块 E：用户级 LLM 权限与额度治理
+
+基于现有 `/settings/users` 和 `UserResourceOverviewModal`，增加 `LLM` 维度的管理区块，至少包含：
+
+1. 用户默认 key 状态
+2. 用户额外 key 数量
+3. 当前额度、已用量、是否超限
+4. 允许访问的模型集合或策略组
+5. 最近失败原因与风控状态
+
+管理员侧至少需要支持：
+
+1. 冻结或恢复某个用户的 LLM 调用权限
+2. 调整额度
+3. 查看并吊销某个用户的指定 key
+4. 查看 key 近 7 天使用情况
+
+#### 模块 F：LLM 网关监控台
+
+现有 `/monitoring/tokens` 已有基础统计，但 `sec-014` 需要把它升级为正式网关监控页。建议新增以下筛选维度和明细能力：
+
+1. `client_key`
+2. `user`
+3. `org`
+4. `source_type`
+5. `instance_id`
+6. `route / provider / model`
+7. `status`
+8. 时间范围
+
+页面至少新增或强化以下视图：
+
+1. 网关请求总量、总 tokens、错误率、流式请求占比
+2. 按 key 排行
+3. 按用户排行
+4. 按来源排行
+5. 最近失败请求列表
+6. 单次请求明细抽屉，能看到 `request_id`、归属上下文、usage、错误摘要
+
+### 6.4 OpenClaw 相关模块
+
+#### 模块 G：OpenClaw 创建页的网关模式配置
+
+基于现有 `/openclaw/create`，增加 `LLM 接入模式` 区块，并把平台网关模式设为默认值：
+
+1. `平台网关模式（默认）`
+2. `兼容直连模式（仅迁移期/管理员可见）`
+
+当选择平台网关模式时，页面应：
+
+1. 显示将使用的 Gateway Base URL
+2. 显示实例归属上下文将如何注入
+3. 显示该实例可选模型列表来自平台发布模型，而不是用户手填 provider 名称
+4. 隐藏或折叠原始 provider key 输入区域
+
+#### 模块 H：OpenClaw 详情页的 LLM 接入状态
+
+基于现有 `/openclaw/:id`，增加单独的 `LLM 接入` 区域或标签页，至少展示：
+
+1. 当前实例接入模式
+2. 生效中的 gateway route / default model
+3. 关联的 `client key` 或服务身份
+4. 最近使用量快照
+5. 迁移状态与最后一次配置下发结果
+
+这样管理员在看实例详情时，可以直接判断它是否还处于历史直连模式，而不必去追查部署参数。
+
+### 6.5 关键交互设计
+
+#### 交互 1：默认 Key 首次交付
+
+1. 用户第一次进入 `LLM 接入中心` 时，若已有系统默认 key，则展示 `key_prefix`、状态和“查看接入说明”。
+2. 如果默认 key 尚未生成，则在页面首屏直接触发初始化动作，避免用户先理解一堆治理术语。
+
+#### 交互 2：创建额外 Key
+
+1. 用户点击 `创建额外 Key`
+2. 填写 `名称 / 用途备注 / 可选过期时间`
+3. 创建成功后弹窗一次性展示完整 secret
+4. 用户关闭弹窗后只能再看到 `prefix` 和元数据
+
+说明：
+
+1. MVP 阶段先不做复杂的双 secret 轮换窗口。
+2. 如果后续确实有零停机诉求，再追加 `rotate with grace period`。
+
+#### 交互 3：接入外部应用
+
+1. 用户在 `接入说明` 模块复制 Base URL
+2. 选择 `curl / Python / TypeScript / OpenAI SDK` 示例
+3. 一键复制带有自己 key 的示例片段
+4. 调用成功后，最近调用记录自动出现首条请求
+
+#### 交互 4：OpenClaw 切换到平台网关模式
+
+1. 管理员在创建实例时默认选中平台网关模式
+2. 对存量实例，在详情页显示“切换到平台网关”入口
+3. 切换前提示：将停止向实例下发共享 provider key
+4. 切换后在实例详情页展示网关接管状态和旧统计链路停用状态
+
+#### 交互 5：管理员排查超量或异常调用
+
+1. 在监控页按 `user / client_key / instance_id` 筛选
+2. 打开请求明细抽屉查看具体 usage、错误和归属上下文
+3. 必要时跳转到用户页直接吊销 key 或调整额度
+
+### 6.6 前端实施拆分
+
+建议按以下顺序落地 `soul-ui`：
+
+1. `Iteration A`：个人中心 `LLM 接入概览` + `/me/llm-access` + 用户自助 key 管理与接入说明
+2. `Iteration B`：`/monitoring/tokens` 增强为网关监控视图 + `/settings/users` 增加 LLM 权限/额度治理
+3. `Iteration C`：新增 `/settings/llm-gateway`，承接上游凭据、模型路由和 LiteLLM 同步状态
+4. `Iteration D`：`/openclaw/create` 和 `/openclaw/:id` 补齐网关模式配置、迁移状态和实例级 LLM 接入信息
+
+## 7. 迁移策略
+
+迁移不再采用“新旧 usage 双写 / 对账”模式，正式口径只认网关账本。建议按以下方式切换：
+
+1. `新建实例默认走网关，并在创建链路上禁止旧 usage 统计方式`
+2. `存量实例按批次切到网关；一旦切换，旧 usage 采集立即停用，不做双写`
+3. `完成存量实例切换后，关闭托管模式下的 provider 直连入口`
 
 迁移期要特别观察：
 
-1. usage 是否双计或漏记
+1. 是否还有请求绕过网关
 2. 流式返回是否出现兼容性回归
 3. `OpenClaw` 工具调用、推理链和模型切换是否受影响
 
-## 7. 风险与应对
+## 8. 风险与应对
 
 ### 风险 1：多协议兼容面比预估复杂
 
@@ -233,8 +434,8 @@ related_docs:
 
 应对：
 
-1. 网关账本作为新真源
-2. `sec-008` 旧链路只做对账和兜底
+1. 直接废止旧 usage 统计方式，避免双账本并存
+2. 正式 usage、配额和计费只认网关账本
 
 ### 风险 4：用户 key 与平台 API key、LiteLLM key 语义混淆
 
@@ -244,7 +445,7 @@ related_docs:
 2. 不复用现有 `api_keys` 作为 LLM 正式 key 模型
 3. LiteLLM 内部 key 仅作为平台内部实现细节，不作为对外主 key 模型
 
-## 8. 第一批实施项
+## 9. 第一批实施项
 
 基于当前已定案的 `Core + LiteLLM`，第一批直接进入开发的事项如下：
 
@@ -252,4 +453,6 @@ related_docs:
 2. 明确 LiteLLM 的部署形态、配置来源和与 Core 的调用边界
 3. 先实现 `models / chat / responses / embeddings` 四类入口
 4. 先让托管 `OpenClaw` 的新实例走统一网关模式
-5. 再补用户自建应用接入和控制台能力
+5. `soul-ui` 先交付 `/me/llm-access`、个人中心 LLM 接入概览和网关接入说明
+6. 同步停用 `sec-008` 的旧 usage 写入链路，避免双账本
+7. 再补管理员治理台、监控台和 OpenClaw 迁移界面
