@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     token_reconciliation_interval_seconds: int = 0
     token_reconciliation_tolerance_tokens: int = 0
 
+    # LiteLLM data plane
+    litellm_base_url: str = "http://127.0.0.1:4000"
+    litellm_api_key: str = ""
+    litellm_timeout_seconds: int = 120
+
     # 钉钉 SSO 登录
     dingtalk_app_key: str = ""           # 钉钉应用 AppKey (client_id)
     dingtalk_app_secret: str = ""        # 钉钉应用 AppSecret (client_secret)

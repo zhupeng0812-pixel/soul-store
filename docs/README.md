@@ -37,6 +37,8 @@
 - 用户资源概览需求：`docs/requirements/sec/sec-006-user-resource-overview-requirement.md`
 - LLM Token 用量治理与用户配额需求：`docs/requirements/sec/sec-008-llm-token-governance-requirement.md`
 - 统一 LLM 中转服务与 API Key 治理需求：`docs/requirements/sec/sec-014-centralized-llm-gateway-and-apikey-governance-requirement.md`
+- 统一 LLM 中转服务与 API Key 治理验收记录：`docs/tests/sec/sec-014-centralized-llm-gateway-and-apikey-governance-acceptance-log-20260315.md`
+- 统一 LLM 中转服务与 API Key 治理总结：`docs/summary/sec-014-centralized-llm-gateway-and-apikey-governance-summary-20260315.md`
 - 个人中心与管理员协助实例开通需求：`docs/requirements/sec/sec-009-personal-center-and-admin-assisted-openclaw-provisioning-requirement.md`
 - 用户行为统计需求（post-1.0.x）：`docs/requirements/sec/sec-007-user-behavior-analytics-requirement.md`
 - Release 1.1 需求：`docs/requirements/rls11/rls11-001-release-1-1-requirement.md`

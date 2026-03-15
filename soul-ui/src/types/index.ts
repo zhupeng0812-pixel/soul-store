@@ -500,6 +500,7 @@ export interface OpenClawInstanceCreate {
   ecs_id: string
   soul_id?: string | null
   image_id?: string | null
+  llm_access_mode?: 'gateway' | 'direct'
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -509,6 +510,7 @@ export interface OpenClawInstanceUpdate {
   name?: string
   soul_id?: string | null
   image_id?: string | null
+  llm_access_mode?: 'gateway' | 'direct'
   model_provider?: string
   model_name?: string
   api_key?: string
@@ -539,6 +541,10 @@ export interface OpenClawInstanceResponse {
   image_name: string | null
   image_source_type: OpenClawImageSourceType | null
   image_ref: string | null
+  llm_access_mode: 'gateway' | 'direct'
+  llm_client_key_id: string | null
+  llm_last_synced_at: string | null
+  llm_sync_error: string | null
   model_provider: string | null
   model_name: string | null
   deploy_status: string
@@ -565,6 +571,8 @@ export interface OpenClawInstanceListResponse {
   image_name: string | null
   image_source_type: OpenClawImageSourceType | null
   image_ref: string | null
+  llm_access_mode: 'gateway' | 'direct'
+  llm_client_key_id: string | null
   deploy_status: string
   bridge_connected: boolean
   model_provider: string | null

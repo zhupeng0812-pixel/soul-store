@@ -111,6 +111,26 @@ async def get_model(
     return model
 
 
+async def get_model_by_full_name(
+    db: AsyncSession,
+    *,
+    full_name: str,
+    org_id: uuid.UUID | None = None,
+    enabled_only: bool = False,
+) -> Model | None:
+    provider_name, _, raw_model_id = full_name.partition("/")
+    if not provider_name or not raw_model_id:
+        return None
+    models = await list_all_models(db, enabled_only=enabled_only, org_id=org_id)
+    for model in models:
+        provider = model.provider
+        if not provider:
+            continue
+        if provider.name == provider_name and model.model_id == raw_model_id:
+            return model
+    return None
+
+
 async def update_model(
     db: AsyncSession,
     model: Model,

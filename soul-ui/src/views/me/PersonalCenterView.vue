@@ -18,6 +18,12 @@ import {
   useMessage,
 } from 'naive-ui'
 import { resolveAvatarUrl } from '../../api/client'
+import {
+  getLLMGatewayAccessInfo,
+  listLLMGatewayRequests,
+  type LLMGatewayAccessInfoResponse,
+  type LLMGatewayRequestResponse,
+} from '../../api/llmGateway'
 import { getMyQuotaSummary, type UserQuotaSummary } from '../../api/monitoring'
 import { changeMyPassword, getMe, getMyResourceOverview } from '../../api/users'
 import { useAuthStore } from '../../stores/auth'
@@ -37,6 +43,8 @@ const loading = ref(false)
 const profile = ref<UserResponse | null>(null)
 const overview = ref<UserResourceOverviewResponse | null>(null)
 const quotaSummary = ref<UserQuotaSummary | null>(null)
+const llmAccessInfo = ref<LLMGatewayAccessInfoResponse | null>(null)
+const llmRequests = ref<LLMGatewayRequestResponse[]>([])
 
 const showPasswordModal = ref(false)
 const passwordLoading = ref(false)
@@ -65,6 +73,7 @@ const limitedNormalUser = computed(() => (profile.value?.type ?? auth.user?.type
 const canCreateSoul = computed(() => !limitedNormalUser.value || soulItems.value.length === 0)
 const hasPassword = computed(() => profile.value?.has_password ?? auth.user?.has_password ?? true)
 const passwordActionLabel = computed(() => (hasPassword.value ? '修改密码' : '设置密码'))
+const latestLlmRequest = computed(() => llmRequests.value[0] ?? null)
 
 const displayName = computed(() => profile.value?.display_name || profile.value?.username || '用户')
 
@@ -93,10 +102,12 @@ function soulVisibilityType(status: string | null | undefined) {
 async function load() {
   loading.value = true
   try {
-    const [meResult, overviewResult, quotaResult] = await Promise.allSettled([
+    const [meResult, overviewResult, quotaResult, llmInfoResult, llmRequestsResult] = await Promise.allSettled([
       getMe(),
       getMyResourceOverview(),
       getMyQuotaSummary(),
+      getLLMGatewayAccessInfo(),
+      listLLMGatewayRequests({ limit: 5 }),
     ])
 
     profile.value = meResult.status === 'fulfilled'
@@ -104,6 +115,8 @@ async function load() {
       : (overviewResult.status === 'fulfilled' ? overviewResult.value.user : null)
     overview.value = overviewResult.status === 'fulfilled' ? overviewResult.value : null
     quotaSummary.value = quotaResult.status === 'fulfilled' ? quotaResult.value : null
+    llmAccessInfo.value = llmInfoResult.status === 'fulfilled' ? llmInfoResult.value : null
+    llmRequests.value = llmRequestsResult.status === 'fulfilled' ? llmRequestsResult.value : []
 
     if (meResult.status === 'rejected' && overviewResult.status === 'rejected') {
       message.error('个人中心数据加载失败')
@@ -113,6 +126,8 @@ async function load() {
       message.error('我的 Souls 加载失败')
     } else if (quotaResult.status === 'rejected') {
       message.error('Token 配额加载失败')
+    } else if (llmInfoResult.status === 'rejected') {
+      message.error('LLM 接入信息加载失败')
     }
   } finally {
     loading.value = false
@@ -333,6 +348,43 @@ onMounted(() => {
             </div>
           </div>
           <NEmpty v-else description="暂未读取到 Token 配额信息" />
+        </NCard>
+
+        <NCard title="LLM 接入概览" size="large">
+          <div v-if="llmAccessInfo" class="space-y-4">
+            <NAlert type="info">
+              默认 Key：{{ llmAccessInfo.default_key_prefix }}，
+              最近来源：{{ latestLlmRequest?.source_type || '暂无调用' }}
+            </NAlert>
+
+            <NDescriptions :column="1" label-placement="left" size="small">
+              <NDescriptionsItem label="Gateway URL">{{ llmAccessInfo.base_url }}</NDescriptionsItem>
+              <NDescriptionsItem label="预算">
+                {{ llmAccessInfo.quota_summary.is_unlimited ? '不限额' : formatNumber(llmAccessInfo.quota_summary.monthly_budget_tokens) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem label="已用">
+                {{ formatNumber(llmAccessInfo.quota_summary.used_tokens) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem label="最近调用">
+                {{ latestLlmRequest ? formatDate(latestLlmRequest.created_at) : '暂无' }}
+              </NDescriptionsItem>
+            </NDescriptions>
+
+            <div class="flex flex-wrap gap-2">
+              <NTag size="small" type="success">默认 Key 已开通</NTag>
+              <NTag size="small">{{ llmAccessInfo.models.length }} 个可用模型</NTag>
+            </div>
+
+            <div class="flex flex-wrap gap-3">
+              <NButton type="primary" @click="router.push('/me/llm-access')">查看接入信息</NButton>
+              <NButton @click="router.push('/me/llm-access')">管理 Keys</NButton>
+            </div>
+          </div>
+          <NEmpty v-else description="暂未读取到 LLM 接入信息">
+            <template #extra>
+              <NButton @click="router.push('/me/llm-access')">进入接入中心</NButton>
+            </template>
+          </NEmpty>
         </NCard>
       </div>
     </NSpin>

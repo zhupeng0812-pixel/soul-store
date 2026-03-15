@@ -14,7 +14,6 @@ from app.db.database import async_session
 from app.services import chat_service
 from app.services import sse_manager
 from app.services import token_governance_service as quota_svc
-from app.api.token_usage import record_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -56,18 +55,6 @@ def _truncate_text(text: str, limit: int) -> str:
     if len(stripped) <= limit:
         return stripped
     return f"{stripped[:limit]}... ({len(stripped)} chars)"
-
-
-def _usage_token_value(usage: dict, *keys: str) -> int:
-    for key in keys:
-        value = usage.get(key)
-        if value in (None, ""):
-            continue
-        try:
-            return max(int(value), 0)
-        except (TypeError, ValueError):
-            continue
-    return 0
 
 
 def _iter_message_content(payload: dict):
@@ -332,14 +319,6 @@ async def _handle_response(instance_id: str, frame: dict) -> None:
             f"[event-handler] error response for {instance_id} "
             f"req={request_id}: {error.get('code')} {error.get('message')}"
         )
-        if request_id:
-            async with async_session() as db:
-                await quota_svc.release_reservation_by_request_id(
-                    db,
-                    source_request_id=request_id,
-                    reason="bridge_error_response",
-                )
-                await db.commit()
         return
 
     logger.debug(f"[event-handler] ok response for {instance_id} req={request_id}")
@@ -624,76 +603,12 @@ async def _handle_agent_assistant(instance_id: str, payload: dict) -> None:
 
 
 async def _handle_token_usage(instance_id: str, payload: dict) -> None:
-    """Handle token.usage event from soul-bridge llm_output hook (SEC-008)."""
-    usage = payload.get("usage") or {}
-    prompt = _usage_token_value(
-        usage,
-        "inputTokens",
-        "promptTokens",
-        "input_tokens",
-        "prompt_tokens",
-        "input",
-        "prompt",
-    )
-    completion = _usage_token_value(
-        usage,
-        "outputTokens",
-        "completionTokens",
-        "output_tokens",
-        "completion_tokens",
-        "output",
-        "completion",
-    )
-    if prompt == 0 and completion == 0:
-        if usage:
-            logger.warning(
-                "[event-handler] token.usage skipped due to zero parsed tokens "
-                "instance=%s run=%s keys=%s",
-                instance_id,
-                payload.get("runId"),
-                ",".join(sorted(str(key) for key in usage.keys())),
-            )
-        return
-
-    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
-    run_id = payload.get("runId")
-    provider = payload.get("provider")
-    model = payload.get("model") or "unknown"
-
+    """Legacy SEC-008 token hook is disabled; official usage now comes from llm gateway."""
     logger.info(
-        f"[event-handler] token.usage for {instance_id} "
-        f"model={provider}/{model} in={prompt} out={completion}"
+        "[event-handler] legacy token.usage ignored instance=%s run=%s",
+        instance_id,
+        payload.get("runId"),
     )
-
-    async with async_session() as db:
-        user_id, org_id = await quota_svc.resolve_chat_owner(
-            db,
-            instance_id=uuid.UUID(instance_id),
-            session_key=session_key,
-            run_id=run_id,
-        )
-        try:
-            seq = payload.get("seq", 0)
-            source_event_id = f"llm-hook:{instance_id}:{run_id}:{seq}" if run_id else None
-            await record_token_usage(
-                db,
-                org_id=org_id,
-                instance_id=uuid.UUID(instance_id),
-                user_id=user_id,
-                run_id=run_id,
-                source_event_id=source_event_id,
-                provider=provider,
-                model=model,
-                session_key=session_key,
-                source_type="bridge_llm_hook",
-                record_status="recorded",
-                prompt_tokens=prompt,
-                completion_tokens=completion,
-                usage_payload_raw=usage,
-            )
-        except Exception as e:
-            logger.warning(f"[event-handler] token.usage record failed: {e}")
-        await db.commit()
 
 
 async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
@@ -725,6 +640,12 @@ async def _finalize_agent_run(
     )
 
     async with async_session() as db:
+        owner_id, _ = await quota_svc.resolve_chat_owner(
+            db,
+            instance_id=uuid.UUID(instance_id),
+            session_key=session_key,
+            run_id=run_id,
+        )
         await chat_service.save_agent_run(
             db,
             instance_id=uuid.UUID(instance_id),
@@ -738,17 +659,9 @@ async def _finalize_agent_run(
             duration_ms=data.get("durationMs"),
             usage_json=data.get("usage"),
         )
-        # Token 用量由 llm_output hook (token.usage event) 负责记录。
-        # lifecycle end 事件不携带 usage，仅释放 reservation。
-        user_id, _ = await quota_svc.resolve_chat_owner(
-            db,
-            instance_id=uuid.UUID(instance_id),
-            session_key=session_key,
-            run_id=run_id,
-        )
         await quota_svc.release_oldest_matching_reservation(
             db,
-            user_id=user_id,
+            user_id=owner_id,
             source_type="bridge_llm_hook",
             instance_id=uuid.UUID(instance_id),
             session_key=session_key,

@@ -116,6 +116,23 @@ const imageOptions = computed(() => {
 })
 
 const redeployNotice = ref('')
+const llmModeSaving = ref(false)
+const llmAccessMode = computed(() => instance.value?.llm_access_mode || 'gateway')
+
+async function updateLlmAccessMode(value: 'gateway' | 'direct') {
+  if (!instance.value) return
+  llmModeSaving.value = true
+  try {
+    const updated = await patchOpenClawInstance(instanceId, { llm_access_mode: value })
+    instance.value = updated
+    redeployNotice.value = 'LLM 接入模式已更新，实例需重新部署才能生效。'
+    message.success(value === 'gateway' ? '已切换到平台网关模式' : '已切换到直连模式')
+  } catch {
+    message.error('切换 LLM 接入模式失败')
+  } finally {
+    llmModeSaving.value = false
+  }
+}
 
 // ── Model Config Tab ─────────────────────────────────────────
 const instanceModels = ref<InstanceModelResponse[]>([])
@@ -904,6 +921,45 @@ onUnmounted(() => {
                   </div>
                   <div class="mt-1 text-xs text-gray-500">
                     {{ currentImageRefLabel }}：{{ instance.image_ref || '—' }}
+                  </div>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="LLM 接入模式">
+                  <div class="flex flex-col gap-2">
+                    <div class="flex items-center gap-2">
+                      <template v-if="canManageInstance">
+                        <NRadioGroup
+                          :value="llmAccessMode"
+                          :disabled="llmModeSaving"
+                          @update:value="updateLlmAccessMode"
+                        >
+                          <NSpace>
+                            <NRadio value="gateway">平台网关</NRadio>
+                            <NRadio value="direct">直连 Provider</NRadio>
+                          </NSpace>
+                        </NRadioGroup>
+                      </template>
+                      <template v-else>
+                        <NTag :type="instance.llm_access_mode === 'gateway' ? 'success' : 'warning'" size="small">
+                          {{ instance.llm_access_mode === 'gateway' ? '平台网关' : '直连 Provider' }}
+                        </NTag>
+                      </template>
+                    </div>
+                    <div class="text-xs text-gray-500">
+                      client key：{{ instance.llm_client_key_id ? `${instance.llm_client_key_id.slice(0, 8)}…` : '未绑定' }}
+                    </div>
+                  </div>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="LLM 同步状态">
+                  <div class="space-y-1 text-sm">
+                    <div>
+                      {{ instance.llm_last_synced_at ? formatDate(instance.llm_last_synced_at) : '尚未同步' }}
+                    </div>
+                    <div v-if="instance.llm_sync_error" class="text-xs text-rose-500">
+                      {{ instance.llm_sync_error }}
+                    </div>
+                    <div v-else class="text-xs text-gray-400">
+                      {{ instance.llm_access_mode === 'gateway' ? '网关配置已纳入实例运行时文件' : '直连模式下不跟踪网关同步' }}
+                    </div>
                   </div>
                 </NDescriptionsItem>
                 <NDescriptionsItem label="模型提供商">

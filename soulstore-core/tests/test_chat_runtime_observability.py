@@ -170,4 +170,4 @@ async def test_send_message_releases_reservation_when_runtime_patch_fails(monkey
     assert exc_info.value.detail == "invalid reasoningLevel"
     release_mock.assert_awaited_once()
     assert release_mock.await_args.kwargs["reason"] == "bridge_send_failed"
-    db.commit.assert_awaited_once()
+    assert db.commit.await_count == 2

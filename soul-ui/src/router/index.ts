@@ -56,6 +56,7 @@ const routes = [
     children: [
       { path: '', name: 'Dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '总览' } },
       { path: 'me', name: 'PersonalCenter', component: () => import('../views/me/PersonalCenterView.vue'), meta: { title: '个人中心' } },
+      { path: 'me/llm-access', name: 'LlmAccess', component: () => import('../views/me/LlmAccessView.vue'), meta: { title: 'LLM 接入中心' } },
       { path: 'souls', name: 'SoulList', component: () => import('../views/souls/SoulListView.vue'), meta: { title: '灵魂列表' } },
       { path: 'souls/create', name: 'SoulCreate', component: () => import('../views/souls/SoulCreateView.vue'), meta: { title: '创建灵魂' } },
       { path: 'souls/:id', name: 'SoulDetail', component: () => import('../views/souls/SoulDetailView.vue'), meta: { title: '灵魂详情' } },
@@ -79,6 +80,7 @@ const routes = [
       { path: 'settings/orgs', name: 'OrgSettings', component: () => import('../views/settings/OrgSettingsView.vue'), meta: { title: '组织与部门', adminOnly: true } },
       { path: 'settings/roles', name: 'RoleList', component: () => import('../views/settings/RoleListView.vue'), meta: { title: '角色权限', adminOnly: true } },
       { path: 'settings/apikeys', name: 'ApiKeys', component: () => import('../views/settings/ApiKeyListView.vue'), meta: { title: 'API Key' } },
+      { path: 'settings/llm-gateway', name: 'LlmGatewaySettings', component: () => import('../views/settings/LlmGatewaySettingsView.vue'), meta: { title: 'LLM Gateway', adminOnly: true } },
       { path: 'settings/openclaw-images', redirect: { name: 'OpenClawImages' } },
       { path: 'profile', name: 'Profile', component: () => import('../views/ProfileView.vue'), meta: { title: '个人设置' } },
       { path: 'skills', name: 'SkillList', component: () => import('../views/skills/SkillList.vue'), meta: { title: '技能库' } },

@@ -69,6 +69,7 @@ const iconMap: Record<string, string> = {
   'model-providers': '🔌', // 模型管理 — 插件/供应商
   playground: '🧪',      // 模型测试 — 实验烧杯
   'token-usage': '📊',   // Token 统计 — 图表
+  'llm-gateway': '🛰️',   // LLM Gateway — 中转台
 
   // 数据图 子项
   'graph-topology': '🌐', // 关系图 — 全球网络
@@ -186,6 +187,7 @@ const menuOptions = computed(() => {
     const modelChildren: Array<{ label: string; key: string; path: string; icon?: () => unknown }> = []
     if (canAccessSettings(auth.user)) {
       modelChildren.push({ label: '模型管理', key: 'model-providers', path: '/settings/model-providers', icon: renderIcon('model-providers') })
+      modelChildren.push({ label: 'LLM Gateway', key: 'llm-gateway', path: '/settings/llm-gateway', icon: renderIcon('llm-gateway') })
     }
     modelChildren.push({ label: '模型测试', key: 'playground', path: '/playground', icon: renderIcon('playground') })
     if (canAccessMonitoring(auth.user)) {
@@ -253,6 +255,7 @@ const keyToPath: Record<string, string> = {
   roles: '/settings/roles',
   apikeys: '/settings/apikeys',
   'model-providers': '/settings/model-providers',
+  'llm-gateway': '/settings/llm-gateway',
   'openclaw-images': '/openclaw/images',
   playground: '/playground',
   profile: '/profile',
@@ -276,6 +279,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/skills')) return path === '/skills' ? 'skills-list' : path === '/skills/new' ? 'skills-new' : 'skills-list'
   // 模型
   if (path.startsWith('/settings/model-providers')) return 'model-providers'
+  if (path.startsWith('/settings/llm-gateway')) return 'llm-gateway'
   if (path.startsWith('/playground')) return 'playground'
   if (path.startsWith('/monitoring/tokens')) return 'token-usage'
   // 数据图

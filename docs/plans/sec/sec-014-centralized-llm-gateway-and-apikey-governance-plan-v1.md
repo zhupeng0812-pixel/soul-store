@@ -2,7 +2,7 @@
 id: sec-014
 title: Centralized LLM Gateway And API Key Governance Plan
 type: plan
-status: active
+status: completed
 track: sec
 owner: damon
 created: 2026-03-14
@@ -103,15 +103,16 @@ related_docs:
 建议改动：
 
 1. 新增 `llm_client_keys`
-2. 新增 `llm_upstream_credentials`
+2. 首期复用现有 `model_providers` 作为 upstream credential 真源，不再复制一套 `llm_upstream_credentials` 表
 3. 新增 `llm_model_routes`
 4. 新增 `llm_gateway_requests`
-5. 评估是否扩展 `token_usages` 作为正式 settlement 表，或在 `llm_gateway_requests` 基础上派生
+5. 扩展 `token_usages` 作为正式 settlement 表，并保留 `llm_gateway_requests` 作为请求级账本
 
 说明：
 
 1. 不建议继续把 LLM gateway key 直接塞进现有 `api_keys`，否则会混淆平台管理 API 和 LLM 调用 API 语义。
-2. LiteLLM 所需的虚拟 key、provider 映射和路由配置，不作为平台真源；平台真源仍在 Core 数据库。
+2. 首期 upstream credential 继续沿用 `model_providers.api_key_encrypted` 作为 Core 真源，避免在同一轮里再拆第二套 secret 表。
+3. LiteLLM 所需的虚拟 key、provider 映射和路由配置，不作为平台真源；平台真源仍在 Core 数据库。
 
 ### Phase 2：Gateway MVP
 
@@ -275,7 +276,7 @@ related_docs:
 
 页面职责建议如下：
 
-1. `上游凭据`：管理 provider credential 的生命周期、启停、备注、最后校验时间
+1. `上游凭据`：首期继续复用现有 `/settings/model-providers` 管理 provider credential 的生命周期、启停、备注和最后校验时间
 2. `模型路由`：管理 `provider -> model -> published alias -> default route` 映射
 3. `LiteLLM 同步状态`：展示 Core 真源与 LiteLLM 实际配置的同步结果、最近一次推送、失败原因
 4. `网关健康度`：展示请求量、错误率、上游超时、同步异常等平台级指标
@@ -449,7 +450,7 @@ related_docs:
 
 基于当前已定案的 `Core + LiteLLM`，第一批直接进入开发的事项如下：
 
-1. 冻结 `llm_client_keys / llm_upstream_credentials / llm_gateway_requests` 数据模型
+1. 冻结 `llm_client_keys / model_providers / llm_model_routes / llm_gateway_requests` 数据模型边界
 2. 明确 LiteLLM 的部署形态、配置来源和与 Core 的调用边界
 3. 先实现 `models / chat / responses / embeddings` 四类入口
 4. 先让托管 `OpenClaw` 的新实例走统一网关模式

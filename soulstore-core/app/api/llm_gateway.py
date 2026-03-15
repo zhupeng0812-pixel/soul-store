@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+import json
+import uuid
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.deps import get_current_user
+from app.auth.access import org_scope
+from app.config import settings
+from app.db.database import get_db
+from app.models.user import User
+from app.schemas.llm_gateway import LLMGatewayPublishedModel, LLMGatewayRequestResponse
+from app.services import llm_client_key_service as key_svc
+from app.services import llm_gateway_service as gateway_svc
+from app.services import llm_model_route_service as route_svc
+
+router = APIRouter(prefix="/llm-gateway", tags=["llm-gateway"])
+
+
+def _extract_gateway_token(request: Request) -> str:
+    auth = request.headers.get("authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return request.headers.get("x-api-key", "").strip()
+
+
+def _validate_source_context(
+    context: gateway_svc.GatewayAuthContext,
+    request: Request,
+) -> gateway_svc.GatewayAuthContext:
+    if context.client_key.source_type != "openclaw_managed":
+        return context
+
+    metadata = dict(context.client_key.metadata_json or {})
+    instance_id = context.instance_id
+    managed_instance_id = metadata.get("instance_id")
+    if not instance_id or str(instance_id) != str(managed_instance_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Managed OpenClaw key must be used with its bound instance id",
+        )
+    context.source_type = "openclaw"
+    if request.headers.get("x-soulstore-source-type", "").strip() not in {"", "openclaw"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Managed OpenClaw key cannot impersonate another source type",
+        )
+    return context
+
+
+async def _get_gateway_context(
+    request: Request,
+    db: AsyncSession,
+) -> gateway_svc.GatewayAuthContext:
+    raw_key = _extract_gateway_token(request)
+    client_key = await key_svc.verify_llm_client_key(db, raw_key=raw_key)
+    if not client_key:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid LLM client key")
+    user = await db.get(User, client_key.user_id)
+    if not user or user.status != "active":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="LLM key owner is inactive")
+    source_type = request.headers.get("x-soulstore-source-type", "external_app").strip() or "external_app"
+    instance_id = gateway_svc.parse_uuid_header(request.headers.get("x-soulstore-instance-id"))
+    request_id = request.headers.get("x-request-id") or f"gw-{uuid.uuid4().hex[:20]}"
+    context = gateway_svc.GatewayAuthContext(
+        user=user,
+        client_key=client_key,
+        source_type=source_type,
+        instance_id=instance_id,
+        session_key=request.headers.get("x-soulstore-session-key"),
+        run_id=request.headers.get("x-soulstore-run-id"),
+        request_id=request_id,
+    )
+    return _validate_source_context(context, request)
+
+
+@router.get("/requests", response_model=list[LLMGatewayRequestResponse])
+async def list_gateway_requests(
+    limit: int = 50,
+    user_id: uuid.UUID | None = None,
+    client_key_id: uuid.UUID | None = None,
+    source_type: str | None = None,
+    instance_id: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    scoped_user_id = user_id
+    scoped_org_id = None
+    if current_user.type not in {"superadmin", "admin"}:
+        scoped_user_id = current_user.id
+    elif current_user.type != "superadmin":
+        scoped_org_id = org_scope(current_user)
+    rows = await gateway_svc.list_gateway_requests(
+        db,
+        org_id=scoped_org_id,
+        user_id=scoped_user_id,
+        client_key_id=client_key_id,
+        source_type=source_type,
+        instance_id=instance_id,
+        limit=min(limit, 200),
+    )
+    return rows
+
+
+@router.get("/v1/models", response_model=dict[str, list[LLMGatewayPublishedModel]])
+async def list_models(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    context = await _get_gateway_context(request, db)
+    gateway_svc.ensure_endpoint_allowed(context.client_key, "/v1/models")
+    models = await route_svc.list_published_models(
+        db,
+        org_id=context.user.org_id,
+        allowed_models=list(context.client_key.allowed_models or []),
+    )
+    return {"data": [LLMGatewayPublishedModel(**item) for item in models]}
+
+
+async def _proxy_non_stream_request(
+    request: Request,
+    db: AsyncSession,
+    *,
+    endpoint: str,
+) -> Response:
+    context = await _get_gateway_context(request, db)
+    gateway_svc.ensure_endpoint_allowed(context.client_key, endpoint)
+    payload = await request.json()
+    requested_model = payload.get("model")
+    if not isinstance(requested_model, str) or not requested_model.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="model is required")
+    route = await gateway_svc.resolve_gateway_route_or_404(
+        db,
+        published_name=requested_model,
+        org_id=context.user.org_id,
+    )
+    gateway_svc.ensure_model_allowed(context.client_key, route.published_name)
+    await gateway_svc.enforce_quota(db, context=context, endpoint=endpoint, route=route, payload=payload)
+
+    payload = dict(payload)
+    payload["model"] = route.litellm_model
+    stream = bool(payload.get("stream"))
+    request_row = await gateway_svc.create_gateway_request(
+        db,
+        context=context,
+        endpoint=endpoint,
+        method=request.method.upper(),
+        route=route,
+        model_requested=requested_model,
+        stream=stream,
+    )
+    started_at = gateway_svc.start_timer()
+    headers = gateway_svc.build_litellm_headers()
+    headers["X-Request-Id"] = context.request_id
+
+    async with httpx.AsyncClient(timeout=settings.litellm_timeout_seconds) as client:
+        response = await client.post(
+            gateway_svc.build_litellm_url(endpoint),
+            json=payload,
+            headers=headers,
+        )
+
+    latency_ms = gateway_svc.elapsed_ms(started_at)
+    response_content_type = response.headers.get("content-type", "application/json")
+    upstream_request_id = response.headers.get("x-request-id")
+
+    if response.status_code >= 400:
+        await gateway_svc.finalize_gateway_request_error(
+            db,
+            row=request_row,
+            response_status_code=response.status_code,
+            upstream_status_code=response.status_code,
+            latency_ms=latency_ms,
+            error_type="upstream_error",
+            error_message=response.text,
+        )
+        await gateway_svc.release_quota_for_failed_request(db, request_id=context.request_id)
+        return Response(content=response.content, status_code=response.status_code, media_type=response_content_type)
+
+    try:
+        body = response.json()
+    except json.JSONDecodeError:
+        body = {}
+
+    prompt_tokens, completion_tokens, total_tokens = gateway_svc.extract_usage(endpoint, body)
+    await gateway_svc.finalize_gateway_request_success(
+        db,
+        row=request_row,
+        response_status_code=response.status_code,
+        upstream_status_code=response.status_code,
+        latency_ms=latency_ms,
+        usage_payload=body.get("usage") if isinstance(body, dict) else None,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        upstream_request_id=upstream_request_id,
+    )
+    await gateway_svc.record_usage_from_gateway(
+        db,
+        row=request_row,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        usage_payload=body.get("usage") if isinstance(body, dict) else None,
+    )
+    return JSONResponse(content=body, status_code=response.status_code, media_type=response_content_type)
+
+
+async def _proxy_stream_request(
+    request: Request,
+    db: AsyncSession,
+    *,
+    endpoint: str,
+) -> Response:
+    context = await _get_gateway_context(request, db)
+    gateway_svc.ensure_endpoint_allowed(context.client_key, endpoint)
+    payload = await request.json()
+    requested_model = payload.get("model")
+    if not isinstance(requested_model, str) or not requested_model.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="model is required")
+    route = await gateway_svc.resolve_gateway_route_or_404(
+        db,
+        published_name=requested_model,
+        org_id=context.user.org_id,
+    )
+    gateway_svc.ensure_model_allowed(context.client_key, route.published_name)
+    await gateway_svc.enforce_quota(db, context=context, endpoint=endpoint, route=route, payload=payload)
+
+    payload = dict(payload)
+    payload["model"] = route.litellm_model
+    payload["stream"] = True
+    if endpoint == "/v1/chat/completions":
+        stream_options = dict(payload.get("stream_options") or {})
+        stream_options["include_usage"] = True
+        payload["stream_options"] = stream_options
+
+    request_row = await gateway_svc.create_gateway_request(
+        db,
+        context=context,
+        endpoint=endpoint,
+        method=request.method.upper(),
+        route=route,
+        model_requested=requested_model,
+        stream=True,
+    )
+    headers = gateway_svc.build_litellm_headers()
+    headers["X-Request-Id"] = context.request_id
+    started_at = gateway_svc.start_timer()
+    client = httpx.AsyncClient(timeout=None)
+    stream_ctx = client.stream(
+        "POST",
+        gateway_svc.build_litellm_url(endpoint),
+        json=payload,
+        headers=headers,
+    )
+    upstream_response = await stream_ctx.__aenter__()
+    if upstream_response.status_code >= 400:
+        body = await upstream_response.aread()
+        await stream_ctx.__aexit__(None, None, None)
+        await client.aclose()
+        await gateway_svc.finalize_gateway_request_error(
+            db,
+            row=request_row,
+            response_status_code=upstream_response.status_code,
+            upstream_status_code=upstream_response.status_code,
+            latency_ms=gateway_svc.elapsed_ms(started_at),
+            error_type="upstream_error",
+            error_message=body.decode("utf-8", errors="ignore"),
+        )
+        await gateway_svc.release_quota_for_failed_request(db, request_id=context.request_id)
+        return Response(
+            content=body,
+            status_code=upstream_response.status_code,
+            media_type=upstream_response.headers.get("content-type", "application/json"),
+        )
+
+    async def event_stream():
+        buffer = ""
+        usage_prompt = 0
+        usage_completion = 0
+        usage_total = 0
+        stream_failed = False
+        stream_error_message = ""
+        try:
+            async for chunk in upstream_response.aiter_bytes():
+                buffer += chunk.decode("utf-8", errors="ignore")
+                while "\n\n" in buffer:
+                    block, buffer = buffer.split("\n\n", 1)
+                    data_lines = [
+                        line[5:].strip()
+                        for line in block.splitlines()
+                        if line.startswith("data:")
+                    ]
+                    if data_lines:
+                        usage = gateway_svc.parse_sse_usage_block(endpoint, "\n".join(data_lines))
+                        if usage:
+                            usage_prompt, usage_completion, usage_total = usage
+                yield chunk
+            if buffer:
+                data_lines = [
+                    line[5:].strip()
+                    for line in buffer.splitlines()
+                    if line.startswith("data:")
+                ]
+                if data_lines:
+                    usage = gateway_svc.parse_sse_usage_block(endpoint, "\n".join(data_lines))
+                    if usage:
+                        usage_prompt, usage_completion, usage_total = usage
+        except Exception as exc:
+            stream_failed = True
+            stream_error_message = str(exc)
+            raise
+        finally:
+            await stream_ctx.__aexit__(None, None, None)
+            await client.aclose()
+            latency_ms = gateway_svc.elapsed_ms(started_at)
+            if stream_failed:
+                await gateway_svc.finalize_gateway_request_error(
+                    db,
+                    row=request_row,
+                    response_status_code=502,
+                    upstream_status_code=upstream_response.status_code,
+                    latency_ms=latency_ms,
+                    error_type="stream_error",
+                    error_message=stream_error_message or "stream interrupted",
+                )
+                await gateway_svc.release_quota_for_failed_request(db, request_id=context.request_id)
+            else:
+                await gateway_svc.finalize_gateway_request_success(
+                    db,
+                    row=request_row,
+                    response_status_code=upstream_response.status_code,
+                    upstream_status_code=upstream_response.status_code,
+                    latency_ms=latency_ms,
+                    usage_payload={
+                        "prompt_tokens": usage_prompt,
+                        "completion_tokens": usage_completion,
+                        "total_tokens": usage_total,
+                    },
+                    prompt_tokens=usage_prompt,
+                    completion_tokens=usage_completion,
+                    total_tokens=usage_total,
+                    upstream_request_id=upstream_response.headers.get("x-request-id"),
+                )
+                await gateway_svc.record_usage_from_gateway(
+                    db,
+                    row=request_row,
+                    prompt_tokens=usage_prompt,
+                    completion_tokens=usage_completion,
+                    total_tokens=usage_total,
+                    usage_payload={
+                        "prompt_tokens": usage_prompt,
+                        "completion_tokens": usage_completion,
+                        "total_tokens": usage_total,
+                    },
+                )
+
+    return StreamingResponse(
+        event_stream(),
+        status_code=upstream_response.status_code,
+        media_type=upstream_response.headers.get("content-type", "text/event-stream"),
+    )
+
+
+@router.post("/v1/chat/completions")
+async def proxy_chat_completions(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    payload = await request.json()
+    if payload.get("stream"):
+        return await _proxy_stream_request(request, db, endpoint="/v1/chat/completions")
+    return await _proxy_non_stream_request(request, db, endpoint="/v1/chat/completions")
+
+
+@router.post("/v1/responses")
+async def proxy_responses(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    payload = await request.json()
+    if payload.get("stream"):
+        return await _proxy_stream_request(request, db, endpoint="/v1/responses")
+    return await _proxy_non_stream_request(request, db, endpoint="/v1/responses")
+
+
+@router.post("/v1/embeddings")
+async def proxy_embeddings(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    return await _proxy_non_stream_request(request, db, endpoint="/v1/embeddings")

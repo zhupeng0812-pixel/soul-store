@@ -13,36 +13,15 @@ from app.services import bridge_event_handler as handler
 
 
 @pytest.mark.asyncio
-async def test_token_usage_event_id_includes_seq(monkeypatch):
-    """Different seq values must produce different source_event_id."""
-    recorded_calls: list[dict] = []
-
-    fake_db = AsyncMock()
-    fake_session_ctx = AsyncMock()
-    fake_session_ctx.__aenter__ = AsyncMock(return_value=fake_db)
-    fake_session_ctx.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(handler, "async_session", lambda: fake_session_ctx)
-
-    fake_user_id = uuid.uuid4()
-    fake_org_id = uuid.uuid4()
-
-    async def fake_resolve(*a, **kw):
-        return fake_user_id, fake_org_id
-
-    monkeypatch.setattr(handler.quota_svc, "resolve_chat_owner", fake_resolve)
-
-    async def fake_record(db, **kwargs):
-        recorded_calls.append(kwargs)
-
-    monkeypatch.setattr(handler, "record_token_usage", fake_record)
+async def test_token_usage_events_are_ignored_after_gateway_cutover(monkeypatch):
+    """Legacy token.usage hook should not resolve ownership or record usage anymore."""
+    resolve_mock = AsyncMock(return_value=(uuid.uuid4(), uuid.uuid4()))
+    monkeypatch.setattr(handler.quota_svc, "resolve_chat_owner", resolve_mock)
 
     instance_id = str(uuid.uuid4())
-    run_id = "run-abc"
-
-    # Simulate two LLM calls in the same run with different seq
     for seq in (1, 2):
         await handler._handle_token_usage(instance_id, {
-            "runId": run_id,
+            "runId": "run-abc",
             "seq": seq,
             "sessionKey": "test-session",
             "provider": "step",
@@ -50,11 +29,7 @@ async def test_token_usage_event_id_includes_seq(monkeypatch):
             "usage": {"inputTokens": 100, "outputTokens": 50},
         })
 
-    assert len(recorded_calls) == 2
-    event_ids = [c["source_event_id"] for c in recorded_calls]
-    assert event_ids[0] != event_ids[1], "same run_id with different seq must produce different event_id"
-    assert ":1" in event_ids[0]
-    assert ":2" in event_ids[1]
+    resolve_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -68,25 +43,10 @@ async def test_token_usage_zero_tokens_skipped():
 
 
 @pytest.mark.asyncio
-async def test_token_usage_parses_prompt_completion_aliases(monkeypatch):
-    """promptTokens/completionTokens aliases should also be accepted."""
-    recorded_calls: list[dict] = []
-
-    fake_db = AsyncMock()
-    fake_session_ctx = AsyncMock()
-    fake_session_ctx.__aenter__ = AsyncMock(return_value=fake_db)
-    fake_session_ctx.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(handler, "async_session", lambda: fake_session_ctx)
-
-    async def fake_resolve(*a, **kw):
-        return uuid.uuid4(), uuid.uuid4()
-
-    monkeypatch.setattr(handler.quota_svc, "resolve_chat_owner", fake_resolve)
-
-    async def fake_record(db, **kwargs):
-        recorded_calls.append(kwargs)
-
-    monkeypatch.setattr(handler, "record_token_usage", fake_record)
+async def test_token_usage_alias_payloads_are_also_ignored(monkeypatch):
+    """Even alias usage payloads should be ignored once gateway ledger is authoritative."""
+    resolve_mock = AsyncMock(return_value=(uuid.uuid4(), uuid.uuid4()))
+    monkeypatch.setattr(handler.quota_svc, "resolve_chat_owner", resolve_mock)
 
     await handler._handle_token_usage(str(uuid.uuid4()), {
         "runId": "run-alias",
@@ -96,9 +56,7 @@ async def test_token_usage_parses_prompt_completion_aliases(monkeypatch):
         "usage": {"promptTokens": 321, "completionTokens": 123},
     })
 
-    assert len(recorded_calls) == 1
-    assert recorded_calls[0]["prompt_tokens"] == 321
-    assert recorded_calls[0]["completion_tokens"] == 123
+    resolve_mock.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +107,7 @@ async def test_finalize_agent_run_releases_with_bridge_llm_hook_source(monkeypat
 
 @pytest.mark.asyncio
 async def test_finalize_agent_run_no_record_token_usage_call(monkeypatch):
-    """_finalize_agent_run must NOT call record_token_usage (dead code removed)."""
+    """_finalize_agent_run only persists run state and releases reservations."""
     fake_db = AsyncMock()
     fake_session_ctx = AsyncMock()
     fake_session_ctx.__aenter__ = AsyncMock(return_value=fake_db)
@@ -157,13 +115,10 @@ async def test_finalize_agent_run_no_record_token_usage_call(monkeypatch):
     monkeypatch.setattr(handler, "async_session", lambda: fake_session_ctx)
     monkeypatch.setattr(handler.quota_svc, "resolve_chat_owner", AsyncMock(return_value=(uuid.uuid4(), None)))
     monkeypatch.setattr(handler.chat_service, "save_agent_run", AsyncMock())
-    monkeypatch.setattr(handler.quota_svc, "release_oldest_matching_reservation", AsyncMock())
-
-    record_mock = AsyncMock()
-    monkeypatch.setattr(handler, "record_token_usage", record_mock)
+    release_mock = AsyncMock()
+    monkeypatch.setattr(handler.quota_svc, "release_oldest_matching_reservation", release_mock)
 
     instance_id = str(uuid.uuid4())
-    # Even with usage data in payload, record_token_usage should NOT be called
     await handler._finalize_agent_run(
         instance_id,
         {
@@ -178,7 +133,8 @@ async def test_finalize_agent_run_no_record_token_usage_call(monkeypatch):
         reason="test",
     )
 
-    record_mock.assert_not_called()
+    handler.chat_service.save_agent_run.assert_awaited_once()
+    release_mock.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

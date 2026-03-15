@@ -29,7 +29,13 @@ from app.services import session_registry
 
 logger = logging.getLogger(__name__)
 
-OPENCLAW_USAGE_SOURCES = {"openclaw_diagnostics", "legacy_bridge"}
+OPENCLAW_USAGE_SOURCES = {
+    "openclaw",
+    "chat_openclaw",
+    "bridge_llm_hook",
+    "openclaw_diagnostics",
+    "legacy_bridge",
+}
 
 
 @dataclass
@@ -85,7 +91,7 @@ def _charged_tokens_expr():
 
 def _reservation_candidates(source_type: str) -> set[str]:
     if source_type in OPENCLAW_USAGE_SOURCES:
-        return {"chat_openclaw", source_type}
+        return OPENCLAW_USAGE_SOURCES
     return {source_type}
 
 
@@ -106,7 +112,7 @@ def estimate_reservation_tokens(
             if quota and quota.default_playground_reservation_tokens
             else settings.token_quota_default_playground_reservation_tokens
         )
-    if source_type == "chat_openclaw":
+    if source_type in {"openclaw", "chat_openclaw", "bridge_llm_hook"}:
         return (
             quota.default_chat_reservation_tokens
             if quota and quota.default_chat_reservation_tokens
@@ -223,6 +229,7 @@ async def reserve_user_quota(
     source_request_id: str | None = None,
     instance_id: uuid.UUID | None = None,
     session_key: str | None = None,
+    run_id: str | None = None,
     provider: str | None = None,
     model: str | None = None,
     requested_max_tokens: int | None = None,
@@ -268,6 +275,7 @@ async def reserve_user_quota(
         org_id=org_id,
         instance_id=instance_id,
         session_key=session_key,
+        run_id=run_id,
         source_request_id=source_request_id,
         source_type=source_type,
         provider=provider,
@@ -502,6 +510,8 @@ async def create_token_usage_record(
     org_id: uuid.UUID | None = None,
     instance_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
+    client_key_id: uuid.UUID | None = None,
+    gateway_request_id: uuid.UUID | None = None,
     session_key: str | None = None,
     run_id: str | None = None,
     source_request_id: str | None = None,
@@ -555,6 +565,8 @@ async def create_token_usage_record(
         org_id=resolved_org_id,
         instance_id=instance_id,
         user_id=resolved_user_id,
+        client_key_id=client_key_id,
+        gateway_request_id=gateway_request_id,
         session_key=session_key,
         run_id=run_id,
         source_request_id=source_request_id,

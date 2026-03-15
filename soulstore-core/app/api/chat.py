@@ -61,6 +61,18 @@ def _raise_for_bridge_response(
     )
 
 
+def _quota_limit_http_exception(exc: quota_svc.QuotaLimitExceededError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail={
+            "message": "Token quota exceeded",
+            "used": exc.summary.used_tokens,
+            "budget": exc.summary.monthly_budget_tokens,
+            "reset_at": exc.summary.period_end.isoformat(),
+        },
+    )
+
+
 @router.post("/send", response_model=ChatSendResponse)
 async def send_message(
     body: ChatSendRequest,
@@ -98,6 +110,20 @@ async def send_message(
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
     request_id = f"chat-{uuid.uuid4().hex[:8]}"
 
+    try:
+        await quota_svc.reserve_user_quota(
+            db,
+            user_id=current_user.id,
+            org_id=current_user.org_id,
+            source_type="bridge_llm_hook",
+            source_request_id=request_id,
+            instance_id=instance.id,
+            session_key=session_key,
+            model=body.model,
+        )
+    except quota_svc.QuotaLimitExceededError as exc:
+        raise _quota_limit_http_exception(exc) from exc
+
     session = await chat_service.ensure_session(
         db,
         instance_id=instance.id,
@@ -109,30 +135,6 @@ async def send_message(
 
     # 注册 session → user_id 映射，供 bridge 事件处理器写入 Token 用量时使用
     session_registry.register(instance_id_str, session_key, current_user.id)
-
-    # SEC-008: 配额预检
-    reservation = None
-    try:
-        reservation, _ = await quota_svc.reserve_user_quota(
-            db,
-            user_id=current_user.id,
-            org_id=current_user.org_id,
-            source_type="bridge_llm_hook",
-            source_request_id=request_id,
-            instance_id=instance.id,
-            session_key=session_key,
-            model=body.model,
-        )
-    except quota_svc.QuotaLimitExceededError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "message": "Token quota exceeded",
-                "used": exc.summary.used_tokens,
-                "budget": exc.summary.monthly_budget_tokens,
-                "reset_at": exc.summary.period_end.isoformat(),
-            },
-        )
 
     # 构造附件 metadata
     attachments_data = [a.model_dump() for a in body.attachments]
@@ -158,6 +160,7 @@ async def send_message(
         content=body.message,
         metadata_json=metadata,
     )
+    await db.commit()
 
     # 构建发送给 AI 的消息内容（附件信息注入到消息文本）
     ai_message = body.message
@@ -241,11 +244,20 @@ async def send_message(
             rejected_detail="Instance rejected chat request",
         )
     except HTTPException:
-        if reservation:
-            await quota_svc.release_reservation_by_request_id(
-                db, source_request_id=request_id, reason="bridge_send_failed"
-            )
-            await db.commit()
+        await quota_svc.release_reservation_by_request_id(
+            db,
+            source_request_id=request_id,
+            reason="bridge_send_failed",
+        )
+        await db.commit()
+        raise
+    except Exception:
+        await quota_svc.release_reservation_by_request_id(
+            db,
+            source_request_id=request_id,
+            reason="bridge_send_failed",
+        )
+        await db.commit()
         raise
 
     return ChatSendResponse(message_id=user_msg.id, session_key=session_key)

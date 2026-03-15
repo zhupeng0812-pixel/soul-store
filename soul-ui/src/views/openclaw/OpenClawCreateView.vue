@@ -71,6 +71,7 @@ const form = reactive({
   ecs_id: '' as string,
   soul_id: null as string | null,
   image_id: '' as string,
+  llm_access_mode: 'gateway' as 'gateway' | 'direct',
   provider_mode: 'google' as string,
   custom_provider_id: '',
   custom_base_url: '',
@@ -170,6 +171,8 @@ const showApiKeyForModel = ref<Record<string, boolean>>({})
 
 const isCustom = computed(() => form.provider_mode === 'custom')
 const activePreset = computed(() => providerPresets.find((p) => p.id === form.provider_mode))
+const gatewayMode = computed(() => form.llm_access_mode === 'gateway')
+const directMode = computed(() => form.llm_access_mode === 'direct')
 const legacyModelOptions = computed(() => {
   if (isCustom.value) return []
   return (activePreset.value?.models || []).map((m) => ({
@@ -303,12 +306,12 @@ async function handleCreate(deploy: boolean) {
         const provider = catalogProviders.value.find((p) => p.id === defaultModel.provider_id)
         modelProvider = provider?.name || ''
         modelName = defaultModel.full_name || `${provider?.name || ''}/${defaultModel.model_id}`
-        apiKey = modelApiKeys.value[defaultModelId.value] || undefined
+        apiKey = directMode.value ? (modelApiKeys.value[defaultModelId.value] || undefined) : undefined
       }
     } else {
       modelProvider = resolvedProvider.value
       modelName = resolvedModelName.value
-      apiKey = form.api_key || undefined
+      apiKey = directMode.value ? (form.api_key || undefined) : undefined
     }
 
     const created = await createOpenClawInstance({
@@ -316,6 +319,7 @@ async function handleCreate(deploy: boolean) {
       ecs_id: form.ecs_id,
       soul_id: form.soul_id,
       image_id: form.image_id || undefined,
+      llm_access_mode: form.llm_access_mode,
       model_provider: modelProvider,
       model_name: modelName,
       api_key: apiKey,
@@ -326,7 +330,7 @@ async function handleCreate(deploy: boolean) {
         const items: InstanceModelItem[] = selectedModelIds.value.map((mid) => ({
           model_id: mid,
           is_default: mid === defaultModelId.value,
-          api_key: modelApiKeys.value[mid] || null,
+          api_key: directMode.value ? (modelApiKeys.value[mid] || null) : null,
         }))
         await setInstanceModels(created.id, { models: items })
       } catch {
@@ -483,6 +487,24 @@ onMounted(async () => {
           </template>
 
           <div class="mt-2">
+            <NForm label-placement="left" label-width="120" class="mb-4">
+              <NFormItem label="LLM 接入模式">
+                <NRadioGroup v-model:value="form.llm_access_mode">
+                  <NSpace>
+                    <NRadio value="gateway">平台网关</NRadio>
+                    <NRadio value="direct">直连 Provider</NRadio>
+                  </NSpace>
+                </NRadioGroup>
+              </NFormItem>
+            </NForm>
+
+            <NAlert v-if="gatewayMode" type="success" class="mb-4">
+              当前实例默认通过 SoulStore Gateway 调用模型，正式 usage、配额和审计都从网关账本统一统计。
+            </NAlert>
+            <NAlert v-else type="warning" class="mb-4">
+              直连模式只作为兼容路径保留。此模式下实例会直接持有 provider key，平台治理能力会下降。
+            </NAlert>
+
             <template v-if="hasCatalogModels">
               <p class="mb-3 text-sm text-slate-500">
                 从模型目录中选择实例可用的模型，并指定默认模型。
@@ -532,7 +554,7 @@ onMounted(async () => {
                           <NRadio :value="m.id" size="small">默认</NRadio>
                         </NRadioGroup>
                         <NButton
-                          v-if="selectedModelIds.includes(m.id)"
+                          v-if="directMode && selectedModelIds.includes(m.id)"
                           text
                           size="tiny"
                           @click="toggleApiKeyField(m.id)"
@@ -543,6 +565,7 @@ onMounted(async () => {
                     </div>
 
                     <div
+                      v-if="directMode"
                       v-for="m in (modelsByProvider.get(prov.id) || []).filter((model) => showApiKeyForModel[model.id] && selectedModelIds.includes(model.id))"
                       :key="'key-' + m.id"
                       class="mb-1 ml-8"
@@ -643,7 +666,7 @@ onMounted(async () => {
                   </NFormItem>
                 </template>
 
-                <NFormItem label="API Key">
+                <NFormItem v-if="directMode" label="API Key">
                   <div class="w-full">
                     <NInput
                       v-model:value="form.api_key"
@@ -707,6 +730,11 @@ onMounted(async () => {
               <NDescriptionsItem v-if="selectedImage" :label="selectedImageRefLabel">
                 {{ selectedImage.image_ref }}
               </NDescriptionsItem>
+              <NDescriptionsItem label="LLM 接入">
+                <NTag :type="gatewayMode ? 'success' : 'warning'" size="small">
+                  {{ gatewayMode ? '平台网关' : '直连 Provider' }}
+                </NTag>
+              </NDescriptionsItem>
               <template v-if="hasCatalogModels">
                 <NDescriptionsItem label="默认模型">
                   <NTag size="small" type="primary">{{ getDefaultModelDisplayName() }}</NTag>
@@ -720,7 +748,7 @@ onMounted(async () => {
                   <NTag size="small">{{ resolvedProvider || '—' }}</NTag>
                 </NDescriptionsItem>
                 <NDescriptionsItem label="模型">{{ resolvedModelName || '—' }}</NDescriptionsItem>
-                <NDescriptionsItem label="API Key">
+                <NDescriptionsItem v-if="directMode" label="API Key">
                   {{ form.api_key ? '已配置' : '未配置' }}
                 </NDescriptionsItem>
               </template>

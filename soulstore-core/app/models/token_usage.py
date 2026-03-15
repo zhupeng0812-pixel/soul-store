@@ -24,6 +24,12 @@ class TokenUsage(Base):
     org_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True
     )
+    client_key_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("llm_client_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    gateway_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("llm_gateway_requests.id", ondelete="SET NULL"), nullable=True
+    )
     session_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
     run_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     source_request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)

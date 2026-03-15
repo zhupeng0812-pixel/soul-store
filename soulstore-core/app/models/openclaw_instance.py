@@ -27,10 +27,18 @@ class OpenClawInstance(Shell):
     image_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("openclaw_images.id", ondelete="SET NULL"), nullable=True
     )
+    llm_client_key_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("llm_client_keys.id", ondelete="SET NULL"), nullable=True
+    )
 
     # Gateway 配置
     gateway_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     bridge_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    llm_access_mode: Mapped[str] = mapped_column(String(32), default="gateway", server_default="gateway")
+    llm_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    llm_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # AI 模型
     model_provider: Mapped[str | None] = mapped_column(String, nullable=True)
