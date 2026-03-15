@@ -226,3 +226,82 @@ async def test_create_environment_task_rejects_unknown_recipe():
             _fake_instance(),
             recipe_key='missing-recipe',
         )
+
+
+async def test_build_install_command_disables_apt_sandbox_for_root_exec():
+    command = env_svc._build_install_command('openclaw-test', 'install-go-toolchain')
+    assert 'docker exec -u 0 openclaw-test' in command
+    assert 'APT::Sandbox::User=root' in command
+    assert 'DPkg::Lock::Timeout=600' in command
+    assert 'Dir::Cache::archives=/tmp/soulstore-apt/archives' in command
+    assert 'Dir::State::lists=/tmp/soulstore-apt/lists' in command
+    assert 'mkdir -p /tmp/soulstore-apt/archives/partial /tmp/soulstore-apt/lists/partial' in command
+    assert 'golang-go' in command
+
+
+async def test_create_environment_task_rejects_when_instance_has_active_task(monkeypatch: pytest.MonkeyPatch):
+    env_svc._task_store.clear()
+    env_svc._task_index.clear()
+
+    async def fake_list_environment_recipes(db, instance):
+        return [
+            {
+                'recipe_key': 'install-go-toolchain',
+                'label': '安装 Go toolchain',
+                'description': '安装 Go',
+                'capability_keys': ['go'],
+                'supported': True,
+                'unavailable_reason': None,
+                'requires_restart': False,
+                'requires_rebuild': True,
+                'persistence_mode': 'runtime_only',
+            }
+        ]
+
+    monkeypatch.setattr(env_svc, 'list_environment_recipes', fake_list_environment_recipes)
+
+    active = env_svc.EnvironmentTaskRecord(
+        id='task-active',
+        instance_id=str(INSTANCE_ID),
+        instance_name='Env Instance',
+        recipe_key='install-go-toolchain',
+        recipe_label='安装 Go toolchain',
+        capability_keys=['go'],
+        trigger_source='manual',
+        status='running',
+    )
+    await env_svc._store_task(active)
+
+    with pytest.raises(RuntimeError) as exc:
+        await env_svc.create_environment_task(
+            None,
+            _fake_instance(id=INSTANCE_ID),
+            recipe_key='install-go-toolchain',
+        )
+
+    assert '已有环境安装任务正在执行' in str(exc.value)
+
+    env_svc._task_store.clear()
+    env_svc._task_index.clear()
+
+
+async def test_list_environment_recipes_marks_browser_recipe_unsupported(monkeypatch: pytest.MonkeyPatch):
+    async def fake_get_environment_overview(db, instance):
+        return {
+            'instance_id': instance.id,
+            'instance_name': instance.name,
+            'platform_os': 'linux',
+            'package_manager': 'apt',
+            'supports_managed_install': True,
+            'available_bins': ['python3'],
+            'available_env': [],
+            'capabilities': [],
+            'notes': [],
+        }
+
+    monkeypatch.setattr(env_svc, 'get_environment_overview', fake_get_environment_overview)
+
+    recipes = await env_svc.list_environment_recipes(None, _fake_instance())
+    browser = next(item for item in recipes if item['recipe_key'] == 'install-browser-deps')
+    assert browser['supported'] is False
+    assert '浏览器能力的实例镜像' in browser['unavailable_reason']

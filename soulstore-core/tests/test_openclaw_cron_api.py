@@ -39,6 +39,7 @@ async def test_list_openclaw_cron_jobs_normalizes_and_enriches(
     async def fake_send_and_wait(instance_id: str, frame: dict, timeout: float = 60.0):
         assert instance_id == str(INSTANCE_ID)
         if frame["method"] == "cron.list":
+            assert frame["params"] == {}
             return _ok_result(
                 {
                     "jobs": [
@@ -47,22 +48,15 @@ async def test_list_openclaw_cron_jobs_normalizes_and_enriches(
                             "name": "每日汇总",
                             "enabled": True,
                             "schedule": {"type": "cron", "value": "0 9 * * *"},
+                            "nextRunAt": "2026-03-15T01:00:00Z",
+                            "lastRun": {
+                                "finishedAt": "2026-03-14T01:00:00Z",
+                                "status": "success",
+                            },
+                            "sourceSessionKey": "session-alpha",
+                            "agentId": "agent-main",
                         }
                     ]
-                }
-            )
-        if frame["method"] == "cron.status":
-            assert frame["params"]["jobId"] == "job-daily-summary"
-            return _ok_result(
-                {
-                    "id": "job-daily-summary",
-                    "nextRunAt": "2026-03-15T01:00:00Z",
-                    "lastRun": {
-                        "finishedAt": "2026-03-14T01:00:00Z",
-                        "status": "success",
-                    },
-                    "sourceSessionKey": "session-alpha",
-                    "agentId": "agent-main",
                 }
             )
         raise AssertionError(f"unexpected method {frame['method']}")
@@ -93,6 +87,7 @@ async def test_list_openclaw_cron_jobs_treats_paused_false_as_enabled(
     async def fake_send_and_wait(instance_id: str, frame: dict, timeout: float = 60.0):
         assert instance_id == str(INSTANCE_ID)
         if frame["method"] == "cron.list":
+            assert frame["params"] == {}
             return _ok_result(
                 {
                     "jobs": [
@@ -105,8 +100,6 @@ async def test_list_openclaw_cron_jobs_treats_paused_false_as_enabled(
                     ]
                 }
             )
-        if frame["method"] == "cron.status":
-            return _ok_result({"id": "job-paused-flag", "paused": False})
         raise AssertionError(f"unexpected method {frame['method']}")
 
     monkeypatch.setattr(bridge_pool, "send_and_wait", fake_send_and_wait)
@@ -116,6 +109,42 @@ async def test_list_openclaw_cron_jobs_treats_paused_false_as_enabled(
     data = response.json()
     assert len(data) == 1
     assert data[0]["enabled"] is True
+
+
+async def test_get_openclaw_cron_job_reads_from_list_all(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(oc_svc, "get_openclaw_instance", _fake_get_instance)
+    monkeypatch.setattr(bridge_pool, "is_connected", lambda instance_id: True)
+
+    async def fake_send_and_wait(instance_id: str, frame: dict, timeout: float = 60.0):
+        assert instance_id == str(INSTANCE_ID)
+        assert frame["method"] == "cron.list"
+        assert frame["params"] == {}
+        return _ok_result(
+            {
+                "jobs": [
+                    {
+                        "id": "job-paused-daily",
+                        "name": "暂停日报",
+                        "paused": True,
+                        "schedule": {"type": "cron", "value": "0 9 * * *"},
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(bridge_pool, "send_and_wait", fake_send_and_wait)
+
+    response = await client_with_auth.get(
+        f"/api/v1/openclaw/{INSTANCE_ID}/cron/jobs/job-paused-daily"
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["id"] == "job-paused-daily"
+    assert data["name"] == "暂停日报"
+    assert data["enabled"] is False
 
 
 
@@ -158,7 +187,20 @@ async def test_update_openclaw_cron_job_forwards_patch_payload(
     assert response.status_code == 200, response.text
     data = response.json()
     assert captured["method"] == "cron.update"
-    assert captured["params"]["jobId"] == "job-daily-summary"
+    assert captured["params"] == {
+        "jobId": "job-daily-summary",
+        "patch": {
+            "name": "新的日报",
+            "enabled": False,
+            "timezone": "Asia/Shanghai",
+            "sessionTarget": "main",
+            "schedule": {
+                "type": "every",
+                "value": "30m",
+            },
+            "customFlag": True,
+        },
+    }
     assert captured["params"]["patch"]["name"] == "新的日报"
     assert captured["params"]["patch"]["enabled"] is False
     assert captured["params"]["patch"]["timezone"] == "Asia/Shanghai"
@@ -182,8 +224,10 @@ async def test_run_and_list_openclaw_cron_runs(
     async def fake_send_and_wait(instance_id: str, frame: dict, timeout: float = 60.0):
         assert instance_id == str(INSTANCE_ID)
         if frame["method"] == "cron.run":
+            assert frame["params"] == {"jobId": "job-daily-summary", "mode": "force"}
             return _ok_result({"runId": "run-001", "message": "queued"})
         if frame["method"] == "cron.runs":
+            assert frame["params"] == {"limit": 5, "jobId": "job-daily-summary"}
             return _ok_result(
                 {
                     "runs": [

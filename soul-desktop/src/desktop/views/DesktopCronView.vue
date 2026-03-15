@@ -196,7 +196,23 @@ async function loadInstances() {
   }
 }
 
-async function loadJobs(options: { selectJobId?: string | null } = {}) {
+function mergePreservedJob(
+  items: DesktopRemoteCronJob[],
+  preserveJob: DesktopRemoteCronJob | null | undefined,
+) {
+  if (!preserveJob?.id) return items
+  const existingIndex = items.findIndex((item) => item.id === preserveJob.id)
+  if (existingIndex >= 0) {
+    items.splice(existingIndex, 1, {
+      ...items[existingIndex],
+      ...preserveJob,
+    })
+    return items
+  }
+  return [preserveJob, ...items]
+}
+
+async function loadJobs(options: { selectJobId?: string | null; preserveJob?: DesktopRemoteCronJob | null } = {}) {
   if (!selectedInstanceId.value) {
     jobs.value = []
     selectedJob.value = null
@@ -205,12 +221,13 @@ async function loadJobs(options: { selectJobId?: string | null } = {}) {
   refreshing.value = true
   errorMessage.value = ''
   try {
-    jobs.value = await desktopApi.cloud.listCronJobs(selectedInstanceId.value, { refreshStatus: true })
+    const fetchedJobs = await desktopApi.cloud.listCronJobs(selectedInstanceId.value, { refreshStatus: true })
+    jobs.value = mergePreservedJob(fetchedJobs, options.preserveJob)
     const nextSelectedId = options.selectJobId ?? selectedJob.value?.id ?? null
     if (nextSelectedId) {
       const matched = jobs.value.find((item) => item.id === nextSelectedId) || null
       if (matched) {
-        await selectJob(matched.id)
+        await selectJob(matched.id, matched)
       } else {
         selectedJob.value = null
         selectedJobRuns.value = []
@@ -247,7 +264,7 @@ async function loadCurrentTab() {
   }
 }
 
-async function selectJob(jobId: string) {
+async function selectJob(jobId: string, fallbackJob: DesktopRemoteCronJob | null = null) {
   if (!selectedInstanceId.value || !jobId) return
   loadingJobDetail.value = true
   try {
@@ -259,7 +276,21 @@ async function selectJob(jobId: string) {
       limit: 10,
     })
   } catch (error) {
-    message.error(normalizeDesktopErrorMessage(error))
+    if (fallbackJob?.id === jobId) {
+      selectedJob.value = fallbackJob
+      applyEditor(fallbackJob)
+      selectedJobRuns.value = []
+      try {
+        selectedJobRuns.value = await desktopApi.cloud.listCronRuns(selectedInstanceId.value, {
+          jobId,
+          limit: 10,
+        })
+      } catch {
+        selectedJobRuns.value = []
+      }
+    } else {
+      message.error(normalizeDesktopErrorMessage(error))
+    }
   } finally {
     loadingJobDetail.value = false
   }
@@ -292,7 +323,7 @@ async function saveSelectedJob() {
     selectedJob.value = updated
     applyEditor(updated)
     message.success('定时任务已更新')
-    await loadJobs({ selectJobId: updated.id })
+    await loadJobs({ selectJobId: updated.id, preserveJob: updated })
   } catch (error) {
     message.error(normalizeDesktopErrorMessage(error))
   } finally {
@@ -320,11 +351,13 @@ async function runJob(job: DesktopRemoteCronJob) {
 async function toggleJob(job: DesktopRemoteCronJob) {
   if (!selectedInstanceId.value) return
   try {
-    await desktopApi.cloud.updateCronJob(selectedInstanceId.value, job.id, {
+    const updated = await desktopApi.cloud.updateCronJob(selectedInstanceId.value, job.id, {
       enabled: job.enabled === false,
     })
     message.success(job.enabled === false ? '任务已启用' : '任务已暂停')
-    await loadJobs({ selectJobId: job.id })
+    selectedJob.value = updated
+    applyEditor(updated)
+    await loadJobs({ selectJobId: updated.id, preserveJob: updated })
   } catch (error) {
     message.error(normalizeDesktopErrorMessage(error))
   }
@@ -576,8 +609,8 @@ onMounted(() => {
         </NTabs>
       </div>
 
-      <aside class="desktop-panel-strong min-h-0 overflow-auto p-4">
-        <div class="flex items-start justify-between gap-3">
+      <aside class="desktop-panel-strong flex min-h-0 flex-col overflow-hidden p-4">
+        <div class="flex shrink-0 items-start justify-between gap-3">
           <div>
             <div class="desktop-kicker">Detail</div>
             <div class="mt-1 text-base font-semibold tracking-[-0.02em] text-stone-900">任务详情</div>
@@ -585,93 +618,97 @@ onMounted(() => {
           <NButton v-if="selectedJob" size="tiny" tertiary @click="selectedJob = null">收起</NButton>
         </div>
 
-        <div v-if="!selectedJob" class="mt-6">
-          <NEmpty description="从左侧选择一个任务查看详情" />
-        </div>
+        <div class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
+          <div v-if="!selectedJob" class="mt-6">
+            <NEmpty description="从左侧选择一个任务查看详情" />
+          </div>
 
-        <div v-else class="mt-4 space-y-4">
-          <NSpin :show="loadingJobDetail || savingJob">
-            <div class="rounded-2xl bg-black/[0.025] p-3">
-              <div class="text-sm font-semibold text-stone-900">{{ selectedJob.name }}</div>
-              <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ selectedJob.id }}</div>
-              <div class="mt-3 flex flex-wrap gap-2">
-                <NTag size="small" :type="jobStateType(selectedJob)" :bordered="false">{{ jobStateLabel(selectedJob) }}</NTag>
-                <NTag v-if="selectedJob.deliveryType" size="small" :bordered="false">{{ selectedJob.deliveryType }}</NTag>
-                <NTag v-if="selectedJob.agentId" size="small" :bordered="false">{{ selectedJob.agentId }}</NTag>
-              </div>
-            </div>
-
-            <div class="grid gap-3">
-              <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                名称
-                <NInput v-model:value="editor.name" class="mt-1" />
-              </label>
-              <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                描述
-                <NInput v-model:value="editor.description" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" class="mt-1" />
-              </label>
-              <div class="grid gap-3 sm:grid-cols-2">
-                <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                  Schedule 类型
-                  <NSelect v-model:value="editor.scheduleType" :options="scheduleTypeOptions" class="mt-1" />
-                </label>
-                <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                  Session Target
-                  <NSelect v-model:value="editor.sessionTarget" :options="sessionTargetOptions" class="mt-1" />
-                </label>
-              </div>
-              <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                Schedule 值
-                <NInput v-model:value="editor.scheduleValue" class="mt-1" placeholder="如 0 9 * * * 或 30m" />
-              </label>
-              <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                Timezone
-                <NInput v-model:value="editor.timezone" class="mt-1" placeholder="如 Asia/Shanghai" />
-              </label>
-              <div class="flex items-center justify-between rounded-2xl bg-black/[0.025] px-3 py-2">
-                <div>
-                  <div class="text-sm font-medium text-stone-900">启用状态</div>
-                  <div class="text-xs text-[var(--desktop-muted)]">暂停后任务仍保留，但不会自动触发。</div>
-                </div>
-                <NSwitch v-model:value="editor.enabled" />
-              </div>
-              <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                Delivery JSON
-                <NInput v-model:value="editor.deliveryText" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" class="mt-1 font-mono" />
-              </label>
-              <label class="text-xs font-medium text-[var(--desktop-soft)]">
-                Advanced Raw Patch JSON
-                <NInput v-model:value="editor.rawPatchText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" class="mt-1 font-mono" />
-              </label>
-            </div>
-
-            <div class="flex flex-wrap gap-2">
-              <NButton type="primary" strong size="small" :loading="savingJob" @click="saveSelectedJob">保存</NButton>
-              <NButton size="small" tertiary :loading="runningJobId === selectedJob.id" @click="runJob(selectedJob)">立即运行</NButton>
-              <NButton size="small" tertiary @click="toggleJob(selectedJob)">{{ selectedJob.enabled === false ? '启用任务' : '暂停任务' }}</NButton>
-              <NButton v-if="selectedJob.sourceSessionKey || selectedJob.sourceSessionId" size="small" tertiary @click="openSourceContext(selectedJob)">打开来源会话</NButton>
-            </div>
-
-            <div class="rounded-2xl border border-black/5 p-3">
-              <div class="text-sm font-semibold text-stone-900">最近运行</div>
-              <div v-if="!selectedJobRuns.length" class="mt-3 text-xs text-[var(--desktop-muted)]">暂无运行记录</div>
-              <div v-else class="mt-3 space-y-2">
-                <div v-for="run in selectedJobRuns" :key="run.id" class="rounded-xl bg-black/[0.025] px-3 py-2">
-                  <div class="flex items-center justify-between gap-3">
-                    <div class="text-xs font-medium text-stone-900">{{ formatTime(run.triggeredAt || run.startedAt) }}</div>
-                    <NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag>
+          <div v-else class="mt-4 space-y-4">
+            <NSpin :show="loadingJobDetail || savingJob">
+              <div class="space-y-4">
+                <div class="rounded-2xl bg-black/[0.025] p-3">
+                  <div class="text-sm font-semibold text-stone-900">{{ selectedJob.name }}</div>
+                  <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ selectedJob.id }}</div>
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <NTag size="small" :type="jobStateType(selectedJob)" :bordered="false">{{ jobStateLabel(selectedJob) }}</NTag>
+                    <NTag v-if="selectedJob.deliveryType" size="small" :bordered="false">{{ selectedJob.deliveryType }}</NTag>
+                    <NTag v-if="selectedJob.agentId" size="small" :bordered="false">{{ selectedJob.agentId }}</NTag>
                   </div>
-                  <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ formatDuration(run.durationMs) }}</div>
-                  <div v-if="run.errorMessage" class="mt-1 text-xs text-rose-700">{{ run.errorMessage }}</div>
+                </div>
+
+                <div class="grid gap-3">
+                  <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                    名称
+                    <NInput v-model:value="editor.name" class="mt-1" />
+                  </label>
+                  <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                    描述
+                    <NInput v-model:value="editor.description" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" class="mt-1" />
+                  </label>
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                      Schedule 类型
+                      <NSelect v-model:value="editor.scheduleType" :options="scheduleTypeOptions" class="mt-1" />
+                    </label>
+                    <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                      Session Target
+                      <NSelect v-model:value="editor.sessionTarget" :options="sessionTargetOptions" class="mt-1" />
+                    </label>
+                  </div>
+                  <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                    Schedule 值
+                    <NInput v-model:value="editor.scheduleValue" class="mt-1" placeholder="如 0 9 * * * 或 30m" />
+                  </label>
+                  <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                    Timezone
+                    <NInput v-model:value="editor.timezone" class="mt-1" placeholder="如 Asia/Shanghai" />
+                  </label>
+                  <div class="flex items-center justify-between rounded-2xl bg-black/[0.025] px-3 py-2">
+                    <div>
+                      <div class="text-sm font-medium text-stone-900">启用状态</div>
+                      <div class="text-xs text-[var(--desktop-muted)]">暂停后任务仍保留，但不会自动触发。</div>
+                    </div>
+                    <NSwitch v-model:value="editor.enabled" />
+                  </div>
+                  <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                    Delivery JSON
+                    <NInput v-model:value="editor.deliveryText" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" class="mt-1 font-mono" />
+                  </label>
+                  <label class="text-xs font-medium text-[var(--desktop-soft)]">
+                    Advanced Raw Patch JSON
+                    <NInput v-model:value="editor.rawPatchText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" class="mt-1 font-mono" />
+                  </label>
+                </div>
+
+                <div class="flex flex-wrap gap-2">
+                  <NButton type="primary" strong size="small" :loading="savingJob" @click="saveSelectedJob">保存</NButton>
+                  <NButton size="small" tertiary :loading="runningJobId === selectedJob.id" @click="runJob(selectedJob)">立即运行</NButton>
+                  <NButton size="small" tertiary @click="toggleJob(selectedJob)">{{ selectedJob.enabled === false ? '启用任务' : '暂停任务' }}</NButton>
+                  <NButton v-if="selectedJob.sourceSessionKey || selectedJob.sourceSessionId" size="small" tertiary @click="openSourceContext(selectedJob)">打开来源会话</NButton>
+                </div>
+
+                <div class="rounded-2xl border border-black/5 p-3">
+                  <div class="text-sm font-semibold text-stone-900">最近运行</div>
+                  <div v-if="!selectedJobRuns.length" class="mt-3 text-xs text-[var(--desktop-muted)]">暂无运行记录</div>
+                  <div v-else class="mt-3 space-y-2">
+                    <div v-for="run in selectedJobRuns" :key="run.id" class="rounded-xl bg-black/[0.025] px-3 py-2">
+                      <div class="flex items-center justify-between gap-3">
+                        <div class="text-xs font-medium text-stone-900">{{ formatTime(run.triggeredAt || run.startedAt) }}</div>
+                        <NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag>
+                      </div>
+                      <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ formatDuration(run.durationMs) }}</div>
+                      <div v-if="run.errorMessage" class="mt-1 text-xs text-rose-700">{{ run.errorMessage }}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="rounded-2xl border border-black/5 p-3">
+                  <div class="text-sm font-semibold text-stone-900">原始数据</div>
+                  <pre class="mt-3 overflow-auto rounded-xl bg-[#111827] p-3 text-[11px] leading-6 text-slate-100">{{ JSON.stringify(selectedJob.raw, null, 2) }}</pre>
                 </div>
               </div>
-            </div>
-
-            <div class="rounded-2xl border border-black/5 p-3">
-              <div class="text-sm font-semibold text-stone-900">原始数据</div>
-              <pre class="mt-3 overflow-auto rounded-xl bg-[#111827] p-3 text-[11px] leading-6 text-slate-100">{{ JSON.stringify(selectedJob.raw, null, 2) }}</pre>
-            </div>
-          </NSpin>
+            </NSpin>
+          </div>
         </div>
       </aside>
     </section>

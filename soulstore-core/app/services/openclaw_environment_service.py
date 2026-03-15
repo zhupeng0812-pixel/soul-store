@@ -74,6 +74,19 @@ CAPABILITY_SPECS: dict[str, dict[str, Any]] = {
     },
 }
 
+APT_TEMP_ROOT = "/tmp/soulstore-apt"
+APT_PREPARE_CMD = (
+    f"mkdir -p {APT_TEMP_ROOT}/archives/partial {APT_TEMP_ROOT}/lists/partial "
+    f"&& chmod 700 {APT_TEMP_ROOT}/archives/partial {APT_TEMP_ROOT}/lists/partial"
+)
+APT_GET_CMD = (
+    "apt-get "
+    "-o APT::Sandbox::User=root "
+    "-o DPkg::Lock::Timeout=600 "
+    f"-o Dir::Cache::archives={APT_TEMP_ROOT}/archives "
+    f"-o Dir::State::lists={APT_TEMP_ROOT}/lists"
+)
+
 RECIPE_SPECS: dict[str, dict[str, Any]] = {
     "install-python-runtime": {
         "label": "安装 Python 运行时",
@@ -82,11 +95,12 @@ RECIPE_SPECS: dict[str, dict[str, Any]] = {
         "requires_restart": False,
         "requires_rebuild": True,
         "package_manager": "apt",
-        "script": """
+        "script": f"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends python3 python3-pip python3-venv
+{APT_PREPARE_CMD}
+{APT_GET_CMD} update
+{APT_GET_CMD} install -y --no-install-recommends python3 python3-pip python3-venv
 python3 --version
 """.strip(),
     },
@@ -97,11 +111,12 @@ python3 --version
         "requires_restart": False,
         "requires_rebuild": True,
         "package_manager": "apt",
-        "script": """
+        "script": f"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends nodejs npm
+{APT_PREPARE_CMD}
+{APT_GET_CMD} update
+{APT_GET_CMD} install -y --no-install-recommends nodejs npm
 if command -v corepack >/dev/null 2>&1; then
   corepack enable || true
   corepack prepare pnpm@latest --activate || npm install -g pnpm
@@ -119,11 +134,12 @@ pnpm --version
         "requires_restart": False,
         "requires_rebuild": True,
         "package_manager": "apt",
-        "script": """
+        "script": f"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends python3 python3-pip
+{APT_PREPARE_CMD}
+{APT_GET_CMD} update
+{APT_GET_CMD} install -y --no-install-recommends python3 python3-pip
 python3 -m pip install --break-system-packages -U uv
 uv --version
 """.strip(),
@@ -135,11 +151,12 @@ uv --version
         "requires_restart": False,
         "requires_rebuild": True,
         "package_manager": "apt",
-        "script": """
+        "script": f"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends golang-go
+{APT_PREPARE_CMD}
+{APT_GET_CMD} update
+{APT_GET_CMD} install -y --no-install-recommends golang-go
 go version
 """.strip(),
     },
@@ -150,11 +167,12 @@ go version
         "requires_restart": False,
         "requires_rebuild": True,
         "package_manager": "apt",
-        "script": """
+        "script": f"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-cjk fonts-noto-color-emoji libasound2 libatk-bridge2.0-0 libgbm1 libgtk-3-0 libnss3 libxss1 xdg-utils
+{APT_PREPARE_CMD}
+{APT_GET_CMD} update
+{APT_GET_CMD} install -y --no-install-recommends chromium fonts-liberation fonts-noto-cjk fonts-noto-color-emoji libasound2 libatk-bridge2.0-0 libgbm1 libgtk-3-0 libnss3 libxss1 xdg-utils
 chromium --version || chromium-browser --version || true
 """.strip(),
     },
@@ -165,11 +183,12 @@ chromium --version || chromium-browser --version || true
         "requires_restart": False,
         "requires_rebuild": True,
         "package_manager": "apt",
-        "script": """
+        "script": f"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends git curl jq ripgrep zip unzip procps ca-certificates
+{APT_PREPARE_CMD}
+{APT_GET_CMD} update
+{APT_GET_CMD} install -y --no-install-recommends git curl jq ripgrep zip unzip procps ca-certificates
 rg --version | head -n 1 || true
 jq --version || true
 """.strip(),
@@ -470,7 +489,10 @@ async def list_environment_recipes(db: AsyncSession, instance: OpenClawInstance)
     for recipe_key, spec in RECIPE_SPECS.items():
         supported = supports_managed_install and package_manager == spec.get("package_manager")
         unavailable_reason = None
-        if not supports_managed_install:
+        if recipe_key == "install-browser-deps":
+            supported = False
+            unavailable_reason = "当前 Docker OpenClaw 实例不支持在运行中的容器里安全安装完整 Chromium。请改用带浏览器能力的实例镜像，或重建实例后使用浏览器镜像部署。"
+        elif not supports_managed_install:
             unavailable_reason = "当前实例未运行或未绑定可执行的 ECS，暂不支持受控安装。"
         elif package_manager != spec.get("package_manager"):
             unavailable_reason = "当前运行时未检测到 apt-get，首版环境 recipe 仅支持 Debian/Ubuntu 系容器。"
@@ -623,14 +645,23 @@ async def _append_task_log(task: EnvironmentTaskRecord, message: str) -> None:
     task.logs.append(f"[{timestamp}] {message}")
 
 
-async def _store_task(task: EnvironmentTaskRecord) -> None:
+async def _store_task(
+    task: EnvironmentTaskRecord,
+    *,
+    reject_if_active: bool = False,
+) -> EnvironmentTaskRecord | None:
     async with _task_lock:
         queue = _task_store[task.instance_id]
+        if reject_if_active:
+            active = next((item for item in queue if item.status in {"pending", "running"}), None)
+            if active:
+                return active
         queue.appendleft(task)
         while len(queue) > 20:
             stale = queue.pop()
             _task_index.pop(stale.id, None)
         _task_index[task.id] = task
+        return None
 
 
 async def list_environment_tasks(instance_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -756,7 +787,11 @@ async def create_environment_task(
         requires_restart=bool(recipe.get("requires_restart")),
         requires_rebuild=bool(recipe.get("requires_rebuild", True)),
     )
-    await _store_task(task)
+    active_task = await _store_task(task, reject_if_active=True)
+    if active_task:
+        raise RuntimeError(
+            f"当前实例已有环境安装任务正在执行：{active_task.recipe_label}。请等待当前任务完成后再试。"
+        )
     background = asyncio.create_task(_run_environment_task(task.id, instance.id))
     _track_background_task(background)
     return task.__dict__.copy()

@@ -1,7 +1,6 @@
 """OpenClaw cron relay API via bridge req/res."""
 from __future__ import annotations
 
-import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -87,6 +86,13 @@ def _normalize_error_message(value: Any) -> str | None:
     if isinstance(value, dict):
         return _coalesce(value.get("message"), value.get("detail"), str(value))
     return str(value)
+
+
+def _job_ref_params(job_id: str, *, mode: str | None = None) -> dict[str, Any]:
+    params: dict[str, Any] = {"jobId": job_id}
+    if mode:
+        params["mode"] = mode
+    return params
 
 
 def _extract_result(frame: dict[str, Any] | None) -> Any:
@@ -340,19 +346,19 @@ async def _bridge_rpc(
 
 
 async def _fetch_job_detail(instance_id: uuid.UUID, job_id: str) -> OpenClawCronJob | None:
-    try:
-        result = await _bridge_rpc(
-            instance_id,
-            "cron.status",
-            {"jobId": job_id, "job_id": job_id, "id": job_id},
-            timeout=10.0,
-        )
-    except HTTPException:
-        return None
-    if isinstance(result, dict) and any(key in result for key in ("job", "data", "result")):
-        payload = _coalesce(result.get("job"), result.get("data"), result.get("result"))
-        return _normalize_job(payload)
-    return _normalize_job(result)
+    jobs = await _list_jobs(instance_id)
+    for job in jobs:
+        if job.id == job_id:
+            return job
+    return None
+
+
+async def _list_jobs(instance_id: uuid.UUID) -> list[OpenClawCronJob]:
+    result = await _bridge_rpc(instance_id, "cron.list")
+    jobs = [_normalize_job(item) for item in _extract_items(result, ("jobs", "items", "entries"))]
+    if not jobs and isinstance(result, dict) and any(key in result for key in ("job", "data")):
+        jobs = [_normalize_job(_coalesce(result.get("job"), result.get("data")))]
+    return jobs
 
 
 def _build_update_patch(body: OpenClawCronJobUpdateRequest) -> dict[str, Any]:
@@ -387,22 +393,8 @@ async def list_openclaw_cron_jobs(
     current_user: User = Depends(get_current_user),
 ):
     await _require_instance(db, instance_id, current_user)
-    result = await _bridge_rpc(instance_id, "cron.list")
-    jobs = [_normalize_job(item) for item in _extract_items(result, ("jobs", "items", "entries"))]
-    if not jobs and isinstance(result, dict) and any(key in result for key in ("job", "data")):
-        jobs = [_normalize_job(_coalesce(result.get("job"), result.get("data")))]
-    if refresh_status and jobs:
-        details = await asyncio.gather(
-            *[_fetch_job_detail(instance_id, job.id) for job in jobs if job.id],
-            return_exceptions=True,
-        )
-        detail_by_id = {
-            detail.id: detail
-            for detail in details
-            if isinstance(detail, OpenClawCronJob) and detail.id
-        }
-        jobs = [_merge_jobs(job, detail_by_id.get(job.id)) for job in jobs]
-    return jobs
+    _ = refresh_status
+    return await _list_jobs(instance_id)
 
 
 @router.get("/{instance_id}/cron/jobs/{job_id}", response_model=OpenClawCronJob)
@@ -432,7 +424,10 @@ async def update_openclaw_cron_job(
     result = await _bridge_rpc(
         instance_id,
         "cron.update",
-        {"jobId": job_id, "job_id": job_id, "id": job_id, "patch": patch, **patch},
+        {
+            "jobId": job_id,
+            "patch": patch,
+        },
     )
     if result:
         if isinstance(result, dict) and any(key in result for key in ("job", "data", "result")):
@@ -456,7 +451,7 @@ async def run_openclaw_cron_job(
     result = await _bridge_rpc(
         instance_id,
         "cron.run",
-        {"jobId": job_id, "job_id": job_id, "id": job_id},
+        _job_ref_params(job_id, mode="force"),
     )
     raw = _as_dict(result)
     return OpenClawCronJobActionResponse(
@@ -478,7 +473,7 @@ async def delete_openclaw_cron_job(
     await _bridge_rpc(
         instance_id,
         "cron.remove",
-        {"jobId": job_id, "job_id": job_id, "id": job_id},
+        _job_ref_params(job_id),
     )
 
 
@@ -493,7 +488,7 @@ async def list_openclaw_cron_runs(
     await _require_instance(db, instance_id, current_user)
     params: dict[str, Any] = {"limit": limit}
     if job_id:
-        params.update({"jobId": job_id, "job_id": job_id, "id": job_id})
+        params["jobId"] = job_id
     result = await _bridge_rpc(instance_id, "cron.runs", params)
     runs = _extract_items(result, ("runs", "items", "entries"))
     if not runs and isinstance(result, dict) and any(key in result for key in ("run", "data")):

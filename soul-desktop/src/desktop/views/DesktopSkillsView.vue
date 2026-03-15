@@ -611,6 +611,14 @@ function consumePendingSkillsSearchQuery() {
   }
 }
 
+function isLegacyEnvironmentBridgeError(detail: string) {
+  return (
+    detail.includes("No handler registered for 'desktop:cloud:diagnose-environment'") ||
+    detail.includes('cloudManager.diagnoseRemoteEnvironment is not a function') ||
+    detail.includes('桌面应用桥接已更新，请完全关闭并重新打开 desktop 后再试')
+  )
+}
+
 function clearEnvironmentDiagnosis() {
   environmentDiagnosis.value = null
   environmentDiagnosisSkillName.value = ''
@@ -640,7 +648,7 @@ async function ensureSkillEnvironmentReady(item: RuntimeSkillCardEntry) {
     return false
   } catch (error) {
     const detail = resolveDesktopFeedbackMessage(error, skillsFeedback.environmentCheckFailed)
-    if (detail.includes("No handler registered for 'desktop:cloud:diagnose-environment'")) {
+    if (isLegacyEnvironmentBridgeError(detail)) {
       message.error(skillsFeedback.legacyElectron)
     } else {
       message.error(detail)

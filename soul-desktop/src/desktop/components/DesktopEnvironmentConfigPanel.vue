@@ -131,6 +131,26 @@ function buildLoginRedirect() {
   return `/desktop/settings?${query.toString()}`
 }
 
+function isLegacyEnvironmentBridgeError(detail: string) {
+  return (
+    detail.includes('桌面应用桥接已更新，请完全关闭并重新打开 desktop 后再试') ||
+    detail.includes('cloudManager.getRemoteEnvironmentOverview is not a function') ||
+    detail.includes('cloudManager.listRemoteEnvironmentRecipes is not a function') ||
+    detail.includes('cloudManager.listRemoteEnvironmentTasks is not a function') ||
+    detail.includes('cloudManager.createRemoteEnvironmentTask is not a function') ||
+    detail.includes('cloudManager.getRemoteEnvironmentTask is not a function')
+  )
+}
+
+function showEnvironmentError(error: unknown, fallback: string) {
+  const detail = resolveDesktopFeedbackMessage(error, fallback)
+  if (isLegacyEnvironmentBridgeError(detail)) {
+    message.error(settingsFeedback.legacyElectron)
+    return
+  }
+  message.error(detail)
+}
+
 async function loadEnvironmentData(
   instanceId: string,
   options: { silent?: boolean; preserveSpinner?: boolean } = {},
@@ -182,7 +202,7 @@ async function load() {
       tasks.value = []
     }
   } catch (error) {
-    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.environmentLoadFailed))
+    showEnvironmentError(error, settingsFeedback.environmentLoadFailed)
   } finally {
     loading.value = false
   }
@@ -196,7 +216,7 @@ async function refreshCurrent() {
     await loadEnvironmentData(instanceId, { silent: true, preserveSpinner: true })
     message.success(settingsFeedback.environmentRefreshed)
   } catch (error) {
-    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.environmentRefreshFailed))
+    showEnvironmentError(error, settingsFeedback.environmentRefreshFailed)
   } finally {
     reloading.value = false
   }
@@ -214,7 +234,7 @@ async function installRecipe(recipe: DesktopRemoteEnvironmentRecipe) {
     await loadEnvironmentData(instanceId, { preserveSpinner: true })
     message.success(settingsFeedback.environmentTaskCreated(recipe.label))
   } catch (error) {
-    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.environmentTaskCreateFailed))
+    showEnvironmentError(error, settingsFeedback.environmentTaskCreateFailed)
   } finally {
     creatingRecipeKey.value = null
   }
@@ -228,7 +248,7 @@ watch(
     selectedInstanceId.value = normalized
     if (isLoggedIn.value) {
       void loadEnvironmentData(normalized).catch((error) => {
-        message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.environmentLoadFailed))
+        showEnvironmentError(error, settingsFeedback.environmentLoadFailed)
       })
     }
   },
@@ -244,7 +264,7 @@ watch(selectedInstanceId, (value, oldValue) => {
     return
   }
   void loadEnvironmentData(normalized).catch((error) => {
-    message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.environmentLoadFailed))
+    showEnvironmentError(error, settingsFeedback.environmentLoadFailed)
   })
 })
 

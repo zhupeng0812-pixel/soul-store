@@ -116,6 +116,8 @@ export const desktopFeedbackCopy = {
     cloudDisconnectedTitle: '云端账号未连接',
     cloudDisconnectedDescription:
       '远程工作区、远程会话和实例技能都依赖登录状态。',
+    legacyElectron:
+      '当前 Electron 主进程还是旧版本，请重启桌面应用后再试。',
     notLoggedInTag: '未登录',
     lastServerUrlPrefix: '上次服务地址：',
     refreshStateAction: '刷新状态',

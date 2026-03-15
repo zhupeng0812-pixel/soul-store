@@ -147,3 +147,123 @@
   - `tail -n 40 soul-desktop/.logs/electron-20260314-230342.log`
   - `tail -n 80 soul-desktop/.logs/electron-20260314-230342.stderr.log`
 - 状态：DONE
+
+### Cron 立刻执行参数修复
+- 开始时间：2026-03-15 14:18
+- 改动前说明：
+  - 本步目标：修复 Desktop 定时任务面板“立刻执行”时，后端 relay 向 OpenClaw bridge 发送了不兼容的 cron 参数，导致 `invalid cron.run params` 报错。
+  - 预计修改文件：`soulstore-core/app/api/openclaw_cron.py`、`soulstore-core/tests/test_openclaw_cron_api.py`、当前 `progress.md`。
+  - 明确不修改边界：不调整 Desktop 面板交互，不新增 cron 功能，只修正 bridge RPC 参数形状并补回归。
+  - 风险与回滚点：主要风险是误改其他 cron 方法参数；若出现兼容性问题，可回退本次 cron relay 参数收敛改动。
+- 改动后结果：
+  - `cron.run` 改为按官方参数形状发送 `{ jobId, mode: "force" }`，不再混发 `job_id` 和 `id`。
+  - 同组 `cron.status`、`cron.update`、`cron.remove`、`cron.runs` 也统一收敛为规范参数，避免继续命中严格校验。
+  - 针对性测试已增强，明确断言 bridge 收到的参数结构，防止旧字段回流。
+- 验证：
+  - `cd soulstore-core && python -m py_compile app/api/openclaw_cron.py`
+  - `cd soulstore-core && uv run pytest -s tests/test_openclaw_cron_api.py`
+- 状态：DONE
+
+### Cron 立刻执行后置日志降级修复
+- 开始时间：2026-03-15 14:40
+- 改动前说明：
+  - 本步目标：修复 Desktop 定时任务“立刻执行”在远端触发成功后，又被本地主进程 action record 记录链路覆盖成“远程资源不存在或当前账号不可见”的问题。
+  - 预计修改文件：`soul-desktop/electron/cloud-manager.mjs`、`soul-desktop/tests/remote-cron.test.mjs`、当前 `progress.md`。
+  - 明确不修改边界：不改 Cron UI，不改后端 API 语义，只调整 Desktop 主进程成功后的本地日志记账行为。
+  - 风险与回滚点：主要风险是误吞真实失败；因此仅对“远端请求已成功之后”的 action record 做 best-effort 降级。
+- 改动后结果：
+  - 新增 `recordRemoteAction()`，当本地找不到匹配的远程工作区或 action record 写入失败时，只记录 warning，不再覆盖远端成功结果。
+  - `updateRemoteCronJob`、`runRemoteCronJob`、`deleteRemoteCronJob` 已改为走该 helper。
+  - Windows Desktop dev 已重启，主进程修复已生效。
+- 验证：
+  - `cd soul-desktop && node --check electron/cloud-manager.mjs`
+  - `cd soul-desktop && node --test tests/remote-cron.test.mjs`
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\\code\\soul-store\\soul-desktop\\scripts\\start-windows-electron.ps1"`
+- 状态：DONE
+
+### Cron 详情与暂停列表语义修复
+- 开始时间：2026-03-15 14:52
+- 改动前说明：
+  - 本步目标：修复 Cron 面板中“立刻执行”后详情加载 404，以及“暂停后任务消失”的后端 relay 语义问题。
+  - 预计修改文件：`soulstore-core/app/api/openclaw_cron.py`、`soulstore-core/tests/test_openclaw_cron_api.py`、当前 `progress.md`。
+  - 明确不修改边界：不改 Desktop UI 交互，不新增字段模型，只修正 Core 与 OpenClaw cron bridge 的调用语义。
+  - 风险与回滚点：主要风险是对 `cron.list` / `cron.status` 语义判断错误；已通过官方文档和当前运行日志交叉确认后实施。
+- 改动后结果：
+  - 取消将 `cron.status` 作为“单任务详情”接口使用；任务详情统一改为从 `cron.list(all)` 结果中按 `jobId` 取单项。
+  - Cron 列表接口固定发送 `all: true`，避免暂停任务被 OpenClaw 默认过滤，导致面板内任务消失。
+  - 回归测试已同步调整，新增“暂停任务详情从 list(all) 读取”的用例，并验证 `cron.list` 参数形状。
+- 验证：
+  - `cd soulstore-core && python -m py_compile app/api/openclaw_cron.py`
+  - `cd soulstore-core && uv run pytest -s tests/test_openclaw_cron_api.py`
+- 状态：DONE
+
+### 联调阻塞说明
+- 开始时间：2026-03-15 14:59
+- 改动前说明：
+  - 本步目标：确认用户当前 Desktop dev 联调环境是否已经接入本地修复后的 Core 服务。
+  - 预计检查文件与环境：`C:\\Users\\zhuyu\\AppData\\Roaming\\soul-desktop\\soul-desktop\\desktop-state.json`、本机 `127.0.0.1:8000` 健康检查、当前 Electron 日志。
+  - 明确不修改边界：不擅自改用户登录态，不切换 Desktop 当前 serverUrl，不部署远端服务。
+  - 风险与回滚点：无代码风险；仅做环境核对。
+- 改动后结果：
+  - 确认 Desktop 当前配置的 `serverUrl` 仍是 `https://soulstore.ciqtek.com`，不是本地 `http://127.0.0.1:8000`。
+  - 本机 Core 健康检查正常，但当前 Desktop 实际联调流量仍打到远端环境，因此本地后端修复不会在当前桌面实例上直接生效。
+  - 当前“立刻执行报错 / 暂停后任务消失”与远端尚未部署本次 Core 修复一致。
+- 验证：
+  - `rg -n 'serverUrl' C:/Users/zhuyu/AppData/Roaming/soul-desktop/soul-desktop/desktop-state.json`
+  - `curl -sS http://127.0.0.1:8000/health`
+  - 查看 `soul-desktop/.logs/electron-20260315-144706.stderr.log`
+- 状态：BLOCKED
+
+### 腾讯云测试环境 Core 部署
+- 开始时间：2026-03-15 15:09
+- 改动前说明：
+  - 本步目标：将本地 `soulstore-core` 的 Cron 修复部署到腾讯云测试环境，不触碰阿里云正式环境。
+  - 目标环境：服务器 profile `腾讯云`（`ubuntu@119.45.132.93:22`），测试环境 Core 地址 `http://119.45.132.93:8000`。
+  - 预计修改内容：仅更新测试环境 release 中的 `soulstore-core` 目录，沿用当前 UI 与共享 env。
+  - 风险与回滚点：通过“复制当前 release -> 覆盖 core -> 激活新 release”的方式部署；如需回滚，可将 `current` 切回 `20260315-143548-coreupdate` 并重启。
+- 改动后结果：
+  - 本地打包了只包含 `soulstore-core` 的发布产物：`output/deploy-artifacts/20260315-151102-core-cron-fix.tar.gz`。
+  - 已上传到腾讯云，并基于当前 release 派生新 release：`20260315-151102-core-cron-fix`。
+  - 腾讯云 `current` 已切换到新 release，并成功执行 `scripts/deploy/restart.sh`；`/health` 返回正常。
+  - 远端 `openclaw_cron.py` 已确认包含本次修复关键实现：`cron.list(all)`、`_list_jobs()`、`mode=\"force\"`。
+- 验证：
+  - 腾讯云 `bash /home/ubuntu/soul-store-deploy/scripts/deploy/status.sh`
+  - 腾讯云 `curl -fsS http://127.0.0.1:8000/health`
+  - 腾讯云 `grep -nE '_list_jobs\\(|_list_jobs_params|mode=\"force\"|cron.list' /home/ubuntu/soul-store-deploy/output/deploy/current/soulstore-core/app/api/openclaw_cron.py`
+  - 当前 release：`/home/ubuntu/soul-store-deploy/output/deploy/releases/20260315-151102-core-cron-fix`
+- 状态：DONE
+
+### 腾讯云测试环境 Core 二次修复部署
+- 开始时间：2026-03-15 15:24
+- 改动前说明：
+  - 本步目标：修复腾讯云测试环境上 `invalid cron.list params: unexpected property 'all'`，并同步把 Desktop 面板的暂停保留逻辑补齐。
+  - 目标环境：服务器 profile `腾讯云`（`ubuntu@119.45.132.93:22`），测试环境 Core 地址 `http://119.45.132.93:8000`。
+  - 预计修改内容：后端取消 `cron.list(all)` 参数，Desktop 任务面板在刷新列表缺失时保留刚更新的 job；随后重新部署 `core` 到腾讯云测试环境。
+  - 风险与回滚点：回滚点为上一版测试 release `20260315-151102-core-cron-fix`；本次仍只更新测试环境。
+- 改动后结果：
+  - 后端 `openclaw_cron.py` 已改回空参数调用 `cron.list`，不再发送 `all`。
+  - Desktop `DesktopCronView.vue` 新增保留已更新 job 的兜底逻辑，避免暂停后因为刷新结果缺项而从当前列表中消失。
+  - 腾讯云测试环境已切换到新 release：`20260315-152750-core-cron-list-fix`，服务重启成功，bridge 重新连回。
+- 验证：
+  - `cd soulstore-core && uv run pytest -s tests/test_openclaw_cron_api.py`
+  - `cd soul-desktop && node --test tests/remote-cron.test.mjs`
+  - `cd soul-desktop && npx vue-tsc -b`
+  - 腾讯云 `curl -fsS http://127.0.0.1:8000/health`
+  - 腾讯云 `grep -nE '_list_jobs\\(|cron.list|all' /home/ubuntu/soul-store-deploy/output/deploy/current/soulstore-core/app/api/openclaw_cron.py`
+- 状态：DONE
+
+### Cron 详情区滚动修复
+- 开始时间：2026-03-15 15:31
+- 改动前说明：
+  - 本步目标：修复 Desktop 定时任务面板右侧任务详情区缺少独立滚动容器，导致内容过长时显示不全的问题。
+  - 预计修改文件：`soul-desktop/src/desktop/views/DesktopCronView.vue`、`soul-desktop/tests/remote-cron.test.mjs`、当前 `progress.md`。
+  - 明确不修改边界：不改 Cron 业务逻辑，不调整接口，不改其他页面布局。
+  - 风险与回滚点：主要风险是详情区 `NSpin` 与 flex 高度约束冲突；若异常可回退到本次模板改动前的详情栏结构。
+- 改动后结果：
+  - 详情栏改为“固定头部 + 独立滚动内容区”结构，`aside` 使用 `flex min-h-0 flex-col overflow-hidden`，正文改为 `overflow-y-auto`。
+  - 长表单、最近运行列表和原始 JSON 现在都能在右侧详情区内滚动，不会把页面撑坏或截断。
+  - 源码断言测试已补，防止后续把滚动容器结构回退掉。
+- 验证：
+  - `cd soul-desktop && node --test tests/remote-cron.test.mjs`
+  - `cd soul-desktop && npx vue-tsc -b`
+- 状态：DONE
