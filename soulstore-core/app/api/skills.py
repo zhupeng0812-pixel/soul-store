@@ -36,6 +36,7 @@ from app.schemas.skill import (
     validate_release_transition,
     validate_transition,
 )
+from app.services import deploy_service as deploy_svc
 from app.services import openclaw_service as oc_svc
 from app.services.bridge_connection_pool import bridge_pool
 from app.services.skill_bundle_service import (
@@ -90,6 +91,11 @@ def _check_delete_allowed(skill: Skill) -> None:
             status_code=status.HTTP_409_CONFLICT,
             detail="Only 'draft' skills can be deleted",
         )
+
+
+def _should_live_sync_workspace_skills(instance) -> bool:
+    deploy_status = str(getattr(instance, "deploy_status", "") or "").strip()
+    return bool(getattr(instance, "ecs_id", None)) and deploy_status in deploy_svc.RUNNING_DEPLOY_STATUSES
 
 
 def _parse_json_string_list(raw_value: str | None, field_name: str) -> list[str] | None:
@@ -1887,6 +1893,17 @@ async def install_skill(
                 .where(InstanceSkill.id == inst_skill.id)
             )
         ).scalar_one()
+        if (
+            _should_live_sync_workspace_skills(instance)
+            and inst_skill.enabled
+            and inst_skill.release is not None
+        ):
+            await deploy_svc.sync_instance_skill_to_workspace(
+                db,
+                instance,
+                slug=inst_skill.skill.slug,
+                release=inst_skill.release,
+            )
         return _instance_skill_to_response(inst_skill)
 
     inst_skill = InstanceSkill(
@@ -1903,18 +1920,25 @@ async def install_skill(
     await db.flush()
 
     instance_id_str = str(instance_id)
-    if bridge_pool.is_connected(instance_id_str):
-        inst_skill = (
-            await db.execute(
-                select(InstanceSkill)
-                .options(
-                    selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
-                    selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
-                    selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
-                )
-                .where(InstanceSkill.id == inst_skill.id)
+    inst_skill = (
+        await db.execute(
+            select(InstanceSkill)
+            .options(
+                selectinload(InstanceSkill.skill).joinedload(Skill.latest_release),
+                selectinload(InstanceSkill.skill).joinedload(Skill.latest_approved_release),
+                selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
             )
-        ).scalar_one()
+            .where(InstanceSkill.id == inst_skill.id)
+        )
+    ).scalar_one()
+    if _should_live_sync_workspace_skills(instance):
+        await deploy_svc.sync_instance_skill_to_workspace(
+            db,
+            instance,
+            slug=inst_skill.skill.slug,
+            release=inst_skill.release,
+        )
+    if bridge_pool.is_connected(instance_id_str):
         await bridge_pool.send_to_instance(instance_id_str, _instance_payload_for_bridge(inst_skill))
 
     inst_skill = (
@@ -1966,6 +1990,8 @@ async def uninstall_skill(
         )
 
     await db.delete(inst_skill)
+    if _should_live_sync_workspace_skills(instance):
+        await deploy_svc.remove_instance_skill_from_workspace(db, instance, slug=skill.slug)
     instance_id_str = str(instance_id)
     if bridge_pool.is_connected(instance_id_str):
         await bridge_pool.send_to_instance(
@@ -2014,6 +2040,21 @@ async def update_instance_skill(
         inst_skill.config = body.config
     inst_skill.updated_at = _now()
     await db.flush()
+
+    if body.enabled is not None and _should_live_sync_workspace_skills(instance):
+        if inst_skill.enabled and inst_skill.release is not None:
+            await deploy_svc.sync_instance_skill_to_workspace(
+                db,
+                instance,
+                slug=inst_skill.skill.slug,
+                release=inst_skill.release,
+            )
+        else:
+            await deploy_svc.remove_instance_skill_from_workspace(
+                db,
+                instance,
+                slug=inst_skill.skill.slug,
+            )
 
     instance_id_str = str(instance_id)
     if bridge_pool.is_connected(instance_id_str):

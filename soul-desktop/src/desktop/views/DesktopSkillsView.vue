@@ -276,7 +276,9 @@ function resolveSkillVersion(item: RuntimeSkillCardEntry) {
 }
 
 function resolvePlatformStatus(item: RuntimeSkillCardEntry) {
-  if (!item.platformInstall) return '仅目录存在'
+  if (!item.platformInstall) {
+    return item.enabled ? '运行时已启用' : '仅目录存在'
+  }
   return item.enabled ? '平台纳管并启用' : '平台纳管未启用'
 }
 
@@ -308,8 +310,9 @@ function buildRuntimeSkillCard(
     platformInstall?.enabled !== undefined ? Boolean(platformInstall.enabled) : entry.enabled
   const description =
     platformSkill?.description || (typeof entry.description === 'string' ? entry.description.trim() : '')
-  const managementHint =
-    platformInstall && !effectiveEnabled ? '平台记录已存在，但当前配置尚未启用这个技能。' : null
+  const managementHint = platformInstall
+    ? (!effectiveEnabled ? '平台记录已存在，但当前配置尚未启用这个技能。' : null)
+    : (effectiveEnabled ? '当前实例已通过运行时配置启用这个技能，暂时没有平台纳管记录。' : null)
   return {
     key: `${entry.slug}:${entry.path}`,
     slug: entry.slug,
@@ -1268,7 +1271,7 @@ onBeforeUnmount(() => {
                               {{ item.lastError }}
                             </div>
 
-                            <template v-if="!item.platformInstall">
+                            <template v-if="!item.platformInstall && !item.enabled">
                               <div
                                 v-if="item.installDisabledReason"
                                 class="skills-card-callout rounded-2xl bg-amber-50 px-3 py-3 text-xs leading-6 text-amber-900"

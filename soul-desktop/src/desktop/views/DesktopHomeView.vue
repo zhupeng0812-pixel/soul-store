@@ -310,13 +310,6 @@ onMounted(() => {
               <button
                 type="button"
                 class="home-quick-link"
-                @click="router.push('/desktop/skills')"
-              >
-                技能中心
-              </button>
-              <button
-                type="button"
-                class="home-quick-link"
                 @click="router.push('/desktop/settings')"
               >
                 设置

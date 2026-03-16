@@ -5,10 +5,8 @@ import { NEmpty, NInput, NModal, NSpin, NTag } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import {
-  DESKTOP_SKILLS_SEARCH_REQUEST,
   DESKTOP_WORKSPACE_SESSION_REQUEST,
   dispatchDesktopCommandEvent,
-  type DesktopSkillsSearchRequestDetail,
   type DesktopWorkspaceSessionRequestDetail,
 } from '../commands/command-events'
 import { useDesktopCommands } from '../commands/command-context'
@@ -41,7 +39,6 @@ const activeIndex = ref(0)
 const quickOpenLoading = ref(false)
 const recentWorkspaces = ref<DesktopWorkspace[]>([])
 const recentSessions = ref<DesktopSession[]>([])
-const pendingSkillsSearchStorageKey = 'soul-desktop.skills.pending-search-query'
 
 const modeTitle: Record<DesktopCommandPaletteMode, string> = {
   commands: '命令面板',
@@ -53,7 +50,7 @@ const modeTitle: Record<DesktopCommandPaletteMode, string> = {
 const modeDescription: Record<DesktopCommandPaletteMode, string> = {
   commands: '输入命令名称，快速执行桌面动作',
   'quick-open': '输入页面、工作区或最近任务名称',
-  search: '当前首版把搜索入口落到技能中心和导航跳转',
+  search: '当前首版把搜索入口落到工作区导航和快捷键帮助',
   help: '查看已注册命令和预设快捷键',
 }
 
@@ -76,16 +73,6 @@ const routeItems = computed<PaletteItem[]>(() => [
     badge: '页面',
     action: async () => {
       await router.push('/desktop/workspaces')
-    },
-  },
-  {
-    key: 'route-skills',
-    kind: 'route',
-    title: '技能中心',
-    subtitle: '查看当前实例可发现的运行时技能和启用状态',
-    badge: '页面',
-    action: async () => {
-      await router.push('/desktop/skills')
     },
   },
   {
@@ -169,29 +156,6 @@ const sessionItems = computed<PaletteItem[]>(() =>
 const searchItems = computed<PaletteItem[]>(() => {
   const normalizedQuery = query.value.trim()
   return [
-    {
-      key: 'search-skills',
-      kind: 'search',
-      title: normalizedQuery ? `搜索技能中心：${normalizedQuery}` : '打开技能中心搜索',
-      subtitle: normalizedQuery
-        ? '打开技能中心并把关键词写入搜索框'
-        : '当前首版搜索入口优先落到技能中心',
-      badge: '搜索',
-      action: async () => {
-        try {
-          window.sessionStorage.setItem(pendingSkillsSearchStorageKey, normalizedQuery)
-        } catch {
-          // Ignore sessionStorage failures.
-        }
-        await router.push('/desktop/skills')
-        window.setTimeout(() => {
-          dispatchDesktopCommandEvent<DesktopSkillsSearchRequestDetail>(
-            DESKTOP_SKILLS_SEARCH_REQUEST,
-            { query: normalizedQuery },
-          )
-        }, 60)
-      },
-    },
     {
       key: 'search-workspaces',
       kind: 'search',

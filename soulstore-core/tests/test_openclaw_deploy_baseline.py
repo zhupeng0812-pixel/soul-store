@@ -57,6 +57,35 @@ def test_generate_openclaw_config_uses_loopback_and_omits_control_ui():
     assert config["gateway"]["controlUi"] == {"enabled": False}
 
 
+def test_generate_openclaw_config_persists_enabled_platform_skills():
+    instance = _make_instance()
+    instance_skills = [
+        SimpleNamespace(
+            enabled=True,
+            config={"feed": "https://example.com/rss"},
+            skill=SimpleNamespace(slug="blogwatcher"),
+        ),
+        SimpleNamespace(
+            enabled=False,
+            config={"foo": "bar"},
+            skill=SimpleNamespace(slug="disabled-skill"),
+        ),
+    ]
+
+    config = deploy_service.generate_openclaw_config(
+        instance,
+        "ws://core.example/api/v1/bridge/ws",
+        instance_models=None,
+        instance_skills=instance_skills,
+    )
+
+    assert config["skills"]["entries"]["blogwatcher"] == {
+        "enabled": True,
+        "config": {"feed": "https://example.com/rss"},
+    }
+    assert "disabled-skill" not in config["skills"]["entries"]
+
+
 def test_generate_compose_uses_tcp_healthcheck_for_openclaw_gateway():
     instance = _make_instance()
 

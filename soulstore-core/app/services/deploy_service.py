@@ -6,23 +6,28 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import os
 import re
 import shlex
+import tarfile
 import tempfile
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib import request as urllib_request
 from urllib.parse import urlparse, urlunparse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.models.deploy_log import DeployLog
 from app.models.openclaw_instance import OpenClawInstance
+from app.models.skill import InstanceSkill, SkillRelease
 from app.schemas.apikey import ApiKeyCreate
 from app.services import apikey_service
 from app.services import ecs_service as ecs_svc
@@ -216,6 +221,22 @@ def _provider_api_override(provider, provider_key: str) -> str | None:
     if getattr(provider, "is_builtin", False) and raw_name == provider_key and provider_key in BUILTIN_PROVIDERS:
         return None
     return provider.api_type or DEFAULT_CUSTOM_API
+
+
+def _build_enabled_instance_skill_entries(
+    instance_skills: list[InstanceSkill] | None,
+) -> dict[str, dict]:
+    entries: dict[str, dict] = {}
+    for inst_skill in instance_skills or []:
+        skill = getattr(inst_skill, "skill", None)
+        slug = str(getattr(skill, "slug", "") or "").strip()
+        if not slug or not getattr(inst_skill, "enabled", False):
+            continue
+        entry: dict[str, object] = {"enabled": True}
+        if isinstance(inst_skill.config, dict) and inst_skill.config:
+            entry["config"] = deepcopy(inst_skill.config)
+        entries[slug] = entry
+    return entries
 
 
 def _builtin_provider_env_var(provider_name: str | None) -> str | None:
@@ -972,6 +993,7 @@ def generate_openclaw_config(
     core_bridge_ws_url: str,
     instance_models: list | None = None,
     llm_client_key_secret: str | None = None,
+    instance_skills: list[InstanceSkill] | None = None,
 ) -> dict:
     """生成 openclaw.json 配置。
 
@@ -1232,6 +1254,12 @@ def generate_openclaw_config(
                 GATEWAY_PROVIDER_ALIAS if gateway_mode else provider
             ] = provider_cfg
 
+    skill_entries = _build_enabled_instance_skill_entries(instance_skills)
+    if skill_entries:
+        config["skills"] = {"entries": skill_entries}
+    else:
+        config.pop("skills", None)
+
     return config_svc.apply_saved_channel_settings(config, instance)
 
 
@@ -1288,6 +1316,16 @@ async def build_generated_openclaw_config(
     core_bridge_ws_url: str,
 ) -> dict:
     im_list = await model_svc.get_instance_models(db, instance.id)
+    skill_result = await db.execute(
+        select(InstanceSkill)
+        .options(
+            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
+        )
+        .where(InstanceSkill.instance_id == instance.id)
+        .order_by(InstanceSkill.installed_at.desc())
+    )
+    instance_skills = list(skill_result.scalars().all())
     llm_client_key_secret = None
     if (instance.llm_access_mode or "gateway") == "gateway":
         llm_client_key_secret = await _resolve_instance_llm_client_key_secret(
@@ -1302,6 +1340,7 @@ async def build_generated_openclaw_config(
         core_bridge_ws_url,
         im_list or None,
         llm_client_key_secret=llm_client_key_secret,
+        instance_skills=instance_skills,
     )
 
 
@@ -1835,6 +1874,153 @@ async def _resolve_base_dir(db: AsyncSession, ecs_id: uuid.UUID) -> str:
     return DEFAULT_BASE_DIR
 
 
+def _select_main_skill_artifact(release: SkillRelease):
+    for artifact in release.artifacts or []:
+        if str(getattr(artifact, "artifact_type", "") or "").strip() == "main_bundle":
+            return artifact
+    raise RuntimeError(
+        f"skill release {getattr(release, 'id', 'unknown')} is missing a main bundle artifact"
+    )
+
+
+def _load_skill_release_bundle_bytes(release: SkillRelease) -> bytes:
+    from app.services import skill_storage_service
+
+    artifact = _select_main_skill_artifact(release)
+    if getattr(artifact, "storage_backend", "") == "local":
+        return skill_storage_service.open_local_artifact(artifact).read_bytes()
+
+    download_url = skill_storage_service.generate_download_url(artifact)
+    if not download_url:
+        raise RuntimeError("skill release bundle is not available for download")
+
+    with urllib_request.urlopen(download_url, timeout=60) as response:
+        return response.read()
+
+
+def _build_skill_workspace_archive(release: SkillRelease, slug: str) -> Path:
+    from app.services import skill_bundle_service
+
+    bundle_bytes = _load_skill_release_bundle_bytes(release)
+    parsed = skill_bundle_service.parse_bundle_archive(
+        filename=f"{slug or 'skill'}.zip",
+        body=bundle_bytes,
+    )
+
+    fd, archive_path = tempfile.mkstemp(
+        suffix=".tar.gz",
+        prefix=f"skill-{(slug or 'skill')[:32]}-",
+    )
+    os.close(fd)
+    with tarfile.open(archive_path, "w:gz") as tar:
+        root = str(slug or "").strip() or "skill"
+        entries: list[tuple[str, bytes]] = [("SKILL.md", parsed.skill_content.encode("utf-8"))]
+        entries.extend((bundle_file.path, bundle_file.body) for bundle_file in parsed.bundle_files)
+        for relative_path, body in sorted(entries, key=lambda item: item[0]):
+            normalized = str(relative_path or "").strip().lstrip("/")
+            if not normalized:
+                continue
+            tar_info = tarfile.TarInfo(name=f"{root}/{normalized}")
+            tar_info.size = len(body)
+            tar_info.mode = 0o644
+            tar.addfile(tar_info, io.BytesIO(body))
+    return Path(archive_path)
+
+
+async def sync_instance_skill_to_workspace(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    slug: str,
+    release: SkillRelease,
+) -> str:
+    normalized_slug = str(slug or "").strip()
+    if not normalized_slug:
+        raise RuntimeError("skill slug is required for workspace sync")
+
+    base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    archive_path = _build_skill_workspace_archive(release, normalized_slug)
+    remote_tmp = f"/tmp/skill-{uuid.uuid4().hex[:12]}.tar.gz"
+    workspace_skills_dir = f"{base_dir}/{instance.id}/workspace/skills"
+    skill_dir = f"{workspace_skills_dir}/{normalized_slug}"
+    try:
+        await ssh_service.upload_file(db, instance.ecs_id, str(archive_path), remote_tmp)
+        sync_cmd = (
+            f"{SSH_PATH_PREFIX} && "
+            f"mkdir -p {shlex.quote(workspace_skills_dir)} && "
+            f"rm -rf {shlex.quote(skill_dir)} && "
+            f"tar -xzf {shlex.quote(remote_tmp)} -C {shlex.quote(workspace_skills_dir)} && "
+            f"rm -f {shlex.quote(remote_tmp)} && "
+            f"(chown -R 1000:1000 {shlex.quote(skill_dir)} 2>/dev/null || true)"
+        )
+        result = await ssh_service.execute_command(db, instance.ecs_id, sync_cmd, timeout=120)
+    finally:
+        try:
+            archive_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    if result.exit_code != 0:
+        raise RuntimeError(f"skill workspace sync failed for {normalized_slug}: {result.stderr[-300:]}")
+    return skill_dir
+
+
+async def remove_instance_skill_from_workspace(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    slug: str,
+) -> str:
+    normalized_slug = str(slug or "").strip()
+    if not normalized_slug:
+        raise RuntimeError("skill slug is required for workspace cleanup")
+
+    base_dir = await _resolve_base_dir(db, instance.ecs_id)
+    skill_dir = f"{base_dir}/{instance.id}/workspace/skills/{normalized_slug}"
+    cleanup_cmd = (
+        f"{SSH_PATH_PREFIX} && rm -rf {shlex.quote(skill_dir)}"
+    )
+    result = await ssh_service.execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
+    if result.exit_code != 0:
+        raise RuntimeError(f"skill workspace cleanup failed for {normalized_slug}: {result.stderr[-300:]}")
+    return skill_dir
+
+
+async def sync_enabled_instance_skills_to_workspace(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+) -> list[str]:
+    result = await db.execute(
+        select(InstanceSkill)
+        .options(
+            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.release).selectinload(SkillRelease.artifacts),
+        )
+        .where(InstanceSkill.instance_id == instance.id)
+        .order_by(InstanceSkill.installed_at.desc())
+    )
+    installs = list(result.scalars().all())
+
+    synced_paths: list[str] = []
+    for inst_skill in installs:
+        skill = getattr(inst_skill, "skill", None)
+        slug = str(getattr(skill, "slug", "") or "").strip()
+        if not slug:
+            continue
+        if inst_skill.enabled and inst_skill.release is not None:
+            synced_paths.append(
+                await sync_instance_skill_to_workspace(
+                    db,
+                    instance,
+                    slug=slug,
+                    release=inst_skill.release,
+                )
+            )
+        else:
+            await remove_instance_skill_from_workspace(db, instance, slug=slug)
+    return synced_paths
+
+
 async def _ensure_openclaw_image_on_ecs(
     db: AsyncSession,
     ecs_id: uuid.UUID,
@@ -2105,6 +2291,23 @@ async def deploy_instance(
 
         # 2. Inject Soul content into workspace
         await _inject_soul_to_workspace(db, instance, base_dir)
+        try:
+            synced_skill_paths = await sync_enabled_instance_skills_to_workspace(db, instance)
+            if synced_skill_paths:
+                log_parts.append(
+                    "=== sync-workspace-skills ===\n" + "\n".join(sorted(synced_skill_paths))
+                )
+        except Exception as e:
+            logger.error(f"[deploy] workspace skill sync failed: {e}")
+            instance.health = {"error": f"Workspace skill sync failed: {str(e)[:500]}"}
+            await oc_svc.update_deploy_status(db, instance, "failed")
+            await _finish_deploy_log(
+                db,
+                deploy_log,
+                False,
+                "\n".join(log_parts + [f"=== sync-workspace-skills ===\n{e}"]),
+            )
+            return False
         await ssh_service.execute_command(
             db,
             instance.ecs_id,

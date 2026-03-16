@@ -97,8 +97,8 @@ const router = createRouter({
         {
           path: 'skills',
           name: 'DesktopSkills',
-          component: () => import('../desktop/views/DesktopSkillsView.vue'),
-          meta: { title: '技能中心' },
+          redirect: '/desktop/workspaces',
+          meta: { title: '工作区' },
         },
         {
           path: 'cron',

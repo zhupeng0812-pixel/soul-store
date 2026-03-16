@@ -1,11 +1,17 @@
 import asyncio
 import time
 import io
+import uuid
 import zipfile
+from unittest.mock import AsyncMock
 
 from httpx import AsyncClient
+import pytest
+from sqlalchemy import select
 
+from app.api import skills as skills_api
 from app.db.database import async_session
+from app.models.openclaw_instance import OpenClawInstance
 from app.models.skill import Skill
 from tests.utils import response_items
 
@@ -263,6 +269,146 @@ class TestSkillReleaseLifecycle:
         assert effective_resp.status_code == 200, effective_resp.text
         effective = effective_resp.json()
         assert any(item["id"] == install["id"] for item in effective)
+
+    async def test_install_skill_syncs_bundle_into_workspace(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        slug = _suffix("skill-workspace-install")
+        skill = await _create_skill(client_with_auth, slug)
+        approved = await _approve_skill(client_with_auth, skill["id"])
+        instance_id = await _seed_instance_id(client_with_auth)
+
+        env_resp = await client_with_auth.post(
+            f"/api/v1/instances/{instance_id}/env-report",
+            json={
+                "available_bins": ["curl"],
+                "available_env": [],
+                "platform_os": "linux",
+            },
+        )
+        assert env_resp.status_code == 204, env_resp.text
+
+        async with async_session() as db:
+            instance = (
+                await db.execute(
+                    select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id))
+                )
+            ).scalar_one()
+            instance.deploy_status = "online"
+            await db.commit()
+
+        sync_mock = AsyncMock(return_value=f"/opt/soulstore/instances/{instance_id}/workspace/skills/{slug}")
+        monkeypatch.setattr(skills_api.deploy_svc, "sync_instance_skill_to_workspace", sync_mock)
+        monkeypatch.setattr(skills_api.bridge_pool, "is_connected", lambda _instance_id: False)
+
+        install_resp = await client_with_auth.post(
+            f"/api/v1/instances/{instance_id}/skills",
+            json={"release_id": approved["latest_approved_release"]["id"]},
+        )
+        assert install_resp.status_code == 201, install_resp.text
+        sync_mock.assert_awaited_once()
+        assert sync_mock.await_args.kwargs["slug"] == slug
+
+    async def test_disable_skill_removes_workspace_copy(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        slug = _suffix("skill-workspace-disable")
+        skill = await _create_skill(client_with_auth, slug)
+        approved = await _approve_skill(client_with_auth, skill["id"])
+        instance_id = await _seed_instance_id(client_with_auth)
+
+        env_resp = await client_with_auth.post(
+            f"/api/v1/instances/{instance_id}/env-report",
+            json={
+                "available_bins": ["curl"],
+                "available_env": [],
+                "platform_os": "linux",
+            },
+        )
+        assert env_resp.status_code == 204, env_resp.text
+
+        async with async_session() as db:
+            instance = (
+                await db.execute(
+                    select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id))
+                )
+            ).scalar_one()
+            instance.deploy_status = "online"
+            await db.commit()
+
+        sync_mock = AsyncMock(return_value=f"/opt/soulstore/instances/{instance_id}/workspace/skills/{slug}")
+        remove_mock = AsyncMock(return_value=f"/opt/soulstore/instances/{instance_id}/workspace/skills/{slug}")
+        monkeypatch.setattr(skills_api.deploy_svc, "sync_instance_skill_to_workspace", sync_mock)
+        monkeypatch.setattr(skills_api.deploy_svc, "remove_instance_skill_from_workspace", remove_mock)
+        monkeypatch.setattr(skills_api.bridge_pool, "is_connected", lambda _instance_id: False)
+
+        install_resp = await client_with_auth.post(
+            f"/api/v1/instances/{instance_id}/skills",
+            json={"release_id": approved["latest_approved_release"]["id"]},
+        )
+        assert install_resp.status_code == 201, install_resp.text
+        sync_mock.reset_mock()
+
+        update_resp = await client_with_auth.patch(
+            f"/api/v1/instances/{instance_id}/skills/{skill['id']}",
+            json={"enabled": False},
+        )
+        assert update_resp.status_code == 200, update_resp.text
+        remove_mock.assert_awaited_once()
+        assert remove_mock.await_args.kwargs["slug"] == slug
+
+    async def test_uninstall_skill_removes_workspace_copy(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        slug = _suffix("skill-workspace-uninstall")
+        skill = await _create_skill(client_with_auth, slug)
+        approved = await _approve_skill(client_with_auth, skill["id"])
+        instance_id = await _seed_instance_id(client_with_auth)
+
+        env_resp = await client_with_auth.post(
+            f"/api/v1/instances/{instance_id}/env-report",
+            json={
+                "available_bins": ["curl"],
+                "available_env": [],
+                "platform_os": "linux",
+            },
+        )
+        assert env_resp.status_code == 204, env_resp.text
+
+        async with async_session() as db:
+            instance = (
+                await db.execute(
+                    select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id))
+                )
+            ).scalar_one()
+            instance.deploy_status = "online"
+            await db.commit()
+
+        sync_mock = AsyncMock(return_value=f"/opt/soulstore/instances/{instance_id}/workspace/skills/{slug}")
+        remove_mock = AsyncMock(return_value=f"/opt/soulstore/instances/{instance_id}/workspace/skills/{slug}")
+        monkeypatch.setattr(skills_api.deploy_svc, "sync_instance_skill_to_workspace", sync_mock)
+        monkeypatch.setattr(skills_api.deploy_svc, "remove_instance_skill_from_workspace", remove_mock)
+        monkeypatch.setattr(skills_api.bridge_pool, "is_connected", lambda _instance_id: False)
+
+        install_resp = await client_with_auth.post(
+            f"/api/v1/instances/{instance_id}/skills",
+            json={"release_id": approved["latest_approved_release"]["id"]},
+        )
+        assert install_resp.status_code == 201, install_resp.text
+        remove_mock.reset_mock()
+
+        uninstall_resp = await client_with_auth.delete(
+            f"/api/v1/instances/{instance_id}/skills/{skill['id']}"
+        )
+        assert uninstall_resp.status_code == 204, uninstall_resp.text
+        remove_mock.assert_awaited_once()
+        assert remove_mock.await_args.kwargs["slug"] == slug
 
     async def test_skill_artifact_download(self, client_with_auth: AsyncClient):
         slug = _suffix("skill-artifact")

@@ -6,7 +6,7 @@ import { desktopApi } from '../api/desktop'
 import type { DesktopWorkspace } from '../types'
 import DesktopIcon from './DesktopIcon.vue'
 
-type SidebarIconName = 'home' | 'workspaces' | 'primary' | 'skills' | 'cron' | 'settings'
+type SidebarIconName = 'home' | 'workspaces' | 'primary' | 'cron' | 'settings'
 
 interface SidebarNavItem {
   key: string
@@ -36,7 +36,6 @@ const primaryWorkspaceSeenStorageKey = 'soul-desktop.sidebar.primary-workspace-s
 const baseNavItems: SidebarNavItem[] = [
   { key: 'home', label: '\u9996\u9875', path: '/desktop/home', icon: 'home' },
   { key: 'workspaces', label: '\u5de5\u4f5c\u533a', path: '/desktop/workspaces', icon: 'workspaces' },
-  { key: 'skills', label: '\u6280\u80fd', path: '/desktop/skills', icon: 'skills' },
   { key: 'cron', label: 'Cron', path: '/desktop/cron', icon: 'cron' },
   { key: 'settings', label: '\u8bbe\u7f6e', path: '/desktop/settings', icon: 'settings' },
 ]

@@ -45,7 +45,7 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
   {
     id: 'app.open-search-entry',
     title: '打开搜索入口',
-    description: '进入技能搜索和全局查找入口',
+    description: '进入导航搜索和全局查找入口',
     scope: 'global',
     defaultShortcut: 'Mod+Shift+F',
     when: whenNotTextInput,
@@ -79,15 +79,6 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
     scope: 'global',
     run: async ({ navigate }) => {
       await navigate('/desktop/workspaces')
-    },
-  },
-  {
-    id: 'app.go-skills',
-    title: '打开技能中心',
-    description: '跳转到当前实例技能中心',
-    scope: 'global',
-    run: async ({ navigate }) => {
-      await navigate('/desktop/skills')
     },
   },
   {
