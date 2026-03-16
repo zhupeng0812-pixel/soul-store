@@ -87,7 +87,7 @@ watch(sidebarCollapsed, (value) => {
 <template>
   <div class="desktop-shell flex h-screen flex-col overflow-hidden bg-transparent text-[var(--desktop-text)]">
     <div
-      class="titlebar flex h-[var(--desktop-titlebar-height)] shrink-0 items-center border-b border-[var(--desktop-border)] px-5"
+      class="titlebar flex h-[var(--desktop-titlebar-height)] shrink-0 items-center border-b border-[var(--desktop-border)] px-3.5"
       style="-webkit-app-region: drag"
     >
       <div
@@ -96,7 +96,7 @@ watch(sidebarCollapsed, (value) => {
         style="-webkit-app-region: no-drag"
       />
 
-      <div class="desktop-titlebar-brand flex min-w-0 max-w-[360px] flex-[0_1_360px] items-center gap-3 pl-1">
+      <div class="desktop-titlebar-brand flex min-w-0 max-w-[320px] flex-[0_1_320px] items-center gap-2">
         <span class="desktop-titlebar-badge">
           Soul
         </span>
@@ -156,12 +156,12 @@ watch(sidebarCollapsed, (value) => {
       </div>
 
       <div
-        class="desktop-titlebar-actions-shell mx-4 flex min-w-0 flex-1 items-center justify-center"
+        class="desktop-titlebar-actions-shell mx-3 flex min-w-0 flex-1 items-center justify-center"
         style="-webkit-app-region: drag"
       >
         <div
           v-if="titlebarActions.length"
-          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 flex-1 items-center justify-center gap-2 overflow-x-auto py-1"
+          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 flex-1 items-center justify-center gap-1.5 overflow-x-auto py-0.5"
         >
           <NButton
             v-for="action in titlebarActions"
@@ -232,7 +232,7 @@ watch(sidebarCollapsed, (value) => {
         class="desktop-shell-main flex min-h-0 min-w-0 flex-1 flex-col"
         :class="[
           lockMainScroll ? 'overflow-hidden' : 'overflow-auto',
-          fullBleed ? '' : 'px-[var(--desktop-page-gutter)] pb-[var(--desktop-page-gutter)] pt-4',
+          fullBleed ? '' : 'px-[var(--desktop-page-gutter)] pb-[var(--desktop-page-gutter)] pt-3',
         ]"
       >
         <div class="desktop-shell-stage min-h-0 min-w-0 flex-1 w-full">
@@ -250,54 +250,43 @@ watch(sidebarCollapsed, (value) => {
 }
 
 .titlebar {
-  background: linear-gradient(180deg, var(--desktop-titlebar-bg) 0%, rgba(255, 255, 255, 0.08) 100%);
-  backdrop-filter: blur(20px);
+  background: var(--desktop-titlebar-bg);
   box-shadow: inset 0 -1px 0 var(--desktop-titlebar-border);
-}
-
-:root[data-desktop-theme='dark'] .titlebar {
-  background: linear-gradient(180deg, var(--desktop-titlebar-bg) 0%, rgba(255, 255, 255, 0.02) 100%);
 }
 
 .desktop-titlebar-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 56px;
-  padding: 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--desktop-brand) 14%, transparent);
-  border-radius: 999px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 16%, transparent), color-mix(in srgb, var(--desktop-brand) 8%, transparent));
+  min-width: 48px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--desktop-chip-border);
+  border-radius: 10px;
+  background: var(--desktop-chip-bg);
   color: var(--desktop-brand-strong);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .desktop-titlebar-actions {
   border: 1px solid var(--desktop-border);
-  border-radius: 16px;
-  padding: 6px;
-  background: rgba(255, 255, 255, 0.38);
-  backdrop-filter: blur(18px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
-}
-
-:root[data-desktop-theme='dark'] .desktop-titlebar-actions {
-  background: rgba(15, 23, 42, 0.4);
+  border-radius: 10px;
+  padding: 4px;
+  background: var(--desktop-panel);
 }
 
 .desktop-titlebar-actions :deep(.n-button) {
-  --n-height: 30px;
-  --n-border-radius: 12px;
+  --n-height: 28px;
+  --n-border-radius: 8px;
   box-shadow: none;
 }
 
 .desktop-titlebar-tools :deep(.n-button) {
-  --n-height: 30px;
-  --n-border-radius: 12px;
+  --n-height: 28px;
+  --n-border-radius: 8px;
   box-shadow: none;
 }
 
@@ -317,13 +306,12 @@ watch(sidebarCollapsed, (value) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--desktop-border);
-  border-radius: 10px;
+  border-radius: 8px;
   color: var(--desktop-muted);
-  background: rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  background: transparent;
   transition:
     background 0.15s ease,
     border-color 0.15s ease,

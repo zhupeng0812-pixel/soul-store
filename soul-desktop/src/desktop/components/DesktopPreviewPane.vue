@@ -264,7 +264,7 @@ watch(
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
     <!-- 紧凑顶部工具栏 -->
-    <div class="desktop-file-preview-toolbar flex items-center border-b border-[var(--desktop-border)] px-3.5 py-2.5">
+    <div class="desktop-file-preview-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
         <span class="truncate text-[11px] font-medium text-[var(--desktop-text)]">{{ activeTab?.title || '' }}</span>
@@ -278,7 +278,7 @@ watch(
         <NButton v-if="current" size="small" tertiary @click="revealExternally">显示位置</NButton>
       </div>
     </div>
-    <div class="desktop-file-preview-tabs border-b border-[var(--desktop-border)] px-3 py-1.5">
+    <div class="desktop-file-preview-tabs border-b border-[var(--desktop-border)] px-2.5 py-1">
       <NTabs
         type="card"
         size="small"
@@ -296,13 +296,13 @@ watch(
         />
       </NTabs>
     </div>
-    <div class="desktop-file-preview-content flex-1 min-h-0 overflow-auto p-3">
+    <div class="desktop-file-preview-content flex-1 min-h-0 overflow-auto p-2">
       <NSpin :show="loading" class="h-full">
         <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
         <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
           <DesktopImageViewer :src="current.dataUrl" :alt="activeTab?.title || '图片预览'" />
         </div>
-        <div v-else-if="current?.kind === 'pdf' && current.dataUrl" class="desktop-file-preview-pdf h-full min-h-0 overflow-hidden rounded-[18px] border border-[var(--desktop-border)]">
+        <div v-else-if="current?.kind === 'pdf' && current.dataUrl" class="desktop-file-preview-pdf h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]">
           <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
         </div>
         <div v-else-if="isMediaPreview" class="h-full min-h-0">
@@ -327,7 +327,7 @@ watch(
               @update:model-value="handleDraftChange"
             />
           </div>
-          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-2 xl:grid-cols-2">
+          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
             <div class="min-h-0">
               <DesktopCodeEditor
                 fill-height
@@ -337,13 +337,13 @@ watch(
                 @update:model-value="handleDraftChange"
               />
             </div>
-            <div class="desktop-file-preview-surface desktop-panel-muted h-full min-h-0 overflow-auto p-3.5" @click="handleMarkdownPreviewClick">
+            <div class="desktop-file-preview-surface desktop-panel-muted h-full min-h-0 overflow-auto p-2.5" @click="handleMarkdownPreviewClick">
               <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-[var(--desktop-muted)]">{{ activeTab?.draft }}</pre>
             </div>
           </div>
         </div>
-        <div v-else class="desktop-file-preview-empty desktop-panel-muted flex h-full flex-col items-center justify-center gap-3.5 border-dashed">
+        <div v-else class="desktop-file-preview-empty desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed">
           <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
           <NButton @click="openExternally">使用系统默认程序打开</NButton>
         </div>
@@ -390,33 +390,28 @@ watch(
 
 <style scoped>
 :deep(.n-tabs-tab) {
-  border-radius: 12px 12px 0 0;
+  border-radius: 10px 10px 0 0;
 }
 
 .desktop-file-preview-toolbar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.18));
+  background: var(--desktop-panel);
 }
 
 .desktop-file-preview-tabs {
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--desktop-panel) 90%, transparent);
 }
 
 .desktop-file-preview-content {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 18%);
+  background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
 }
 
 .desktop-file-preview-pdf,
 .desktop-pdf-modal-shell {
   background: var(--desktop-panel-strong);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.desktop-file-preview-surface {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .desktop-file-preview-empty {
-  padding-inline: 20px;
+  padding-inline: 16px;
 }
 
 .desktop-pdf-frame {
@@ -430,7 +425,7 @@ watch(
   min-height: min(82vh, 960px);
   overflow: hidden;
   border: 1px solid var(--desktop-border);
-  border-radius: 20px;
+  border-radius: 12px;
 }
 
 .desktop-pdf-modal-frame {

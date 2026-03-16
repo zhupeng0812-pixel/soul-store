@@ -920,9 +920,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="desktop-page">
-    <section class="desktop-panel flex min-h-0 flex-1 overflow-hidden p-4">
-      <div class="grid min-h-0 flex-1 gap-3 lg:grid-cols-[292px_minmax(0,1fr)]">
-        <div class="desktop-panel-muted skills-overview-shell min-h-0 overflow-hidden px-4 py-3">
+    <section class="desktop-panel flex min-h-0 flex-1 overflow-hidden p-3">
+      <div class="grid min-h-0 flex-1 gap-2 lg:grid-cols-[248px_minmax(0,1fr)]">
+        <div class="desktop-panel-muted skills-overview-shell min-h-0 overflow-hidden px-3 py-2.5">
           <div class="desktop-scrollbar flex h-full min-h-0 flex-col gap-4 overflow-y-auto pr-1">
             <div class="min-w-0">
               <div class="desktop-section-title">技能中心</div>
@@ -982,7 +982,7 @@ onBeforeUnmount(() => {
 
               <NSelect
                 v-model:value="selectedInstanceId"
-                class="mt-4"
+                class="mt-3"
                 :options="workspaceOptions"
                 :disabled="!workspaceOptions.length"
                 placeholder="选择远程实例"
@@ -1079,9 +1079,9 @@ onBeforeUnmount(() => {
             <div class="desktop-scrollbar skills-list-body min-h-0 flex-1 overflow-auto">
               <NSpin :show="loading || targetLoading" class="skills-list-spin block h-full">
                 <div v-if="!isLoggedIn" class="flex h-full min-h-[360px] items-center justify-center">
-                  <div class="desktop-panel-muted max-w-[520px] px-6 py-8 text-center">
-                    <div class="text-[34px] opacity-60">馃攼</div>
-                    <div class="mt-3 text-[18px] font-semibold text-slate-900">{{ skillsFeedback.loginTitle }}</div>
+                  <div class="desktop-panel-muted max-w-[520px] px-5 py-6 text-center">
+                    <div class="desktop-kicker">Skills</div>
+                    <div class="mt-2 text-[18px] font-semibold text-slate-900">{{ skillsFeedback.loginTitle }}</div>
                     <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
                       {{ skillsFeedback.loginDescription }}
                     </div>
@@ -1471,59 +1471,51 @@ onBeforeUnmount(() => {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 64px;
+  min-height: 52px;
   flex-direction: column;
   align-items: flex-start;
   border: 1px solid var(--desktop-chip-border);
   background: var(--desktop-chip-bg);
-  border-radius: 18px;
-  padding: 9px 10px;
+  border-radius: 10px;
+  padding: 8px 9px;
   color: var(--desktop-muted);
   transition:
     border-color 0.18s ease,
     background 0.18s ease,
-    color 0.18s ease,
-    transform 0.18s ease;
+    color 0.18s ease;
 }
 
 .skills-view-tab:hover {
   border-color: var(--desktop-chip-hover-border);
   background: var(--desktop-chip-hover-bg);
   color: var(--desktop-brand-strong);
-  transform: translateY(-1px);
 }
 
 .skills-view-tab-active {
   border-color: color-mix(in srgb, var(--desktop-brand) 28%, transparent);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 12%, transparent) 0%, color-mix(in srgb, var(--desktop-brand) 5%, transparent) 100%);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, var(--desktop-panel));
   color: var(--desktop-brand-strong);
 }
 
 .skills-target-merged {
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(247, 249, 251, 0.96) 100%),
-    radial-gradient(circle at top right, color-mix(in srgb, var(--desktop-brand) 8%, transparent), transparent 48%);
-  border-radius: 24px;
-  padding: 16px;
-  box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel);
+  border-radius: 12px;
+  padding: 12px;
 }
 
 .skills-list-shell {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(251, 252, 252, 1) 100%);
+  background: var(--desktop-panel);
 }
 
 .skills-list-header {
   display: grid;
-  gap: 10px;
-  padding: 14px 14px 10px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--desktop-border);
 }
 
 .skills-list-toolbar {
@@ -1537,7 +1529,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   min-width: 0;
   flex-direction: column;
-  padding: 12px 14px 14px;
+  padding: 10px 12px 12px;
 }
 
 .skills-list-spin {
@@ -1572,13 +1564,13 @@ onBeforeUnmount(() => {
 
 .skills-card-collection-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .skills-card-collection-list {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -1586,32 +1578,29 @@ onBeforeUnmount(() => {
   display: flex;
   height: 100%;
   min-width: 0;
-  min-height: 356px;
+  min-height: 0;
   border: 1px solid var(--desktop-border);
-  background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-strong) 100%);
-  border-radius: 20px;
-  padding: 16px;
-  box-shadow: var(--desktop-shadow);
+  background: var(--desktop-panel);
+  border-radius: 12px;
+  padding: 10px 12px;
   overflow: hidden;
 }
 
 .skills-card-mismatch {
   border-color: rgba(244, 63, 94, 0.18);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 241, 242, 0.92) 100%);
+  background: color-mix(in srgb, rgb(255 241 242) 78%, var(--desktop-panel));
 }
 
 .skills-card-layout {
-  display: flex;
+  display: grid;
   height: 100%;
-  flex-wrap: nowrap;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
 }
 
 .skills-card-layout-stacked {
-  flex-direction: column;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .skills-card-main {
@@ -1620,7 +1609,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   flex: 1 1 auto;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
 }
 
 .skills-card-content {
@@ -1632,26 +1621,26 @@ onBeforeUnmount(() => {
 }
 
 .skills-card-description-shell {
-  margin-top: 10px;
-  min-height: 122px;
+  margin-top: 8px;
+  min-height: 0;
 }
 
 .skills-card-description {
   color: var(--desktop-muted);
-  font-size: 14px;
-  line-height: 1.75;
-  min-height: calc(1.75em * 4);
+  font-size: 12px;
+  line-height: 1.6;
+  min-height: 0;
 }
 
 .skills-card-description-clamped {
   display: -webkit-box;
   overflow: hidden;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
 }
 
 .skills-card-description-expanded {
-  max-height: 168px;
+  max-height: 124px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -1675,16 +1664,16 @@ onBeforeUnmount(() => {
 .skills-card-meta-grid {
   display: grid;
   gap: 8px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 8px;
 }
 
 .skills-card-meta-item {
   min-width: 0;
   border: 1px solid var(--desktop-chip-border);
-  background: rgba(248, 250, 252, 0.9);
-  border-radius: 14px;
-  padding: 8px 10px;
+  background: var(--desktop-panel-muted-bg);
+  border-radius: 10px;
+  padding: 7px 8px;
 }
 
 .skills-card-meta-label {
@@ -1707,11 +1696,11 @@ onBeforeUnmount(() => {
 .skills-card-path,
 .skills-card-inline-meta {
   min-width: 0;
-  margin-top: 12px;
+  margin-top: 8px;
   border: 1px solid var(--desktop-chip-border);
-  background: rgba(248, 250, 252, 0.82);
-  border-radius: 14px;
-  padding: 9px 10px;
+  background: var(--desktop-panel-muted-bg);
+  border-radius: 10px;
+  padding: 8px 9px;
 }
 
 .skills-card-path-value,
@@ -1726,11 +1715,11 @@ onBeforeUnmount(() => {
 }
 
 .skills-card-message {
-  margin-top: 12px;
-  border-radius: 14px;
-  padding: 10px 12px;
+  margin-top: 8px;
+  border-radius: 10px;
+  padding: 8px 10px;
   font-size: 12px;
-  line-height: 1.65;
+  line-height: 1.55;
 }
 
 .skills-card-message-warning {
@@ -1747,18 +1736,17 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-start;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 8px;
 }
 
 .skills-card-actions {
   display: flex;
-  min-width: 200px;
-  padding-left: 42px;
+  min-width: 168px;
   flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-end;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 8px;
 }
 
 .skills-card-actions-stacked {
@@ -1772,7 +1760,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
 
 .skills-card-action-row-stacked {
@@ -1791,9 +1779,9 @@ onBeforeUnmount(() => {
 
 .skills-side-stat {
   border: 1px solid var(--desktop-border);
-  background: rgba(255, 255, 255, 0.66);
-  border-radius: 16px;
-  padding: 9px 10px;
+  background: var(--desktop-panel);
+  border-radius: 10px;
+  padding: 8px 9px;
 }
 
 .skills-side-stat-label {
@@ -1804,8 +1792,8 @@ onBeforeUnmount(() => {
 }
 
 .skills-side-stat-value {
-  margin-top: 6px;
-  font-size: 20px;
+  margin-top: 4px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.03em;
   color: var(--desktop-text);
@@ -1822,26 +1810,22 @@ onBeforeUnmount(() => {
   border: 1px solid var(--desktop-chip-border);
   background: var(--desktop-chip-bg);
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: 3px 8px;
   color: var(--desktop-muted);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
 @media (min-width: 1100px) {
   .skills-list-header {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
     align-items: end;
   }
 }
 
 @media (max-width: 960px) {
-  .skills-card {
-    min-height: 0;
-  }
-
   .skills-card-layout {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .skills-card-actions {

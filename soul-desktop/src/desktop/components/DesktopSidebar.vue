@@ -174,19 +174,19 @@ watch(
 
 <template>
   <aside
-    class="desktop-sidebar flex h-full shrink-0 flex-col border-r border-[var(--desktop-border)] transition-[width] duration-200"
-    :class="props.collapsed ? 'w-[78px]' : 'w-[236px]'"
+    class="desktop-sidebar flex h-full shrink-0 flex-col overflow-x-hidden border-r border-[var(--desktop-border)] transition-[width] duration-200"
+    :class="props.collapsed ? 'w-[56px]' : 'w-[188px]'"
   >
-    <div class="px-3 pb-2 pt-4">
+    <div class="px-2 pb-1.5 pt-2">
       <div
-        class="sidebar-header-panel flex items-center rounded-[18px] border px-3 py-3"
-        :class="props.collapsed ? 'justify-center' : 'gap-3'"
+        class="sidebar-header-panel flex items-center"
+        :class="props.collapsed ? 'justify-center' : 'gap-2 px-1'"
       >
         <NTooltip trigger="hover">
           <template #trigger>
             <button
               type="button"
-              class="sidebar-header-trigger flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border"
+              class="sidebar-header-trigger flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border"
               :aria-label="toggleTitle"
               @click="emit('toggle')"
             >
@@ -195,14 +195,14 @@ watch(
           </template>
           {{ toggleTitle }}
         </NTooltip>
-        <div v-if="!props.collapsed" class="min-w-0">
+        <div v-if="!props.collapsed" class="min-w-0 flex-1">
+          <div class="sidebar-heading">Soul Desktop</div>
           <div class="sidebar-label">Workbench</div>
-          <div class="sidebar-heading">导航</div>
         </div>
       </div>
     </div>
 
-    <nav class="desktop-scrollbar flex flex-1 flex-col gap-2 overflow-auto px-3 pb-4 pt-2">
+    <nav class="desktop-scrollbar flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-2 pb-2 pt-1.5">
       <NTooltip
         v-for="item in navItems"
         :key="item.key"
@@ -212,11 +212,11 @@ watch(
         <template #trigger>
           <button
             type="button"
-            class="sidebar-item group flex items-center rounded-[18px] text-left transition"
+            class="sidebar-item group flex items-center rounded-[10px] text-left transition"
             :aria-label="getItemTitle(item) || item.label"
             :aria-current="isItemActive(item) ? 'page' : undefined"
             :class="[
-              props.collapsed ? 'mx-auto h-12 w-12 justify-center px-0' : 'w-full gap-3 px-3.5 py-3',
+              props.collapsed ? 'mx-auto h-10 w-10 justify-center px-0' : 'w-full gap-2.5 px-2 py-1.5',
               isItemActive(item)
                 ? 'sidebar-item-active'
                 : 'sidebar-item-idle',
@@ -224,7 +224,7 @@ watch(
             @click="router.push(item.path)"
           >
             <span
-              class="sidebar-item-icon relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] border transition"
+              class="sidebar-item-icon relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border transition"
               :class="isItemActive(item)
                 ? 'sidebar-item-icon-active'
                 : 'sidebar-item-icon-idle'"
@@ -232,14 +232,14 @@ watch(
               <DesktopIcon :name="item.icon" :size="15" />
               <span
                 v-if="item.workspaceId && shouldShowPrimaryWorkspaceDot"
-                class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--desktop-brand-strong)] ring-2 ring-white"
+                class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--desktop-brand-strong)] ring-2 ring-[var(--desktop-panel-strong)]"
               />
             </span>
             <div v-if="!props.collapsed" class="min-w-0 flex-1">
-              <div class="truncate text-[13px] font-medium">{{ item.label }}</div>
+              <div class="truncate text-[12px] font-medium">{{ item.label }}</div>
               <div
                 v-if="item.workspaceId && primaryWorkspace?.name"
-                class="truncate text-[11px] text-[var(--desktop-soft)]"
+                class="truncate text-[10px] text-[var(--desktop-soft)]"
               >
                 {{ primaryWorkspace.name }}
               </div>
@@ -250,20 +250,23 @@ watch(
       </NTooltip>
     </nav>
 
-    <div class="border-t border-[var(--desktop-border)] px-3 py-3">
+    <div
+      class="border-t border-[var(--desktop-border)] py-2"
+      :class="props.collapsed ? 'px-1.5' : 'px-2'"
+    >
       <div
         class="sidebar-footer"
-        :class="props.collapsed ? 'items-center px-2 py-2' : 'items-start px-3 py-3'"
+        :class="props.collapsed ? 'items-center' : 'items-start gap-1'"
       >
-        <div class="sidebar-version-chip">
+        <div
+          class="sidebar-version-chip"
+          :class="props.collapsed ? 'sidebar-version-chip-collapsed' : ''"
+        >
           v{{ version || '0.0.0' }}
         </div>
-        <div v-if="!props.collapsed" class="mt-2 min-w-0">
-          <div class="truncate text-[11px] font-semibold text-[var(--desktop-text)]">
-            Soul Desktop
-          </div>
+        <div v-if="!props.collapsed" class="min-w-0">
           <div class="truncate text-[10px] uppercase tracking-[0.14em] text-[var(--desktop-soft)]">
-            Workbench shell
+            Shell
           </div>
         </div>
       </div>
@@ -273,34 +276,26 @@ watch(
 
 <style scoped>
 .desktop-sidebar {
-  background: linear-gradient(180deg, var(--desktop-sidebar-bg) 0%, rgba(255, 255, 255, 0.16) 100%);
-  backdrop-filter: blur(24px);
+  background: var(--desktop-sidebar-bg);
   box-shadow: inset -1px 0 0 var(--desktop-sidebar-border);
 }
 
-:root[data-desktop-theme='dark'] .desktop-sidebar {
-  background: linear-gradient(180deg, var(--desktop-sidebar-bg) 0%, rgba(15, 23, 42, 0.14) 100%);
-}
-
 .sidebar-label {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--desktop-soft);
 }
 
 .sidebar-header-panel {
-  border-color: var(--desktop-border);
-  background: var(--desktop-sidebar-footer-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  min-height: 32px;
 }
 
 .sidebar-header-trigger {
-  border-color: color-mix(in srgb, var(--desktop-brand) 14%, transparent);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 18%, transparent), color-mix(in srgb, var(--desktop-brand) 8%, transparent));
-  color: var(--desktop-brand-strong);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  border-color: var(--desktop-chip-border);
+  background: var(--desktop-chip-bg);
+  color: var(--desktop-muted);
   transition:
     background 0.18s ease,
     color 0.18s ease,
@@ -308,14 +303,13 @@ watch(
 }
 
 .sidebar-header-trigger:hover {
-  background: var(--desktop-sidebar-hover-bg);
-  border-color: var(--desktop-border-strong);
-  color: var(--desktop-text);
+  background: var(--desktop-chip-hover-bg);
+  border-color: var(--desktop-chip-hover-border);
+  color: var(--desktop-brand-strong);
 }
 
 .sidebar-heading {
-  margin-top: 4px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: -0.01em;
   color: var(--desktop-text);
@@ -329,10 +323,9 @@ watch(
 
 
 .sidebar-item-active {
-  border-color: color-mix(in srgb, var(--desktop-brand) 14%, transparent);
+  border-color: var(--desktop-chip-hover-border);
   background: var(--desktop-sidebar-active-bg);
   color: var(--desktop-sidebar-active-text);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 
@@ -346,48 +339,47 @@ watch(
   color: var(--desktop-text);
 }
 
-.sidebar-item-icon {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-
 .sidebar-item-icon-active {
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
   background: var(--desktop-sidebar-icon-active);
   color: var(--desktop-sidebar-active-text);
 }
 
 .sidebar-item-icon-idle {
   border-color: transparent;
-  background: rgba(255, 255, 255, 0.52);
+  background: transparent;
   color: var(--desktop-sidebar-text);
-}
-
-:root[data-desktop-theme='dark'] .sidebar-item-icon-idle {
-  background: rgba(15, 23, 42, 0.46);
 }
 
 .sidebar-footer {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--desktop-border);
-  border-radius: 18px;
-  background: var(--desktop-sidebar-footer-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .sidebar-version-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 24px;
-  padding: 0 8px;
+  min-height: 20px;
+  padding: 0 6px;
+  max-width: 100%;
   border: 1px solid var(--desktop-chip-border);
   border-radius: 999px;
   background: var(--desktop-chip-bg);
   color: var(--desktop-muted);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sidebar-version-chip-collapsed {
+  min-height: 18px;
+  padding: 0 4px;
+  font-size: 9px;
+  letter-spacing: 0.02em;
 }
 </style>

@@ -288,7 +288,7 @@ defineExpose({ refresh: loadRoot, focusTree })
 
 <template>
   <div ref="treeShellRef" class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden" tabindex="0">
-    <div class="desktop-file-tree-header border-b border-[var(--desktop-border)] px-3 py-2.5">
+    <div class="desktop-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center justify-between gap-2">
         <div class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Files</div>
       </div>
@@ -296,11 +296,11 @@ defineExpose({ refresh: loadRoot, focusTree })
         v-model:value="searchQuery"
         size="small"
         clearable
-        class="desktop-file-tree-search mt-2.5"
+        class="desktop-file-tree-search mt-1.5"
         placeholder="搜索文件或路径"
       />
     </div>
-    <div class="desktop-file-tree-body flex-1 overflow-auto px-2 py-2">
+    <div class="desktop-file-tree-body flex-1 overflow-auto px-1.5 py-1.5">
       <NSpin :show="loading || (searchHydrating && Boolean(normalizedSearchQuery))">
         <NAlert v-if="errorMessage" type="error" :show-icon="false">{{ errorMessage }}</NAlert>
         <NEmpty
@@ -325,11 +325,11 @@ defineExpose({ refresh: loadRoot, focusTree })
 
 <style scoped>
 .desktop-file-tree-header {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.18));
+  background: var(--desktop-panel);
 }
 
 .desktop-file-tree-body {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 18%);
+  background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
 }
 
 .desktop-file-tree-search {
@@ -339,9 +339,9 @@ defineExpose({ refresh: loadRoot, focusTree })
 }
 
 :deep(.n-tree-node-content) {
-  border-radius: 14px;
-  min-height: 32px;
-  padding-inline: 10px;
+  border-radius: 10px;
+  min-height: 28px;
+  padding-inline: 8px;
 }
 
 :deep(.n-tree-node-content:hover) {

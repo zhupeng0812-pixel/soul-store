@@ -769,7 +769,7 @@ defineExpose({
     tabindex="0"
     @contextmenu="openBlankContextMenu($event)"
   >
-    <div class="desktop-remote-file-tree-header border-b border-[var(--desktop-border)] px-3 py-2.5">
+    <div class="desktop-remote-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Files</span>
       </div>
@@ -777,10 +777,10 @@ defineExpose({
         v-model:value="searchQuery"
         size="small"
         clearable
-        class="desktop-remote-file-tree-search mt-2.5"
+        class="desktop-remote-file-tree-search mt-1.5"
         placeholder="搜索文件或路径"
       />
-      <div v-if="creatingEntryMode !== null" class="mt-2.5 flex items-center gap-2">
+      <div v-if="creatingEntryMode !== null" class="mt-1.5 flex items-center gap-2">
         <NInput
           v-model:value="newEntryName"
           size="small"
@@ -796,7 +796,7 @@ defineExpose({
         </NButton>
       </div>
     </div>
-    <div class="desktop-remote-file-tree-body flex-1 overflow-auto px-2 py-2">
+    <div class="desktop-remote-file-tree-body flex-1 overflow-auto px-1.5 py-1.5">
       <NSpin :show="loading || (searchHydrating && Boolean(normalizedSearchQuery))">
         <NAlert v-if="props.bridgeConnected === false" type="warning" :show-icon="false" class="mb-3">
           远程实例离线，文件树暂时不可用。请先点击上方“刷新远程”确认状态，必要时重启实例。
@@ -872,11 +872,11 @@ defineExpose({
 
 <style scoped>
 .desktop-remote-file-tree-header {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.18));
+  background: var(--desktop-panel);
 }
 
 .desktop-remote-file-tree-body {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 18%);
+  background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
 }
 
 .desktop-remote-file-tree-search {
@@ -891,10 +891,9 @@ defineExpose({
   min-width: 220px;
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel-strong);
-  border-radius: 20px;
-  padding: 12px;
+  border-radius: 12px;
+  padding: 8px;
   box-shadow: var(--desktop-shadow-strong);
-  backdrop-filter: blur(14px);
 }
 
 .remote-files-context-kicker {
@@ -907,7 +906,7 @@ defineExpose({
 
 .remote-files-context-path {
   margin-top: 4px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   font-size: 12px;
   color: var(--desktop-muted);
   word-break: break-all;
@@ -920,8 +919,8 @@ defineExpose({
   justify-content: flex-start;
   border: 0;
   background: transparent;
-  border-radius: 12px;
-  padding: 9px 10px;
+  border-radius: 10px;
+  padding: 8px 10px;
   color: var(--desktop-text);
   cursor: pointer;
   transition:
@@ -945,9 +944,9 @@ defineExpose({
 }
 
 :deep(.n-tree-node-content) {
-  border-radius: 14px;
-  min-height: 32px;
-  padding-inline: 10px;
+  border-radius: 10px;
+  min-height: 28px;
+  padding-inline: 8px;
 }
 
 :deep(.n-tree-node-content:hover) {

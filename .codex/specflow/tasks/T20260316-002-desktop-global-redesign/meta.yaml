@@ -1,0 +1,10 @@
+id: T20260316-002
+title: Soul Desktop 全局高密度扁平化重构
+slug: desktop-global-redesign
+status: completed
+project_root: /mnt/d/code/soul-store
+created_at: 2026-03-16 22:57:35
+updated_at: 2026-03-16 23:34:03
+current_step: 5
+next_action: 等待用户审阅重构结果；如需完整构建，先修复本地 Rollup 可选依赖环境
+archive_reason:

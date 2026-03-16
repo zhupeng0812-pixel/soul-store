@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NAlert, NEmpty, NSpin, useMessage } from 'naive-ui'
+import { NAlert, NButton, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { desktopFeedbackCopy } from '../copy/feedback'
 import { useDesktopCommands } from '../commands/command-context'
 import { DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST } from '../commands/command-events'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstanceRequestModal.vue'
-import DesktopRemoteRequestCard from '../components/DesktopRemoteRequestCard.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
-import DesktopRemoteWorkspaceCard from '../components/DesktopRemoteWorkspaceCard.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
 import {
   isRecoverableRemoteRequestListError,
@@ -108,6 +106,38 @@ function getRemoteRequest(entry: DesktopRemoteListEntry) {
 
 function getRemoteWorkspace(entry: DesktopRemoteListEntry) {
   return (entry as Extract<DesktopRemoteListEntry, { kind: 'workspace' }>).summary
+}
+
+function requestStatusType(request: DesktopRemoteInstanceRequest) {
+  if (request.status === 'fulfilled') return 'success'
+  if (request.status === 'failed' || request.status === 'rejected' || request.status === 'cancelled') {
+    return 'error'
+  }
+  if (request.status === 'provisioning') return 'warning'
+  return 'info'
+}
+
+function requestStatusLabel(request: DesktopRemoteInstanceRequest) {
+  if (request.status === 'pending_review') return '待审核'
+  if (request.status === 'approved') return '已同意'
+  if (request.status === 'provisioning') return '创建中'
+  if (request.status === 'fulfilled') return '已完成'
+  if (request.status === 'failed') return '失败'
+  if (request.status === 'rejected') return '已拒绝'
+  if (request.status === 'cancelled') return '已取消'
+  return request.status
+}
+
+function canRetryRequest(request: DesktopRemoteInstanceRequest) {
+  return request.status === 'failed' || request.status === 'rejected' || request.status === 'cancelled'
+}
+
+function canDeleteRequest(request: DesktopRemoteInstanceRequest) {
+  return canRetryRequest(request)
+}
+
+function formatRemoteUpdatedAt(value: string | null | undefined) {
+  return new Date(value || '').toLocaleString()
 }
 
 function clearRemoteRequestPolling() {
@@ -420,14 +450,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="workspaces-alert shrink-0 rounded-2xl">
+        <NAlert v-if="remoteErrorMessage" type="error" :show-icon="false" class="workspaces-alert shrink-0 rounded-xl">
           {{ remoteErrorMessage }}
         </NAlert>
         <NAlert
           v-if="remoteRequestErrorMessage"
           type="error"
           :show-icon="false"
-          class="workspaces-alert shrink-0 rounded-2xl"
+          class="workspaces-alert shrink-0 rounded-xl"
         >
           {{ remoteRequestErrorMessage }}
         </NAlert>
@@ -438,32 +468,131 @@ onBeforeUnmount(() => {
 
         <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
           <div v-if="remoteEntries.length" class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-            <div
-              class="remote-entry-grid grid auto-rows-[minmax(214px,1fr)] items-stretch gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(286px,1fr))]"
-            >
+            <div class="remote-entry-list">
               <template v-for="entry in remoteEntries" :key="entry.key">
-                <DesktopRemoteRequestCard
+                <article
                   v-if="entry.kind === 'request'"
-                  :request="getRemoteRequest(entry)"
-                  :retrying="retryingRemoteRequestId === getRemoteRequest(entry).id"
-                  :deleting="deletingRemoteRequestId === getRemoteRequest(entry).id"
-                  @retry="retryRemoteRequest"
-                  @delete="deletingRemoteRequest = $event"
-                />
-                <DesktopRemoteWorkspaceCard
+                  class="remote-entry-row"
+                >
+                  <div class="remote-entry-main">
+                    <div class="flex min-w-0 flex-wrap items-center gap-2">
+                      <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                        {{ getRemoteRequest(entry).name }}
+                      </div>
+                      <NTag size="small" :bordered="false" type="info">申请</NTag>
+                      <NTag
+                        size="small"
+                        :bordered="false"
+                        :type="requestStatusType(getRemoteRequest(entry))"
+                      >
+                        {{ requestStatusLabel(getRemoteRequest(entry)) }}
+                      </NTag>
+                      <NTag v-if="getRemoteRequest(entry).modelName" size="small" :bordered="false">
+                        {{ getRemoteRequest(entry).modelName }}
+                      </NTag>
+                    </div>
+                    <div class="remote-entry-copy">
+                      {{ getRemoteRequest(entry).reason || getRemoteRequest(entry).failureReason || '等待平台处理实例申请。' }}
+                    </div>
+                    <div class="remote-entry-meta">
+                      <span>{{ getRemoteRequest(entry).approvalMode }}</span>
+                      <span v-if="getRemoteRequest(entry).instanceId">{{ getRemoteRequest(entry).instanceId }}</span>
+                      <span>{{ formatRemoteUpdatedAt(getRemoteRequest(entry).updatedAt || getRemoteRequest(entry).createdAt) }}</span>
+                    </div>
+                  </div>
+                  <div class="remote-entry-actions">
+                    <NButton
+                      v-if="canRetryRequest(getRemoteRequest(entry))"
+                      size="small"
+                      tertiary
+                      :loading="retryingRemoteRequestId === getRemoteRequest(entry).id"
+                      @click="retryRemoteRequest(getRemoteRequest(entry))"
+                    >
+                      重试
+                    </NButton>
+                    <NButton
+                      v-if="canDeleteRequest(getRemoteRequest(entry))"
+                      size="small"
+                      tertiary
+                      type="error"
+                      :loading="deletingRemoteRequestId === getRemoteRequest(entry).id"
+                      @click="deletingRemoteRequest = getRemoteRequest(entry)"
+                    >
+                      删除
+                    </NButton>
+                  </div>
+                </article>
+                <article
                   v-else
-                  :summary="getRemoteWorkspace(entry)"
-                  show-refresh
-                  :refreshing="remoteLoading"
-                  :restarting="restartingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
-                  :deleting="deletingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
-                  @open="openRemoteWorkspace"
-                  @primary="togglePrimaryWorkspace"
-                  @edit="editingRemoteWorkspace = $event"
-                  @refresh="refreshRemoteSection"
-                  @restart="restartRemoteWorkspace"
-                  @delete="deletingRemoteWorkspace = $event"
-                />
+                  class="remote-entry-row"
+                >
+                  <div class="remote-entry-main">
+                    <div class="flex min-w-0 flex-wrap items-center gap-2">
+                      <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                        {{ getRemoteWorkspace(entry).workspace.name }}
+                      </div>
+                      <NTag v-if="getRemoteWorkspace(entry).workspace.primary" size="small" :bordered="false" type="primary">
+                        主工作区
+                      </NTag>
+                      <NTag
+                        size="small"
+                        :bordered="false"
+                        :type="getRemoteWorkspace(entry).bridgeConnected ? 'success' : 'warning'"
+                      >
+                        {{ getRemoteWorkspace(entry).bridgeConnected ? 'bridge 在线' : 'bridge 离线' }}
+                      </NTag>
+                      <NTag v-if="getRemoteWorkspace(entry).deployStatus" size="small" :bordered="false">
+                        {{ getRemoteWorkspace(entry).deployStatus }}
+                      </NTag>
+                      <NTag v-if="getRemoteWorkspace(entry).modelName" size="small" :bordered="false">
+                        {{ getRemoteWorkspace(entry).modelName }}
+                      </NTag>
+                    </div>
+                    <div class="remote-entry-copy">
+                      {{ getRemoteWorkspace(entry).workspace.remoteInstanceId || '未记录实例 ID' }}
+                    </div>
+                    <div class="remote-entry-meta">
+                      <span>{{ getRemoteWorkspace(entry).workspace.serverOrigin || '未记录服务地址' }}</span>
+                      <span>{{ formatRemoteUpdatedAt(getRemoteWorkspace(entry).updatedAt || getRemoteWorkspace(entry).workspace.updatedAt) }}</span>
+                    </div>
+                  </div>
+                  <div class="remote-entry-actions">
+                    <NButton size="small" tertiary @click="togglePrimaryWorkspace(getRemoteWorkspace(entry).workspace)">
+                      {{ getRemoteWorkspace(entry).workspace.primary ? '取消主工作区' : '设为主工作区' }}
+                    </NButton>
+                    <NButton size="small" tertiary @click="editingRemoteWorkspace = getRemoteWorkspace(entry)">
+                      编辑
+                    </NButton>
+                    <NButton size="small" tertiary :loading="remoteLoading" @click="refreshRemoteSection">
+                      刷新
+                    </NButton>
+                    <NButton
+                      size="small"
+                      tertiary
+                      :loading="restartingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
+                      @click="restartRemoteWorkspace(getRemoteWorkspace(entry))"
+                    >
+                      重启
+                    </NButton>
+                    <NButton
+                      size="small"
+                      tertiary
+                      type="error"
+                      :loading="deletingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
+                      @click="deletingRemoteWorkspace = getRemoteWorkspace(entry)"
+                    >
+                      删除
+                    </NButton>
+                    <NButton
+                      size="small"
+                      type="primary"
+                      strong
+                      @click="openRemoteWorkspace(getRemoteWorkspace(entry))"
+                    >
+                      打开
+                    </NButton>
+                  </div>
+                </article>
               </template>
             </div>
           </div>
@@ -508,10 +637,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.workspaces-shell {
-  backdrop-filter: blur(20px);
-}
-
 .workspaces-header {
   display: flex;
   align-items: flex-start;
@@ -532,7 +657,7 @@ onBeforeUnmount(() => {
   min-height: 28px;
   padding: 0 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.44);
+  background: var(--desktop-panel);
   color: var(--desktop-muted);
 }
 
@@ -554,8 +679,53 @@ onBeforeUnmount(() => {
   --n-padding: 10px 14px;
 }
 
-.remote-entry-grid {
+.remote-entry-list {
+  display: grid;
+  gap: 8px;
   align-content: start;
+}
+
+.remote-entry-row {
+  display: grid;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--desktop-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--desktop-panel);
+}
+
+.remote-entry-main {
+  min-width: 0;
+}
+
+.remote-entry-copy {
+  margin-top: 4px;
+  color: var(--desktop-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.remote-entry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 6px;
+  color: var(--desktop-soft);
+  font-size: 11px;
+}
+
+.remote-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (min-width: 960px) {
+  .remote-entry-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 
 @media (max-width: 960px) {

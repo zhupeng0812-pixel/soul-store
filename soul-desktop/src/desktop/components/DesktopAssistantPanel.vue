@@ -46,9 +46,9 @@ const emit = defineEmits<{
 
 const context = useDesktopWorkspaceContext()
 const message = useMessage()
-const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 136
-const MIN_COLLABORATE_SIDEBAR_WIDTH = 112
-const MIN_COLLABORATE_MAIN_WIDTH = 560
+const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 124
+const MIN_COLLABORATE_SIDEBAR_WIDTH = 104
+const MIN_COLLABORATE_MAIN_WIDTH = 420
 const settings = ref<DesktopSettings | null>(null)
 const sessions = ref<DesktopSession[]>([])
 const sessionMessages = ref<DesktopMessage[]>([])
@@ -623,7 +623,7 @@ defineExpose({
       class="desktop-local-chat-sidebar flex shrink-0 flex-col"
       :style="{ width: `${collaborateSidebarWidth}px` }"
     >
-      <div class="desktop-local-chat-sidebar-header border-b border-[var(--desktop-border)] px-3 py-2.5">
+      <div class="desktop-local-chat-sidebar-header border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex items-center gap-1.5">
           <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Tasks</span>
           <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">+</NButton>
@@ -633,16 +633,16 @@ defineExpose({
           size="tiny"
           placeholder="搜索…"
           clearable
-          class="mt-2"
+          class="mt-1.5"
         />
       </div>
       <NScrollbar class="flex-1">
-        <div class="space-y-1.5 p-2">
+        <div class="space-y-1 p-1.5">
           <button
             v-for="session in filteredSessions"
             :key="session.sessionId"
             type="button"
-            class="desktop-local-chat-session-card w-full rounded-[16px] border px-3 py-2 text-left transition"
+            class="desktop-local-chat-session-card w-full rounded-[12px] border px-2.5 py-1.5 text-left transition"
             :class="
               session.sessionId === currentSessionId
                 ? 'desktop-local-chat-session-card-active'
@@ -651,7 +651,7 @@ defineExpose({
             @click="currentSessionId = session.sessionId"
           >
             <div class="line-clamp-2 text-[11px] font-medium leading-[1.45]">{{ session.title }}</div>
-            <div class="mt-1 flex items-center justify-between text-[10px] opacity-70">
+            <div class="mt-0.5 flex items-center justify-between text-[10px] opacity-70">
               <span>{{ session.mode }}</span>
               <span>{{ formatTime(session.updatedAt) }}</span>
             </div>
@@ -662,21 +662,21 @@ defineExpose({
     </div>
 
     <div
-      class="desktop-local-chat-resizer group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
+      class="desktop-local-chat-resizer group relative w-2 shrink-0 cursor-col-resize touch-none select-none"
       :class="resizingCollaborateSidebar ? 'desktop-local-chat-resizer-active' : ''"
       role="separator"
       aria-orientation="vertical"
       tabindex="0"
       @pointerdown="startCollaborateResize"
       @dblclick="resetCollaborateSidebarWidth"
-      @keydown.left.prevent="nudgeCollaborateSidebarWidth(-16)"
-      @keydown.right.prevent="nudgeCollaborateSidebarWidth(16)"
+      @keydown.left.prevent="nudgeCollaborateSidebarWidth(-12)"
+      @keydown.right.prevent="nudgeCollaborateSidebarWidth(12)"
     >
-      <div class="desktop-local-chat-resizer-line absolute inset-y-3 left-1/2 w-px -translate-x-1/2 rounded-full transition" />
+      <div class="desktop-local-chat-resizer-line absolute inset-y-2 left-1/2 w-px -translate-x-1/2 rounded-full transition" />
     </div>
 
     <div class="flex min-w-0 flex-1 flex-col">
-      <div class="desktop-local-chat-toolbar border-b border-[var(--desktop-border)] px-3.5 py-2.5">
+      <div class="desktop-local-chat-toolbar border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
@@ -688,7 +688,7 @@ defineExpose({
                 {{ currentResolvedModel.model.displayName }}
               </NTag>
             </div>
-            <div v-if="currentRun?.latestSummary" class="mt-1 truncate text-[10px] text-[var(--desktop-muted)]">
+            <div v-if="currentRun?.latestSummary" class="mt-0.5 truncate text-[10px] text-[var(--desktop-muted)]">
               {{ currentRun.latestSummary }}
             </div>
           </div>
@@ -698,7 +698,7 @@ defineExpose({
           </div>
         </div>
 
-        <div class="mt-2 flex items-center gap-2">
+        <div class="mt-1.5 flex items-center gap-1.5">
           <NSelect
             v-model:value="selectedModelId"
             :options="modelOptions"
@@ -706,7 +706,7 @@ defineExpose({
             size="small"
             class="flex-1"
           />
-          <div class="desktop-local-chat-mode-strip flex shrink-0 gap-1 rounded-[14px] px-1 py-1">
+          <div class="desktop-local-chat-mode-strip flex shrink-0 gap-1 rounded-[10px] px-1 py-1">
             <NButton
               size="small"
               quaternary
@@ -738,7 +738,7 @@ defineExpose({
           </NButton>
         </div>
 
-        <div v-if="contextRefs.length" class="mt-2 flex flex-wrap gap-1.5">
+        <div v-if="contextRefs.length" class="mt-1.5 flex flex-wrap gap-1">
           <NTag
             v-for="refPath in contextRefs"
             :key="refPath"
@@ -750,17 +750,17 @@ defineExpose({
           </NTag>
         </div>
 
-        <NAlert v-if="!modelCount" type="warning" class="mt-2" :show-icon="false">
-          当前没有可用的本地模型入口，请优先改用远程工作区任务流。
-        </NAlert>
-        <NAlert v-else-if="modelTestResult" :type="modelTestResult.ok ? 'success' : 'error'" class="mt-2" :show-icon="false">
+          <NAlert v-if="!modelCount" type="warning" class="mt-1.5" :show-icon="false">
+            当前没有可用的本地模型入口，请优先改用远程工作区任务流。
+          </NAlert>
+        <NAlert v-else-if="modelTestResult" :type="modelTestResult.ok ? 'success' : 'error'" class="mt-1.5" :show-icon="false">
           {{ modelTestResult.detail }}
         </NAlert>
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col">
-        <div class="desktop-scrollbar desktop-local-chat-messages flex-1 overflow-y-auto px-3.5 py-3.5">
-          <div class="space-y-3">
+        <div class="desktop-scrollbar desktop-local-chat-messages flex-1 overflow-y-auto px-2.5 py-2.5">
+          <div class="space-y-2">
             <NEmpty
               v-if="!sessionMessages.length && !liveAssistantMessage && !loading"
               :description="currentSession ? '继续当前任务' : '从当前工作区开始一个新任务'"
@@ -772,7 +772,7 @@ defineExpose({
               :class="item.role === 'user' ? 'justify-end' : 'justify-start'"
             >
               <div
-                class="desktop-local-chat-bubble max-w-[94%] rounded-[18px] px-3.5 py-2.5 text-[12px] leading-[1.6]"
+                class="desktop-local-chat-bubble max-w-[95%] rounded-[14px] px-3 py-2 text-[12px] leading-[1.55]"
                 :class="
                   item.role === 'user'
                     ? 'desktop-local-chat-bubble-user'
@@ -784,7 +784,7 @@ defineExpose({
                 <div class="whitespace-pre-wrap break-words">{{ item.content }}</div>
                 <div
                   v-if="item.attachments?.length"
-                  class="desktop-local-chat-bubble-attachments mt-2 flex flex-wrap gap-1.5 border-t pt-2 text-[11px] opacity-80"
+                  class="desktop-local-chat-bubble-attachments mt-1.5 flex flex-wrap gap-1 border-t pt-1.5 text-[11px] opacity-80"
                 >
                   <NTag
                     v-for="attachment in item.attachments"
@@ -795,24 +795,24 @@ defineExpose({
                     {{ attachment.name }}
                   </NTag>
                 </div>
-                <div class="mt-1.5 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
+                <div class="mt-1 text-[10px] opacity-60">{{ formatTime(item.createdAt) }}</div>
               </div>
             </div>
 
             <div v-if="liveAssistantMessage" class="flex justify-start">
-              <div class="desktop-local-chat-bubble desktop-local-chat-bubble-stream max-w-[94%] rounded-[18px] px-3.5 py-2.5 text-[12px] leading-[1.6]">
+              <div class="desktop-local-chat-bubble desktop-local-chat-bubble-stream max-w-[95%] rounded-[14px] px-3 py-2 text-[12px] leading-[1.55]">
                 <div class="whitespace-pre-wrap break-words">{{ liveAssistantMessage }}</div>
-                <div class="mt-1.5 text-[10px] text-[var(--desktop-soft)]">生成中…</div>
+                <div class="mt-1 text-[10px] text-[var(--desktop-soft)]">生成中…</div>
               </div>
             </div>
           </div>
         </div>
 
-        <div v-if="pendingTool" class="desktop-local-chat-approval-strip border-t border-[var(--desktop-border)] px-3.5 py-3">
-          <div class="desktop-local-chat-approval-card rounded-[18px] border p-3.5">
+        <div v-if="pendingTool" class="desktop-local-chat-approval-strip border-t border-[var(--desktop-border)] px-2.5 py-2">
+          <div class="desktop-local-chat-approval-card rounded-[12px] border p-2.5">
             <div class="text-[13px] font-medium text-[var(--desktop-text)]">待确认文件改动</div>
-            <div class="mt-1 text-[12px] leading-5 text-[var(--desktop-muted)]">{{ pendingTool.summary }}</div>
-            <div class="mt-3 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div class="mt-0.5 text-[12px] leading-5 text-[var(--desktop-muted)]">{{ pendingTool.summary }}</div>
+            <div class="mt-2 grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div>
                 <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--desktop-soft)]">目标路径</div>
                 <NInput v-model:value="pendingToolTarget" size="small" />
@@ -822,28 +822,28 @@ defineExpose({
               </div>
               <div>
                 <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--desktop-soft)]">内容预览</div>
-                <pre class="desktop-local-chat-code-preview max-h-36 overflow-auto rounded-[14px] p-2.5 text-xs">{{ pendingTool.contentPreview }}</pre>
+                <pre class="desktop-local-chat-code-preview max-h-36 overflow-auto rounded-[10px] p-2 text-xs">{{ pendingTool.contentPreview }}</pre>
               </div>
             </div>
-            <div v-if="pendingTool.existingPreview" class="mt-2.5">
+            <div v-if="pendingTool.existingPreview" class="mt-2">
               <div class="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--desktop-soft)]">现有内容</div>
-              <pre class="desktop-local-chat-existing-preview max-h-28 overflow-auto rounded-[14px] p-2.5 text-xs">{{ pendingTool.existingPreview }}</pre>
+              <pre class="desktop-local-chat-existing-preview max-h-28 overflow-auto rounded-[10px] p-2 text-xs">{{ pendingTool.existingPreview }}</pre>
             </div>
-            <div class="mt-3 flex justify-end gap-2">
+            <div class="mt-2 flex justify-end gap-2">
               <NButton size="small" tertiary :loading="respondingTool" @click="respondTool('reject')">拒绝</NButton>
               <NButton size="small" type="primary" strong :loading="respondingTool" @click="respondTool('approve')">批准写入</NButton>
             </div>
           </div>
         </div>
 
-        <div class="desktop-local-chat-activity border-t border-[var(--desktop-border)] px-3.5 py-2.5">
+        <div class="desktop-local-chat-activity border-t border-[var(--desktop-border)] px-2.5 py-2">
           <NTabs v-model:value="activityTab" type="line" size="small">
             <NTabPane name="activity" tab="活动">
-              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
+              <div class="max-h-32 space-y-1 overflow-auto pr-1">
                 <div
                   v-for="event in sortedEvents.slice(-10)"
                   :key="event.eventId"
-                  class="desktop-local-chat-activity-card rounded-[14px] border px-2.5 py-2 text-[11px] leading-[1.35]"
+                  class="desktop-local-chat-activity-card rounded-[10px] border px-2 py-1.5 text-[11px] leading-[1.35]"
                 >
                   <div class="font-medium text-[var(--desktop-text)]">{{ formatEventLabel(event) }}</div>
                   <div class="text-[10px] text-[var(--desktop-soft)]">{{ formatTime(event.createdAt) }}</div>
@@ -852,11 +852,11 @@ defineExpose({
               </div>
             </NTabPane>
             <NTabPane name="artifacts" tab="产物">
-              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
+              <div class="max-h-32 space-y-1 overflow-auto pr-1">
                 <div
                   v-for="artifact in sessionArtifacts"
                   :key="artifact.artifactId"
-                  class="desktop-local-chat-activity-card rounded-[14px] border px-2.5 py-2 text-[11px] leading-[1.35]"
+                  class="desktop-local-chat-activity-card rounded-[10px] border px-2 py-1.5 text-[11px] leading-[1.35]"
                 >
                   <div class="flex items-center justify-between gap-2">
                     <div class="font-medium text-[var(--desktop-text)]">{{ artifact.title }}</div>
@@ -885,11 +885,11 @@ defineExpose({
               </div>
             </NTabPane>
             <NTabPane name="actions" tab="审批">
-              <div class="max-h-36 space-y-1.5 overflow-auto pr-1">
+              <div class="max-h-32 space-y-1 overflow-auto pr-1">
                 <div
                   v-for="action in workspaceActions"
                   :key="action.actionId"
-                  class="desktop-local-chat-activity-card rounded-[14px] border px-2.5 py-2 text-[11px] leading-[1.35]"
+                  class="desktop-local-chat-activity-card rounded-[10px] border px-2 py-1.5 text-[11px] leading-[1.35]"
                 >
                   <div class="flex items-center gap-1.5">
                     <div class="font-medium text-[var(--desktop-text)]">{{ action.summary }}</div>
@@ -903,7 +903,7 @@ defineExpose({
           </NTabs>
         </div>
 
-        <div class="desktop-local-chat-composer border-t border-[var(--desktop-border)] px-3.5 py-3">
+        <div class="desktop-local-chat-composer border-t border-[var(--desktop-border)] px-2.5 py-2">
           <div ref="composerFieldRef">
             <NInput
               v-model:value="composer"
@@ -913,7 +913,7 @@ defineExpose({
               @keydown="handleComposerKeydown"
             />
           </div>
-          <div class="mt-2 flex items-center justify-between gap-2">
+          <div class="mt-1.5 flex items-center justify-between gap-2">
             <div class="text-[10px] text-[var(--desktop-soft)]">Enter 发送</div>
             <NSpace :size="6">
               <NButton v-if="canCancelRun" size="small" tertiary :loading="cancelling" @click="cancelRun">取消</NButton>
@@ -963,15 +963,11 @@ defineExpose({
 <style scoped>
 .desktop-local-chat-sidebar {
   border-right: 1px solid color-mix(in srgb, var(--desktop-border) 88%, transparent);
-  background: linear-gradient(180deg, rgba(249, 251, 249, 0.94), rgba(242, 246, 242, 0.84));
+  background: var(--desktop-panel-muted-bg);
 }
 
 .desktop-local-chat-sidebar-header {
-  background: rgba(255, 255, 255, 0.26);
-}
-
-.desktop-local-chat-session-card {
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--desktop-panel) 90%, transparent);
 }
 
 .desktop-local-chat-session-card-idle {
@@ -981,17 +977,14 @@ defineExpose({
 }
 
 .desktop-local-chat-session-card-idle:hover {
-  border-color: color-mix(in srgb, var(--desktop-border) 86%, transparent);
-  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--desktop-border);
+  background: var(--desktop-highlight);
 }
 
 .desktop-local-chat-session-card-active {
-  border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 12%, transparent), rgba(255, 255, 255, 0.92));
+  border-color: color-mix(in srgb, var(--desktop-brand) 22%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 84%, var(--desktop-panel-strong));
   color: var(--desktop-text);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    0 12px 24px rgba(15, 23, 42, 0.06);
 }
 
 .desktop-local-chat-resizer {
@@ -1012,44 +1005,38 @@ defineExpose({
 }
 
 .desktop-local-chat-toolbar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.16));
+  background: var(--desktop-panel);
 }
 
 .desktop-local-chat-mode-strip {
-  border: 1px solid color-mix(in srgb, var(--desktop-border) 84%, transparent);
-  background: rgba(255, 255, 255, 0.54);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel-muted-bg);
 }
 
 .desktop-local-chat-messages {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 18%);
-}
-
-.desktop-local-chat-bubble {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
 }
 
 .desktop-local-chat-bubble-user {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 94%, white 6%), var(--desktop-brand));
+  background: color-mix(in srgb, var(--desktop-brand) 92%, black 8%);
   color: #fff;
-  box-shadow: 0 12px 24px color-mix(in srgb, var(--desktop-brand) 18%, transparent);
 }
 
 .desktop-local-chat-bubble-assistant {
-  border: 1px solid color-mix(in srgb, var(--desktop-border) 84%, transparent);
-  background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-muted-bg) 100%);
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel-muted-bg);
   color: var(--desktop-text);
 }
 
 .desktop-local-chat-bubble-system {
-  border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 8%, transparent), rgba(255, 255, 255, 0.74));
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 14%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 72%, var(--desktop-panel));
   color: var(--desktop-muted);
 }
 
 .desktop-local-chat-bubble-stream {
-  border: 1px solid color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 8%, transparent), rgba(255, 255, 255, 0.88));
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
   color: var(--desktop-text);
 }
 
@@ -1058,13 +1045,12 @@ defineExpose({
 }
 
 .desktop-local-chat-approval-strip {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), color-mix(in srgb, var(--desktop-brand) 4%, transparent));
+  background: var(--desktop-panel);
 }
 
 .desktop-local-chat-approval-card {
-  border-color: color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 249, 246, 0.9));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  border-color: color-mix(in srgb, var(--desktop-brand) 14%, var(--desktop-border));
+  background: var(--desktop-panel-muted-bg);
 }
 
 .desktop-local-chat-code-preview {
@@ -1078,21 +1064,21 @@ defineExpose({
 }
 
 .desktop-local-chat-activity {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--desktop-panel);
 }
 
 .desktop-local-chat-activity-card {
-  border-color: color-mix(in srgb, var(--desktop-border) 84%, transparent);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(246, 249, 246, 0.86));
+  border-color: var(--desktop-border);
+  background: var(--desktop-panel-muted-bg);
   color: var(--desktop-muted);
 }
 
 .desktop-local-chat-composer {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.16));
+  background: var(--desktop-panel);
 }
 
 :deep(.n-tabs-nav) {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 :deep(.n-tabs-tab) {
@@ -1100,6 +1086,6 @@ defineExpose({
 }
 
 :deep(.n-input textarea) {
-  line-height: 1.65;
+  line-height: 1.55;
 }
 </style>

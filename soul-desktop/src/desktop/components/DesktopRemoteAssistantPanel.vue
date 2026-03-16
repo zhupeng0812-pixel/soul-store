@@ -151,9 +151,9 @@ const context = useDesktopWorkspaceContext()
 const router = useRouter()
 const message = useMessage()
 const marked = new Marked()
-const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 196
-const MIN_COLLABORATE_SIDEBAR_WIDTH = 156
-const MIN_COLLABORATE_MAIN_WIDTH = 560
+const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 172
+const MIN_COLLABORATE_SIDEBAR_WIDTH = 136
+const MIN_COLLABORATE_MAIN_WIDTH = 520
 const REMOTE_TRACE_MESSAGE_PREFIX = 'remote-trace'
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
@@ -3104,7 +3104,7 @@ defineExpose({
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="desktop-remote-chat-toolbar flex items-center border-b border-[var(--desktop-border)] px-3.5 py-2.5">
+    <div class="desktop-remote-chat-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
           <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Tasks</span>
@@ -3170,7 +3170,7 @@ defineExpose({
 
     <div
       v-if="shareMode"
-      class="desktop-remote-chat-sharebar flex flex-wrap items-center justify-between gap-2 border-b border-[var(--desktop-border)] px-3.5 py-2"
+      class="desktop-remote-chat-sharebar flex flex-wrap items-center justify-between gap-2 border-b border-[var(--desktop-border)] px-2.5 py-1.5"
     >
       <span>已选择 {{ shareSelectionCount }} 条消息</span>
       <div class="flex items-center gap-2">
@@ -3186,7 +3186,7 @@ defineExpose({
       </div>
     </div>
 
-    <NAlert v-if="!cloudSession?.loggedIn" type="warning" class="m-4 mb-0">
+    <NAlert v-if="!cloudSession?.loggedIn" type="warning" class="m-2.5 mb-0">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <span>当前未登录云端账号，请先完成云端登录后再继续远程协作。</span>
         <NButton
@@ -3207,20 +3207,20 @@ defineExpose({
         class="desktop-remote-chat-sidebar flex shrink-0 flex-col"
         :style="{ width: `${collaborateSidebarWidth}px` }"
       >
-        <div class="desktop-remote-chat-sidebar-header flex items-center justify-between px-3 py-2.5">
+        <div class="desktop-remote-chat-sidebar-header flex items-center justify-between px-2.5 py-2">
           <div class="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--desktop-soft)]">任务</div>
         </div>
-        <div class="desktop-scrollbar desktop-remote-chat-sidebar-body flex-1 overflow-y-auto px-2 pb-2">
+        <div class="desktop-scrollbar desktop-remote-chat-sidebar-body flex-1 overflow-y-auto px-1.5 pb-1.5">
           <template v-for="item in sessionListItems" :key="item.key">
             <div
               v-if="item.type === 'divider'"
-              class="desktop-remote-chat-divider sticky top-0 z-10 mb-1.5 rounded-full px-2.5 py-1 text-center text-[10px] font-medium text-[var(--desktop-soft)] backdrop-blur"
+              class="desktop-remote-chat-divider sticky top-0 z-10 mb-1 rounded-full px-2 py-0.5 text-center text-[10px] font-medium text-[var(--desktop-soft)]"
             >
               {{ item.label }}
             </div>
             <div
               v-else
-              class="desktop-remote-chat-session-card mb-1.5 cursor-pointer rounded-[18px] border px-3 py-2 text-[13px] transition"
+              class="desktop-remote-chat-session-card mb-1 cursor-pointer rounded-[12px] border px-2.5 py-1.5 text-[12px] transition"
               :class="
                 item.session.sessionKey === currentSessionKey
                   ? 'desktop-remote-chat-session-card-active'
@@ -3263,7 +3263,7 @@ defineExpose({
                   删除任务
                 </NTooltip>
               </div>
-              <div class="mt-0.5 text-[11px] text-[var(--desktop-soft)]">
+              <div class="mt-0.5 text-[10px] text-[var(--desktop-soft)]">
                 {{ item.session.messageCount }} 条 · {{ formatTime(item.session.lastMessageAt) }}
                 <span v-if="item.session.totalTokens > 0" class="ml-1">
                   {{ formatRemoteChatSessionTokens(item.session.totalTokens) }}
@@ -3273,7 +3273,7 @@ defineExpose({
           </template>
           <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程任务" />
         </div>
-        <div class="desktop-remote-chat-sidebar-footer flex items-center gap-1.5 border-t border-[var(--desktop-border)] px-3 py-2">
+        <div class="desktop-remote-chat-sidebar-footer flex items-center gap-1.5 border-t border-[var(--desktop-border)] px-2.5 py-1.5">
           <NTooltip trigger="hover">
             <template #trigger>
               <NButton
@@ -3313,21 +3313,21 @@ defineExpose({
       </div>  
 
       <div
-        class="desktop-remote-chat-resizer group relative w-3 shrink-0 cursor-col-resize touch-none select-none"
+        class="desktop-remote-chat-resizer group relative w-2 shrink-0 cursor-col-resize touch-none select-none"
         role="separator"
         aria-orientation="vertical"
         tabindex="0"
         @pointerdown="startCollaborateResize"
         @dblclick="resetCollaborateSidebarWidth"
-        @keydown.left.prevent="nudgeCollaborateSidebarWidth(-16)"
-        @keydown.right.prevent="nudgeCollaborateSidebarWidth(16)"
+        @keydown.left.prevent="nudgeCollaborateSidebarWidth(-12)"
+        @keydown.right.prevent="nudgeCollaborateSidebarWidth(12)"
       >
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           ref="messageViewportRef"
-          class="desktop-scrollbar desktop-remote-chat-messages flex-1 overflow-y-auto px-3.5 py-3.5"
+          class="desktop-scrollbar desktop-remote-chat-messages flex-1 overflow-y-auto px-2.5 py-2.5"
           @scroll="handleMessageViewportScroll"
           @click="handleMessageViewportClick"
         >
@@ -3351,11 +3351,11 @@ defineExpose({
             <div
               v-for="item in chatMessages"
               :key="item.messageId"
-               class="mb-3"
+               class="mb-2"
               :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="desktop-remote-chat-bubble relative max-w-[92%] rounded-[18px] px-3 py-2.5 text-[13px] sm:max-w-[82%]"
+                class="desktop-remote-chat-bubble relative max-w-[94%] rounded-[14px] px-3 py-2 text-[12px] sm:max-w-[84%]"
                 :class="
                   item.role === 'user'
                     ? item.status === 'failed'
@@ -3373,7 +3373,7 @@ defineExpose({
                 <button
                   v-if="shareMode"
                   type="button"
-                  class="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold"
+                  class="absolute right-2.5 top-2.5 flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold"
                   :class="
                     isMessageSelected(item.messageId)
                       ? 'border-[var(--desktop-brand)] bg-[var(--desktop-brand)] text-white'
@@ -3393,13 +3393,13 @@ defineExpose({
                 />
                 <div
                   v-if="item.attachments?.length"
-                  class="mt-2.5 flex flex-col gap-1.5"
+                  class="mt-1.5 flex flex-col gap-1"
                 >
                   <button
                     v-for="attachment in item.attachments"
                     :key="`${item.messageId}:${attachment.path}`"
                     type="button"
-                    class="rounded-xl border border-current/10 px-2.5 py-1.5 text-left text-[11px] opacity-90 transition hover:opacity-100"
+                    class="rounded-[10px] border border-current/10 px-2.5 py-1.5 text-left text-[11px] opacity-90 transition hover:opacity-100"
                     @click="shareMode ? toggleMessageSelection(item.messageId) : void handleAttachmentClick(attachment)"
                   >
                     <div class="flex items-center justify-between gap-3">
@@ -3415,10 +3415,10 @@ defineExpose({
                         {{ inferAttachmentPreviewKind(attachment) === 'pdf' ? 'PDF' : inferAttachmentPreviewKind(attachment) === 'image' ? '图片' : '文件' }}
                       </NTag>
                     </div>
-                    <div class="mt-2 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
+                    <div class="mt-1.5 opacity-60">{{ getAttachmentActionLabel(attachment) }}</div>
                   </button>
                 </div>
-                <div class="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <div class="mt-1 flex items-center justify-between gap-2 text-[10px]">
                   <div class="opacity-60">{{ formatTime(item.createdAt) }}</div>
                   <div v-if="!shareMode" class="inline-flex items-center gap-1.5">
                     <NTooltip trigger="hover">
@@ -3459,7 +3459,7 @@ defineExpose({
                     </NTooltip>
                   </div>
                 </div>
-                <div v-if="item.status === 'failed' && !shareMode" class="mt-1.5 flex items-center gap-2 text-[11px]">
+                <div v-if="item.status === 'failed' && !shareMode" class="mt-1 flex items-center gap-2 text-[11px]">
                   <span class="text-rose-600">发送失败</span>
                   <NButton size="tiny" type="error" ghost @click="retryFailedMessage(item.messageId)">
                     重试
@@ -3468,7 +3468,7 @@ defineExpose({
               </div>
             </div>
             <div v-if="liveRemoteReply" class="mb-4">
-              <div class="desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-[92%] rounded-[18px] px-3 py-2.5 text-[13px] text-[var(--desktop-text)] sm:max-w-[82%]">
+              <div class="desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-[94%] rounded-[14px] px-3 py-2 text-[12px] text-[var(--desktop-text)] sm:max-w-[84%]">
                 <div class="prose prose-sm max-w-none" v-html="renderMarkdown(liveRemoteReply)" />
               </div>
             </div>
@@ -3477,7 +3477,7 @@ defineExpose({
         </div>
 
         <div
-          class="desktop-remote-chat-composer relative border-t border-[var(--desktop-border)] px-3.5 py-3"
+          class="desktop-remote-chat-composer relative border-t border-[var(--desktop-border)] px-2.5 py-2"
           @dragenter="handleComposerDragEnter"
           @dragover="handleComposerDragOver"
           @dragleave="handleComposerDragLeave"
@@ -3485,21 +3485,21 @@ defineExpose({
         >
           <div
             v-if="dropzoneActive"
-            class="desktop-remote-chat-dropzone pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-[24px] border-2 border-dashed text-sm font-medium text-[var(--desktop-text)] backdrop-blur-sm"
+            class="desktop-remote-chat-dropzone pointer-events-none absolute inset-2.5 z-20 flex items-center justify-center rounded-[14px] border-2 border-dashed text-sm font-medium text-[var(--desktop-text)]"
           >
             拖动到这里即可上传本地文件
           </div>
-          <NAlert v-if="remoteModelError" type="warning" class="mb-3">
+          <NAlert v-if="remoteModelError" type="warning" class="mb-2">
             {{ remoteModelError }}
           </NAlert>
           <NAlert
             v-else-if="cloudSession?.loggedIn && !loadingModels && !remoteInstanceModels.length"
             type="warning"
-            class="mb-3"
+            class="mb-2"
           >
             这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
           </NAlert>
-          <div v-if="pendingAttachments.length" class="mb-2.5 flex flex-wrap gap-1.5">
+          <div v-if="pendingAttachments.length" class="mb-2 flex flex-wrap gap-1">
             <NTag
               v-for="attachment in pendingAttachments"
               :key="attachment.path"
@@ -3512,9 +3512,9 @@ defineExpose({
           <div ref="composerFieldRef" class="relative" @paste.capture="handleComposerPaste">
             <div
               v-if="slashOpen"
-              class="desktop-remote-chat-popover absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] backdrop-blur"
+              class="desktop-remote-chat-popover absolute bottom-[calc(100%+8px)] left-0 right-0 z-20 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]"
             >
-              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
+              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-2.5 py-1.5">
                 <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
                   Task Commands
                 </div>
@@ -3526,13 +3526,13 @@ defineExpose({
               <div
                 v-if="slashSuggestions.length"
                 ref="slashListRef"
-                class="desktop-scrollbar max-h-64 overflow-y-auto p-2"
+                class="desktop-scrollbar max-h-64 overflow-y-auto p-1.5"
               >
                 <button
                   v-for="(suggestion, index) in slashSuggestions"
                   :key="suggestion.key"
                   type="button"
-                  class="desktop-remote-chat-popover-option flex w-full items-start gap-3 rounded-2xl px-3 py-2 text-left transition"
+                  class="desktop-remote-chat-popover-option flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left transition"
                   :class="
                     index === slashHighlightedIndex
                       ? 'desktop-remote-chat-popover-option-active'
@@ -3548,14 +3548,14 @@ defineExpose({
                 >
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-2">
-                      <div class="truncate text-sm font-medium">
+                      <div class="truncate text-[12px] font-medium">
                         {{ suggestion.label }}
                       </div>
                       <NTag v-if="suggestion.badge" size="small" :bordered="false" type="info">
                         {{ suggestion.badge }}
                       </NTag>
                     </div>
-                    <div class="mt-1 text-xs text-[var(--desktop-soft)]">
+                    <div class="mt-0.5 text-[11px] text-[var(--desktop-soft)]">
                       {{ suggestion.description }}
                     </div>
                   </div>
@@ -3571,38 +3571,38 @@ defineExpose({
                 没有匹配的 slash 命令，可以继续直接输入完整命令。
               </div>
 
-              <div class="border-t border-[var(--desktop-border)] px-3 py-2 text-[11px] text-[var(--desktop-soft)]">
+              <div class="border-t border-[var(--desktop-border)] px-2.5 py-1.5 text-[11px] text-[var(--desktop-soft)]">
                 命令会直接发送到当前远程实例。上下键选择，Enter 或 Tab 插入，右方向键可展开模型命令。
               </div>
             </div>
 
             <div
               v-if="hashOpen"
-              class="desktop-remote-chat-popover absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] backdrop-blur"
+              class="desktop-remote-chat-popover absolute bottom-[calc(100%+8px)] left-0 right-0 z-20 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]"
             >
-              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
+              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-2.5 py-1.5">
                 <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
                   Open Workspace File
                 </div>
                 <div class="text-xs text-[var(--desktop-soft)]">{{ hashDirectoryLabel }}</div>
               </div>
 
-              <div v-if="hashLoading" class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+              <div v-if="hashLoading" class="px-2.5 py-2.5 text-sm text-[var(--desktop-muted)]">
                 正在加载可编辑文件...
               </div>
-              <div v-else-if="hashError" class="px-3 py-3 text-sm text-rose-600">
+              <div v-else-if="hashError" class="px-2.5 py-2.5 text-sm text-rose-600">
                 {{ hashError }}
               </div>
               <div
                 v-else-if="hashSuggestions.length"
                 ref="hashListRef"
-                class="desktop-scrollbar max-h-64 overflow-y-auto p-2"
+                class="desktop-scrollbar max-h-64 overflow-y-auto p-1.5"
               >
                 <button
                   v-for="(suggestion, index) in hashSuggestions"
                   :key="suggestion.key"
                   type="button"
-                  class="desktop-remote-chat-popover-option flex w-full items-start gap-3 rounded-2xl px-3 py-2 text-left transition"
+                  class="desktop-remote-chat-popover-option flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left transition"
                   :class="
                     index === hashHighlightedIndex
                       ? 'desktop-remote-chat-popover-option-active'
@@ -3624,51 +3624,51 @@ defineExpose({
                     {{ suggestion.isDir ? '目录' : '编辑' }}
                   </div>
                   <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm font-medium">
+                    <div class="truncate text-[12px] font-medium">
                       {{ suggestion.isDir ? `${suggestion.name}/` : suggestion.name }}
                     </div>
-                    <div class="truncate text-xs text-[var(--desktop-soft)]">
+                    <div class="truncate text-[11px] text-[var(--desktop-soft)]">
                       {{ suggestion.path }}
                     </div>
                   </div>
                 </button>
               </div>
-              <div v-else class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+              <div v-else class="px-2.5 py-2.5 text-sm text-[var(--desktop-muted)]">
                 当前目录下没有匹配项
               </div>
 
-              <div class="border-t border-[var(--desktop-border)] px-3 py-2 text-[11px] text-[var(--desktop-soft)]">
+              <div class="border-t border-[var(--desktop-border)] px-2.5 py-1.5 text-[11px] text-[var(--desktop-soft)]">
                 输入 # 或 #{} 打开文件。上下键选择，Enter 或 Tab 打开，目录支持右键继续展开下一级
               </div>
             </div>
 
             <div
               v-if="mentionOpen"
-              class="desktop-remote-chat-popover absolute bottom-[calc(100%+10px)] left-0 right-0 z-20 overflow-hidden rounded-[20px] border border-[var(--desktop-border)] backdrop-blur"
+              class="desktop-remote-chat-popover absolute bottom-[calc(100%+8px)] left-0 right-0 z-20 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]"
             >
-              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-3 py-2">
+              <div class="flex items-center justify-between border-b border-[var(--desktop-border)] px-2.5 py-1.5">
                 <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
                   Workspace Files
                 </div>
                 <div class="text-xs text-[var(--desktop-soft)]">{{ mentionDirectoryLabel }}</div>
               </div>
 
-              <div v-if="mentionLoading" class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+              <div v-if="mentionLoading" class="px-2.5 py-2.5 text-sm text-[var(--desktop-muted)]">
                 正在加载文件建议...
               </div>
-              <div v-else-if="mentionError" class="px-3 py-3 text-sm text-rose-600">
+              <div v-else-if="mentionError" class="px-2.5 py-2.5 text-sm text-rose-600">
                 {{ mentionError }}
               </div>
               <div
                 v-else-if="mentionSuggestions.length"
                 ref="mentionListRef"
-                class="desktop-scrollbar max-h-64 overflow-y-auto p-2"
+                class="desktop-scrollbar max-h-64 overflow-y-auto p-1.5"
               >
                 <button
                   v-for="(suggestion, index) in mentionSuggestions"
                   :key="suggestion.key"
                   type="button"
-                  class="desktop-remote-chat-popover-option flex w-full items-start gap-3 rounded-2xl px-3 py-2 text-left transition"
+                  class="desktop-remote-chat-popover-option flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left transition"
                   :class="
                     index === mentionHighlightedIndex
                       ? 'desktop-remote-chat-popover-option-active'
@@ -3690,20 +3690,20 @@ defineExpose({
                     {{ suggestion.isDir ? '目录' : '文件' }}
                   </div>
                   <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm font-medium">
+                    <div class="truncate text-[12px] font-medium">
                       {{ suggestion.isDir ? `${suggestion.name}/` : suggestion.name }}
                     </div>
-                    <div class="truncate text-xs text-[var(--desktop-soft)]">
+                    <div class="truncate text-[11px] text-[var(--desktop-soft)]">
                       {{ suggestion.path }}
                     </div>
                   </div>
                 </button>
               </div>
-              <div v-else class="px-3 py-3 text-sm text-[var(--desktop-muted)]">
+              <div v-else class="px-2.5 py-2.5 text-sm text-[var(--desktop-muted)]">
                 当前目录下没有匹配项
               </div>
 
-              <div class="border-t border-[var(--desktop-border)] px-3 py-2 text-[11px] text-[var(--desktop-soft)]">
+              <div class="border-t border-[var(--desktop-border)] px-2.5 py-1.5 text-[11px] text-[var(--desktop-soft)]">
                 上下键选择，Enter 或 Tab 插入，目录支持右键继续展开下一级
               </div>
             </div>
@@ -3720,7 +3720,7 @@ defineExpose({
               @focus="handleComposerCursorChange"
             />
           </div>
-          <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
             <NTooltip trigger="hover">
               <template #trigger>
                 <NButton
@@ -3749,7 +3749,7 @@ defineExpose({
               <template #trigger>
                 <button
                   type="button"
-                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex min-w-0 max-w-[168px] items-center px-2.5 py-1 text-[12px] font-medium transition"
+                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex min-w-0 max-w-[152px] items-center px-2.5 py-1 text-[12px] font-medium transition"
                   :disabled="!cloudSession?.loggedIn"
                   :aria-expanded="modelPickerVisible"
                   aria-haspopup="dialog"
@@ -3763,20 +3763,20 @@ defineExpose({
               <div class="desktop-panel desktop-remote-chat-model-popover">
                 <div
                   v-if="loadingModels"
-                  class="desktop-remote-chat-model-empty flex items-center justify-center gap-2 rounded-[14px] px-3 py-4 text-sm text-[var(--desktop-soft)]"
+                  class="desktop-remote-chat-model-empty flex items-center justify-center gap-2 rounded-[10px] px-2.5 py-3 text-sm text-[var(--desktop-soft)]"
                 >
                   <NSpin size="small" />
                   <span>正在加载模型列表...</span>
                 </div>
                 <div
                   v-else-if="remoteModelError"
-                  class="desktop-remote-chat-model-empty rounded-[14px] px-3 py-3 text-sm text-amber-700"
+                  class="desktop-remote-chat-model-empty rounded-[10px] px-2.5 py-2.5 text-sm text-amber-700"
                 >
                   {{ remoteModelError }}
                 </div>
                 <div
                   v-else-if="!sortedRemoteInstanceModels.length"
-                  class="desktop-remote-chat-model-empty rounded-[14px] px-3 py-3 text-sm text-[var(--desktop-soft)]"
+                  class="desktop-remote-chat-model-empty rounded-[10px] px-2.5 py-2.5 text-sm text-[var(--desktop-soft)]"
                 >
                   当前实例还没有绑定模型，将回退到服务端默认模型。
                 </div>
@@ -3785,7 +3785,7 @@ defineExpose({
                     v-for="model in sortedRemoteInstanceModels"
                     :key="model.id"
                     type="button"
-                    class="desktop-remote-chat-model-option flex w-full items-center justify-between gap-2 rounded-[12px] border px-2.5 py-2 text-left transition"
+                    class="desktop-remote-chat-model-option flex w-full items-center justify-between gap-2 rounded-[10px] border px-2.5 py-1.5 text-left transition"
                     :class="
                       getRemoteModelBadgeLabel(model)?.includes('当前')
                         ? 'desktop-remote-chat-model-option-active'
@@ -3793,7 +3793,7 @@ defineExpose({
                     "
                     @click="selectRemoteModel(model.fullName)"
                   >
-                    <span class="truncate text-[13px] font-medium text-[var(--desktop-text)]">
+                    <span class="truncate text-[12px] font-medium text-[var(--desktop-text)]">
                       {{ getRemoteModelDisplayName(model) }}
                     </span>
                     <span
@@ -3806,7 +3806,7 @@ defineExpose({
                 </div>
               </div>
             </NPopover>
-            <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
+            <div v-if="composerStatusText" class="min-w-[140px] flex-1 text-xs text-[var(--desktop-soft)]">
               {{ composerStatusText }}
             </div>
             <div v-else class="flex-1" />
@@ -3916,36 +3916,27 @@ defineExpose({
 <style scoped>
 
 .desktop-remote-chat-toolbar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.18));
+  background: var(--desktop-panel);
 }
 
 .desktop-remote-chat-sharebar {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--desktop-brand-soft) 92%, white 8%),
-    rgba(255, 255, 255, 0.58)
-  );
+  background: color-mix(in srgb, var(--desktop-brand-soft) 72%, var(--desktop-panel));
   color: var(--desktop-brand-strong);
 }
 
 .desktop-remote-chat-sidebar {
   border-right: 1px solid color-mix(in srgb, var(--desktop-border) 88%, transparent);
-  background: linear-gradient(180deg, rgba(249, 251, 249, 0.92), rgba(242, 246, 242, 0.82));
+  background: var(--desktop-panel-muted-bg);
 }
 
 .desktop-remote-chat-sidebar-header,
 .desktop-remote-chat-sidebar-footer {
-  background: rgba(255, 255, 255, 0.28);
+  background: color-mix(in srgb, var(--desktop-panel) 90%, transparent);
 }
 
 .desktop-remote-chat-divider {
-  border: 1px solid color-mix(in srgb, var(--desktop-border) 74%, transparent);
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
-}
-
-.desktop-remote-chat-session-card {
-  backdrop-filter: blur(12px);
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel);
 }
 
 .desktop-remote-chat-session-card-idle {
@@ -3955,21 +3946,18 @@ defineExpose({
 }
 
 .desktop-remote-chat-session-card-idle:hover {
-  border-color: color-mix(in srgb, var(--desktop-border) 86%, transparent);
-  background: rgba(255, 255, 255, 0.7);
+  border-color: var(--desktop-border);
+  background: var(--desktop-highlight);
 }
 
 .desktop-remote-chat-session-card-active {
-  border-color: color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.1), rgba(255, 255, 255, 0.92));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.44),
-    0 12px 24px rgba(15, 23, 42, 0.06);
+  border-color: color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 82%, var(--desktop-panel-strong));
 }
 
 .desktop-remote-chat-rename-input {
   border-color: color-mix(in srgb, var(--desktop-border-strong) 92%, transparent);
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--desktop-panel);
 }
 
 .desktop-remote-chat-delete-button:hover {
@@ -3985,28 +3973,23 @@ defineExpose({
 }
 
 .desktop-remote-chat-messages {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 18%);
-}
-
-.desktop-remote-chat-bubble {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
 }
 
 .desktop-remote-chat-bubble-user {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 94%, white 6%), var(--desktop-brand));
+  background: color-mix(in srgb, var(--desktop-brand) 92%, black 8%);
   color: #fff;
-  box-shadow: 0 12px 24px rgba(24, 155, 87, 0.18);
 }
 
 .desktop-remote-chat-bubble-assistant {
-  border: 1px solid color-mix(in srgb, var(--desktop-border) 84%, transparent);
-  background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-muted-bg) 100%);
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel-muted-bg);
   color: var(--desktop-text);
 }
 
 .desktop-remote-chat-bubble-system {
-  border: 1px dashed color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.05), rgba(255, 255, 255, 0.82));
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
   color: var(--desktop-text);
 }
 
@@ -4017,12 +4000,12 @@ defineExpose({
 }
 
 .desktop-remote-chat-bubble-stream {
-  border: 1px solid color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.08), rgba(255, 255, 255, 0.88));
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
 }
 
 .desktop-remote-chat-composer {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.16));
+  background: var(--desktop-panel);
 }
 
 .desktop-remote-chat-model-trigger {
@@ -4051,7 +4034,7 @@ defineExpose({
 
 .desktop-remote-chat-model-popover {
   width: min(280px, calc(100vw - 48px));
-  padding: 6px;
+  padding: 4px;
   box-shadow: var(--desktop-shadow-strong);
 }
 
@@ -4061,8 +4044,7 @@ defineExpose({
 }
 
 .desktop-remote-chat-model-option {
-  min-height: 38px;
-  backdrop-filter: blur(12px);
+  min-height: 34px;
 }
 
 .desktop-remote-chat-model-option-idle {
@@ -4078,7 +4060,6 @@ defineExpose({
 .desktop-remote-chat-model-option-active {
   border-color: var(--desktop-chip-hover-border);
   background: color-mix(in srgb, var(--desktop-brand-soft) 78%, var(--desktop-panel-strong));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .desktop-remote-chat-model-current {
@@ -4094,21 +4075,21 @@ defineExpose({
 }
 
 .desktop-remote-chat-dropzone {
-  border-color: rgba(24, 155, 87, 0.42);
-  background: rgba(24, 155, 87, 0.12);
+  border-color: color-mix(in srgb, var(--desktop-brand) 32%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 72%, var(--desktop-panel));
 }
 
 .desktop-remote-chat-popover {
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--desktop-panel-strong);
   box-shadow: var(--desktop-shadow-strong);
 }
 
 .desktop-remote-chat-popover-option:hover {
-  background: rgba(24, 155, 87, 0.08);
+  background: var(--desktop-highlight);
 }
 
 .desktop-remote-chat-popover-option-active {
-  background: rgba(24, 155, 87, 0.12);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 68%, var(--desktop-panel));
 }
 
 .desktop-remote-chat-badge-dir {
@@ -4128,7 +4109,6 @@ defineExpose({
 
 .desktop-remote-chat-preview-pdf {
   background: var(--desktop-panel-strong);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .desktop-collab-preview-shell {

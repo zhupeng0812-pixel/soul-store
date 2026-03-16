@@ -381,12 +381,12 @@ onMounted(() => {
 
 <template>
   <div class="desktop-page">
-    <section class="desktop-panel-strong shrink-0 px-5 py-4">
-      <div class="flex flex-wrap items-start justify-between gap-4">
+    <section class="desktop-panel-strong cron-shell shrink-0 px-4 py-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div class="desktop-kicker">Cron</div>
           <div class="mt-1 desktop-section-title">定时任务面板</div>
-          <div class="desktop-section-copy mt-1.5 max-w-2xl">
+          <div class="desktop-section-copy mt-1 max-w-2xl">
             查看 OpenClaw 创建的定时任务、最近运行结果，并直接执行暂停、启用、编辑、删除和立即运行。
           </div>
         </div>
@@ -401,16 +401,16 @@ onMounted(() => {
       </div>
     </section>
 
-    <NAlert v-if="!cloudSession?.loggedIn" type="warning" :show-icon="false" class="rounded-2xl">
+    <NAlert v-if="!cloudSession?.loggedIn" type="warning" :show-icon="false" class="rounded-xl">
       需要先在设置页登录云端账号，才能查看远程 OpenClaw 实例的 Cron 任务。
     </NAlert>
 
-    <NAlert v-else-if="errorMessage" type="error" :show-icon="false" class="rounded-2xl">
+    <NAlert v-else-if="errorMessage" type="error" :show-icon="false" class="rounded-xl">
       {{ errorMessage }}
     </NAlert>
 
-    <section class="desktop-panel-strong shrink-0 p-4">
-      <div class="grid gap-3 md:grid-cols-[minmax(280px,1.4fr)_minmax(180px,0.7fr)_minmax(180px,0.7fr)_auto]">
+    <section class="desktop-panel-strong shrink-0 p-3">
+      <div class="cron-filter-grid">
         <div>
           <div class="mb-1 text-xs font-medium text-[var(--desktop-soft)]">实例</div>
           <NSelect
@@ -463,57 +463,57 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,0.9fr)]">
+    <section class="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.72fr)_minmax(300px,0.88fr)]">
       <div class="desktop-panel-strong min-h-0 overflow-hidden p-0">
-        <NTabs v-model:value="activeTab" type="line" animated size="small" class="h-full px-4 pt-3">
+        <NTabs v-model:value="activeTab" type="line" animated size="small" class="h-full px-3 pt-2.5">
           <NTabPane name="jobs" tab="定时任务">
             <NSpin :show="loading || refreshing">
-              <div v-if="!selectedInstanceId" class="p-6">
+              <div v-if="!selectedInstanceId" class="p-4">
                 <NEmpty description="先选择一个远程实例" />
               </div>
-              <div v-else-if="!filteredJobs.length" class="p-6">
+              <div v-else-if="!filteredJobs.length" class="p-4">
                 <NEmpty description="当前实例还没有定时任务" />
               </div>
               <div v-else class="overflow-auto">
-                <table class="min-w-full border-separate border-spacing-0 text-sm">
+                <table class="cron-table min-w-full border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr class="text-left text-[11px] uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                      <th class="px-4 py-3 font-medium">任务</th>
-                      <th class="px-4 py-3 font-medium">Schedule</th>
-                      <th class="px-4 py-3 font-medium">Next Run</th>
-                      <th class="px-4 py-3 font-medium">最近结果</th>
-                      <th class="px-4 py-3 font-medium">来源</th>
-                      <th class="px-4 py-3 font-medium text-right">操作</th>
+                      <th class="px-3 py-2 font-medium">任务</th>
+                      <th class="px-3 py-2 font-medium">Schedule</th>
+                      <th class="px-3 py-2 font-medium">Next Run</th>
+                      <th class="px-3 py-2 font-medium">最近结果</th>
+                      <th class="px-3 py-2 font-medium">来源</th>
+                      <th class="px-3 py-2 font-medium text-right">操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr
                       v-for="job in filteredJobs"
                       :key="job.id"
-                      class="border-t border-black/5 transition hover:bg-black/[0.025]"
+                      class="cron-table-row"
                       :class="selectedJob?.id === job.id ? 'bg-[var(--desktop-brand-soft)]/60' : ''"
                       @click="selectJob(job.id)"
                     >
-                      <td class="px-4 py-3 align-top">
+                      <td class="px-3 py-2.5 align-top">
                         <div class="font-medium text-stone-900">{{ job.name }}</div>
                         <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ job.description || job.id }}</div>
-                        <div class="mt-2 flex flex-wrap gap-2">
+                        <div class="mt-1.5 flex flex-wrap gap-1.5">
                           <NTag size="small" :type="jobStateType(job)" :bordered="false">{{ jobStateLabel(job) }}</NTag>
                           <NTag v-if="job.timezone" size="small" :bordered="false">{{ job.timezone }}</NTag>
                         </div>
                       </td>
-                      <td class="px-4 py-3 align-top text-[13px] text-[var(--desktop-muted)]">{{ formatSchedule(job) }}</td>
-                      <td class="px-4 py-3 align-top text-[13px] text-[var(--desktop-muted)]">{{ formatTime(job.nextRunAt) }}</td>
-                      <td class="px-4 py-3 align-top">
+                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatSchedule(job) }}</td>
+                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatTime(job.nextRunAt) }}</td>
+                      <td class="px-3 py-2.5 align-top">
                         <div class="text-[13px] text-stone-900">{{ job.lastRunStatus || '—' }}</div>
                         <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ formatTime(job.lastRunAt) }}</div>
                         <div v-if="job.lastRunError" class="mt-1 max-w-[220px] truncate text-xs text-rose-700">{{ job.lastRunError }}</div>
                       </td>
-                      <td class="px-4 py-3 align-top text-[13px] text-[var(--desktop-muted)]">
+                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">
                         <div>{{ job.sourceSessionKey || job.sourceSessionId || '—' }}</div>
                         <div v-if="job.agentId" class="mt-1 text-xs">{{ job.agentId }}</div>
                       </td>
-                      <td class="px-4 py-3 align-top">
+                      <td class="px-3 py-2.5 align-top">
                         <div class="flex justify-end gap-2">
                           <NButton size="tiny" tertiary @click.stop="runJob(job)" :loading="runningJobId === job.id">立即运行</NButton>
                           <NButton size="tiny" tertiary @click.stop="toggleJob(job)">{{ job.enabled === false ? '启用' : '暂停' }}</NButton>
@@ -529,33 +529,33 @@ onMounted(() => {
 
           <NTabPane name="runs" tab="运行记录">
             <NSpin :show="loadingRuns || loading">
-              <div v-if="!selectedInstanceId" class="p-6">
+              <div v-if="!selectedInstanceId" class="p-4">
                 <NEmpty description="先选择一个远程实例" />
               </div>
-              <div v-else-if="!filteredRuns.length" class="p-6">
+              <div v-else-if="!filteredRuns.length" class="p-4">
                 <NEmpty description="当前实例还没有运行记录" />
               </div>
               <div v-else class="overflow-auto">
-                <table class="min-w-full border-separate border-spacing-0 text-sm">
+                <table class="cron-table min-w-full border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr class="text-left text-[11px] uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                      <th class="px-4 py-3 font-medium">任务</th>
-                      <th class="px-4 py-3 font-medium">触发时间</th>
-                      <th class="px-4 py-3 font-medium">状态</th>
-                      <th class="px-4 py-3 font-medium">耗时</th>
-                      <th class="px-4 py-3 font-medium">错误</th>
+                      <th class="px-3 py-2 font-medium">任务</th>
+                      <th class="px-3 py-2 font-medium">触发时间</th>
+                      <th class="px-3 py-2 font-medium">状态</th>
+                      <th class="px-3 py-2 font-medium">耗时</th>
+                      <th class="px-3 py-2 font-medium">错误</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="run in filteredRuns" :key="run.id" class="border-t border-black/5">
-                      <td class="px-4 py-3 align-top">
+                    <tr v-for="run in filteredRuns" :key="run.id" class="cron-table-row">
+                      <td class="px-3 py-2.5 align-top">
                         <div class="font-medium text-stone-900">{{ run.jobName || run.jobId || run.id }}</div>
                         <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ run.jobId || '—' }}</div>
                       </td>
-                      <td class="px-4 py-3 align-top text-[13px] text-[var(--desktop-muted)]">{{ formatTime(run.triggeredAt || run.startedAt) }}</td>
-                      <td class="px-4 py-3 align-top"><NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag></td>
-                      <td class="px-4 py-3 align-top text-[13px] text-[var(--desktop-muted)]">{{ formatDuration(run.durationMs) }}</td>
-                      <td class="px-4 py-3 align-top text-[13px] text-rose-700">{{ run.errorMessage || '—' }}</td>
+                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatTime(run.triggeredAt || run.startedAt) }}</td>
+                      <td class="px-3 py-2.5 align-top"><NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag></td>
+                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatDuration(run.durationMs) }}</td>
+                      <td class="px-3 py-2.5 align-top text-[12px] text-rose-700">{{ run.errorMessage || '—' }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -565,7 +565,7 @@ onMounted(() => {
         </NTabs>
       </div>
 
-      <aside class="desktop-panel-strong flex min-h-0 flex-col overflow-hidden p-4">
+      <aside class="desktop-panel-strong flex min-h-0 flex-col overflow-hidden p-3">
         <div class="flex shrink-0 items-start justify-between gap-3">
           <div>
             <div class="desktop-kicker">Detail</div>
@@ -575,14 +575,14 @@ onMounted(() => {
         </div>
 
         <div class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-          <div v-if="!selectedJob" class="mt-6">
+          <div v-if="!selectedJob" class="mt-4">
             <NEmpty description="从左侧选择一个任务查看详情" />
           </div>
 
-          <div v-else class="mt-4 space-y-4">
+          <div v-else class="mt-3 space-y-3">
             <NSpin :show="loadingJobDetail || savingJob">
-              <div class="space-y-4">
-                <div class="rounded-2xl bg-black/[0.025] p-3">
+              <div class="space-y-3">
+                <div class="cron-detail-card">
                   <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="min-w-0">
                       <div class="text-sm font-semibold text-stone-900">{{ selectedJob.name }}</div>
@@ -590,16 +590,16 @@ onMounted(() => {
                     </div>
                     <NTag size="small" :type="jobStateType(selectedJob)" :bordered="false">{{ jobStateLabel(selectedJob) }}</NTag>
                   </div>
-                  <div class="mt-3 grid gap-2 sm:grid-cols-3">
-                    <div class="rounded-xl bg-white/80 px-3 py-2">
+                  <div class="mt-2 grid gap-2 sm:grid-cols-3">
+                    <div class="cron-detail-metric">
                       <div class="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--desktop-soft)]">调度</div>
                       <div class="mt-1 text-xs text-stone-900">{{ formatSchedule(selectedJob) }}</div>
                     </div>
-                    <div class="rounded-xl bg-white/80 px-3 py-2">
+                    <div class="cron-detail-metric">
                       <div class="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--desktop-soft)]">下一次运行</div>
                       <div class="mt-1 text-xs text-stone-900">{{ formatTime(selectedJob.nextRunAt) }}</div>
                     </div>
-                    <div class="rounded-xl bg-white/80 px-3 py-2">
+                    <div class="cron-detail-metric">
                       <div class="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--desktop-soft)]">最近结果</div>
                       <div class="mt-1 text-xs text-stone-900">{{ selectedJob.lastRunStatus || '—' }}</div>
                       <div v-if="selectedJob.lastRunAt" class="mt-1 text-[11px] text-[var(--desktop-muted)]">{{ formatTime(selectedJob.lastRunAt) }}</div>
@@ -612,7 +612,7 @@ onMounted(() => {
                     名称
                     <NInput v-model:value="editor.name" class="mt-1" />
                   </label>
-                  <div v-if="selectedJob.description" class="rounded-2xl bg-black/[0.025] px-3 py-2">
+                  <div v-if="selectedJob.description" class="cron-detail-card px-3 py-2">
                     <div class="text-xs font-medium text-[var(--desktop-soft)]">任务说明</div>
                     <div class="mt-1 text-sm leading-6 text-stone-700">{{ selectedJob.description }}</div>
                   </div>
@@ -646,11 +646,11 @@ onMounted(() => {
                   <NButton size="small" tertiary @click="toggleJob(selectedJob)">{{ selectedJob.enabled === false ? '启用任务' : '暂停任务' }}</NButton>
                 </div>
 
-                <div class="rounded-2xl border border-black/5 p-3">
+                <div class="cron-detail-card">
                   <div class="text-sm font-semibold text-stone-900">最近运行</div>
                   <div v-if="!selectedJobRuns.length" class="mt-3 text-xs text-[var(--desktop-muted)]">暂无运行记录</div>
                   <div v-else class="mt-3 space-y-2">
-                    <div v-for="run in selectedJobRuns" :key="run.id" class="rounded-xl bg-black/[0.025] px-3 py-2">
+                    <div v-for="run in selectedJobRuns" :key="run.id" class="cron-detail-metric">
                       <div class="flex items-center justify-between gap-3">
                         <div class="text-xs font-medium text-stone-900">{{ formatTime(run.triggeredAt || run.startedAt) }}</div>
                         <NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag>
@@ -678,3 +678,57 @@ onMounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.cron-shell {
+  background: var(--desktop-panel);
+}
+
+.cron-filter-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(280px, 1.35fr) minmax(180px, 0.72fr) minmax(180px, 0.72fr) auto;
+}
+
+.cron-table th {
+  position: sticky;
+  top: 0;
+  background: var(--desktop-panel);
+  z-index: 1;
+}
+
+.cron-table-row {
+  border-top: 1px solid color-mix(in srgb, var(--desktop-border) 82%, transparent);
+  transition: background 0.18s ease;
+}
+
+.cron-table-row:hover {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 48%, transparent);
+}
+
+.cron-detail-card {
+  border: 1px solid var(--desktop-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--desktop-panel-muted-bg);
+}
+
+.cron-detail-metric {
+  border: 1px solid var(--desktop-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--desktop-panel);
+}
+
+@media (max-width: 1100px) {
+  .cron-filter-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .cron-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

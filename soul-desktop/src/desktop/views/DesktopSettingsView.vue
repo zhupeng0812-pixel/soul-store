@@ -617,14 +617,14 @@ onMounted(() => {
 
 <template>
   <div v-if="settings" class="desktop-page h-full overflow-hidden">
-    <div class="grid min-h-0 flex-1 gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
-      <aside class="desktop-panel-strong settings-nav flex min-h-0 flex-col p-4">
-        <div class="mb-4">
+    <div class="grid min-h-0 flex-1 gap-3 xl:grid-cols-[240px_minmax(0,1fr)]">
+      <aside class="desktop-panel-strong settings-nav flex min-h-0 flex-col p-3">
+        <div class="mb-3">
           <div class="desktop-kicker">Settings Workbench</div>
-          <div class="mt-2 text-[22px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
+          <div class="mt-1.5 text-[18px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
             设置工作台
           </div>
-          <div class="desktop-section-copy mt-2">
+          <div class="desktop-section-copy mt-1.5">
             把账号、工作区、Runtime 和诊断信息收口到统一的桌面面板中。
           </div>
         </div>
@@ -638,14 +638,14 @@ onMounted(() => {
             :class="activeSettingsSection === section.id ? 'settings-nav-item-active' : 'settings-nav-item-idle'"
             @click="activeSettingsSection = section.id"
           >
-            <div class="flex items-start justify-between gap-3">
+            <div class="settings-nav-item-head">
               <div class="min-w-0">
                 <div class="settings-nav-eyebrow">{{ section.eyebrow }}</div>
                 <div class="mt-1 truncate text-sm font-semibold text-[var(--desktop-text)]">
                   {{ section.label }}
                 </div>
               </div>
-              <span class="settings-nav-summary">{{ section.summary }}</span>
+              <span class="settings-nav-summary" :title="section.summary">{{ section.summary }}</span>
             </div>
             <div class="mt-2 text-xs leading-6 text-[var(--desktop-muted)]">
               {{ section.description }}
@@ -653,38 +653,38 @@ onMounted(() => {
           </button>
         </div>
 
-        <div class="desktop-panel-muted mt-auto px-4 py-3 text-xs leading-6 text-[var(--desktop-muted)]">
+        <div class="desktop-panel-muted mt-auto px-3 py-2.5 text-xs leading-6 text-[var(--desktop-muted)]">
           品牌主题预设已接入本地设置模型，切换会立即预览并持久化。
         </div>
       </aside>
 
-      <div class="settings-detail min-h-0 flex flex-col gap-4">
-        <section class="desktop-panel-strong shrink-0 p-5">
+      <div class="settings-detail min-h-0 flex flex-col gap-3">
+        <section class="desktop-panel-strong shrink-0 p-4">
           <div class="settings-detail-header">
             <div class="min-w-0">
               <div class="desktop-kicker">{{ activeSettingsSectionMeta.eyebrow }}</div>
-              <div class="mt-2 text-[22px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
+              <div class="mt-1.5 text-[18px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
                 {{ activeSettingsSectionMeta.label }}
               </div>
-              <div class="desktop-section-copy mt-2">
+              <div class="desktop-section-copy mt-1.5">
                 {{ activeSettingsSectionMeta.description }}
               </div>
             </div>
-            <div class="desktop-chip shrink-0">
+            <div class="desktop-chip settings-detail-summary">
               {{ activeSettingsSectionMeta.summary }}
             </div>
           </div>
         </section>
 
         <div class="desktop-scrollbar min-h-0 flex-1 overflow-auto pr-1">
-          <div class="flex min-h-full flex-col gap-4">
+          <div class="flex min-h-full flex-col gap-3">
             <div
               v-if="activeSettingsSection === 'workspace' || activeSettingsSection === 'environment' || activeSettingsSection === 'runtime'"
-              class="flex min-h-0 flex-col gap-4"
+              class="flex min-h-0 flex-col gap-3"
             >
-              <div v-if="activeSettingsSection === 'workspace'" class="grid items-stretch gap-4 lg:grid-cols-2">
-          <section class="desktop-panel-strong flex h-full flex-col p-5">
-            <div class="mb-4">
+              <div v-if="activeSettingsSection === 'workspace'" class="grid items-stretch gap-3 lg:grid-cols-2">
+          <section class="desktop-panel-strong flex h-full flex-col p-4">
+            <div class="mb-3">
               <div class="desktop-section-title">外观</div>
               <div class="desktop-section-copy mt-0.5">显示模式和品牌预设都会立即生效，适合通用桌面与企业定制场景。</div>
             </div>
@@ -713,8 +713,8 @@ onMounted(() => {
                 </div>
               </button>
             </div>
-            <NForm label-placement="top" class="mt-4 flex flex-1 flex-col">
-              <div class="grid gap-x-4 sm:grid-cols-2">
+            <NForm label-placement="top" class="mt-3 flex flex-1 flex-col">
+              <div class="grid gap-x-3 sm:grid-cols-2">
                 <NFormItem label="显示模式">
                   <NSelect
                     v-model:value="settings.theme"
@@ -727,7 +727,7 @@ onMounted(() => {
                   <NSwitch v-model:value="settings.onboardingCompleted" />
                 </NFormItem>
               </div>
-              <div class="settings-theme-meta desktop-panel-muted mt-1 px-4 py-3 text-sm leading-7 text-[var(--desktop-muted)]">
+              <div class="settings-theme-meta desktop-panel-muted mt-1 px-3 py-2.5 text-sm leading-7 text-[var(--desktop-muted)]">
                 <div class="settings-theme-meta-row">
                   <div>
                     <div class="text-sm font-semibold text-[var(--desktop-text)]">{{ activeThemePresetMeta.label }}</div>
@@ -738,19 +738,19 @@ onMounted(() => {
                   <div class="settings-theme-meta-badge">{{ themeModeLabel }}</div>
                 </div>
               </div>
-              <div class="mt-auto flex flex-wrap gap-2 pt-4">
+              <div class="mt-auto flex flex-wrap gap-2 pt-3">
                 <NButton type="primary" strong :loading="loading" @click="saveGeneralSettings">保存外观</NButton>
               </div>
             </NForm>
           </section>
 
-          <section class="desktop-panel-strong flex h-full flex-col p-5">
-            <div class="mb-4">
+          <section class="desktop-panel-strong flex h-full flex-col p-4">
+            <div class="mb-3">
               <div class="desktop-section-title">工作区面板</div>
               <div class="desktop-section-copy mt-0.5">创建流程和恢复行为由这里控制</div>
             </div>
             <NForm label-placement="top" class="flex flex-1 flex-col">
-              <div class="grid gap-x-4 sm:grid-cols-2">
+              <div class="grid gap-x-3 sm:grid-cols-2">
                 <NFormItem label="启动时恢复上次工作区">
                   <NSwitch v-model:value="settings.workspace.reopenLastWorkspaceOnLaunch" />
                 </NFormItem>
@@ -761,10 +761,10 @@ onMounted(() => {
                   <NSwitch v-model:value="settings.workspace.confirmBeforeDiscardingChanges" />
                 </NFormItem>
               </div>
-              <div class="desktop-panel-muted mt-auto px-4 py-3 text-sm leading-7 text-[var(--desktop-muted)]">
+              <div class="desktop-panel-muted mt-auto px-3 py-2.5 text-sm leading-7 text-[var(--desktop-muted)]">
                 默认工作区类型的切换已经移到“工作区”页面头部，这里只保留工作区行为设置。
               </div>
-              <div class="mt-4 flex gap-2">
+              <div class="mt-3 flex gap-2">
                 <NButton type="primary" strong :loading="loading" @click="saveGeneralSettings">保存工作区设置</NButton>
               </div>
             </NForm>
@@ -773,9 +773,9 @@ onMounted(() => {
 
         <section
           v-if="activeSettingsSection === 'runtime'"
-          class="desktop-panel-strong flex min-h-0 flex-1 flex-col p-5"
+          class="desktop-panel-strong flex min-h-0 flex-1 flex-col p-4"
         >
-          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="desktop-section-title">本地模型目录</div>
               <div class="desktop-section-copy mt-0.5">按 Provider → Models 管理本地智能体模型</div>
@@ -808,8 +808,8 @@ onMounted(() => {
                     </span>
                   </div>
                 </template>
-                <div class="space-y-3">
-                  <div class="desktop-panel-muted p-4 text-sm text-[var(--desktop-muted)]">
+                <div class="space-y-2.5">
+                  <div class="desktop-panel-muted p-3 text-sm text-[var(--desktop-muted)]">
                     <div class="flex flex-wrap items-center justify-between gap-3">
                       <div class="min-w-0">
                         <div class="font-medium text-stone-800">{{ provider.baseUrl }}</div>
@@ -829,8 +829,8 @@ onMounted(() => {
                         <NButton size="small" tertiary @click="removeProvider(provider)">删除</NButton>
                       </div>
                     </div>
-                    <div class="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_280px]">
-                      <div class="grid gap-1.5 text-xs text-stone-500">
+                    <div class="mt-2.5 grid gap-3 md:grid-cols-[minmax(0,1fr)_260px]">
+                      <div class="grid gap-1 text-xs text-stone-500">
                         <div>API 类型：{{ provider.apiType }}</div>
                         <div>启用状态：{{ provider.enabled ? '启用' : '停用' }}</div>
                       </div>
@@ -846,11 +846,11 @@ onMounted(() => {
                     </div>
                   </div>
 
-                  <div class="grid gap-2">
+                  <div class="grid gap-1.5">
                     <div
                       v-for="model in modelsByProvider.get(provider.providerId) || []"
                       :key="model.modelId"
-                      class="desktop-panel-muted px-4 py-3"
+                      class="desktop-panel-muted px-3 py-2.5"
                     >
                       <div class="flex flex-wrap items-start justify-between gap-3">
                         <div class="min-w-0">
@@ -899,19 +899,19 @@ onMounted(() => {
 
       <div
         v-if="activeSettingsSection === 'account' || activeSettingsSection === 'diagnostics' || activeSettingsSection === 'about'"
-        class="grid min-h-0 auto-rows-fr gap-4"
+        class="grid min-h-0 auto-rows-fr gap-3"
       >
         <section
           v-if="activeSettingsSection === 'account'"
-          class="desktop-panel-strong flex h-full flex-col p-5"
+          class="desktop-panel-strong flex h-full flex-col p-4"
         >
-          <div class="mb-4">
+          <div class="mb-3">
             <div class="desktop-section-title">云端账号</div>
             <div class="desktop-section-copy mt-0.5">远程工作区与远程会话依赖云端登录态</div>
           </div>
           <div class="flex flex-1 flex-col">
             <template v-if="cloudSession?.loggedIn">
-              <div class="desktop-panel-muted px-4 py-3">
+              <div class="desktop-panel-muted px-3 py-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div class="text-sm font-medium text-stone-800">
@@ -930,7 +930,7 @@ onMounted(() => {
                   {{ cloudSession.serverUrl }}
                 </div>
               </div>
-              <div class="mt-auto flex flex-wrap gap-2 pt-4">
+              <div class="mt-auto flex flex-wrap gap-2 pt-3">
                 <NButton size="small" tertiary @click="load">刷新状态</NButton>
                 <NButton size="small" type="primary" strong secondary :loading="loggingOutCloud" @click="logoutCloud">
                   退出登录
@@ -938,7 +938,7 @@ onMounted(() => {
               </div>
             </template>
             <template v-else>
-              <div class="desktop-panel-muted px-4 py-3">
+              <div class="desktop-panel-muted px-3 py-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div class="text-sm font-medium text-stone-800">{{ settingsFeedback.cloudDisconnectedTitle }}</div>
@@ -955,7 +955,7 @@ onMounted(() => {
                   {{ settingsFeedback.lastServerUrlPrefix }}{{ settings.account.serverUrl }}
                 </div>
               </div>
-              <div class="mt-auto flex flex-wrap gap-2 pt-4">
+              <div class="mt-auto flex flex-wrap gap-2 pt-3">
                 <NButton
                   size="small"
                   type="primary"
@@ -972,14 +972,14 @@ onMounted(() => {
 
         <section
           v-if="activeSettingsSection === 'diagnostics'"
-          class="desktop-panel-strong flex h-full flex-col p-5"
+          class="desktop-panel-strong flex h-full flex-col p-4"
         >
           <div class="mb-3">
             <div class="desktop-section-title">诊断与更新</div>
             <div class="desktop-section-copy mt-0.5">把更新检查、状态文件和诊断导出集中到一个操作区。</div>
           </div>
-          <div class="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <div class="desktop-panel-muted flex flex-col gap-4 px-4 py-4 text-sm text-[var(--desktop-muted)]">
+          <div class="grid flex-1 gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <div class="desktop-panel-muted flex flex-col gap-3 px-3 py-3 text-sm text-[var(--desktop-muted)]">
               <div>
                 <div class="text-sm font-semibold text-[var(--desktop-text)]">更新状态</div>
                 <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
@@ -1002,7 +1002,7 @@ onMounted(() => {
               </div>
             </div>
 
-            <div class="desktop-panel-muted flex flex-col gap-4 px-4 py-4 text-sm text-[var(--desktop-muted)]">
+            <div class="desktop-panel-muted flex flex-col gap-3 px-3 py-3 text-sm text-[var(--desktop-muted)]">
               <div>
                 <div class="text-sm font-semibold text-[var(--desktop-text)]">诊断导出</div>
                 <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
@@ -1024,7 +1024,7 @@ onMounted(() => {
 
         <section
           v-if="activeSettingsSection === 'about'"
-          class="desktop-panel-strong flex h-full flex-col p-5"
+          class="desktop-panel-strong flex h-full flex-col p-4"
         >
           <div class="mb-3">
             <div class="desktop-section-title">版本与本地数据</div>
@@ -1044,7 +1044,7 @@ onMounted(() => {
                 <span class="text-stone-400">数据目录：</span>{{ localPaths?.desktopHome || '加载中' }}
               </div>
             </div>
-            <div class="desktop-panel-muted px-4 py-4">
+            <div class="desktop-panel-muted px-3 py-3">
               <div class="text-sm font-semibold text-[var(--desktop-text)]">帮助入口</div>
               <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
                 把命令面板、快捷键帮助、快速打开和搜索入口收口到固定位置，减少来回找入口的成本。
@@ -1169,29 +1169,37 @@ onMounted(() => {
 }
 
 .settings-nav-item {
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid transparent;
-  border-radius: 18px;
-  padding: 14px;
+  border-radius: 12px;
+  padding: 10px;
   transition:
     border-color 0.18s ease,
-    background 0.18s ease,
-    transform 0.18s ease;
+    background 0.18s ease;
+}
+
+.settings-nav-item-head {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .settings-nav-item-active {
   border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
   background: var(--desktop-sidebar-active-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .settings-nav-item-idle {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--desktop-panel);
 }
 
 .settings-nav-item-idle:hover {
   border-color: var(--desktop-border);
   background: var(--desktop-sidebar-hover-bg);
-  transform: translateY(-1px);
 }
 
 .settings-nav-eyebrow {
@@ -1204,59 +1212,68 @@ onMounted(() => {
 
 .settings-nav-summary {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
   align-items: center;
-  min-height: 24px;
-  padding: 0 8px;
+  min-height: 22px;
+  padding: 3px 7px;
   border: 1px solid var(--desktop-chip-border);
-  border-radius: 999px;
+  border-radius: 10px;
   background: var(--desktop-chip-bg);
   color: var(--desktop-muted);
   font-size: 10px;
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .settings-detail-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+}
+
+.settings-detail-summary {
+  min-width: 0;
+  max-width: min(240px, 42%);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
 }
 
 
 .settings-theme-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 }
 
 .settings-theme-card {
   border: 1px solid var(--desktop-border);
-  border-radius: 20px;
-  padding: 16px;
-  background: linear-gradient(180deg, var(--desktop-panel) 0%, var(--desktop-panel-strong) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--desktop-panel);
   transition:
     border-color 0.18s ease,
-    transform 0.18s ease,
-    box-shadow 0.18s ease,
     background 0.18s ease;
 }
 
 .settings-theme-card:hover {
-  transform: translateY(-1px);
   border-color: var(--desktop-border-strong);
 }
 
 .settings-theme-card-active {
   border-color: color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    0 14px 32px color-mix(in srgb, var(--desktop-brand) 14%, transparent);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 72%, var(--desktop-panel));
 }
 
 .settings-theme-card-idle {
-  background: linear-gradient(180deg, var(--desktop-panel) 0%, color-mix(in srgb, var(--desktop-panel-strong) 94%, transparent) 100%);
+  background: var(--desktop-panel);
 }
 
 .settings-theme-card-head {
@@ -1275,8 +1292,8 @@ onMounted(() => {
 }
 
 .settings-theme-card-title {
-  margin-top: 6px;
-  font-size: 15px;
+  margin-top: 4px;
+  font-size: 14px;
   font-weight: 650;
   letter-spacing: -0.02em;
   color: var(--desktop-text);
@@ -1285,8 +1302,8 @@ onMounted(() => {
 .settings-theme-card-status {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  padding: 0 10px;
+  min-height: 22px;
+  padding: 0 8px;
   border: 1px solid var(--desktop-chip-border);
   border-radius: 999px;
   background: var(--desktop-chip-bg);
@@ -1299,8 +1316,8 @@ onMounted(() => {
 .settings-theme-card-logo-wrap {
   display: flex;
   align-items: center;
-  min-height: 52px;
-  margin-top: 14px;
+  min-height: 44px;
+  margin-top: 10px;
 }
 
 .settings-theme-card-logo {
@@ -1310,24 +1327,23 @@ onMounted(() => {
 }
 
 .settings-theme-card-copy {
-  margin-top: 12px;
+  margin-top: 8px;
   color: var(--desktop-muted);
   font-size: 12px;
-  line-height: 1.75;
+  line-height: 1.6;
 }
 
 .settings-theme-card-swatches {
   display: flex;
-  gap: 8px;
-  margin-top: 14px;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .settings-theme-card-swatches span {
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.42);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
 .settings-theme-meta-row {
@@ -1341,8 +1357,8 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 28px;
-  padding: 0 12px;
+  min-height: 24px;
+  padding: 0 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--desktop-brand) 12%, white 88%);
   color: var(--desktop-brand-strong);
@@ -1357,14 +1373,14 @@ onMounted(() => {
 }
 
 :deep(.n-collapse-item) {
-  border-radius: 16px;
+  border-radius: 12px;
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 :deep(.n-collapse-item__content-inner) {
-  padding-top: 8px;
+  padding-top: 6px;
 }
 
 :deep(.n-collapse-item__header-main) {

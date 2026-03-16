@@ -21,13 +21,13 @@ import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 
 type WorkbenchMode = 'chat' | 'split' | 'file'
-const SPLIT_DIVIDER_WIDTH = 10
-const MIN_SPLIT_ASSISTANT_WIDTH = 520
-const MIN_SPLIT_FILE_WIDTH = 640
+const SPLIT_DIVIDER_WIDTH = 8
+const MIN_SPLIT_ASSISTANT_WIDTH = 500
+const MIN_SPLIT_FILE_WIDTH = 560
 const MIN_SPLIT_TOTAL_WIDTH =
   MIN_SPLIT_ASSISTANT_WIDTH + MIN_SPLIT_FILE_WIDTH + SPLIT_DIVIDER_WIDTH
 const COMPACT_SPLIT_BUFFER = 80
-const DEFAULT_SPLIT_RATIO = 0.44
+const DEFAULT_SPLIT_RATIO = 0.42
 
 const context = useDesktopWorkspaceContext()
 const route = useRoute()
@@ -89,8 +89,8 @@ const isCompactSplit = computed(
 const showSplitDivider = computed(() => activeMode.value === 'split' && !isCompactSplit.value)
 const fileGridColumnsClass = computed(() =>
   activeMode.value === 'split'
-    ? 'grid-cols-[208px_minmax(0,1fr)]'
-    : 'grid-cols-[224px_minmax(0,1fr)]',
+    ? 'grid-cols-[184px_minmax(0,1fr)]'
+    : 'grid-cols-[196px_minmax(0,1fr)]',
 )
 const selectedOfficeSyncState = computed(() => {
   const relativePath = context.selectedEntry.value?.relativePath || ''
@@ -102,9 +102,9 @@ const regularSplitAssistantWidth = computed(() => {
   return Math.round(availableWidth * clampSplitRatio(splitRatio.value))
 })
 const compactSplitDrawerWidth = computed(() => {
-  const availableWidth = Math.max(workbenchWidth.value - 12, 0)
+  const availableWidth = Math.max(workbenchWidth.value - 8, 0)
   const preferredWidth = Math.round(
-    Math.max(420, Math.min(760, availableWidth * (1 - clampSplitRatio(splitRatio.value)))),
+    Math.max(380, Math.min(680, availableWidth * (1 - clampSplitRatio(splitRatio.value)))),
   )
   return Math.min(availableWidth, preferredWidth)
 })
@@ -121,7 +121,7 @@ const assistantPaneStyle = computed(() => {
 })
 const filePaneRootClass = computed(() =>
   isCompactSplit.value
-    ? 'absolute inset-y-0 right-0 z-[3] flex max-w-full min-w-0 pl-3'
+    ? 'absolute inset-y-0 right-0 z-[3] flex max-w-full min-w-0 pl-2'
     : 'min-w-0',
 )
 const filePaneStyle = computed(() => {
@@ -137,7 +137,7 @@ const filePaneStyle = computed(() => {
 })
 const filePaneSurfaceClass = computed(() =>
   isCompactSplit.value
-    ? 'desktop-panel-strong flex h-full min-h-0 min-w-0 flex-1 overflow-hidden p-2 shadow-[0_24px_52px_rgba(15,23,42,0.16)]'
+    ? 'desktop-panel flex h-full min-h-0 min-w-0 flex-1 overflow-hidden border p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.12)]'
     : 'flex h-full min-h-0 min-w-0 flex-1 overflow-hidden',
 )
 
@@ -709,7 +709,7 @@ onBeforeUnmount(() => {
         <div :class="filePaneSurfaceClass">
           <div
             v-if="context.isRemoteWorkspace.value"
-            class="grid h-full min-h-0 min-w-0 flex-1 gap-1.5"
+            class="grid h-full min-h-0 min-w-0 flex-1 gap-1"
             :class="fileGridColumnsClass"
           >
             <DesktopRemoteFileTree
@@ -734,7 +734,7 @@ onBeforeUnmount(() => {
 
           <div
             v-else-if="adapter"
-            class="grid h-full min-h-0 min-w-0 flex-1 gap-1.5"
+            class="grid h-full min-h-0 min-w-0 flex-1 gap-1"
             :class="fileGridColumnsClass"
           >
             <DesktopFileTree
@@ -776,8 +776,8 @@ onBeforeUnmount(() => {
 
 .desktop-workbench-divider {
   position: relative;
-  width: 10px;
-  min-width: 10px;
+  width: 8px;
+  min-width: 8px;
   cursor: col-resize;
   background: transparent;
   transform-origin: center;
@@ -787,8 +787,8 @@ onBeforeUnmount(() => {
 .desktop-workbench-divider::before {
   content: '';
   position: absolute;
-  top: 16px;
-  bottom: 16px;
+  top: 10px;
+  bottom: 10px;
   left: 50%;
   width: 1px;
   transform: translateX(-50%);
@@ -799,10 +799,10 @@ onBeforeUnmount(() => {
 .desktop-workbench-divider::after {
   content: '';
   position: absolute;
-  top: 14px;
-  bottom: 14px;
+  top: 10px;
+  bottom: 10px;
   left: 50%;
-  width: 5px;
+  width: 4px;
   transform: translateX(-50%);
   border-radius: 999px;
   background: transparent;
@@ -844,7 +844,6 @@ onBeforeUnmount(() => {
   opacity: 0;
   transform: translateX(88px) scale(0.988);
 }
-
 .desktop-divider-enter-from,
 .desktop-divider-leave-to {
   opacity: 0;

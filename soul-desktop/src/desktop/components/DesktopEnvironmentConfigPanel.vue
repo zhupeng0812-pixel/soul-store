@@ -297,8 +297,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="desktop-panel-strong environment-panel flex min-h-0 flex-col p-5">
-    <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+  <section class="desktop-panel-strong environment-panel flex min-h-0 flex-col p-4">
+    <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
       <div>
         <div class="desktop-section-title">环境配置</div>
         <div class="desktop-section-copy mt-0.5">
@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else>
-      <div class="grid gap-3 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+      <div class="grid gap-2.5 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
         <div>
           <div class="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-[var(--desktop-soft)]">目标实例</div>
           <NSelect
@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
             clearable
           />
         </div>
-        <div class="desktop-panel-muted px-4 py-3 text-sm leading-7 text-[var(--desktop-muted)]">
+        <div class="desktop-panel-muted px-3 py-2.5 text-sm leading-7 text-[var(--desktop-muted)]">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-medium text-[var(--desktop-text)]">
               {{ selectedWorkspaceSummary?.workspace.name || overview?.instanceName || '未选择实例' }}
@@ -355,9 +355,9 @@ onBeforeUnmount(() => {
 
       <NEmpty v-if="!hasSelection && !loading" class="mt-10" description="先选择一个远程实例，再查看环境详情。" />
 
-      <NSpin :show="loading" class="mt-4 min-h-0 flex-1">
-        <div v-if="overview" class="flex min-h-0 flex-col gap-4">
-          <div class="grid gap-3 xl:grid-cols-4 md:grid-cols-2">
+      <NSpin :show="loading" class="mt-3 min-h-0 flex-1">
+        <div v-if="overview" class="flex min-h-0 flex-col gap-3">
+          <div class="grid gap-2 xl:grid-cols-4 md:grid-cols-2">
             <div class="environment-metric-card">
               <div class="environment-metric-label">运行时</div>
               <div class="environment-metric-value">{{ overview.runtimeType }}</div>
@@ -380,14 +380,14 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="overview.notes.length" class="grid gap-2">
+          <div v-if="overview.notes.length" class="grid gap-1.5">
             <NAlert v-for="note in overview.notes" :key="note" type="warning" :show-icon="false">
               {{ note }}
             </NAlert>
           </div>
 
-          <div class="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <section class="desktop-panel-muted flex min-h-0 flex-col px-4 py-4">
+          <div class="grid gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
                   <div class="text-sm font-semibold text-[var(--desktop-text)]">能力概览</div>
@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
                   {{ overview.supportsManagedInstall ? '可修复' : '仅诊断' }}
                 </NTag>
               </div>
-              <div class="environment-capability-grid mt-4">
+              <div class="environment-capability-grid mt-3">
                 <article v-for="capability in overview.capabilities" :key="capability.key" class="environment-capability-card">
                   <div class="flex items-center justify-between gap-2">
                     <div class="text-sm font-medium text-[var(--desktop-text)]">{{ capability.label }}</div>
@@ -417,7 +417,7 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <section class="desktop-panel-muted flex min-h-0 flex-col px-4 py-4">
+            <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
                   <div class="text-sm font-semibold text-[var(--desktop-text)]">受控安装动作</div>
@@ -427,7 +427,7 @@ onBeforeUnmount(() => {
                 </div>
                 <NTag size="small" :bordered="false">{{ recipes.length }} 个 recipe</NTag>
               </div>
-              <div class="mt-4 flex min-h-0 flex-col gap-3">
+              <div class="mt-3 flex min-h-0 flex-col gap-2">
                 <article v-for="recipe in recipes" :key="recipe.recipeKey" class="environment-recipe-card">
                   <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="min-w-0 flex-1">
@@ -442,7 +442,7 @@ onBeforeUnmount(() => {
                         <span v-for="key in recipe.capabilityKeys" :key="key" class="environment-chip">{{ key }}</span>
                         <span class="environment-chip">{{ recipe.requiresRebuild ? '实例重建后可能失效' : '即时生效' }}</span>
                       </div>
-                      <div v-if="recipe.unavailableReason" class="mt-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900">
+                      <div v-if="recipe.unavailableReason" class="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900">
                         {{ recipe.unavailableReason }}
                       </div>
                     </div>
@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
             </section>
           </div>
 
-          <section class="desktop-panel-muted flex min-h-0 flex-col px-4 py-4">
+          <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
             <div class="flex items-center justify-between gap-2">
               <div>
                 <div class="text-sm font-semibold text-[var(--desktop-text)]">安装任务</div>
@@ -475,9 +475,9 @@ onBeforeUnmount(() => {
               </NTag>
             </div>
 
-            <NEmpty v-if="tasks.length === 0" class="mt-8" description="当前实例还没有环境安装任务。" />
+            <NEmpty v-if="tasks.length === 0" class="mt-6" description="当前实例还没有环境安装任务。" />
 
-            <div v-else class="mt-4 flex flex-col gap-3">
+            <div v-else class="mt-3 flex flex-col gap-2">
               <article v-for="task in tasks" :key="task.id" class="environment-task-card">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <div class="min-w-0 flex-1">
@@ -491,7 +491,7 @@ onBeforeUnmount(() => {
                       <span v-if="task.startedAt">开始于 {{ formatDateTime(task.startedAt) }}</span>
                       <span v-if="task.finishedAt">结束于 {{ formatDateTime(task.finishedAt) }}</span>
                     </div>
-                    <div v-if="task.error" class="mt-2 rounded-2xl bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900">
+                    <div v-if="task.error" class="mt-2 rounded-[10px] bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900">
                       {{ task.error }}
                     </div>
                     <details v-if="task.logs.length" class="mt-3 environment-task-logs">
@@ -516,9 +516,9 @@ onBeforeUnmount(() => {
 
 .environment-metric-card {
   border: 1px solid var(--desktop-chip-border);
-  border-radius: 22px;
-  background: var(--desktop-panel-soft);
-  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--desktop-panel);
+  padding: 10px 12px;
 }
 
 .environment-metric-label {
@@ -529,22 +529,22 @@ onBeforeUnmount(() => {
 }
 
 .environment-metric-value {
-  margin-top: 8px;
-  font-size: 16px;
+  margin-top: 6px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--desktop-text);
 }
 
 .environment-metric-hint {
-  margin-top: 6px;
+  margin-top: 4px;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.55;
   color: var(--desktop-muted);
 }
 
 .environment-capability-grid {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
@@ -552,16 +552,17 @@ onBeforeUnmount(() => {
 .environment-recipe-card,
 .environment-task-card {
   border: 1px solid var(--desktop-chip-border);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.72);
-  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--desktop-panel);
+  padding: 10px 12px;
 }
 
 .environment-chip {
   border-radius: 999px;
   background: var(--desktop-chip-bg);
   border: 1px solid var(--desktop-chip-border);
-  padding: 3px 9px;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
 .environment-task-logs summary {
@@ -571,12 +572,12 @@ onBeforeUnmount(() => {
 }
 
 .environment-task-logs pre {
-  margin-top: 10px;
+  margin-top: 8px;
   overflow: auto;
-  border-radius: 16px;
+  border-radius: 10px;
   background: rgba(15, 23, 42, 0.94);
   color: #e2e8f0;
-  padding: 12px;
+  padding: 10px;
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
