@@ -324,6 +324,9 @@ export const desktopApi = {
       sessionKey?: string
       message: string
       model?: string | null
+      thinking?: string | null
+      reasoningLevel?: 'on' | 'off' | 'stream' | null
+      verboseLevel?: 'off' | 'on' | 'full' | null
       attachments?: Array<{
         path: string
         name: string

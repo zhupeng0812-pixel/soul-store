@@ -2755,6 +2755,8 @@ export async function sendRemoteChatMessage(payload) {
     promptChars: typeof payload.message === 'string' ? payload.message.length : 0,
     attachmentCount: Array.isArray(payload.attachments) ? payload.attachments.length : 0,
     model: payload.model || null,
+    reasoningLevel: payload.reasoningLevel || null,
+    verboseLevel: payload.verboseLevel || null,
   })
   const response = await fetchJson('/api/v1/chat/send', {
     method: 'POST',
@@ -2766,6 +2768,9 @@ export async function sendRemoteChatMessage(payload) {
       session_key: payload.sessionKey,
       message: payload.message,
       model: payload.model || undefined,
+      thinking: payload.thinking || undefined,
+      reasoning_level: payload.reasoningLevel || undefined,
+      verbose_level: payload.verboseLevel || undefined,
       attachments: payload.attachments?.map((item) => ({
         type: item.type,
         path: item.path,
@@ -2976,6 +2981,30 @@ export async function startRemoteChatStream(instanceId, sessionKey, channelId, a
                 instanceId: normalizedInstanceId,
                 sessionKey,
                 type: 'message',
+                payload,
+              })
+            } else if (currentEvent === 'chat.status') {
+              broadcastEvent({
+                channelId,
+                instanceId: normalizedInstanceId,
+                sessionKey,
+                type: 'status',
+                payload,
+              })
+            } else if (currentEvent === 'chat.tool') {
+              broadcastEvent({
+                channelId,
+                instanceId: normalizedInstanceId,
+                sessionKey,
+                type: 'tool',
+                payload,
+              })
+            } else if (currentEvent === 'chat.reasoning') {
+              broadcastEvent({
+                channelId,
+                instanceId: normalizedInstanceId,
+                sessionKey,
+                type: 'reasoning',
                 payload,
               })
             } else if (currentEvent === 'chat.error') {

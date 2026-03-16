@@ -138,6 +138,7 @@ interface FailedRemoteMessage {
 
 type AttachmentPreviewKind = 'image' | 'pdf'
 type ChatExportFormat = 'markdown' | 'json'
+type RemoteCloudEvent = Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0]>[0]
 
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
@@ -153,6 +154,9 @@ const marked = new Marked()
 const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 196
 const MIN_COLLABORATE_SIDEBAR_WIDTH = 156
 const MIN_COLLABORATE_MAIN_WIDTH = 560
+const REMOTE_TRACE_MESSAGE_PREFIX = 'remote-trace'
+const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
+const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
 const remoteSessions = ref<Array<{
   sessionKey: string
@@ -193,6 +197,8 @@ interface RemoteReplyPerfTrace {
   completedAt: number | null
 }
 let remoteReplyPerfTrace: RemoteReplyPerfTrace | null = null
+const remoteReasoningBuffers = new Map<string, string>()
+const pendingRemoteTraceEvents: RemoteCloudEvent[] = []
 const awaitingRemoteReply = ref(false)
 const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
@@ -381,39 +387,28 @@ const sortedRemoteInstanceModels = computed(() =>
   }),
 )
 
-const modelSelectionHelpText = computed(() => {
-  if (!cloudSession.value?.loggedIn) {
-    return '登录云端后可查看当前实例绑定的模型。'
-  }
-  if (loadingModels.value) {
-    return '正在同步当前远程实例可用的模型列表。'
-  }
-  if (remoteModelError.value) {
-    return '模型列表加载失败，当前聊天会回退到服务端默认模型。'
-  }
-  if (!remoteInstanceModels.value.length) {
-    return '当前实例尚未绑定模型，聊天会回退到服务端默认模型。'
-  }
-  return '切换后会用于当前任务的后续消息，不影响已生成内容。'
-})
-
-const currentModelCapabilityCompactLabel = computed(() => {
-  if (!currentModelBinding.value) return ''
-  return currentModelSupportsImageInput.value ? '图片' : '文本'
-})
-
 function getRemoteModelBadgeLabel(model: DesktopRemoteInstanceModelBinding) {
   return resolveRemoteModelBadge(model, currentModelFullName.value)
 }
 
-function getRemoteModelBadgeType(badge: string | null) {
-  if (!badge) return 'default'
-  return badge.includes('当前') ? 'primary' : 'default'
+function getRemoteModelDisplayName(model: DesktopRemoteInstanceModelBinding | null | undefined) {
+  const rawLabel = String(model?.displayName || model?.modelName || '').trim()
+  if (!rawLabel) {
+    return String(model?.modelName || '').trim()
+  }
+  return rawLabel.split('·')[0]?.trim() || rawLabel
 }
 
-function getRemoteModelInputTagLabel(model: DesktopRemoteInstanceModelBinding) {
-  return modelSupportsImageInput(model) ? '图片输入' : '仅文本'
-}
+const currentModelTriggerLabel = computed(() => {
+  if (currentModelBinding.value) {
+    return getRemoteModelDisplayName(currentModelBinding.value)
+  }
+  const rawIndicatorLabel = String(currentModelIndicator.value?.label || '').trim()
+  if (!rawIndicatorLabel) {
+    return cloudSession.value?.loggedIn ? '服务端默认' : '登录后选择'
+  }
+  return rawIndicatorLabel.split('·')[0]?.trim() || rawIndicatorLabel
+})
 
 function selectRemoteModel(modelFullName: string) {
   const normalizedModelFullName = String(modelFullName || '').trim()
@@ -424,7 +419,9 @@ function selectRemoteModel(modelFullName: string) {
   currentModelFullName.value = normalizedModelFullName
   modelPickerVisible.value = false
   if (changed) {
-    message.success(`后续消息将使用 ${selectedModel?.displayName || normalizedModelFullName}`)
+    message.success(
+      `后续消息将使用 ${getRemoteModelDisplayName(selectedModel) || normalizedModelFullName}`,
+    )
   }
   nextTick(() => focusComposer())
 }
@@ -1887,6 +1884,7 @@ async function loadRemoteMessages(options?: {
   preserveScroll?: boolean
 }) {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
+    clearRemoteTraceState()
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
     resetChatPaginationState()
@@ -2120,25 +2118,207 @@ function buildOptimisticRemoteMessage(params: {
   content: string
   attachments?: DesktopMessage['attachments']
   status?: DesktopMessage['status']
+  createdAt?: string
+  updatedAt?: string
 }): DesktopMessage {
-  const lastMessage = chatMessages.value[chatMessages.value.length - 1]
-  const now = new Date().toISOString()
+  const sessionId =
+    currentLocalSession.value?.sessionId ||
+    chatMessages.value[chatMessages.value.length - 1]?.sessionId ||
+    ''
+  const now = params.updatedAt || params.createdAt || new Date().toISOString()
   return {
     messageId: params.messageId,
-    sessionId: lastMessage?.sessionId || '',
+    sessionId,
     runId: null,
     role: params.role,
     origin: 'remote',
     content: params.content,
     status: params.status || 'completed',
     attachments: params.attachments || [],
-    createdAt: now,
-    updatedAt: now,
+    createdAt: params.createdAt || now,
+    updatedAt: params.updatedAt || now,
   }
 }
 
 function removeChatMessageById(messageId: string) {
   chatMessages.value = chatMessages.value.filter((item) => item.messageId !== messageId)
+}
+
+function buildRemoteTraceMessageId(
+  kind: 'status' | 'tool' | 'reasoning',
+  scope: string,
+  extra?: string | null,
+) {
+  const parts = [
+    REMOTE_TRACE_MESSAGE_PREFIX,
+    currentSessionKey.value || 'session',
+    kind,
+    scope || 'active',
+    extra || null,
+  ].filter((item) => typeof item === 'string' && item)
+  return parts.join(':')
+}
+
+function normalizeRemoteTraceText(value: unknown) {
+  const text = String(value || '').trim()
+  return text || ''
+}
+
+function getRemoteTraceTimestamp(payload: Record<string, unknown>) {
+  const ts = Number(payload.ts)
+  if (Number.isFinite(ts) && ts > 0) {
+    return new Date(ts).toISOString()
+  }
+  return new Date().toISOString()
+}
+
+function formatRemoteStatusPhase(phase: string) {
+  switch (phase) {
+    case 'start':
+      return '开始处理请求'
+    case 'answering':
+      return '正在生成回复'
+    case 'end':
+      return '本轮处理完成'
+    case 'error':
+      return '处理失败'
+    default:
+      return phase ? `状态更新：${phase}` : '状态更新'
+  }
+}
+
+function formatRemoteToolPhase(phase: string) {
+  switch (phase) {
+    case 'start':
+      return '开始执行'
+    case 'partial':
+      return '返回中间结果'
+    case 'result':
+      return '执行完成'
+    case 'error':
+      return '执行失败'
+    default:
+      return phase ? `阶段：${phase}` : ''
+  }
+}
+
+function upsertRemoteTraceMessage(params: {
+  messageId: string
+  content: string
+  updatedAt?: string
+}) {
+  const existing = chatMessages.value.find((item) => item.messageId === params.messageId)
+  if (existing && existing.content === params.content) {
+    return
+  }
+  appendOptimisticRemoteMessage(
+    buildOptimisticRemoteMessage({
+      messageId: params.messageId,
+      role: 'system',
+      content: params.content,
+      createdAt: existing?.createdAt || params.updatedAt,
+      updatedAt: params.updatedAt,
+    }),
+  )
+}
+
+function handleRemoteStatusTrace(payload: Record<string, unknown>) {
+  const phase = normalizeRemoteTraceText(payload.phase)
+  if (phase === 'tool') return
+
+  const label = formatRemoteStatusPhase(phase)
+  const detail = normalizeRemoteTraceText(payload.message)
+  const messageId = buildRemoteTraceMessageId(
+    'status',
+    normalizeRemoteTraceText(payload.runId),
+    phase || normalizeRemoteTraceText(payload.rawPhase),
+  )
+  upsertRemoteTraceMessage({
+    messageId,
+    content: ['**过程**', '', detail ? `${label}：${detail}` : label].join('\n'),
+    updatedAt: getRemoteTraceTimestamp(payload),
+  })
+}
+
+function handleRemoteToolTrace(payload: Record<string, unknown>) {
+  const toolName = normalizeRemoteTraceText(payload.toolName) || 'tool'
+  const toolCallId = normalizeRemoteTraceText(payload.toolCallId) || toolName
+  const phase = normalizeRemoteTraceText(payload.phase)
+  const phaseLabel = formatRemoteToolPhase(phase)
+  const argsSummary = normalizeRemoteTraceText(payload.argsSummary)
+  const resultSummary = normalizeRemoteTraceText(payload.resultSummary)
+  const isError = Boolean(payload.isError)
+  const lines = [`**工具 · ${toolName}**`, '']
+  if (phaseLabel) {
+    lines.push(isError && phase !== 'error' ? `${phaseLabel}（异常）` : phaseLabel)
+  }
+  if (argsSummary) {
+    lines.push(`参数：${argsSummary}`)
+  }
+  if (resultSummary) {
+    lines.push(`结果：${resultSummary}`)
+  } else if (isError) {
+    lines.push('工具执行失败')
+  }
+  upsertRemoteTraceMessage({
+    messageId: buildRemoteTraceMessageId('tool', normalizeRemoteTraceText(payload.runId), toolCallId),
+    content: lines.join('\n'),
+    updatedAt: getRemoteTraceTimestamp(payload),
+  })
+}
+
+function handleRemoteReasoningTrace(payload: Record<string, unknown>) {
+  const messageId = buildRemoteTraceMessageId(
+    'reasoning',
+    normalizeRemoteTraceText(payload.runId),
+  )
+  const phase = normalizeRemoteTraceText(payload.phase)
+  const delta = normalizeRemoteTraceText(payload.delta)
+  const text = normalizeRemoteTraceText(payload.text)
+  const previous = remoteReasoningBuffers.get(messageId) || ''
+  let next = previous
+
+  if (delta) {
+    next = `${previous}${delta}`
+  } else if (text && (phase === 'final' || phase === 'end' || !previous)) {
+    next = text
+  } else if (text && text.length > previous.length) {
+    next = text
+  }
+
+  remoteReasoningBuffers.set(messageId, next)
+  upsertRemoteTraceMessage({
+    messageId,
+    content: next ? `**思考**\n\n${next}` : '**思考中**',
+    updatedAt: getRemoteTraceTimestamp(payload),
+  })
+}
+
+function applyRemoteTraceEvent(event: RemoteCloudEvent) {
+  if (event.type === 'status') {
+    handleRemoteStatusTrace(event.payload)
+    return
+  }
+  if (event.type === 'tool') {
+    handleRemoteToolTrace(event.payload)
+    return
+  }
+  if (event.type === 'reasoning') {
+    handleRemoteReasoningTrace(event.payload)
+  }
+}
+
+function flushPendingRemoteTraceEvents() {
+  if (!pendingRemoteTraceEvents.length) return
+  const events = pendingRemoteTraceEvents.splice(0, pendingRemoteTraceEvents.length)
+  for (const event of events) {
+    applyRemoteTraceEvent(event)
+  }
+}
+
+function clearRemoteTraceState() {
+  remoteReasoningBuffers.clear()
+  pendingRemoteTraceEvents.length = 0
 }
 
 function resetChatPaginationState() {
@@ -2292,6 +2472,8 @@ async function sendMessage(options?: {
       sessionKey,
       message: content || '（发送了附件）',
       model: slashMode ? null : currentModelFullName.value,
+      reasoningLevel: DEFAULT_REMOTE_REASONING_LEVEL,
+      verboseLevel: DEFAULT_REMOTE_VERBOSE_LEVEL,
       attachments,
     })
     if (options?.retryMessageId) {
@@ -2321,11 +2503,13 @@ async function sendMessage(options?: {
       }),
     )
     beginReplyWait(result.messageId)
+    flushPendingRemoteTraceEvents()
     void loadRemoteSessions().catch(() => {})
     if (hasReplyAfterPending()) {
       finishReplyWait()
     }
   } catch (error) {
+    clearRemoteTraceState()
     finishReplyWait()
     if (!options?.retryMessageId) {
       const failedMessageId = `failed-${Date.now()}`
@@ -2353,6 +2537,7 @@ function startNewSession() {
   draftingNewSession.value = true
   finishReplyWait()
   remoteReplyPerfTrace = null
+  clearRemoteTraceState()
   setCurrentSessionKeySilently('')
   chatMessages.value = []
   loadedMessageSessionKey.value = ''
@@ -2726,6 +2911,7 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
       assistantChars: content.length,
       assistantAttachmentCount: attachments.length,
     })
+    pendingRemoteTraceEvents.length = 0
     liveRemoteReply.value = ''
     streamStatus.value = 'connected'
     if (hasReplyAfterPending()) {
@@ -2735,8 +2921,20 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     void loadRemoteSessions().catch(() => {})
     return
   }
+  if (event.type === 'status' || event.type === 'tool' || event.type === 'reasoning') {
+    if (!pendingReplyMessageId.value && sending.value) {
+      pendingRemoteTraceEvents.push({
+        ...event,
+        payload: { ...event.payload },
+      })
+      return
+    }
+    applyRemoteTraceEvent(event)
+    return
+  }
   if (event.type === 'error') {
     streamStatus.value = 'error'
+    clearRemoteTraceState()
     completeRemoteReplyPerf('reply.error', {
       source: 'stream',
       error: String(event.payload.message || 'remote_stream_error'),
@@ -2764,6 +2962,7 @@ watch(
       syncSelectedSession()
       if (!sessionKey) {
         finishReplyWait()
+        clearRemoteTraceState()
         chatMessages.value = []
         loadedMessageSessionKey.value = ''
         resetChatPaginationState()
@@ -2787,6 +2986,7 @@ watch(
     }
     if (!sessionKey) {
       finishReplyWait()
+      clearRemoteTraceState()
       chatMessages.value = []
       loadedMessageSessionKey.value = ''
       resetChatPaginationState()
@@ -2798,6 +2998,7 @@ watch(
       return
     }
     if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
+      clearRemoteTraceState()
       chatMessages.value = []
       loadedMessageSessionKey.value = ''
       resetChatPaginationState()
@@ -2823,6 +3024,7 @@ watch(
   () => {
     modelPickerVisible.value = false
     draftingNewSession.value = false
+    clearRemoteTraceState()
     setCurrentSessionKeySilently('')
     remoteSessions.value = []
     localSessions.value = []
@@ -2877,6 +3079,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubscribeCloud?.()
   clearReplyTimers()
+  clearRemoteTraceState()
   resetDropzone()
   mentionDirectoryCache.clear()
   hiddenMentionRootKey.value = undefined
@@ -2909,118 +3112,6 @@ defineExpose({
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
-          <NPopover
-            v-model:show="modelPickerVisible"
-            trigger="click"
-            placement="bottom-start"
-            :show-arrow="false"
-            style="width: min(420px, calc(100vw - 48px))"
-          >
-            <template #trigger>
-              <button
-                type="button"
-                class="desktop-remote-chat-toolbar-model-trigger min-w-0 max-w-[38vw] items-center gap-1.5 rounded-full px-2.5 py-1 text-left"
-                :disabled="!cloudSession?.loggedIn"
-                :aria-expanded="modelPickerVisible"
-                aria-haspopup="dialog"
-              >
-                <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">模型</span>
-                <span class="truncate text-[12px] font-medium text-[var(--desktop-text)]">
-                  {{ currentModelIndicator?.label || (cloudSession?.loggedIn ? '服务端默认' : '登录后选择') }}
-                </span>
-                <span
-                  v-if="currentModelCapabilityCompactLabel"
-                  class="desktop-remote-chat-toolbar-model-capability"
-                  :data-capability="currentModelSupportsImageInput ? 'vision' : 'text'"
-                >
-                  {{ currentModelCapabilityCompactLabel }}
-                </span>
-              </button>
-            </template>
-
-            <div class="desktop-remote-chat-model-popover">
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0 flex-1">
-                  <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                    当前实例模型
-                  </div>
-                  <div class="mt-1 truncate text-sm font-semibold text-[var(--desktop-text)]">
-                    {{ workspace.shellName || workspace.name }}
-                  </div>
-                </div>
-                <NTag v-if="remoteInstanceModels.length" size="small" type="info" :bordered="false">
-                  {{ remoteInstanceModels.length }} 个
-                </NTag>
-              </div>
-              <div class="mt-2 text-xs leading-5 text-[var(--desktop-soft)]">
-                {{ modelSelectionHelpText }}
-              </div>
-
-              <div
-                v-if="loadingModels"
-                class="desktop-remote-chat-model-empty mt-3 flex items-center justify-center gap-2 rounded-[16px] px-3 py-5 text-sm text-[var(--desktop-soft)]"
-              >
-                <NSpin size="small" />
-                <span>正在加载模型列表...</span>
-              </div>
-              <div
-                v-else-if="remoteModelError"
-                class="desktop-remote-chat-model-empty mt-3 rounded-[16px] px-3 py-3 text-sm text-amber-700"
-              >
-                {{ remoteModelError }}
-              </div>
-              <div
-                v-else-if="!sortedRemoteInstanceModels.length"
-                class="desktop-remote-chat-model-empty mt-3 rounded-[16px] px-3 py-3 text-sm text-[var(--desktop-soft)]"
-              >
-                当前实例还没有绑定模型，将回退到服务端默认模型。
-              </div>
-              <div v-else class="desktop-scrollbar mt-3 max-h-80 space-y-1.5 overflow-y-auto pr-1">
-                <button
-                  v-for="model in sortedRemoteInstanceModels"
-                  :key="model.id"
-                  type="button"
-                  class="desktop-remote-chat-model-option w-full rounded-[14px] border px-2.5 py-2 text-left transition"
-                  :class="
-                    getRemoteModelBadgeLabel(model)?.includes('当前')
-                      ? 'desktop-remote-chat-model-option-active'
-                      : 'desktop-remote-chat-model-option-idle'
-                  "
-                  @click="selectRemoteModel(model.fullName)"
-                >
-                  <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
-                          {{ model.displayName }}
-                        </span>
-                        <NTag
-                          v-if="getRemoteModelBadgeLabel(model)"
-                          size="small"
-                          :bordered="false"
-                          :type="getRemoteModelBadgeType(getRemoteModelBadgeLabel(model))"
-                        >
-                          {{ getRemoteModelBadgeLabel(model) }}
-                        </NTag>
-                      </div>
-                      <div class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]">
-                        {{ model.providerDisplayName || '未命名 Provider' }}
-                      </div>
-                      <div class="mt-0.5 truncate text-[11px] text-[var(--desktop-muted)]">
-                        {{ model.fullName }}
-                      </div>
-                    </div>
-                    <span
-                      class="desktop-remote-chat-model-capability shrink-0"
-                      :data-capability="modelSupportsImageInput(model) ? 'vision' : 'text'"
-                    >
-                      {{ getRemoteModelInputTagLabel(model) }}
-                    </span>
-                  </div>
-                </button>
-              </div>
-            </div>
-          </NPopover>
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
@@ -3270,7 +3361,9 @@ defineExpose({
                     ? item.status === 'failed'
                       ? 'desktop-remote-chat-bubble-failed'
                       : 'desktop-remote-chat-bubble-user'
-                    : 'desktop-remote-chat-bubble-assistant'
+                    : item.role === 'system'
+                      ? 'desktop-remote-chat-bubble-system'
+                      : 'desktop-remote-chat-bubble-assistant'
                 "
                 :data-selected="shareMode ? isMessageSelected(item.messageId) : false"
                 :tabindex="shareMode ? 0 : undefined"
@@ -3646,7 +3739,73 @@ defineExpose({
               </template>
               上传本地文件
             </NTooltip>
-   
+            <NPopover
+              v-model:show="modelPickerVisible"
+              trigger="click"
+              placement="top-start"
+              :show-arrow="false"
+              raw
+            >
+              <template #trigger>
+                <button
+                  type="button"
+                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex min-w-0 max-w-[168px] items-center px-2.5 py-1 text-[12px] font-medium transition"
+                  :disabled="!cloudSession?.loggedIn"
+                  :aria-expanded="modelPickerVisible"
+                  aria-haspopup="dialog"
+                >
+                  <span class="truncate">
+                    {{ currentModelTriggerLabel }}
+                  </span>
+                </button>
+              </template>
+
+              <div class="desktop-panel desktop-remote-chat-model-popover">
+                <div
+                  v-if="loadingModels"
+                  class="desktop-remote-chat-model-empty flex items-center justify-center gap-2 rounded-[14px] px-3 py-4 text-sm text-[var(--desktop-soft)]"
+                >
+                  <NSpin size="small" />
+                  <span>正在加载模型列表...</span>
+                </div>
+                <div
+                  v-else-if="remoteModelError"
+                  class="desktop-remote-chat-model-empty rounded-[14px] px-3 py-3 text-sm text-amber-700"
+                >
+                  {{ remoteModelError }}
+                </div>
+                <div
+                  v-else-if="!sortedRemoteInstanceModels.length"
+                  class="desktop-remote-chat-model-empty rounded-[14px] px-3 py-3 text-sm text-[var(--desktop-soft)]"
+                >
+                  当前实例还没有绑定模型，将回退到服务端默认模型。
+                </div>
+                <div v-else class="desktop-scrollbar max-h-72 space-y-1 overflow-y-auto">
+                  <button
+                    v-for="model in sortedRemoteInstanceModels"
+                    :key="model.id"
+                    type="button"
+                    class="desktop-remote-chat-model-option flex w-full items-center justify-between gap-2 rounded-[12px] border px-2.5 py-2 text-left transition"
+                    :class="
+                      getRemoteModelBadgeLabel(model)?.includes('当前')
+                        ? 'desktop-remote-chat-model-option-active'
+                        : 'desktop-remote-chat-model-option-idle'
+                    "
+                    @click="selectRemoteModel(model.fullName)"
+                  >
+                    <span class="truncate text-[13px] font-medium text-[var(--desktop-text)]">
+                      {{ getRemoteModelDisplayName(model) }}
+                    </span>
+                    <span
+                      v-if="getRemoteModelBadgeLabel(model)?.includes('当前')"
+                      class="desktop-remote-chat-model-current"
+                    >
+                      当前
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </NPopover>
             <div v-if="composerStatusText" class="min-w-[160px] flex-1 text-xs text-[var(--desktop-soft)]">
               {{ composerStatusText }}
             </div>
@@ -3845,6 +4004,12 @@ defineExpose({
   color: var(--desktop-text);
 }
 
+.desktop-remote-chat-bubble-system {
+  border: 1px dashed color-mix(in srgb, var(--desktop-brand) 24%, var(--desktop-border));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.05), rgba(255, 255, 255, 0.82));
+  color: var(--desktop-text);
+}
+
 .desktop-remote-chat-bubble-failed {
   border: 1px solid rgba(244, 63, 94, 0.24);
   background: rgba(244, 63, 94, 0.08);
@@ -3861,23 +4026,22 @@ defineExpose({
 }
 
 .desktop-remote-chat-model-trigger {
-  display: inline-flex;
-  border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.06), rgba(255, 255, 255, 0.86));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+  min-height: 32px;
+  color: var(--desktop-text);
 }
 
-.desktop-remote-chat-model-trigger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--desktop-brand) 30%, var(--desktop-border-strong));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.1), rgba(255, 255, 255, 0.92));
+.desktop-remote-chat-model-trigger[aria-expanded='true'] {
+  border-color: var(--desktop-chip-hover-border);
+  background: var(--desktop-chip-hover-bg);
+  color: var(--desktop-brand-strong);
 }
 
 .desktop-remote-chat-model-trigger:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--desktop-brand) 48%, var(--desktop-border-strong));
+  border-color: var(--desktop-chip-hover-border);
   box-shadow:
-    0 0 0 3px rgba(24, 155, 87, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+    0 0 0 3px color-mix(in srgb, var(--desktop-brand) 14%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
 }
 
 .desktop-remote-chat-model-trigger:disabled {
@@ -3885,71 +4049,48 @@ defineExpose({
   opacity: 0.62;
 }
 
-.desktop-remote-chat-toolbar-model-capability {
-  border-radius: 999px;
-  padding: 0.125rem 0.4rem;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.desktop-remote-chat-toolbar-model-capability[data-capability='vision'] {
-  background: rgba(24, 155, 87, 0.12);
-  color: var(--desktop-brand-strong);
-}
-
-.desktop-remote-chat-toolbar-model-capability[data-capability='text'] {
-  background: rgba(245, 158, 11, 0.14);
-  color: rgb(180, 83, 9);
-}
-
 .desktop-remote-chat-model-popover {
-  min-width: min(420px, calc(100vw - 48px));
+  width: min(280px, calc(100vw - 48px));
+  padding: 6px;
+  box-shadow: var(--desktop-shadow-strong);
 }
 
 .desktop-remote-chat-model-empty {
-  border: 1px solid color-mix(in srgb, var(--desktop-border) 82%, transparent);
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.96), rgba(255, 255, 255, 0.88));
+  border: 1px solid var(--desktop-muted-border);
+  background: var(--desktop-panel-muted-bg);
 }
 
 .desktop-remote-chat-model-option {
+  min-height: 38px;
   backdrop-filter: blur(12px);
 }
 
 .desktop-remote-chat-model-option-idle {
-  border-color: color-mix(in srgb, var(--desktop-border) 84%, transparent);
-  background: rgba(255, 255, 255, 0.74);
+  border-color: var(--desktop-border);
+  background: var(--desktop-panel-muted-bg);
 }
 
 .desktop-remote-chat-model-option-idle:hover {
-  border-color: color-mix(in srgb, var(--desktop-brand) 26%, var(--desktop-border));
-  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--desktop-chip-hover-border);
+  background: var(--desktop-highlight);
 }
 
 .desktop-remote-chat-model-option-active {
-  border-color: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border-strong));
-  background: linear-gradient(180deg, rgba(24, 155, 87, 0.12), rgba(255, 255, 255, 0.96));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.46),
-    0 10px 22px rgba(24, 155, 87, 0.08);
+  border-color: var(--desktop-chip-hover-border);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 78%, var(--desktop-panel-strong));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
-.desktop-remote-chat-model-capability {
+.desktop-remote-chat-model-current {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
   border-radius: 999px;
-  padding: 0.3rem 0.55rem;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-
-.desktop-remote-chat-model-capability[data-capability='vision'] {
-  background: rgba(24, 155, 87, 0.12);
+  background: var(--desktop-brand-soft);
   color: var(--desktop-brand-strong);
-}
-
-.desktop-remote-chat-model-capability[data-capability='text'] {
-  background: rgba(245, 158, 11, 0.14);
-  color: rgb(180, 83, 9);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .desktop-remote-chat-dropzone {

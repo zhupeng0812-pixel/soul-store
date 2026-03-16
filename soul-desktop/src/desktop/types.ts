@@ -742,7 +742,7 @@ export interface DesktopCloudEvent {
   channelId: string
   instanceId: string
   sessionKey: string
-  type: 'connected' | 'token' | 'message' | 'error' | 'status'
+  type: 'connected' | 'token' | 'message' | 'error' | 'status' | 'tool' | 'reasoning'
   payload: Record<string, unknown>
 }
 
@@ -1006,6 +1006,9 @@ export interface DesktopBridge {
       sessionKey?: string
       message: string
       model?: string | null
+      thinking?: string | null
+      reasoningLevel?: 'on' | 'off' | 'stream' | null
+      verboseLevel?: 'off' | 'on' | 'full' | null
       attachments?: Array<{ path: string; name: string; size: number; type: 'image' | 'file'; mimeType?: string | null }>
     }): Promise<{ sessionKey: string; messageId: string }>
     renameChatSession(instanceId: string, sessionKey: string, title: string): Promise<{ ok: true }>
