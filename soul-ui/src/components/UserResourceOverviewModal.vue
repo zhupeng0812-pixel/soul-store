@@ -74,6 +74,7 @@ const props = defineProps<{
   editLoading?: boolean
   orgOptions: SelectOption[]
   roleOptions: SelectOption[]
+  userTypeOptions: SelectOption[]
   departmentOptions: SelectOption[]
   isSuperadmin?: boolean
 }>()
@@ -583,11 +584,7 @@ const detailSections = computed(() => {
               <NFormItem label="类型">
                 <NSelect
                   v-model:value="editForm.type"
-                  :options="[
-                    { label: '普通用户', value: 'normal' },
-                    { label: '管理员', value: 'admin' },
-                    { label: '超级管理员', value: 'superadmin' },
-                  ]"
+                  :options="userTypeOptions"
                 />
               </NFormItem>
               <NFormItem label="状态">

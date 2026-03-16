@@ -1,5 +1,7 @@
 import type {
   DesktopBridge,
+  DesktopOpenClawConfigMode,
+  DesktopOpenClawJsonConfigResponse,
   DesktopRemoteChannelSettings,
   DesktopSettings,
   DesktopWorkspace,
@@ -242,6 +244,22 @@ export const desktopApi = {
       payload: DesktopRemoteChannelSettings,
     ) => {
       const response = await requireCloudMethod('updateRemoteChannelSettings')(
+        instanceId,
+        toPlainJson(payload),
+      )
+      emitWorkspacesUpdated()
+      return response
+    },
+    getRemoteOpenClawConfig: (instanceId: string) =>
+      requireCloudMethod('getRemoteOpenClawConfig')(instanceId),
+    updateRemoteOpenClawConfig: async (
+      instanceId: string,
+      payload: {
+        mode: DesktopOpenClawConfigMode
+        config: Record<string, unknown> | null
+      },
+    ): Promise<DesktopOpenClawJsonConfigResponse> => {
+      const response = await requireCloudMethod('updateRemoteOpenClawConfig')(
         instanceId,
         toPlainJson(payload),
       )

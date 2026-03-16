@@ -16,6 +16,7 @@ import {
 } from './state.mjs'
 import { normalizeRemoteRootEntry } from '../src/desktop/utils/remote-files.mjs'
 import { normalizeRemoteChannelSettingsResponse } from '../src/desktop/utils/remote-channel.mjs'
+import { normalizeRemoteOpenClawConfigResponse } from '../src/desktop/utils/remote-openclaw-config.mjs'
 import {
   describeRemoteWorkspaceSessionMismatch,
   findRemoteWorkspaceForSession,
@@ -1127,6 +1128,30 @@ export async function updateRemoteChannelSettings(instanceId, payload = {}) {
     body: JSON.stringify(payload || {}),
   })
   return normalizeRemoteChannelSettingsResponse(data)
+}
+
+export async function getRemoteOpenClawConfig(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/openclaw-config`)
+  return normalizeRemoteOpenClawConfigResponse(data)
+}
+
+export async function updateRemoteOpenClawConfig(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/openclaw-config`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      mode: payload?.mode === 'manual' ? 'manual' : 'generated',
+      config:
+        payload?.config && typeof payload.config === 'object' && !Array.isArray(payload.config)
+          ? payload.config
+          : null,
+    }),
+  })
+  return normalizeRemoteOpenClawConfigResponse(data)
 }
 
 export async function restartRemoteWorkspace(instanceId) {

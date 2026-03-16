@@ -103,6 +103,8 @@ contextBridge.exposeInMainWorld('desktop', {
     updateRemoteWorkspace: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-workspace', instanceId, payload),
     getRemoteChannelSettings: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-channel-settings', instanceId),
     updateRemoteChannelSettings: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-channel-settings', instanceId, payload),
+    getRemoteOpenClawConfig: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-openclaw-config', instanceId),
+    updateRemoteOpenClawConfig: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-openclaw-config', instanceId, payload),
     restartRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:restart-workspace', instanceId),
     deleteRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:delete-workspace', instanceId),
     getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),

@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.access import can_assign_user_type, user_type_level
 from app.auth.deps import get_current_user, require_admin_user
 from app.db.database import get_db
 from app.models.user import User
@@ -22,6 +23,22 @@ from app.schemas.user import (
 from app.services import user_service as svc
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+def _ensure_manageable_user(actor: User, target: User) -> None:
+    if user_type_level(target) > user_type_level(actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="不能管理更高权限的用户",
+        )
+
+
+def _ensure_assignable_user_type(actor: User, requested_type: str | None) -> None:
+    if not can_assign_user_type(actor, requested_type):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="不能授予高于当前账号的用户类型",
+        )
 
 
 # ── 当前用户自助接口 (/me) ────────────────────────────────────────
@@ -92,6 +109,7 @@ async def create_user(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin_user("user:create")),
 ):
+    _ensure_assignable_user_type(current_user, body.type)
     org_id = current_user.org_id if current_user.type != "superadmin" else body.org_id
     user = await svc.create_user(db, body, creator_org_id=org_id)
     await db.refresh(user)
@@ -157,6 +175,8 @@ async def update_user(
     user = await svc.get_user(db, user_id, org_id=org_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    _ensure_manageable_user(current_user, user)
+    _ensure_assignable_user_type(current_user, body.type)
     user = await svc.update_user(db, user, body)
     await db.refresh(user)
     return user
@@ -172,6 +192,7 @@ async def delete_user(
     user = await svc.get_user(db, user_id, org_id=org_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    _ensure_manageable_user(current_user, user)
     await svc.delete_user(db, user)
     return None
 
@@ -187,6 +208,7 @@ async def set_password(
     user = await svc.get_user(db, user_id, org_id=org_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    _ensure_manageable_user(current_user, user)
     await svc.set_password(db, user, body.password)
     return None
 
@@ -202,5 +224,6 @@ async def set_roles(
     user = await svc.get_user(db, user_id, org_id=org_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    _ensure_manageable_user(current_user, user)
     await svc.set_roles(db, user, body.role_ids)
     return None

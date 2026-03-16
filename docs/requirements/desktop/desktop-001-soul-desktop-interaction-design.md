@@ -6,7 +6,7 @@ status: draft
 track: desktop
 owner: damon
 created: 2026-03-07
-updated: 2026-03-07
+updated: 2026-03-16
 related_docs:
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
@@ -16,7 +16,7 @@ related_docs:
 
 > 本文档定义 Soul Desktop 1.0 的详细交互行为、界面布局、动效与反馈机制。
 > 
-> 设计原则：**效率优先、渐进披露、上下文保持、错误可逆**
+> 设计原则：**效率优先、信息密度最大化、渐进披露、上下文保持、错误可逆**
 >
 > 修订说明：本文已按 `desktop-001-soul-desktop-interaction-plan-v1.md` 回写更新。若旧理解与“工作区 = 智能体容器”“远程实例 = 远程 Shell 工作区”“不做应用级本地/远程模式切换”冲突，以本版正文为准。
 
@@ -77,6 +77,7 @@ related_docs:
 2. **渐进披露**：默认显示核心功能，高级功能通过 `Cmd+K` 或右键菜单访问
 3. **即时反馈**：所有操作 100ms 内给出视觉响应，耗时操作显示进度
 4. **错误可逆**：删除、覆盖等操作支持撤销（Undo），或提供明确的确认对话框
+5. **信息密度优先**：桌面端 UI 以“单位面积内提供尽可能多的有效信息与操作”为基础准则；新增状态、切换器和快捷操作优先写入原有空白位置，避免先新增独立纵向区块
 
 ---
 

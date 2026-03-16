@@ -8,6 +8,7 @@ import {
   NEmpty,
   NInput,
   NModal,
+  NPopover,
   NSpin,
   NTag,
   NTooltip,
@@ -50,6 +51,12 @@ import {
   buildRemoteChatSessionListItems,
   formatRemoteChatSessionTokens,
 } from '../utils/remote-chat-session-list.mjs'
+import {
+  formatRemoteModelLabel,
+  resolveRemoteModelBadge,
+  resolveRemoteModelBadgeRank,
+  resolveRemoteModelIndicator,
+} from '../utils/remote-model.mjs'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
 import {
@@ -206,6 +213,7 @@ const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
 const resizingCollaborateSidebar = ref(false)
 const mentionListRef = ref<HTMLElement | null>(null)
 const hashListRef = ref<HTMLElement | null>(null)
+const modelPickerVisible = ref(false)
 const remoteModelError = ref('')
 const hashOpen = ref(false)
 const hashLoading = ref(false)
@@ -328,15 +336,6 @@ const selectedMessages = computed(() =>
 )
 const shareSelectionCount = computed(() => selectedMessageIds.value.length)
 
-const modelOptions = computed(() =>
-  remoteInstanceModels.value.map((item) => ({
-    label: item.providerDisplayName
-      ? `${item.displayName} · ${item.providerDisplayName}`
-      : item.displayName,
-    value: item.fullName,
-  })),
-)
-
 const currentModelBinding = computed(() => {
   if (!remoteInstanceModels.value.length) return null
   return (
@@ -347,54 +346,88 @@ const currentModelBinding = computed(() => {
   )
 })
 
-const currentModelSupportsImageInput = computed(() => {
-  const inputModalities = currentModelBinding.value?.inputModalities
+function modelSupportsImageInput(model: DesktopRemoteInstanceModelBinding | null | undefined) {
+  const inputModalities = model?.inputModalities
   if (!inputModalities?.length) {
     return true
   }
   return inputModalities.some((modality) => String(modality).trim().toLowerCase() === 'image')
+}
+
+const currentModelSupportsImageInput = computed(() => {
+  return modelSupportsImageInput(currentModelBinding.value)
 })
 
 const currentModelIndicator = computed(() => {
-  const model = currentModelBinding.value
-  if (model) {
-    const provider = model.providerDisplayName?.trim()
-    return {
-      label: model.displayName,
-      title: provider ? `${model.displayName} · ${provider}` : model.fullName,
-    }
+  return resolveRemoteModelIndicator({
+    currentModelFullName: currentModelFullName.value,
+    remoteInstanceModels: remoteInstanceModels.value,
+    loadingModels: loadingModels.value,
+    remoteModelError: remoteModelError.value,
+    loggedIn: Boolean(cloudSession.value?.loggedIn),
+  })
+})
+
+const sortedRemoteInstanceModels = computed(() =>
+  [...remoteInstanceModels.value].sort((left, right) => {
+    const leftBadge = resolveRemoteModelBadge(left, currentModelFullName.value)
+    const rightBadge = resolveRemoteModelBadge(right, currentModelFullName.value)
+    const badgeRankDiff =
+      resolveRemoteModelBadgeRank(leftBadge) - resolveRemoteModelBadgeRank(rightBadge)
+    if (badgeRankDiff !== 0) return badgeRankDiff
+    const sortOrderDiff = left.sortOrder - right.sortOrder
+    if (sortOrderDiff !== 0) return sortOrderDiff
+    return formatRemoteModelLabel(left).localeCompare(formatRemoteModelLabel(right), 'zh-Hans-CN')
+  }),
+)
+
+const modelSelectionHelpText = computed(() => {
+  if (!cloudSession.value?.loggedIn) {
+    return '登录云端后可查看当前实例绑定的模型。'
   }
   if (loadingModels.value) {
-    return {
-      label: '加载模型中',
-      title: '正在加载当前远程实例可用模型',
-    }
+    return '正在同步当前远程实例可用的模型列表。'
   }
-  if (!cloudSession.value?.loggedIn) {
-    return null
+  if (remoteModelError.value) {
+    return '模型列表加载失败，当前聊天会回退到服务端默认模型。'
   }
-  if (remoteModelError.value || !modelOptions.value.length) {
-    return {
-      label: '服务端默认',
-      title: remoteModelError.value || '当前实例未绑定模型，将回退到服务端默认模型',
-    }
+  if (!remoteInstanceModels.value.length) {
+    return '当前实例尚未绑定模型，聊天会回退到服务端默认模型。'
   }
-  return {
-    label: '未选择模型',
-    title: '当前任务还未选择模型',
-  }
+  return '切换后会用于当前任务的后续消息，不影响已生成内容。'
 })
 
-/* const attachmentUploadTitle = computed(() => {
-  if (!currentModelBinding.value) {
-    return '附加本地文件'
-  }
-  return currentModelSupportsImageInput.value
-    ? `附加本地文件或图片 · 当前模型 ${currentModelBinding.value.displayName} 支持图片输入`
-    : `附加本地文件 · 当前模型 ${currentModelBinding.value.displayName} 不支持图片输入`
+const currentModelCapabilityCompactLabel = computed(() => {
+  if (!currentModelBinding.value) return ''
+  return currentModelSupportsImageInput.value ? '图片' : '文本'
 })
 
-*/
+function getRemoteModelBadgeLabel(model: DesktopRemoteInstanceModelBinding) {
+  return resolveRemoteModelBadge(model, currentModelFullName.value)
+}
+
+function getRemoteModelBadgeType(badge: string | null) {
+  if (!badge) return 'default'
+  return badge.includes('当前') ? 'primary' : 'default'
+}
+
+function getRemoteModelInputTagLabel(model: DesktopRemoteInstanceModelBinding) {
+  return modelSupportsImageInput(model) ? '图片输入' : '仅文本'
+}
+
+function selectRemoteModel(modelFullName: string) {
+  const normalizedModelFullName = String(modelFullName || '').trim()
+  if (!normalizedModelFullName) return
+  const selectedModel =
+    remoteInstanceModels.value.find((item) => item.fullName === normalizedModelFullName) || null
+  const changed = currentModelFullName.value !== normalizedModelFullName
+  currentModelFullName.value = normalizedModelFullName
+  modelPickerVisible.value = false
+  if (changed) {
+    message.success(`后续消息将使用 ${selectedModel?.displayName || normalizedModelFullName}`)
+  }
+  nextTick(() => focusComposer())
+}
 
 const composerStatusText = computed(() => {
   const parts = []
@@ -1808,6 +1841,7 @@ async function loadRemoteSessions() {
 
 async function loadRemoteInstanceModels() {
   if (!props.workspace.remoteInstanceId) {
+    modelPickerVisible.value = false
     remoteInstanceModels.value = []
     currentModelFullName.value = null
     remoteModelError.value = ''
@@ -1837,6 +1871,7 @@ async function loadRemoteInstanceModels() {
       currentModelFullName.value = fallbackModel
     }
   } catch (error) {
+    modelPickerVisible.value = false
     remoteInstanceModels.value = []
     currentModelFullName.value = null
     remoteModelError.value =
@@ -2170,6 +2205,7 @@ async function refresh() {
         resetChatPaginationState()
       }
     } else {
+      modelPickerVisible.value = false
       remoteInstanceModels.value = []
       currentModelFullName.value = null
       remoteModelError.value = ''
@@ -2785,6 +2821,7 @@ watch(
 watch(
   () => props.workspace.workspaceId,
   () => {
+    modelPickerVisible.value = false
     draftingNewSession.value = false
     setCurrentSessionKeySilently('')
     remoteSessions.value = []
@@ -2866,12 +2903,124 @@ defineExpose({
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
     <div class="desktop-remote-chat-toolbar flex items-center border-b border-[var(--desktop-border)] px-3.5 py-2.5">
       <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-1.5">
+        <div class="flex min-w-0 items-center gap-1.5">
           <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Tasks</span>
           <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">{{ workspace.shellName || workspace.name }}</span>
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
+          <NPopover
+            v-model:show="modelPickerVisible"
+            trigger="click"
+            placement="bottom-start"
+            :show-arrow="false"
+            style="width: min(420px, calc(100vw - 48px))"
+          >
+            <template #trigger>
+              <button
+                type="button"
+                class="desktop-remote-chat-toolbar-model-trigger min-w-0 max-w-[38vw] items-center gap-1.5 rounded-full px-2.5 py-1 text-left"
+                :disabled="!cloudSession?.loggedIn"
+                :aria-expanded="modelPickerVisible"
+                aria-haspopup="dialog"
+              >
+                <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">模型</span>
+                <span class="truncate text-[12px] font-medium text-[var(--desktop-text)]">
+                  {{ currentModelIndicator?.label || (cloudSession?.loggedIn ? '服务端默认' : '登录后选择') }}
+                </span>
+                <span
+                  v-if="currentModelCapabilityCompactLabel"
+                  class="desktop-remote-chat-toolbar-model-capability"
+                  :data-capability="currentModelSupportsImageInput ? 'vision' : 'text'"
+                >
+                  {{ currentModelCapabilityCompactLabel }}
+                </span>
+              </button>
+            </template>
+
+            <div class="desktop-remote-chat-model-popover">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
+                    当前实例模型
+                  </div>
+                  <div class="mt-1 truncate text-sm font-semibold text-[var(--desktop-text)]">
+                    {{ workspace.shellName || workspace.name }}
+                  </div>
+                </div>
+                <NTag v-if="remoteInstanceModels.length" size="small" type="info" :bordered="false">
+                  {{ remoteInstanceModels.length }} 个
+                </NTag>
+              </div>
+              <div class="mt-2 text-xs leading-5 text-[var(--desktop-soft)]">
+                {{ modelSelectionHelpText }}
+              </div>
+
+              <div
+                v-if="loadingModels"
+                class="desktop-remote-chat-model-empty mt-3 flex items-center justify-center gap-2 rounded-[16px] px-3 py-5 text-sm text-[var(--desktop-soft)]"
+              >
+                <NSpin size="small" />
+                <span>正在加载模型列表...</span>
+              </div>
+              <div
+                v-else-if="remoteModelError"
+                class="desktop-remote-chat-model-empty mt-3 rounded-[16px] px-3 py-3 text-sm text-amber-700"
+              >
+                {{ remoteModelError }}
+              </div>
+              <div
+                v-else-if="!sortedRemoteInstanceModels.length"
+                class="desktop-remote-chat-model-empty mt-3 rounded-[16px] px-3 py-3 text-sm text-[var(--desktop-soft)]"
+              >
+                当前实例还没有绑定模型，将回退到服务端默认模型。
+              </div>
+              <div v-else class="desktop-scrollbar mt-3 max-h-80 space-y-1.5 overflow-y-auto pr-1">
+                <button
+                  v-for="model in sortedRemoteInstanceModels"
+                  :key="model.id"
+                  type="button"
+                  class="desktop-remote-chat-model-option w-full rounded-[14px] border px-2.5 py-2 text-left transition"
+                  :class="
+                    getRemoteModelBadgeLabel(model)?.includes('当前')
+                      ? 'desktop-remote-chat-model-option-active'
+                      : 'desktop-remote-chat-model-option-idle'
+                  "
+                  @click="selectRemoteModel(model.fullName)"
+                >
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                          {{ model.displayName }}
+                        </span>
+                        <NTag
+                          v-if="getRemoteModelBadgeLabel(model)"
+                          size="small"
+                          :bordered="false"
+                          :type="getRemoteModelBadgeType(getRemoteModelBadgeLabel(model))"
+                        >
+                          {{ getRemoteModelBadgeLabel(model) }}
+                        </NTag>
+                      </div>
+                      <div class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]">
+                        {{ model.providerDisplayName || '未命名 Provider' }}
+                      </div>
+                      <div class="mt-0.5 truncate text-[11px] text-[var(--desktop-muted)]">
+                        {{ model.fullName }}
+                      </div>
+                    </div>
+                    <span
+                      class="desktop-remote-chat-model-capability shrink-0"
+                      :data-capability="modelSupportsImageInput(model) ? 'vision' : 'text'"
+                    >
+                      {{ getRemoteModelInputTagLabel(model) }}
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </NPopover>
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
@@ -3251,7 +3400,7 @@ defineExpose({
             {{ remoteModelError }}
           </NAlert>
           <NAlert
-            v-else-if="cloudSession?.loggedIn && !loadingModels && !modelOptions.length"
+            v-else-if="cloudSession?.loggedIn && !loadingModels && !remoteInstanceModels.length"
             type="warning"
             class="mb-3"
           >
@@ -3709,6 +3858,98 @@ defineExpose({
 
 .desktop-remote-chat-composer {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.16));
+}
+
+.desktop-remote-chat-model-trigger {
+  display: inline-flex;
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.06), rgba(255, 255, 255, 0.86));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+}
+
+.desktop-remote-chat-model-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--desktop-brand) 30%, var(--desktop-border-strong));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.1), rgba(255, 255, 255, 0.92));
+}
+
+.desktop-remote-chat-model-trigger:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--desktop-brand) 48%, var(--desktop-border-strong));
+  box-shadow:
+    0 0 0 3px rgba(24, 155, 87, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.desktop-remote-chat-model-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.desktop-remote-chat-toolbar-model-capability {
+  border-radius: 999px;
+  padding: 0.125rem 0.4rem;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.desktop-remote-chat-toolbar-model-capability[data-capability='vision'] {
+  background: rgba(24, 155, 87, 0.12);
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-remote-chat-toolbar-model-capability[data-capability='text'] {
+  background: rgba(245, 158, 11, 0.14);
+  color: rgb(180, 83, 9);
+}
+
+.desktop-remote-chat-model-popover {
+  min-width: min(420px, calc(100vw - 48px));
+}
+
+.desktop-remote-chat-model-empty {
+  border: 1px solid color-mix(in srgb, var(--desktop-border) 82%, transparent);
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.96), rgba(255, 255, 255, 0.88));
+}
+
+.desktop-remote-chat-model-option {
+  backdrop-filter: blur(12px);
+}
+
+.desktop-remote-chat-model-option-idle {
+  border-color: color-mix(in srgb, var(--desktop-border) 84%, transparent);
+  background: rgba(255, 255, 255, 0.74);
+}
+
+.desktop-remote-chat-model-option-idle:hover {
+  border-color: color-mix(in srgb, var(--desktop-brand) 26%, var(--desktop-border));
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.desktop-remote-chat-model-option-active {
+  border-color: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border-strong));
+  background: linear-gradient(180deg, rgba(24, 155, 87, 0.12), rgba(255, 255, 255, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    0 10px 22px rgba(24, 155, 87, 0.08);
+}
+
+.desktop-remote-chat-model-capability {
+  border-radius: 999px;
+  padding: 0.3rem 0.55rem;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.desktop-remote-chat-model-capability[data-capability='vision'] {
+  background: rgba(24, 155, 87, 0.12);
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-remote-chat-model-capability[data-capability='text'] {
+  background: rgba(245, 158, 11, 0.14);
+  color: rgb(180, 83, 9);
 }
 
 .desktop-remote-chat-dropzone {

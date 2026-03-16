@@ -8,6 +8,7 @@ import {
   channelTextToList,
   normalizeRemoteChannelSettingsResponse,
 } from '../src/desktop/utils/remote-channel.mjs'
+import { normalizeRemoteOpenClawConfigResponse } from '../src/desktop/utils/remote-openclaw-config.mjs'
 
 test('normalizeRemoteChannelSettingsResponse merges API payload into stable defaults', () => {
   const result = normalizeRemoteChannelSettingsResponse({
@@ -71,6 +72,30 @@ test('buildRemoteChannelConsoleLinks points to web channel and raw json tabs', (
   )
 })
 
+test('normalizeRemoteOpenClawConfigResponse keeps config mode and sync metadata stable', () => {
+  const result = normalizeRemoteOpenClawConfigResponse({
+    mode: 'manual',
+    generated_config: { gateway: { port: 17888 } },
+    manual_config: { gateway: { port: 18789 } },
+    effective_config: { gateway: { port: 18789 }, channels: { discord: { enabled: true } } },
+    remote_synced: true,
+    remote_path: '/opt/openclaw.json',
+    runtime_apply_action: 'restart',
+  })
+
+  assert.equal(result.mode, 'manual')
+  assert.deepEqual(result.generated_config, { gateway: { port: 17888 } })
+  assert.deepEqual(result.manual_config, { gateway: { port: 18789 } })
+  assert.deepEqual(result.effective_config, {
+    gateway: { port: 18789 },
+    channels: { discord: { enabled: true } },
+  })
+  assert.equal(result.remote_synced, true)
+  assert.equal(result.remote_path, '/opt/openclaw.json')
+  assert.equal(result.runtime_apply_action, 'restart')
+  assert.equal(result.remote_sync_error, null)
+})
+
 test('remote workspace edit modal includes the channel configuration tab', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteWorkspaceEditModal.vue', import.meta.url),
@@ -78,7 +103,9 @@ test('remote workspace edit modal includes the channel configuration tab', async
   )
 
   assert.match(source, /DesktopRemoteChannelConfigPanel/)
+  assert.match(source, /DesktopRemoteOpenClawJsonEditor/)
   assert.match(source, /tab="渠道配置"/)
+  assert.match(source, /tab="openclaw\.json"/)
   assert.match(source, /emit\('refreshed', summary\)/)
   assert.match(source, /maxHeight: 'calc\(100vh - 32px\)'/)
   assert.match(source, /max-h-\[calc\(100vh-260px\)\] overflow-y-auto pr-1/)
@@ -111,4 +138,21 @@ test('remote channel panel uses channel matrix layout and keeps modal-safe scrol
   assert.match(source, /form\.dingtalk\.ack_text/)
   assert.match(source, /<NButton\s+v-if="isManualMode"[\s\S]*?>\s*打开 openclaw\.json\s*<\/NButton>/)
   assert.doesNotMatch(source, /v-model:value="activeChannel"/)
+})
+
+test('remote openclaw json editor keeps modal-safe workspace and manual editing actions', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteOpenClawJsonEditor.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /const activeTab = ref<'generated' \| 'effective' \| 'manual'>\('generated'\)/)
+  assert.match(source, /desktopApi\.cloud\.getRemoteOpenClawConfig/)
+  assert.match(source, /desktopApi\.cloud\.updateRemoteOpenClawConfig/)
+  assert.match(source, /复制到手工编辑区/)
+  assert.match(source, /格式化 JSON/)
+  assert.match(source, /手工 openclaw\.json 编辑器/)
+  assert.match(source, /desktop-openclaw-json-tabs/)
+  assert.match(source, /max-h-\[calc\(100vh-260px\)\] flex-col overflow-hidden/)
+  assert.match(source, /if \(error instanceof SyntaxError\)/)
 })

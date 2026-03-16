@@ -65,6 +65,7 @@ import {
   getRemoteEnvironmentTask,
   getRemoteInstanceRequest,
   getRemoteChannelSettings,
+  getRemoteOpenClawConfig,
   getRemoteLogSummary,
   listRemoteAppSkills,
   listRemoteEnvironmentRecipes,
@@ -87,6 +88,7 @@ import {
   getRemoteCronJob,
   updateRemoteCronJob,
   updateRemoteChannelSettings,
+  updateRemoteOpenClawConfig,
   runRemoteCronJob,
   deleteRemoteCronJob,
   listRemoteCronRuns,
@@ -731,6 +733,8 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:update-workspace', (_event, instanceId, payload) => updateRemoteWorkspace(instanceId, payload))
   ipcMain.handle('desktop:cloud:get-channel-settings', (_event, instanceId) => getRemoteChannelSettings(instanceId))
   ipcMain.handle('desktop:cloud:update-channel-settings', (_event, instanceId, payload) => updateRemoteChannelSettings(instanceId, payload))
+  ipcMain.handle('desktop:cloud:get-openclaw-config', (_event, instanceId) => getRemoteOpenClawConfig(instanceId))
+  ipcMain.handle('desktop:cloud:update-openclaw-config', (_event, instanceId, payload) => updateRemoteOpenClawConfig(instanceId, payload))
   ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))

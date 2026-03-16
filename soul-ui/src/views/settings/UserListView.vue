@@ -34,6 +34,7 @@ import type {
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import UserResourceOverviewModal from '../../components/UserResourceOverviewModal.vue'
 import { useAuthStore } from '../../stores/auth'
+import { canAssignUserType } from '../../utils/permission'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -113,6 +114,13 @@ const orgOptions = computed(() =>
 )
 const roleOptions = computed(() =>
   roles.value.map((r) => ({ label: r.display_name || r.name, value: r.id }))
+)
+const userTypeOptions = computed(() =>
+  [
+    { label: '普通用户', value: 'normal' as UserType },
+    { label: '管理员', value: 'admin' as UserType },
+    { label: '超级管理员', value: 'superadmin' as UserType },
+  ].filter((option) => canAssignUserType(auth.user ?? null, option.value))
 )
 const orgNameMap = computed(() => {
   const m = new Map<string, string>()
@@ -556,6 +564,7 @@ onMounted(load)
       :edit-loading="editLoading"
       :org-options="orgOptions"
       :role-options="roleOptions"
+      :user-type-options="userTypeOptions"
       :department-options="departmentOptions"
       :is-superadmin="isSuperadmin"
       @submit-edit="handleEditSubmit"

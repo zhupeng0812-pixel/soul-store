@@ -40,6 +40,20 @@ async def create_and_login_normal_user(
     return {"Authorization": f"Bearer {token}"}
 
 
+async def login_headers(
+    client: AsyncClient,
+    username: str,
+    password: str,
+) -> dict[str, str]:
+    login_resp = await client.post(
+        f"{BASE}/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert login_resp.status_code == 200, login_resp.text
+    token = login_resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
 # ---------- 健康与未认证 ----------
 @pytest.mark.asyncio
 async def test_health(client: AsyncClient):
@@ -322,6 +336,62 @@ async def test_users_crud(client: AsyncClient, auth_headers: dict):
 
     r = await client.delete(f"{BASE}/users/{user_id}", headers=auth_headers)
     assert r.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_self_escalate_user_type(client: AsyncClient, auth_headers: dict):
+    unique = uuid.uuid4().hex[:8]
+    password = "adminpass123"
+
+    create_org = await client.post(
+        f"{BASE}/orgs",
+        headers=auth_headers,
+        json={"name": f"Org {unique}"},
+    )
+    assert create_org.status_code == 200, create_org.text
+    org_id = create_org.json()["id"]
+
+    admin_username = f"org_admin_{unique}"
+    create_admin = await client.post(
+        f"{BASE}/users",
+        headers=auth_headers,
+        json={
+            "username": admin_username,
+            "display_name": "Org Admin",
+            "password": password,
+            "type": "admin",
+            "org_id": org_id,
+        },
+    )
+    assert create_admin.status_code == 200, create_admin.text
+    admin_user = create_admin.json()
+
+    admin_headers = await login_headers(client, admin_username, password)
+
+    create_superadmin = await client.post(
+        f"{BASE}/users",
+        headers=admin_headers,
+        json={
+            "username": f"illegal_superadmin_{unique}",
+            "display_name": "Illegal Superadmin",
+            "password": "testpass123",
+            "type": "superadmin",
+        },
+    )
+    assert create_superadmin.status_code == 403
+    assert create_superadmin.json()["detail"] == "不能授予高于当前账号的用户类型"
+
+    promote_self = await client.put(
+        f"{BASE}/users/{admin_user['id']}",
+        headers=admin_headers,
+        json={"type": "superadmin"},
+    )
+    assert promote_self.status_code == 403
+    assert promote_self.json()["detail"] == "不能授予高于当前账号的用户类型"
+
+    me_response = await client.get(f"{BASE}/users/me", headers=admin_headers)
+    assert me_response.status_code == 200
+    assert me_response.json()["type"] == "admin"
 
 
 @pytest.mark.asyncio

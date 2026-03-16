@@ -44,3 +44,25 @@
   - 仍需在真实 Desktop 弹窗里手工验证钉钉新字段的保存与 manual 模式行为
   - 若后续发现还有其它 Web 对话框能力差异，再继续以同一 Step 1 追加补齐
 - 状态：DOING
+
+### Step 1 追加：补齐 Desktop openclaw.json 编辑能力
+- 开始时间：2026-03-16 18:10
+- 改动前说明：
+  - 本步目标：继续执行 Step 1，在 `DesktopRemoteWorkspaceEditModal` 中补上与 Web 端等价的 `openclaw.json` 工作区，避免 Desktop 用户在 `manual` 模式下只能跳外链查看/编辑配置。
+  - 预计修改文件：`.codex/specflow/tasks/T20260316-001-desktop-followups/progress.md`、`soul-desktop/src/desktop/types.ts`、`soul-desktop/src/desktop/api/desktop.ts`、`soul-desktop/electron/preload.mjs`、`soul-desktop/electron/main.mjs`、`soul-desktop/electron/cloud-manager.mjs`、`soul-desktop/src/desktop/components/DesktopRemoteWorkspaceEditModal.vue`、新增 `soul-desktop/src/desktop/components/DesktopRemoteOpenClawJsonEditor.vue`，并补 `soul-desktop/tests/remote-channel.test.mjs`
+  - 明确不修改边界：不进入 Step 2/Step 3；不处理 Desktop 流式输出；不修改 Core API 语义；不对现有渠道表单做无关重构。
+  - 风险与回滚点：`openclaw.json` 编辑器涉及 JSON 预览、manual/generated 模式切换和远端同步结果展示；若 Desktop bridge 接口扩展后与现有 preload/types 不一致，会先回退新增 IPC 与新 Tab，保持已有渠道页可用。
+- 改动后结果：
+  - 已在 `DesktopRemoteWorkspaceEditModal` 中新增 `openclaw.json` Tab，并接入 `DesktopRemoteOpenClawJsonEditor.vue`，让 Desktop 可直接查看 `generated/effective/manual` 三个配置视图、切换 `generated/manual` 模式、复制生成配置到手工编辑区并保存回远端。
+  - 已补齐 Desktop bridge 链路：`types.ts`、`desktop.ts`、`preload.mjs`、`main.mjs`、`cloud-manager.mjs` 新增 `get/updateRemoteOpenClawConfig`，并新增 `remote-openclaw-config.mjs` 做响应归一化。
+  - 已扩展 `remote-channel.test.mjs`，覆盖 `openclaw.json` 响应归一化、新增 Tab 接入以及 JSON 编辑器关键骨架断言。
+- 验证：
+  - `cd soul-desktop && npx vue-tsc -b` 通过
+  - `cd soul-desktop && node --test tests/remote-channel.test.mjs` 通过（7/7）
+  - `cd soul-desktop && npm run build` 未通过；仍缺少 `@rollup/rollup-linux-x64-gnu` 可选依赖，属于本地 Node/npm 安装问题，不是本轮 Desktop 代码编译错误
+- 与计划差异：
+  - 本轮不仅补了渠道对话框字段，还把 Web 端 `openclaw.json` 工作区一并迁到 Desktop 弹窗，减少 `manual` 模式下跳外链操作。
+- 遗留风险与下一步：
+  - 仍需在真实 Desktop 中手工验证 `openclaw.json` Tab 的长内容滚动、manual/generated 模式切换、保存回执和关闭弹窗行为。
+  - Step 1 仍保持 `DOING`，待手工联调确认没有剩余 Web -> Desktop 配置差异后再收口。
+- 状态：DOING

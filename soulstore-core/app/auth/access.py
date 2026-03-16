@@ -6,6 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.role import Role
 from app.models.user import User
 
+_USER_TYPE_LEVELS = {
+    "normal": 0,
+    "admin": 1,
+    "superadmin": 2,
+}
+
 
 def is_superadmin(user: User | None) -> bool:
     return getattr(user, "type", None) == "superadmin"
@@ -25,6 +31,17 @@ def owner_scope(user: User) -> uuid.UUID | None:
 
 def api_key_permissions(user: User) -> list[str] | None:
     return getattr(user, "_api_key_permissions", None)
+
+
+def user_type_level(user: User | str | None) -> int:
+    user_type = getattr(user, "type", user)
+    return _USER_TYPE_LEVELS.get(user_type, -1)
+
+
+def can_assign_user_type(actor: User | str | None, assigned_type: str | None) -> bool:
+    if assigned_type is None:
+        return True
+    return user_type_level(actor) >= user_type_level(assigned_type)
 
 
 # Implicit permissions granted to every normal authenticated user.

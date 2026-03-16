@@ -370,6 +370,19 @@ export interface DesktopRemoteChannelSettingsResponse extends DesktopRemoteChann
   runtime_apply_error: string | null
 }
 
+export interface DesktopOpenClawJsonConfigResponse {
+  mode: DesktopOpenClawConfigMode
+  generated_config: Record<string, unknown>
+  manual_config: Record<string, unknown> | null
+  effective_config: Record<string, unknown>
+  remote_synced: boolean
+  remote_sync_error: string | null
+  remote_path: string | null
+  runtime_applied: boolean
+  runtime_apply_action: string | null
+  runtime_apply_error: string | null
+}
+
 export interface DesktopRemoteWorkspaceSummary {
   workspace: DesktopWorkspace
   bridgeConnected: boolean
@@ -931,6 +944,14 @@ export interface DesktopBridge {
       instanceId: string,
       payload: DesktopRemoteChannelSettings,
     ): Promise<DesktopRemoteChannelSettingsResponse>
+    getRemoteOpenClawConfig(instanceId: string): Promise<DesktopOpenClawJsonConfigResponse>
+    updateRemoteOpenClawConfig(
+      instanceId: string,
+      payload: {
+        mode: DesktopOpenClawConfigMode
+        config: Record<string, unknown> | null
+      },
+    ): Promise<DesktopOpenClawJsonConfigResponse>
     restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>

@@ -17,6 +17,7 @@ import {
 
 import { desktopApi } from '../api/desktop'
 import DesktopRemoteChannelConfigPanel from './DesktopRemoteChannelConfigPanel.vue'
+import DesktopRemoteOpenClawJsonEditor from './DesktopRemoteOpenClawJsonEditor.vue'
 import type {
   DesktopRemoteCatalogModel,
   DesktopRemoteInstanceModelBinding,
@@ -37,7 +38,7 @@ const emit = defineEmits<{
 }>()
 
 const message = useMessage()
-const activeTab = ref<'workspace' | 'channels'>('workspace')
+const activeTab = ref<'workspace' | 'channels' | 'openclaw-json'>('workspace')
 const form = reactive({
   name: '',
   soulId: null as string | null,
@@ -182,7 +183,7 @@ async function refreshSummary() {
   )
 }
 
-async function handleChannelSaved() {
+async function handleRemoteConfigSaved() {
   try {
     const summary = await refreshSummary()
     if (summary) {
@@ -190,7 +191,7 @@ async function handleChannelSaved() {
     }
   } catch (error) {
     message.warning(
-      normalizeDesktopErrorMessage(error) || '渠道配置已保存，远程实例状态将在下次刷新后更新',
+      normalizeDesktopErrorMessage(error) || '远程配置已保存，远程实例状态将在下次刷新后更新',
     )
   }
 }
@@ -315,7 +316,19 @@ watch(
           v-if="instanceId"
           :instance-id="instanceId"
           :server-url="serverUrl"
-          @saved="handleChannelSaved"
+          @saved="handleRemoteConfigSaved"
+          @close="emit('update:show', false)"
+        />
+        <NAlert v-else type="warning">
+          当前没有可编辑的远程实例。
+        </NAlert>
+      </NTabPane>
+
+      <NTabPane name="openclaw-json" tab="openclaw.json">
+        <DesktopRemoteOpenClawJsonEditor
+          v-if="instanceId"
+          :instance-id="instanceId"
+          @saved="handleRemoteConfigSaved"
           @close="emit('update:show', false)"
         />
         <NAlert v-else type="warning">

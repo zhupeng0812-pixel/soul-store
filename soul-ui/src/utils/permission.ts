@@ -1,4 +1,10 @@
-import type { UserInfo } from '../types'
+import type { UserInfo, UserType } from '../types'
+
+const USER_TYPE_LEVEL: Record<UserType, number> = {
+  normal: 0,
+  admin: 1,
+  superadmin: 2,
+}
 
 /** 是否为管理员（admin 或 superadmin） */
 export function isAdmin(user: UserInfo | null): boolean {
@@ -13,6 +19,16 @@ export function isNormalUser(user: UserInfo | null): boolean {
 /** 是否为超级管理员 */
 export function isSuperAdmin(user: UserInfo | null): boolean {
   return user?.type === 'superadmin'
+}
+
+export function userTypeLevel(userType?: UserType | null): number {
+  if (!userType) return -1
+  return USER_TYPE_LEVEL[userType] ?? -1
+}
+
+export function canAssignUserType(user: UserInfo | null, userType: UserType): boolean {
+  if (!user) return false
+  return userTypeLevel(user.type) >= userTypeLevel(userType)
 }
 
 export function canAccessSouls(user: UserInfo | null): boolean {
