@@ -52,11 +52,19 @@ def test_apply_saved_channel_settings_builds_runtime_config():
                 "enabled": True,
                 "client_id": "ding-client",
                 "client_secret": "ding-secret",
+                "dm_policy": "allowlist",
+                "allow_from": ["manager-1", "manager-2"],
+                "group_policy": "allowlist",
+                "separate_session_by_conversation": True,
+                "shared_memory_across_conversations": True,
+                "enable_media_upload": False,
+                "system_prompt": "You are the DingTalk bot.",
+                "async_mode": True,
+                "ack_text": "收到，处理中",
                 "session_timeout_ms": 900000,
             },
         },
     )
-
     config = svc.apply_saved_channel_settings({"plugins": {"entries": {}}}, instance)
 
     assert config["channels"]["feishu"]["defaultAccount"] == svc.FEISHU_DEFAULT_ACCOUNT_ID
@@ -67,6 +75,16 @@ def test_apply_saved_channel_settings_builds_runtime_config():
     assert config["channels"]["feishu"]["groupAllowFrom"] == ["oc_group_1"]
     assert config["channels"]["discord"]["guilds"]["*"]["requireMention"] is False
     assert config["channels"]["dingtalk-connector"]["gatewayToken"] == "gateway-token"
+    assert config["gateway"]["http"]["endpoints"]["chatCompletions"]["enabled"] is True
+    assert config["channels"]["dingtalk-connector"]["dmPolicy"] == "allowlist"
+    assert config["channels"]["dingtalk-connector"]["allowFrom"] == ["manager-1", "manager-2"]
+    assert config["channels"]["dingtalk-connector"]["groupPolicy"] == "allowlist"
+    assert config["channels"]["dingtalk-connector"]["separateSessionByConversation"] is True
+    assert config["channels"]["dingtalk-connector"]["sharedMemoryAcrossConversations"] is True
+    assert config["channels"]["dingtalk-connector"]["enableMediaUpload"] is False
+    assert config["channels"]["dingtalk-connector"]["systemPrompt"] == "You are the DingTalk bot."
+    assert config["channels"]["dingtalk-connector"]["asyncMode"] is True
+    assert config["channels"]["dingtalk-connector"]["ackText"] == "收到，处理中"
     assert set(config["plugins"]["allow"]) >= {svc.FEISHU_PLUGIN_ID, svc.DINGTALK_CONNECTOR_NAME}
     assert config["plugins"]["entries"][svc.FEISHU_PLUGIN_ID]["enabled"] is True
     assert svc.FEISHU_PLUGIN_ID not in config.get("plugins", {}).get("installs", {})
@@ -92,3 +110,23 @@ def test_apply_saved_channel_settings_backfills_allow_from_for_open_dm_policy():
     config = svc.apply_saved_channel_settings({}, instance)
 
     assert config["channels"]["feishu"]["allowFrom"] == ["*"]
+
+
+def test_apply_saved_channel_settings_backfills_dingtalk_allow_from_for_open_dm_policy():
+    instance = make_instance()
+    svc.save_channel_settings(
+        instance,
+        {
+            "dingtalk": {
+                "enabled": True,
+                "client_id": "ding-client",
+                "client_secret": "ding-secret",
+                "dm_policy": "open",
+                "allow_from": [],
+            },
+        },
+    )
+
+    config = svc.apply_saved_channel_settings({}, instance)
+
+    assert config["channels"]["dingtalk-connector"]["allowFrom"] == ["*"]

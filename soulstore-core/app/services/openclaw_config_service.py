@@ -16,7 +16,7 @@ FEISHU_PLUGIN_ID = "feishu"
 FEISHU_DEFAULT_ACCOUNT_ID = "default"
 
 DINGTALK_CONNECTOR_NAME = "dingtalk-connector"
-DINGTALK_CONNECTOR_SPEC = "https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector"
+DINGTALK_CONNECTOR_SPEC = "@dingtalk-real-ai/dingtalk-connector"
 DINGTALK_CONNECTOR_PATH = "/home/node/.openclaw/extensions/dingtalk-connector"
 
 
@@ -162,6 +162,13 @@ def _ensure_plugin_runtime(
                 plugins.pop("installs", None)
 
 
+def _ensure_gateway_chat_completions_enabled(config: dict[str, Any]) -> None:
+    gateway = config.setdefault("gateway", {})
+    http_cfg = gateway.setdefault("http", {})
+    endpoints = http_cfg.setdefault("endpoints", {})
+    chat_completions = _copy_mapping(endpoints.get("chatCompletions"))
+    chat_completions["enabled"] = True
+    endpoints["chatCompletions"] = chat_completions
 def apply_saved_channel_settings(
     base_config: dict[str, Any],
     instance: OpenClawInstance,
@@ -185,6 +192,7 @@ def apply_saved_channel_settings(
     dingtalk = _build_dingtalk_channel(saved.get("dingtalk") or {}, instance)
     if dingtalk:
         runtime_channels[DINGTALK_CONNECTOR_NAME] = dingtalk
+        _ensure_gateway_chat_completions_enabled(config)
         _ensure_plugin_runtime(
             config,
             plugin_id=DINGTALK_CONNECTOR_NAME,
@@ -294,10 +302,29 @@ def _build_dingtalk_channel(
         return None
 
     gateway_token = decrypt_credential(instance.gateway_token or "")
-    return {
+    dm_policy = str(raw.get("dm_policy") or "open").strip() or "open"
+    channel: dict[str, Any] = {
         "enabled": True,
         "clientId": client_id,
         "clientSecret": client_secret,
         "gatewayToken": gateway_token,
+        "dmPolicy": dm_policy,
+        "groupPolicy": str(raw.get("group_policy") or "open").strip() or "open",
+        "separateSessionByConversation": bool(raw.get("separate_session_by_conversation", True)),
+        "sharedMemoryAcrossConversations": bool(raw.get("shared_memory_across_conversations", False)),
+        "enableMediaUpload": bool(raw.get("enable_media_upload", True)),
+        "asyncMode": bool(raw.get("async_mode", False)),
         "sessionTimeout": int(raw.get("session_timeout_ms") or 1_800_000),
     }
+    allow_from = _clean_string_list(raw.get("allow_from"))
+    if dm_policy == "open" and "*" not in allow_from:
+        allow_from = [*allow_from, "*"] if allow_from else ["*"]
+    if allow_from:
+        channel["allowFrom"] = allow_from
+    system_prompt = str(raw.get("system_prompt") or "").strip()
+    if system_prompt:
+        channel["systemPrompt"] = system_prompt
+    ack_text = str(raw.get("ack_text") or "").strip()
+    if ack_text:
+        channel["ackText"] = ack_text
+    return channel

@@ -206,6 +206,15 @@ class OpenClawDingtalkChannelConfig(BaseModel):
     enabled: bool = False
     client_id: str = ""
     client_secret: str = ""
+    dm_policy: Literal["open", "pairing", "allowlist"] = "open"
+    allow_from: list[str] = Field(default_factory=list)
+    group_policy: Literal["open", "allowlist"] = "open"
+    separate_session_by_conversation: bool = True
+    shared_memory_across_conversations: bool = False
+    enable_media_upload: bool = True
+    system_prompt: str = ""
+    async_mode: bool = False
+    ack_text: str = ""
     session_timeout_ms: int = 1_800_000
 
     @model_validator(mode="after")

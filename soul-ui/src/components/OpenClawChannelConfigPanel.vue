@@ -62,6 +62,15 @@ function createDefaultSettings(): OpenClawChannelSettings {
       enabled: false,
       client_id: '',
       client_secret: '',
+      dm_policy: 'open',
+      allow_from: [],
+      group_policy: 'open',
+      separate_session_by_conversation: true,
+      shared_memory_across_conversations: false,
+      enable_media_upload: true,
+      system_prompt: '',
+      async_mode: false,
+      ack_text: '',
       session_timeout_ms: 1800000,
     },
   }
@@ -132,6 +141,11 @@ const discordAllowFromText = computed({
   set: (value: string) => { form.value.discord.allow_from = textToList(value) },
 })
 
+const dingtalkAllowFromText = computed({
+  get: () => listToText(form.value.dingtalk.allow_from),
+  set: (value: string) => { form.value.dingtalk.allow_from = textToList(value) },
+})
+
 const feishuDmPolicyOptions = [
   { label: 'pairing', value: 'pairing' },
   { label: 'allowlist', value: 'allowlist' },
@@ -154,6 +168,17 @@ const discordDmPolicyOptions = [
 const discordGroupModeOptions = [
   { label: 'open', value: 'open' },
   { label: 'disabled', value: 'disabled' },
+]
+
+const dingtalkDmPolicyOptions = [
+  { label: 'open', value: 'open' },
+  { label: 'pairing', value: 'pairing' },
+  { label: 'allowlist', value: 'allowlist' },
+]
+
+const dingtalkGroupPolicyOptions = [
+  { label: 'open', value: 'open' },
+  { label: 'allowlist', value: 'allowlist' },
 ]
 
 function channelTagType(enabled: boolean) {
@@ -347,7 +372,9 @@ onMounted(load)
             </div>
           </template>
           <template #header-extra>
-            <span class="text-sm text-gray-500">connector</span>
+            <a href="https://github.com/DingTalk-Real-AI/dingtalk-openclaw-connector" target="_blank" rel="noreferrer" class="text-sm text-blue-600 hover:underline">
+              插件说明
+            </a>
           </template>
           <NForm label-placement="top" size="small" class="pt-2">
             <div class="grid gap-4 md:grid-cols-2">
@@ -357,12 +384,55 @@ onMounted(load)
               <NFormItem label="Client Secret">
                 <NInput v-model:value="form.dingtalk.client_secret" type="password" show-password-on="click" placeholder="钉钉应用 clientSecret" />
               </NFormItem>
+              <NFormItem label="私聊策略">
+                <NSelect v-model:value="form.dingtalk.dm_policy" :options="dingtalkDmPolicyOptions" />
+              </NFormItem>
+              <NFormItem label="私聊 allowFrom">
+                <NInput
+                  v-model:value="dingtalkAllowFromText"
+                  type="textarea"
+                  :autosize="{ minRows: 3, maxRows: 6 }"
+                  placeholder="每行一个 senderId；allowlist 模式下生效"
+                />
+              </NFormItem>
+              <NFormItem label="群聊策略">
+                <NSelect v-model:value="form.dingtalk.group_policy" :options="dingtalkGroupPolicyOptions" />
+              </NFormItem>
               <NFormItem label="Session Timeout (ms)">
                 <NInputNumber v-model:value="form.dingtalk.session_timeout_ms" :min="1000" :step="60000" class="w-full" />
               </NFormItem>
+              <NFormItem label="异步回执文本">
+                <NInput
+                  v-model:value="form.dingtalk.ack_text"
+                  placeholder="异步模式下给用户的即时回执，留空使用插件默认值"
+                />
+              </NFormItem>
+              <NFormItem label="系统提示词" class="md:col-span-2">
+                <NInput
+                  v-model:value="form.dingtalk.system_prompt"
+                  type="textarea"
+                  :autosize="{ minRows: 3, maxRows: 6 }"
+                  placeholder="可选，附加到钉钉渠道请求前的系统提示词"
+                />
+              </NFormItem>
+            </div>
+            <div class="grid gap-3 pt-2 md:grid-cols-2">
+              <NCheckbox v-model:checked="form.dingtalk.separate_session_by_conversation">
+                单聊/群聊/不同群拆分独立会话
+              </NCheckbox>
+              <NCheckbox v-model:checked="form.dingtalk.shared_memory_across_conversations">
+                跨会话共享记忆
+              </NCheckbox>
+              <NCheckbox v-model:checked="form.dingtalk.enable_media_upload">
+                启用媒体上传与附件处理
+              </NCheckbox>
+              <NCheckbox v-model:checked="form.dingtalk.async_mode">
+                启用异步模式
+              </NCheckbox>
             </div>
             <NAlert type="warning" size="small">
-              平台会自动把实例的 gateway token 注入钉钉 connector，并在部署配置里补齐 dingtalk connector 的插件安装信息。
+              平台会自动把实例的 gateway token 注入钉钉 connector。私聊/群聊放行策略和会话隔离参数会直接写入
+              <strong>channels.dingtalk-connector</strong>。
             </NAlert>
           </NForm>
         </NCollapseItem>
