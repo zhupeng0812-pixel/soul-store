@@ -1038,6 +1038,8 @@ def generate_openclaw_config(
                 .get("agent_defaults", {})
                 .get("browser_enabled", False)
             ),
+            "noSandbox": True,
+            "headless": True,
         },
         "gateway": {
             "port": 18789,

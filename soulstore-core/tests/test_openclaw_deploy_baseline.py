@@ -797,7 +797,11 @@ async def test_patch_browser_enabled_persists_into_generated_openclaw_config(
             instance_models=None,
         )
 
-    assert config["browser"]["enabled"] is True
+    assert config["browser"] == {
+        "enabled": True,
+        "noSandbox": True,
+        "headless": True,
+    }
 
 
 @pytest.mark.asyncio

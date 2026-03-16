@@ -455,7 +455,11 @@ class TestSec013ConfigHardening:
 
     def test_browser_disabled_by_default(self):
         config = _gen()
-        assert config["browser"]["enabled"] is False
+        assert config["browser"] == {
+            "enabled": False,
+            "noSandbox": True,
+            "headless": True,
+        }
 
     def test_browser_enabled_from_provision(self):
         inst = _make_instance(provision={
@@ -464,7 +468,11 @@ class TestSec013ConfigHardening:
             }
         })
         config = _gen(instance=inst)
-        assert config["browser"]["enabled"] is True
+        assert config["browser"] == {
+            "enabled": True,
+            "noSandbox": True,
+            "headless": True,
+        }
 
     def test_control_ui_disabled(self):
         config = _gen()

@@ -7,6 +7,7 @@ import {
   NForm,
   NFormItem,
   NInput,
+  NPopover,
   NSelect,
   NSpin,
   NTabPane,
@@ -50,14 +51,15 @@ const DINGTALK_SDK_SRC = 'https://g.alicdn.com/dingding/h5-dingtalk-login/0.21.0
 const router = useRouter()
 const route = useRoute()
 const message = useMessage()
-const showServerUrlDetails = import.meta.env.DEV
 
 const loading = ref(true)
 const submitting = ref(false)
 const loggingOut = ref(false)
+const savingServerUrl = ref(false)
 const cloudSession = ref<DesktopCloudSession | null>(null)
 const loginTab = ref('password')
 const activeThemePreset = ref<DesktopThemePreset>('default')
+const serverConfigExpanded = ref(false)
 
 const dingtalkConfig = ref<DesktopDingtalkConfig | null>(null)
 const dingtalkOptions = ref<DesktopDingtalkLoginOption[]>([])
@@ -78,6 +80,13 @@ const form = reactive({
   username: '',
   password: '',
 })
+
+const CUSTOM_SERVER_URL_OPTION = '__custom__'
+const builtinServerOptions = [
+  { label: '正式环境 · soulstore.ciqtek.com', value: DEFAULT_CLOUD_SERVER_URL },
+  { label: '测试环境 · 119.45.132.93:8000', value: 'http://119.45.132.93:8000' },
+  { label: '本地调试 · 127.0.0.1:8000', value: 'http://127.0.0.1:8000' },
+]
 
 let dingtalkQrStaleTimer: number | null = null
 let dingtalkStatusPollTimer: number | null = null
@@ -146,12 +155,79 @@ const primaryActionLabel = computed(() =>
 const accountName = computed(
   () => cloudSession.value?.user?.display_name || cloudSession.value?.user?.username || '已连接账号',
 )
+const serverUrlSummary = computed(() => currentServerUrl() || DEFAULT_CLOUD_SERVER_URL)
+const serverOptionItems = computed(() => {
+  const options = [...builtinServerOptions]
+  const current = currentServerUrl()
+  if (current && !options.some((item) => item.value === current)) {
+    options.unshift({
+      label: `当前地址 · ${current}`,
+      value: current,
+    })
+  }
+  options.push({ label: '自定义地址', value: CUSTOM_SERVER_URL_OPTION })
+  return options
+})
+const selectedServerOption = computed(() => {
+  const current = currentServerUrl()
+  if (!current) return DEFAULT_CLOUD_SERVER_URL
+  return serverOptionItems.value.some((item) => item.value === current)
+    ? current
+    : CUSTOM_SERVER_URL_OPTION
+})
 
 function clearDingtalkDiscoveryTimer() {
   if (dingtalkDiscoveryTimer !== null) {
     window.clearTimeout(dingtalkDiscoveryTimer)
     dingtalkDiscoveryTimer = null
   }
+}
+
+async function saveServerUrlPreference(options: { announce?: boolean; collapse?: boolean } = {}) {
+  const normalized = currentServerUrl()
+  if (!normalized) {
+    message.warning('请先填写 SoulStore 服务地址')
+    return false
+  }
+  savingServerUrl.value = true
+  try {
+    const nextSettings = await desktopApi.settings.set({
+      account: {
+        serverUrl: normalized,
+      },
+    })
+    form.serverUrl = resolveDesktopCloudServerUrl(nextSettings.account?.serverUrl || normalized)
+    if (!cloudSession.value?.loggedIn) {
+      await discoverDingtalk(false)
+    }
+    if (options.collapse) {
+      serverConfigExpanded.value = false
+    }
+    if (options.announce !== false) {
+      message.success('服务地址已保存')
+    }
+    return true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '保存服务地址失败')
+    return false
+  } finally {
+    savingServerUrl.value = false
+  }
+}
+
+function applyServerOption(value: string | null) {
+  if (!value) return
+  if (value === CUSTOM_SERVER_URL_OPTION) {
+    serverConfigExpanded.value = true
+    return
+  }
+  form.serverUrl = value
+  void saveServerUrlPreference({ announce: true, collapse: true })
+}
+
+function resetServerUrlToDefault() {
+  form.serverUrl = DEFAULT_CLOUD_SERVER_URL
+  void saveServerUrlPreference({ announce: true, collapse: true })
 }
 
 function clearDingtalkQrStaleTimer() {
@@ -689,6 +765,7 @@ async function load() {
     cloudSession.value = session
     applyThemeSettings(settings as { themePreset?: string | null })
     form.serverUrl = resolveDesktopCloudServerUrl(session.serverUrl || settings.account?.serverUrl)
+    serverConfigExpanded.value = false
     form.username = session.user?.username || ''
 
     const callbackHandled = await handleDingtalkCallback()
@@ -826,7 +903,6 @@ onBeforeUnmount(() => {
                   <span v-if="cloudSession.user?.org_id"> · org {{ cloudSession.user.org_id }}</span>
                 </div>
                 <div
-                  v-if="showServerUrlDetails"
                   class="mt-3 break-all text-xs text-[var(--desktop-soft)]"
                 >
                   {{ cloudSession.serverUrl }}
@@ -843,20 +919,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else>
-              <NForm v-if="showServerUrlDetails" label-placement="top" class="desktop-login-form">
-                <NFormItem label="服务地址">
-                  <NInput
-                    v-model:value="form.serverUrl"
-                    placeholder="127.0.0.1:8000 或 https://soul.example.com"
-                  />
-                </NFormItem>
-              </NForm>
-
-              <div v-if="showServerUrlDetails && !form.serverUrl.trim()" class="desktop-login-note">
-                填写服务地址后，桌面端会自动探测该服务是否启用了钉钉扫码登录。
-              </div>
-
-              <NTabs v-else-if="showDingtalkTabs" v-model:value="loginTab" type="line" animated>
+              <NTabs v-if="showDingtalkTabs" v-model:value="loginTab" type="line" animated>
                 <NTabPane name="password" tab="账号密码">
                   <NForm label-placement="top" class="desktop-login-form">
                     <NFormItem label="用户名">
@@ -989,6 +1052,59 @@ onBeforeUnmount(() => {
                   </div>
                 </NForm>
               </template>
+
+              <div class="desktop-login-server-inline">
+                <span class="desktop-login-server-value">{{ serverUrlSummary }}</span>
+                <NPopover
+                  v-model:show="serverConfigExpanded"
+                  trigger="click"
+                  placement="top-end"
+                  :show-arrow="false"
+                  style="max-width: 360px"
+                >
+                  <template #trigger>
+                    <button type="button" class="desktop-login-server-trigger">配置</button>
+                  </template>
+
+                  <div class="desktop-login-server-popover">
+                    <div class="desktop-login-server-popover-summary">
+                      当前地址：{{ serverUrlSummary }}
+                    </div>
+                    <NForm label-placement="top" class="desktop-login-form">
+                      <NFormItem label="预设地址">
+                        <NSelect
+                          :value="selectedServerOption"
+                          :options="serverOptionItems"
+                          @update:value="applyServerOption"
+                        />
+                      </NFormItem>
+                      <NFormItem label="自定义服务地址">
+                        <NInput
+                          v-model:value="form.serverUrl"
+                          placeholder="127.0.0.1:8000 或 https://soul.example.com"
+                        />
+                      </NFormItem>
+                      <div class="desktop-login-server-popover-actions">
+                        <NButton
+                          type="primary"
+                          strong
+                          size="small"
+                          :loading="savingServerUrl"
+                          @click="saveServerUrlPreference({ announce: true, collapse: true })"
+                        >
+                          应用
+                        </NButton>
+                        <NButton tertiary size="small" @click="resetServerUrlToDefault">
+                          恢复默认
+                        </NButton>
+                      </div>
+                    </NForm>
+                    <div v-if="!form.serverUrl.trim()" class="desktop-login-note">
+                      填写服务地址后，桌面端会自动探测该服务是否启用了钉钉扫码登录。
+                    </div>
+                  </div>
+                </NPopover>
+              </div>
             </template>
           </div>
         </section>
@@ -1167,6 +1283,70 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
+.desktop-login-server-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-end;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: -4px;
+}
+
+.desktop-login-server-value {
+  max-width: min(320px, 55vw);
+  overflow: hidden;
+  color: rgba(15, 23, 42, 0.52);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-login-server-value:hover {
+  color: rgba(15, 23, 42, 0.72);
+}
+
+.desktop-login-server-trigger,
+.desktop-login-server-value {
+  font-size: 12px;
+}
+
+.desktop-login-server-trigger {
+  flex: none;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--desktop-brand-strong);
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.desktop-login-server-trigger:hover {
+  color: var(--desktop-brand);
+}
+
+.desktop-login-server-popover {
+  display: flex;
+  min-width: min(320px, calc(100vw - 64px));
+  flex-direction: column;
+  gap: 12px;
+}
+
+.desktop-login-server-popover-summary {
+  color: rgba(15, 23, 42, 0.56);
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-all;
+}
+
+.desktop-login-server-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .desktop-login-inline-note {
   border: 1px solid rgba(255, 255, 255, 0.26);
   border-radius: 16px;
@@ -1268,6 +1448,22 @@ onBeforeUnmount(() => {
   color: rgba(226, 232, 240, 0.76);
 }
 
+:global(:root[data-desktop-theme='dark']) .desktop-login-inline-note,
+:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-qr-container,
+:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-browser-card {
+  border-color: rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.42);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-server-value,
+:global(:root[data-desktop-theme='dark']) .desktop-login-server-popover-summary {
+  color: rgba(226, 232, 240, 0.68);
+}
+
+:global(:root[data-desktop-theme='dark']) .desktop-login-server-trigger {
+  color: color-mix(in srgb, var(--desktop-brand) 72%, white 28%);
+}
+
 :global(:root[data-desktop-theme='dark']) .desktop-login-status {
   border-color: color-mix(in srgb, var(--desktop-brand) 22%, transparent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--desktop-brand) 16%, rgba(15, 23, 42, 0.84)), rgba(15, 23, 42, 0.22));
@@ -1275,13 +1471,6 @@ onBeforeUnmount(() => {
 
 :global(:root[data-desktop-theme='dark'][data-desktop-theme-preset='ciqtek']) .desktop-login-brand-strip {
   background: linear-gradient(135deg, rgba(12, 24, 38, 0.94), rgba(9, 20, 32, 0.84));
-}
-
-:global(:root[data-desktop-theme='dark']) .desktop-login-inline-note,
-:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-qr-container,
-:global(:root[data-desktop-theme='dark']) .desktop-dingtalk-browser-card {
-  border-color: rgba(148, 163, 184, 0.16);
-  background: rgba(15, 23, 42, 0.42);
 }
 
 :global(:root[data-desktop-theme='dark']) .desktop-dingtalk-browser-title {

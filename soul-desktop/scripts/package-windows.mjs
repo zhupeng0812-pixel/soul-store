@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { access, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,11 @@ const projectRoot = path.resolve(scriptDir, '..')
 const packageOutputDir = path.join(projectRoot, 'release')
 const isWindows = process.platform === 'win32'
 const npmCmd = isWindows ? 'npm.cmd' : 'npm'
+const packageJson = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf-8'))
+const appVersion = String(packageJson.version || '').trim() || '0.1.0'
+const setupExecutableName = `soul-desktop Setup ${appVersion}.exe`
+const setupBlockMapName = `${setupExecutableName}.blockmap`
+
 function quoteCmdArg(value) {
   if (/^[A-Za-z0-9_./:\\=-]+$/.test(value)) {
     return value
@@ -96,8 +102,8 @@ async function cleanupWindowsArtifacts() {
   const cleanupTargets = [
     path.join(packageOutputDir, 'win-unpacked'),
     path.join(packageOutputDir, 'builder-debug.yml'),
-    path.join(packageOutputDir, 'soul-desktop Setup 0.1.0.exe'),
-    path.join(packageOutputDir, 'soul-desktop Setup 0.1.0.exe.blockmap'),
+    path.join(packageOutputDir, setupExecutableName),
+    path.join(packageOutputDir, setupBlockMapName),
   ]
 
   for (const target of cleanupTargets) {
@@ -145,7 +151,7 @@ function hasWindowsSigningConfig() {
 
 async function verifyWindowsArtifacts() {
   const artifactPaths = [
-    path.join(packageOutputDir, 'soul-desktop Setup 0.1.0.exe'),
+    path.join(packageOutputDir, setupExecutableName),
     path.join(packageOutputDir, 'win-unpacked', 'soul-desktop.exe'),
   ]
   const existingArtifacts = []
