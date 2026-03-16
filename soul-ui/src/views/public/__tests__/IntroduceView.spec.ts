@@ -5,6 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import IntroduceView from '../IntroduceView.vue'
 import { useAuthStore } from '../../../stores/auth'
+import { getPublicClientDownloadCatalog } from '../../../api/clientReleases'
+
+vi.mock('../../../api/clientReleases', () => ({
+  getPublicClientDownloadCatalog: vi.fn(),
+}))
+
+const mockedGetPublicClientDownloadCatalog = vi.mocked(getPublicClientDownloadCatalog)
 
 const DummyView = defineComponent({
   template: '<div />',
@@ -49,6 +56,7 @@ describe('IntroduceView', () => {
     pinia = createPinia()
     setActivePinia(pinia)
     openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    mockedGetPublicClientDownloadCatalog.mockRejectedValue(new Error('network unavailable'))
   })
 
   afterEach(() => {
@@ -162,6 +170,65 @@ describe('IntroduceView', () => {
     await flushPromises()
 
     expect(router.currentRoute.value.path).toBe('/chat')
+
+    wrapper.unmount()
+  })
+
+  it('surfaces desktop platform cards with public catalog metadata', async () => {
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4)',
+    })
+    mockedGetPublicClientDownloadCatalog.mockResolvedValue({
+      desktop: {
+        windows: {
+          product: 'desktop',
+          platform: 'windows',
+          status: 'ready',
+          version: '1.2.34',
+          build_number: 204,
+          channel: 'stable',
+          label: 'Windows Installer',
+          title: null,
+          note: 'Windows 正式包',
+          download_url: '/api/v1/public/client-release-assets/windows/download',
+          published_at: '2026-03-16T12:00:00Z',
+          force_update: false,
+        },
+        macos: {
+          product: 'desktop',
+          platform: 'macos',
+          status: 'ready',
+          version: '1.2.34',
+          build_number: 205,
+          channel: 'stable',
+          label: 'macOS DMG',
+          title: null,
+          note: 'macOS Apple Silicon 正式包',
+          download_url: '/api/v1/public/client-release-assets/macos/download',
+          published_at: '2026-03-16T12:00:00Z',
+          force_update: false,
+        },
+      },
+      mobile: {},
+    })
+
+    const router = createTestRouter()
+    await router.push('/introduce')
+    await router.isReady()
+
+    const wrapper = mount(IntroduceView, {
+      global: {
+        plugins: [pinia, router],
+      },
+    })
+
+    await flushPromises()
+
+    expect(wrapper.findAll('.download-platform-card')).toHaveLength(2)
+    expect(wrapper.text()).toContain('Windows Installer')
+    expect(wrapper.text()).toContain('macOS DMG')
+    expect(wrapper.text()).toContain('版本 1.2.34')
+    expect(wrapper.text()).toContain('当前设备')
 
     wrapper.unmount()
   })

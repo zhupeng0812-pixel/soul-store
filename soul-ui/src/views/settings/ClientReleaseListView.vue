@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
+  NAlert,
   NButton,
   NCard,
   NDataTable,
@@ -47,6 +48,13 @@ import type {
   ClientReleaseResponse,
   ClientReleaseStatus,
 } from '../../types'
+import {
+  buildReleasePlatformSlots,
+  getReleasePlatformBlueprints,
+  RELEASE_PLATFORM_STATUS_LABELS,
+  RELEASE_PLATFORM_STATUS_TYPES,
+  resolvePreferredPlatformForNewAsset,
+} from '../../utils/clientReleasePlatforms'
 import { formatDate, formatFileSize } from '../../utils/format'
 
 const message = useMessage()
@@ -153,6 +161,15 @@ const assetPlatformOptions = computed(() =>
     ? desktopPlatformOptions
     : mobilePlatformOptions,
 )
+const releasePlatformBlueprints = computed(() => getReleasePlatformBlueprints(releaseForm.product))
+const detailPlatformSlots = computed(() =>
+  detailRelease.value ? buildReleasePlatformSlots(detailRelease.value) : [],
+)
+const detailReadyPlatformCount = computed(
+  () => detailPlatformSlots.value.filter((slot) => slot.status === 'ready').length,
+)
+const platformStatusLabels = RELEASE_PLATFORM_STATUS_LABELS
+const platformStatusTypes = RELEASE_PLATFORM_STATUS_TYPES
 
 const releaseModalTitle = computed(() => (editingReleaseId.value ? '编辑发布版本' : '新建发布版本'))
 const assetModalTitle = computed(() => (editingAssetId.value ? '编辑发布资产' : '新增发布资产'))
@@ -240,12 +257,13 @@ function resetReleaseForm() {
   releaseForm.force_update = false
 }
 
-function resetAssetForm() {
+function resetAssetForm(preferredPlatform: ClientReleasePlatform | null = null) {
   editingAssetId.value = null
   assetFile.value = null
   resetAssetUploadProgress()
-  assetForm.platform = detailRelease.value?.product === 'mobile' ? 'android' : 'windows'
-  assetForm.asset_role = detailRelease.value?.product === 'mobile' ? 'package' : 'installer'
+  const currentProduct = detailRelease.value?.product ?? releaseForm.product
+  assetForm.platform = preferredPlatform ?? (currentProduct === 'mobile' ? 'android' : 'windows')
+  assetForm.asset_role = currentProduct === 'mobile' ? 'package' : 'installer'
   assetForm.delivery_type = 'uploaded_file'
   assetForm.is_primary = true
   assetForm.is_public = true
@@ -353,7 +371,13 @@ async function openDetail(release: ClientReleaseResponse) {
 
 function openCreateAsset(release: ClientReleaseResponse) {
   detailRelease.value = release
-  resetAssetForm()
+  resetAssetForm(resolvePreferredPlatformForNewAsset(release))
+  showAssetModal.value = true
+}
+
+function openCreateAssetForPlatform(release: ClientReleaseResponse, platform: ClientReleasePlatform) {
+  detailRelease.value = release
+  resetAssetForm(platform)
   showAssetModal.value = true
 }
 
@@ -510,9 +534,16 @@ function openDownload(path: string | null | undefined) {
   window.open(resolved, '_blank', 'noopener,noreferrer')
 }
 
-function platformCoverageText(release: ClientReleaseResponse) {
-  const platforms = [...new Set(release.assets.map((asset) => platformLabel(asset.platform)))]
-  return platforms.length > 0 ? platforms.join('、') : '—'
+function platformSlotSummary(slot: ReturnType<typeof buildReleasePlatformSlots>[number]) {
+  if (slot.status === 'ready') {
+    return '已具备公开下载位，可在公开下载页显示。'
+  }
+  if (slot.status === 'pending') {
+    return slot.hasPrimaryAsset
+      ? `已有 ${slot.assetCount} 个资产，但主下载位还未公开可见。`
+      : `已有 ${slot.assetCount} 个资产，但还缺主下载位。`
+  }
+  return '尚未录入该平台资产。'
 }
 
 const releaseColumns: DataTableColumns<ClientReleaseResponse> = [
@@ -550,8 +581,22 @@ const releaseColumns: DataTableColumns<ClientReleaseResponse> = [
   {
     title: '平台覆盖',
     key: 'platforms',
-    minWidth: 120,
-    render: (row) => platformCoverageText(row),
+    minWidth: 240,
+    render: (row) =>
+      h(NSpace, { size: 6 }, {
+        default: () =>
+          buildReleasePlatformSlots(row).map((slot) =>
+            h(
+              NTag,
+              {
+                size: 'small',
+                bordered: false,
+                type: platformStatusTypes[slot.status],
+              },
+              () => `${slot.label} · ${platformStatusLabels[slot.status]}`,
+            ),
+          ),
+      }),
   },
   {
     title: '资产数',
@@ -759,6 +804,23 @@ onMounted(() => {
         <NFormItem label="强制升级预留">
           <NSwitch v-model:value="releaseForm.force_update" />
         </NFormItem>
+
+        <NAlert type="info" :show-icon="false" class="mt-2">
+          <template #header>发布结构说明</template>
+          <div class="space-y-3 text-sm text-slate-600">
+            <p>这里先创建“版本 + 渠道”。平台安装包不会在这一步选择，而是在保存后进入“发布详情 → 新增资产”里配置。</p>
+            <div class="flex flex-wrap gap-2">
+              <span
+                v-for="item in releasePlatformBlueprints"
+                :key="item.platform"
+                class="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 shadow-sm"
+              >
+                {{ item.label }} · {{ item.helper }}
+              </span>
+            </div>
+            <p>想让公开下载页出现某个平台，需要该平台资产满足：主下载位 + 公开可见，并且版本状态为“已发布”。</p>
+          </div>
+        </NAlert>
       </NForm>
 
       <template #footer>
@@ -789,6 +851,61 @@ onMounted(() => {
               <NDescriptionsItem label="发布说明">{{ detailRelease.release_notes_markdown || '—' }}</NDescriptionsItem>
               <NDescriptionsItem label="升级说明">{{ detailRelease.upgrade_notes_markdown || '—' }}</NDescriptionsItem>
             </NDescriptions>
+
+            <div class="rounded-[28px] border border-emerald-100 bg-[linear-gradient(135deg,rgba(236,253,245,0.9),rgba(255,255,255,0.98),rgba(239,246,255,0.95))] p-4 shadow-sm">
+              <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div class="max-w-2xl">
+                  <p class="text-[11px] font-semibold uppercase tracking-[0.28em] text-emerald-600">Platform Coverage</p>
+                  <h3 class="mt-2 text-base font-semibold text-slate-900">平台发布位</h3>
+                  <p class="mt-1 text-sm leading-6 text-slate-600">
+                    公开下载页只有在版本已发布，且对应平台存在“主下载位 + 公开可见”的资产时才会出现。
+                  </p>
+                </div>
+                <div class="rounded-2xl border border-white/80 bg-white/80 px-4 py-3 text-right shadow-sm">
+                  <div class="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">公开就绪</div>
+                  <div class="mt-1 text-2xl font-semibold text-slate-900">{{ detailReadyPlatformCount }}/{{ detailPlatformSlots.length }}</div>
+                  <div class="text-xs text-slate-500">当前已具备公开下载位的平台数</div>
+                </div>
+              </div>
+
+              <div class="mt-4 grid gap-3 md:grid-cols-2">
+                <div
+                  v-for="slot in detailPlatformSlots"
+                  :key="slot.platform"
+                  class="rounded-2xl border px-4 py-4 shadow-sm transition"
+                  :class="{
+                    'border-emerald-200 bg-white/90': slot.status === 'ready',
+                    'border-amber-200 bg-amber-50/80': slot.status === 'pending',
+                    'border-slate-200 bg-white/75': slot.status === 'missing',
+                  }"
+                >
+                  <div class="flex items-start justify-between gap-3">
+                    <div>
+                      <p class="text-sm font-semibold text-slate-900">{{ slot.label }}</p>
+                      <p class="mt-1 text-xs text-slate-500">{{ slot.helper }}</p>
+                    </div>
+                    <NTag :type="platformStatusTypes[slot.status]" size="small" bordered>
+                      {{ platformStatusLabels[slot.status] }}
+                    </NTag>
+                  </div>
+
+                  <p class="mt-3 text-sm leading-6 text-slate-600">{{ platformSlotSummary(slot) }}</p>
+
+                  <div class="mt-4 flex items-center justify-between gap-3">
+                    <span class="text-xs text-slate-500">{{ slot.assetCount }} 个资产</span>
+                    <NButton
+                      v-if="canEditDetailRelease"
+                      size="small"
+                      :secondary="slot.status === 'ready'"
+                      :type="slot.status === 'ready' ? 'default' : 'primary'"
+                      @click="openCreateAssetForPlatform(detailRelease, slot.platform)"
+                    >
+                      {{ slot.status === 'missing' ? `新增${slot.label}资产` : `补充${slot.label}资产` }}
+                    </NButton>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <div class="flex items-center justify-between gap-3">
               <div>

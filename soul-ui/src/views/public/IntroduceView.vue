@@ -59,11 +59,41 @@ const desktopDownloads = computed(() =>
 const mobileDownloads = computed(() =>
   prioritizeDownloads(resolveDownloadItems('mobile', introduceDownloads.mobile.items), preferredDevice.value),
 )
+const desktopAvailabilitySummary = computed(() => {
+  const items = desktopDownloads.value
+  const availableCount = items.filter((item) => item.status !== 'coming_soon').length
+  if (availableCount === items.length) return 'Windows 与 macOS 已分平台开放，可直接按设备下载。'
+  if (availableCount > 0) return `当前已有 ${availableCount}/${items.length} 个桌面平台可获取，另一端会在发布后直接补齐。`
+  return '桌面端按平台独立发布，包一上线就会在这里直接出现。'
+})
+const mobileAvailabilitySummary = computed(() => {
+  const items = mobileDownloads.value
+  const availableCount = items.filter((item) => item.status !== 'coming_soon').length
+  if (availableCount === items.length) return '移动端入口已经就绪，可按设备继续处理任务。'
+  if (availableCount > 0) return `当前已有 ${availableCount}/${items.length} 个移动端入口可用。`
+  return '移动端入口正在准备中，开放后会在这里显示。'
+})
 
-const downloadGroups = computed(() => [
-  { ...introduceDownloads.desktop, items: desktopDownloads.value },
-  { ...introduceDownloads.mobile, items: mobileDownloads.value },
-])
+function getDownloadPlatformEyebrow(id: IntroduceDownloadItem['id']) {
+  if (id === 'windows') return 'Desktop / Windows'
+  if (id === 'macos') return 'Desktop / macOS'
+  if (id === 'ios') return 'Mobile / iOS'
+  return 'Mobile / Android'
+}
+
+function getDownloadPlatformMark(id: IntroduceDownloadItem['id']) {
+  if (id === 'windows') return '⊞'
+  if (id === 'macos') return '◎'
+  if (id === 'ios') return '◌'
+  return '△'
+}
+
+function getDownloadChannelLabel(channel: IntroduceDownloadItem['channel']) {
+  if (channel === 'stable') return '稳定通道'
+  if (channel === 'beta') return '测试通道'
+  if (channel === 'internal') return '内部通道'
+  return '平台入口'
+}
 
 function prioritizeDownloads(items: IntroduceDownloadItem[], preferred: IntroduceDownloadItem['id'] | null) {
   return [...items].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred))
@@ -425,15 +455,75 @@ watch(theme, (value) => {
         </div>
 
         <div class="download-board">
-          <section v-for="group in downloadGroups" :key="group.title" class="download-group">
+          <section class="download-group download-group--desktop">
+            <div class="download-group__header download-group__header--stacked">
+              <span class="download-group__kicker">Desktop</span>
+              <h3 class="download-group__title">{{ introduceDownloads.desktop.title }}</h3>
+              <p class="download-group__desc">{{ introduceDownloads.desktop.description }}</p>
+              <p class="download-group__summary">{{ desktopAvailabilitySummary }}</p>
+            </div>
+
+            <div class="download-platform-grid">
+              <article
+                v-for="item in desktopDownloads"
+                :key="item.id"
+                class="download-platform-card"
+                :class="[
+                  `download-platform-card--${item.id}`,
+                  { 'download-platform-card--preferred': item.id === preferredDevice },
+                ]"
+              >
+                <div class="download-platform-card__head">
+                  <span class="download-platform-card__eyebrow">{{ getDownloadPlatformEyebrow(item.id) }}</span>
+                  <span class="download-platform-card__mark" aria-hidden="true">{{ getDownloadPlatformMark(item.id) }}</span>
+                </div>
+
+                <div class="download-platform-card__title-row">
+                  <strong class="download-platform-card__title">{{ item.title }}</strong>
+                  <span class="download-line__status" :data-status="item.status">
+                    {{ introduceStatusLabels[item.status] }}
+                  </span>
+                </div>
+
+                <p class="download-platform-card__desc">{{ item.description }}</p>
+                <p v-if="item.version || item.publishedAt" class="download-line__meta">
+                  <span v-if="item.version">版本 {{ item.version }}</span>
+                  <span v-if="item.buildNumber != null"> · Build {{ item.buildNumber }}</span>
+                  <span v-if="item.publishedAt"> · {{ formatDate(item.publishedAt) }}</span>
+                </p>
+                <p class="download-platform-card__note">{{ item.note }}</p>
+
+                <div class="download-platform-card__footer">
+                  <div class="download-platform-card__badges">
+                    <span v-if="item.id === preferredDevice" class="download-platform-card__badge">当前设备</span>
+                    <span class="download-platform-card__badge download-platform-card__badge--subtle">
+                      {{ getDownloadChannelLabel(item.channel) }}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="app-button app-button--secondary download-platform-card__button"
+                    :disabled="isDownloadDisabled(item)"
+                    @click="openDownload(item)"
+                  >
+                    {{ getDownloadButtonLabel(item.status) }}
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section class="download-group">
             <div class="download-group__header">
-              <h3 class="download-group__title">{{ group.title }}</h3>
-              <p class="download-group__desc">{{ group.description }}</p>
+              <h3 class="download-group__title">{{ introduceDownloads.mobile.title }}</h3>
+              <p class="download-group__desc">{{ introduceDownloads.mobile.description }}</p>
+              <p class="download-group__summary">{{ mobileAvailabilitySummary }}</p>
             </div>
 
             <div class="download-list">
               <article
-                v-for="item in group.items"
+                v-for="item in mobileDownloads"
                 :key="item.id"
                 class="download-line"
                 :class="{ 'download-line--preferred': item.id === preferredDevice }"
@@ -1279,6 +1369,155 @@ watch(theme, (value) => {
   align-content: start;
 }
 
+.download-group__header--stacked {
+  gap: 12px;
+}
+
+.download-group__kicker {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--intro-accent-soft) 78%, transparent);
+  color: var(--intro-accent);
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.download-group__summary {
+  max-width: 34ch;
+  font-size: 13px;
+  color: var(--intro-text-soft);
+}
+
+.download-platform-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.download-platform-card {
+  --platform-glow: rgba(22, 163, 74, 0.16);
+  --platform-border: rgba(21, 101, 52, 0.12);
+  position: relative;
+  display: grid;
+  gap: 14px;
+  min-height: 244px;
+  padding: 22px;
+  border: 1px solid var(--platform-border);
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at top right, var(--platform-glow), transparent 52%),
+    linear-gradient(180deg, color-mix(in srgb, var(--intro-surface) 90%, white 10%) 0%, color-mix(in srgb, var(--intro-surface-strong) 92%, transparent) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.download-platform-card::after {
+  content: "";
+  position: absolute;
+  inset: auto -32px -48px auto;
+  width: 132px;
+  height: 132px;
+  border-radius: 32px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--platform-glow) 72%, transparent), transparent 68%);
+  pointer-events: none;
+}
+
+.download-platform-card--windows {
+  --platform-glow: rgba(59, 130, 246, 0.18);
+  --platform-border: rgba(59, 130, 246, 0.16);
+}
+
+.download-platform-card--macos {
+  --platform-glow: rgba(20, 184, 166, 0.18);
+  --platform-border: rgba(20, 184, 166, 0.16);
+}
+
+.download-platform-card--preferred {
+  transform: translateY(-2px);
+  box-shadow:
+    0 18px 40px color-mix(in srgb, var(--platform-glow) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.download-platform-card__head,
+.download-platform-card__title-row,
+.download-platform-card__footer,
+.download-platform-card__badges {
+  display: flex;
+  align-items: center;
+}
+
+.download-platform-card__head,
+.download-platform-card__title-row,
+.download-platform-card__footer {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.download-platform-card__eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--intro-text-faint);
+}
+
+.download-platform-card__mark {
+  font-size: 30px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--intro-text) 78%, white 22%);
+}
+
+.download-platform-card__title {
+  font-size: clamp(24px, 3vw, 30px);
+  line-height: 1;
+}
+
+.download-platform-card__desc {
+  max-width: 26ch;
+  color: var(--intro-text-soft);
+}
+
+.download-platform-card__note {
+  font-size: 13px;
+  color: var(--intro-text-soft);
+}
+
+.download-platform-card__footer {
+  margin-top: auto;
+  align-items: flex-end;
+}
+
+.download-platform-card__badges {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.download-platform-card__badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--intro-primary-soft) 72%, transparent);
+  color: var(--intro-accent);
+  font-size: 12px;
+}
+
+.download-platform-card__badge--subtle {
+  background: color-mix(in srgb, var(--intro-surface-strong) 82%, transparent);
+  color: var(--intro-text-soft);
+}
+
+.download-platform-card__button {
+  min-width: 132px;
+}
+
 .download-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1400,12 +1639,21 @@ watch(theme, (value) => {
     grid-template-columns: 1fr;
   }
 
+  .download-platform-grid {
+    grid-template-columns: 1fr;
+  }
+
   .journey {
     grid-template-columns: 1fr;
   }
 
   .download-line__aside {
     justify-content: flex-start;
+  }
+
+  .download-platform-card__footer {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .introduce-footer {
