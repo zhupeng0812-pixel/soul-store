@@ -35,6 +35,8 @@ npm run desktop:dev:inspect
 npm run desktop:dev:windows:inspect
 ```
 
+macOS 上 `desktop:dev` 直接可用，不需要额外平台脚本。
+
 ## 页面与主链路
 
 ### 登录
@@ -117,10 +119,26 @@ npm run desktop:pack
 npm run desktop:pack:unsigned
 ```
 
+macOS 打包：
+
+```bash
+npm run desktop:pack:mac
+```
+
+如需显式打 `x64` 或 `universal`：
+
+```bash
+npm run desktop:pack:mac:x64
+npm run desktop:pack:mac:universal
+```
+
 说明：
 
 - `desktop:pack` 走 Windows 打包脚本，产物输出到 `soul-desktop/release/`
 - `desktop:pack:unsigned` 只用于本机验证，不适合作为正式发布包
+- `desktop:pack:mac` 默认按当前机器架构打包；在 Apple Silicon 上默认产出 `arm64`
+- 如果没有 Apple Developer ID / 公证环境，mac 打包脚本会保留仅用于本机验证的 ad-hoc 签名产物，不作为正式分发包
+- mac 图标会在打包前由 `public/favicon.svg` 生成到临时构建目录，不需要手工维护 `.icns`
 - Windows 图标生成脚本：
 
 ```bash
