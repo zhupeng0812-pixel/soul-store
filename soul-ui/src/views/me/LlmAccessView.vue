@@ -22,7 +22,6 @@ import {
   listLLMGatewayRequests,
   listMyLLMClientKeys,
   revokeLLMClientKey,
-  rotateLLMClientKey,
   type LLMClientKeyResponse,
   type LLMGatewayAccessInfoResponse,
   type LLMGatewayRequestResponse,
@@ -127,18 +126,6 @@ async function handleCreateKey() {
     message.error('创建 LLM Key 失败')
   } finally {
     creating.value = false
-  }
-}
-
-async function handleRotate(key: LLMClientKeyResponse) {
-  try {
-    const rotated = await rotateLLMClientKey(key.id)
-    latestSecret.value = rotated.key
-    latestSecretLabel.value = `${key.name}（已轮换）`
-    secretModalVisible.value = true
-    await loadData()
-  } catch {
-    message.error('轮换失败')
   }
 }
 
@@ -288,7 +275,6 @@ onMounted(() => {
                 <td class="text-sm text-slate-500">{{ key.last_used_at ? formatDate(key.last_used_at) : '未使用' }}</td>
                 <td>
                   <div class="flex flex-wrap gap-2">
-                    <NButton size="small" @click="handleRotate(key)">轮换</NButton>
                     <NButton
                       v-if="!key.is_default"
                       size="small"
