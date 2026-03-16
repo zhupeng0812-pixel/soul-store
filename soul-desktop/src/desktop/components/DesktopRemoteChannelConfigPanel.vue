@@ -66,8 +66,8 @@ const channelDefinitions = [
   {
     key: 'dingtalk',
     label: '钉钉',
-    description: '适合企业内工作流场景，平台会自动补齐 dingtalk connector 运行时配置。',
-    docUrl: '',
+    description: '适合企业内工作流场景，支持会话隔离、媒体上传和异步回执等 connector 参数。',
+    docUrl: 'https://github.com/DingTalk-Real-AI/dingtalk-openclaw-connector',
   },
   {
     key: 'feishu',
@@ -118,6 +118,17 @@ const discordGroupModeOptions = [
   { label: 'disabled', value: 'disabled' },
 ]
 
+const dingtalkDmPolicyOptions = [
+  { label: 'open', value: 'open' },
+  { label: 'pairing', value: 'pairing' },
+  { label: 'allowlist', value: 'allowlist' },
+]
+
+const dingtalkGroupPolicyOptions = [
+  { label: 'open', value: 'open' },
+  { label: 'allowlist', value: 'allowlist' },
+]
+
 function cloneSettings(settings: DesktopRemoteChannelSettings): DesktopRemoteChannelSettings {
   return {
     feishu: {
@@ -131,6 +142,7 @@ function cloneSettings(settings: DesktopRemoteChannelSettings): DesktopRemoteCha
     },
     dingtalk: {
       ...settings.dingtalk,
+      allow_from: [...settings.dingtalk.allow_from],
     },
   }
 }
@@ -217,6 +229,13 @@ const discordAllowFromText = computed({
   get: () => channelListToText(form.value.discord.allow_from),
   set: (value: string) => {
     form.value.discord.allow_from = channelTextToList(value)
+  },
+})
+
+const dingtalkAllowFromText = computed({
+  get: () => channelListToText(form.value.dingtalk.allow_from),
+  set: (value: string) => {
+    form.value.dingtalk.allow_from = channelTextToList(value)
   },
 })
 
@@ -788,6 +807,42 @@ watch(
 
               <section class="space-y-3 border-t border-[var(--desktop-border)] pt-4">
                 <div>
+                  <div class="text-sm font-medium text-[var(--desktop-text)]">访问策略</div>
+                  <div class="text-xs text-[var(--desktop-text-muted)]">
+                    控制私聊/群聊放行规则，allowlist 通过逐行文本维护。
+                  </div>
+                </div>
+                <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  <NFormItem label="私聊策略">
+                    <NSelect
+                      v-model:value="form.dingtalk.dm_policy"
+                      :disabled="formDisabled"
+                      :options="dingtalkDmPolicyOptions"
+                    />
+                  </NFormItem>
+                  <NFormItem label="群聊策略">
+                    <NSelect
+                      v-model:value="form.dingtalk.group_policy"
+                      :disabled="formDisabled"
+                      :options="dingtalkGroupPolicyOptions"
+                    />
+                  </NFormItem>
+                </div>
+                <div class="grid gap-3">
+                  <NFormItem label="私聊 allowFrom">
+                    <NInput
+                      v-model:value="dingtalkAllowFromText"
+                      :disabled="formDisabled"
+                      type="textarea"
+                      :autosize="{ minRows: 3, maxRows: 6 }"
+                      placeholder="每行一个 senderId；allowlist 模式下生效"
+                    />
+                  </NFormItem>
+                </div>
+              </section>
+
+              <section class="space-y-3 border-t border-[var(--desktop-border)] pt-4">
+                <div>
                   <div class="text-sm font-medium text-[var(--desktop-text)]">运行说明</div>
                   <div class="text-xs text-[var(--desktop-text-muted)]">
                     会话超时时间控制单轮会话保持时长，connector token 由平台在运行时自动注入。
@@ -803,6 +858,52 @@ watch(
                       class="w-full"
                     />
                   </NFormItem>
+                  <NFormItem label="异步回执文本" class="md:col-span-2 xl:col-span-1">
+                    <NInput
+                      v-model:value="form.dingtalk.ack_text"
+                      :disabled="formDisabled"
+                      placeholder="异步模式下给用户的即时回执，留空使用插件默认值"
+                    />
+                  </NFormItem>
+                  <NFormItem label="系统提示词" class="md:col-span-2 xl:col-span-3">
+                    <NInput
+                      v-model:value="form.dingtalk.system_prompt"
+                      :disabled="formDisabled"
+                      type="textarea"
+                      :autosize="{ minRows: 3, maxRows: 6 }"
+                      placeholder="可选，附加到钉钉渠道请求前的系统提示词"
+                    />
+                  </NFormItem>
+                </div>
+                <div class="grid gap-3 pt-1 md:grid-cols-2">
+                  <NCheckbox
+                    v-model:checked="form.dingtalk.separate_session_by_conversation"
+                    :disabled="formDisabled"
+                  >
+                    单聊/群聊/不同群拆分独立会话
+                  </NCheckbox>
+                  <NCheckbox
+                    v-model:checked="form.dingtalk.shared_memory_across_conversations"
+                    :disabled="formDisabled"
+                  >
+                    跨会话共享记忆
+                  </NCheckbox>
+                  <NCheckbox
+                    v-model:checked="form.dingtalk.enable_media_upload"
+                    :disabled="formDisabled"
+                  >
+                    启用媒体上传与附件处理
+                  </NCheckbox>
+                  <NCheckbox
+                    v-model:checked="form.dingtalk.async_mode"
+                    :disabled="formDisabled"
+                  >
+                    启用异步模式
+                  </NCheckbox>
+                </div>
+                <div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900">
+                  平台会自动把实例的 gateway token 注入钉钉 connector。私聊/群聊放行策略和会话隔离参数会直接写入
+                  <strong>channels.dingtalk-connector</strong>。
                 </div>
               </section>
             </template>

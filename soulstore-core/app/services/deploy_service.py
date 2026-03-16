@@ -106,9 +106,10 @@ def _inst_short_id(uid: uuid.UUID) -> str:
     return str(uid).replace("-", "")[:12]
 
 
-def _instance_network_name(uid: uuid.UUID) -> str:
-    """Per-instance Docker bridge network name."""
-    return f"instance-net-{_inst_short_id(uid)}"
+def _ecs_network_name(uid: uuid.UUID) -> str:
+    """Single Docker bridge network shared by all instances on one ECS."""
+    del uid
+    return "soulstore-net"
 
 
 def _sidecar_host_port(uid: uuid.UUID) -> int:
@@ -834,13 +835,12 @@ def generate_compose(
 
     ecs_short = _short_id(ecs_id)
     services: list[str] = []
-    networks: list[str] = []
-    seen_networks: set[str] = set()
+    shared_network = _ecs_network_name(ecs_id)
 
     for inst in instances:
         inst_short = _short_id(inst.id)
         runtime_image = _resolve_instance_image_ref(inst)
-        instance_network = _instance_network_name(inst.id)
+        instance_network = shared_network
         has_feishu = _instance_has_enabled_feishu_channel(inst)
         runtime_mem_limit = FEISHU_OPENCLAW_MEM_LIMIT if has_feishu else DEFAULT_OPENCLAW_MEM_LIMIT
         node_options_line = f"\n      NODE_OPTIONS: {json.dumps(FEISHU_NODE_OPTIONS)}" if has_feishu else ""
@@ -851,10 +851,6 @@ def generate_compose(
             "socket.on('error',()=>process.exit(1));"
             "setTimeout(()=>process.exit(1),3000);\""
         )
-        if instance_network not in seen_networks:
-            seen_networks.add(instance_network)
-            networks.append(instance_network)
-
         platform_line = f"    platform: {runtime_platform}\n" if runtime_platform else ""
         svc_block = f"""\
   openclaw-{inst_short}:
@@ -936,7 +932,7 @@ def generate_compose(
             services.append(sidecar_block)
 
     compose = f"name: soulstore-openclaw-{ecs_short}\n\nservices:\n" + "\n\n".join(services)
-    network_blocks = "\n".join(f"  {network_name}:\n    driver: bridge" for network_name in networks)
+    network_blocks = f"  {shared_network}:\n    driver: bridge"
     compose += f"\n\nnetworks:\n{network_blocks}\n"
     return compose
 

@@ -70,6 +70,15 @@ export function createDefaultRemoteChannelSettings() {
       enabled: false,
       client_id: '',
       client_secret: '',
+      dm_policy: 'open',
+      allow_from: [],
+      group_policy: 'open',
+      separate_session_by_conversation: true,
+      shared_memory_across_conversations: false,
+      enable_media_upload: true,
+      system_prompt: '',
+      async_mode: false,
+      ack_text: '',
       session_timeout_ms: 1_800_000,
     },
   }
@@ -129,6 +138,30 @@ export function normalizeRemoteChannelSettingsResponse(payload = {}) {
       enabled: Boolean(dingtalk.enabled),
       client_id: toStringValue(dingtalk.client_id),
       client_secret: toStringValue(dingtalk.client_secret),
+      dm_policy:
+        dingtalk.dm_policy === 'pairing' || dingtalk.dm_policy === 'allowlist'
+          ? dingtalk.dm_policy
+          : 'open',
+      allow_from: toStringList(dingtalk.allow_from),
+      group_policy: dingtalk.group_policy === 'allowlist' ? 'allowlist' : 'open',
+      separate_session_by_conversation:
+        typeof dingtalk.separate_session_by_conversation === 'boolean'
+          ? dingtalk.separate_session_by_conversation
+          : defaults.dingtalk.separate_session_by_conversation,
+      shared_memory_across_conversations:
+        typeof dingtalk.shared_memory_across_conversations === 'boolean'
+          ? dingtalk.shared_memory_across_conversations
+          : defaults.dingtalk.shared_memory_across_conversations,
+      enable_media_upload:
+        typeof dingtalk.enable_media_upload === 'boolean'
+          ? dingtalk.enable_media_upload
+          : defaults.dingtalk.enable_media_upload,
+      system_prompt: toStringValue(dingtalk.system_prompt),
+      async_mode:
+        typeof dingtalk.async_mode === 'boolean'
+          ? dingtalk.async_mode
+          : defaults.dingtalk.async_mode,
+      ack_text: toStringValue(dingtalk.ack_text),
       session_timeout_ms: toPositiveInteger(
         dingtalk.session_timeout_ms,
         defaults.dingtalk.session_timeout_ms,

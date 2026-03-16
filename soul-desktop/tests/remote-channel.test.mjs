@@ -21,6 +21,17 @@ test('normalizeRemoteChannelSettingsResponse merges API payload into stable defa
       token: 'discord-token',
       require_mention: false,
     },
+    dingtalk: {
+      dm_policy: 'allowlist',
+      allow_from: [' sender_1 ', '', null],
+      group_policy: 'allowlist',
+      separate_session_by_conversation: false,
+      shared_memory_across_conversations: true,
+      enable_media_upload: false,
+      system_prompt: 'ding prompt',
+      async_mode: true,
+      ack_text: '处理中',
+    },
     remote_synced: true,
     remote_path: '/opt/openclaw.json',
   })
@@ -31,6 +42,15 @@ test('normalizeRemoteChannelSettingsResponse merges API payload into stable defa
   assert.deepEqual(result.feishu.allow_from, ['ou_1'])
   assert.equal(result.discord.require_mention, false)
   assert.equal(result.discord.group_mode, 'open')
+  assert.equal(result.dingtalk.dm_policy, 'allowlist')
+  assert.deepEqual(result.dingtalk.allow_from, ['sender_1'])
+  assert.equal(result.dingtalk.group_policy, 'allowlist')
+  assert.equal(result.dingtalk.separate_session_by_conversation, false)
+  assert.equal(result.dingtalk.shared_memory_across_conversations, true)
+  assert.equal(result.dingtalk.enable_media_upload, false)
+  assert.equal(result.dingtalk.system_prompt, 'ding prompt')
+  assert.equal(result.dingtalk.async_mode, true)
+  assert.equal(result.dingtalk.ack_text, '处理中')
   assert.equal(result.dingtalk.session_timeout_ms, 1800000)
   assert.equal(result.remote_synced, true)
   assert.equal(result.remote_path, '/opt/openclaw.json')
@@ -83,6 +103,12 @@ test('remote channel panel uses channel matrix layout and keeps modal-safe scrol
   assert.match(source, /configuredChannelCount = computed/)
   assert.match(source, /<section class="space-y-3 border-t border-\[var\(--desktop-border\)\] pt-4">/)
   assert.match(source, /v-if="feishuUsesWebhook"/)
+  assert.match(source, /dingtalkDmPolicyOptions/)
+  assert.match(source, /dingtalkAllowFromText/)
+  assert.match(source, /form\.dingtalk\.shared_memory_across_conversations/)
+  assert.match(source, /form\.dingtalk\.enable_media_upload/)
+  assert.match(source, /form\.dingtalk\.async_mode/)
+  assert.match(source, /form\.dingtalk\.ack_text/)
   assert.match(source, /<NButton\s+v-if="isManualMode"[\s\S]*?>\s*打开 openclaw\.json\s*<\/NButton>/)
   assert.doesNotMatch(source, /v-model:value="activeChannel"/)
 })

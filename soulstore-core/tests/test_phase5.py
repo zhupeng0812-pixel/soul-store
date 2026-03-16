@@ -748,18 +748,18 @@ class TestGenerateCompose:
         host_port = _sidecar_host_port(inst.id)
         assert f"127.0.0.1:{host_port}:8081" in result
 
-    def test_compose_uses_per_instance_networks(self):
-        """同一 ECS 上的不同实例应使用不同的 Docker 网络。"""
+    def test_compose_uses_shared_ecs_network(self):
+        """同一 ECS 上的不同实例应复用同一个 Docker 网络，避免地址池耗尽。"""
         import sys
         sys.path.insert(0, str(PROJECT_ROOT / "soulstore-core"))
-        from app.services.deploy_service import _instance_network_name, generate_compose
+        from app.services.deploy_service import _ecs_network_name, generate_compose
         ecs_id = uuid.uuid4()
         inst_a = self._make_mock_instance(with_soul=True, instance_id=uuid.UUID("12345678-1234-1234-1234-123456789abc"))
         inst_b = self._make_mock_instance(with_soul=False, instance_id=uuid.UUID("87654321-4321-4321-4321-cba987654321"))
         result = generate_compose([inst_a, inst_b], ecs_id, soul_agent_tokens={inst_a.id: "tok"})
-        assert _instance_network_name(inst_a.id) in result
-        assert _instance_network_name(inst_b.id) in result
-        assert "soulstore-net" not in result
+        assert _ecs_network_name(ecs_id) in result
+        assert "instance-net-" not in result
+        assert result.count("- soulstore-net") >= 3
 
     def test_sidecar_host_port_range(self):
         """_sidecar_host_port 应返回 20000-29999 范围内的端口。"""

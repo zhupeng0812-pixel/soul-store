@@ -342,6 +342,15 @@ export interface DesktopRemoteDingtalkChannelConfig {
   enabled: boolean
   client_id: string
   client_secret: string
+  dm_policy: 'open' | 'pairing' | 'allowlist'
+  allow_from: string[]
+  group_policy: 'open' | 'allowlist'
+  separate_session_by_conversation: boolean
+  shared_memory_across_conversations: boolean
+  enable_media_upload: boolean
+  system_prompt: string
+  async_mode: boolean
+  ack_text: string
   session_timeout_ms: number
 }
 
