@@ -1,9 +1,12 @@
 import uuid
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
 
+from app.db.database import async_session
+from app.models.chat import ChatMessage, ChatSession
 from tests.utils import response_items
 
 
@@ -339,6 +342,128 @@ async def test_admin_provisioned_instance_is_visible_to_soul_owner(
 
 
 @pytest.mark.asyncio
+async def test_soul_owner_can_access_legacy_admin_created_chat_sessions(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.api import chat as chat_api
+
+    context = await _bootstrap_org_users(client, auth_headers)
+    admin_user = context["admin_user"]
+    normal_headers = context["normal_headers"]
+    admin_headers = context["admin_headers"]
+
+    own_soul_response = await client.post(
+        f"{BASE}/souls",
+        headers=normal_headers,
+        json={"name": f"Legacy Chat Soul {uuid.uuid4().hex[:6]}", "soul": "normal soul"},
+    )
+    assert own_soul_response.status_code == 200, own_soul_response.text
+    own_soul = own_soul_response.json()
+
+    ecs_response = await client.post(
+        f"{BASE}/ecs",
+        headers=admin_headers,
+        json={
+            "name": f"Legacy Chat ECS {uuid.uuid4().hex[:6]}",
+            "provider": "aliyun",
+            "region": "cn-hangzhou",
+            "ssh": {
+                "host": "127.0.0.1",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "secret",
+            },
+        },
+    )
+    assert ecs_response.status_code == 200, ecs_response.text
+    ecs = ecs_response.json()
+
+    instance_response = await client.post(
+        f"{BASE}/shells/openclaw",
+        headers=admin_headers,
+        json={
+            "name": f"Legacy Chat Instance {uuid.uuid4().hex[:6]}",
+            "ecs_id": ecs["id"],
+            "soul_id": own_soul["id"],
+        },
+    )
+    assert instance_response.status_code == 201, instance_response.text
+    instance = instance_response.json()
+
+    legacy_session_key = f"legacy-admin-session-{uuid.uuid4().hex[:8]}"
+    async with async_session() as db:
+        db.add(
+            ChatSession(
+                instance_id=uuid.UUID(instance["id"]),
+                owner_id=uuid.UUID(admin_user["id"]),
+                session_key=legacy_session_key,
+            )
+        )
+        db.add(
+            ChatMessage(
+                instance_id=uuid.UUID(instance["id"]),
+                session_key=legacy_session_key,
+                role="user",
+                content="admin created this session",
+            )
+        )
+        await db.commit()
+
+    monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda _: True)
+    monkeypatch.setattr(
+        chat_api.bridge_pool,
+        "send_and_wait",
+        AsyncMock(return_value={"type": "res", "id": "req-test", "ok": True}),
+    )
+    monkeypatch.setattr(
+        chat_api.quota_svc,
+        "reserve_user_quota",
+        AsyncMock(return_value=(None, None)),
+    )
+
+    sessions_response = await client.get(
+        f"{BASE}/chat/sessions",
+        headers=normal_headers,
+        params={"instance_id": instance["id"]},
+    )
+    assert sessions_response.status_code == 200, sessions_response.text
+    assert {item["session_key"] for item in sessions_response.json()} == {legacy_session_key}
+
+    messages_response = await client.get(
+        f"{BASE}/chat/messages",
+        headers=normal_headers,
+        params={"instance_id": instance["id"], "session_key": legacy_session_key},
+    )
+    assert messages_response.status_code == 200, messages_response.text
+    assert [item["content"] for item in messages_response.json()] == ["admin created this session"]
+
+    send_response = await client.post(
+        f"{BASE}/chat/send",
+        headers=normal_headers,
+        json={
+            "instance_id": instance["id"],
+            "session_key": legacy_session_key,
+            "message": "owner continues the shared session",
+        },
+    )
+    assert send_response.status_code == 200, send_response.text
+
+    messages_response = await client.get(
+        f"{BASE}/chat/messages",
+        headers=normal_headers,
+        params={"instance_id": instance["id"], "session_key": legacy_session_key},
+    )
+    assert messages_response.status_code == 200, messages_response.text
+    assert [item["content"] for item in messages_response.json()] == [
+        "admin created this session",
+        "owner continues the shared session",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_admin_can_create_soul_for_normal_user(
     client: AsyncClient,
     auth_headers: dict[str, str],
@@ -593,4 +718,5 @@ async def test_backoffice_permissions_and_public_model_catalog_are_scoped(
     assert graph_org_tree_response.status_code == 403
 
     token_usage_response = await client.get(f"{BASE}/token-usage/my", headers=normal_headers)
-    assert token_usage_response.status_code == 403
+    assert token_usage_response.status_code == 200
+    assert token_usage_response.json() == []

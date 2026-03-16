@@ -128,7 +128,7 @@ async def send_message(
         db,
         instance_id=instance.id,
         session_key=session_key,
-        owner_id=current_user.id,
+        owner_id=None,
     )
     if not session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
@@ -334,7 +334,6 @@ async def list_messages(
         db,
         instance_id=instance_id,
         session_key=session_key,
-        owner_id=owner_scope(current_user),
     )
     if not session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
@@ -371,7 +370,6 @@ async def list_sessions(
     sessions = await chat_service.list_sessions(
         db,
         instance_id=instance_id,
-        owner_id=owner_scope(current_user),
         limit=limit,
         offset=offset,
     )
@@ -398,7 +396,6 @@ async def delete_session(
         db,
         instance_id=instance_id,
         session_key=session_key,
-        owner_id=owner_scope(current_user),
     )
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
@@ -427,7 +424,6 @@ async def update_session_title(
         instance_id=instance_id,
         session_key=session_key,
         title=body.title,
-        owner_id=owner_scope(current_user),
     )
     if not result:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")

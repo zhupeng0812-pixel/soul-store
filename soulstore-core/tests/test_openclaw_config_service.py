@@ -59,36 +59,36 @@ def test_apply_saved_channel_settings_builds_runtime_config():
 
     config = svc.apply_saved_channel_settings({"plugins": {"entries": {}}}, instance)
 
-    assert config["channels"]["feishu"]["accounts"]["main"]["appId"] == "cli-feishu"
-    assert config["channels"]["feishu"]["dm"]["allowFrom"] == ["ou_1"]
+    assert config["channels"]["feishu"]["defaultAccount"] == svc.FEISHU_DEFAULT_ACCOUNT_ID
+    assert config["channels"]["feishu"]["accounts"][svc.FEISHU_DEFAULT_ACCOUNT_ID]["appId"] == "cli-feishu"
+    assert config["channels"]["feishu"]["dmPolicy"] == "allowlist"
+    assert config["channels"]["feishu"]["allowFrom"] == ["ou_1"]
+    assert config["channels"]["feishu"]["groupPolicy"] == "allowlist"
+    assert config["channels"]["feishu"]["groupAllowFrom"] == ["oc_group_1"]
     assert config["channels"]["discord"]["guilds"]["*"]["requireMention"] is False
     assert config["channels"]["dingtalk-connector"]["gatewayToken"] == "gateway-token"
-    assert "dingtalk-connector" in config["plugins"]["allow"]
+    assert set(config["plugins"]["allow"]) >= {svc.FEISHU_PLUGIN_ID, svc.DINGTALK_CONNECTOR_NAME}
+    assert config["plugins"]["entries"][svc.FEISHU_PLUGIN_ID]["enabled"] is True
+    assert svc.FEISHU_PLUGIN_ID not in config.get("plugins", {}).get("installs", {})
     assert config["plugins"]["entries"]["dingtalk-connector"]["enabled"] is True
     assert config["plugins"]["installs"]["dingtalk-connector"]["spec"] == svc.DINGTALK_CONNECTOR_SPEC
 
 
-def test_apply_saved_channel_settings_uses_dingtalk_gateway_overrides():
+def test_apply_saved_channel_settings_backfills_allow_from_for_open_dm_policy():
     instance = make_instance()
     svc.save_channel_settings(
         instance,
         {
-            "dingtalk": {
+            "feishu": {
                 "enabled": True,
-                "client_id": "ding-client",
-                "client_secret": "ding-secret",
-                "session_timeout_ms": 900000,
+                "app_id": "cli-feishu",
+                "app_secret": "feishu-secret",
+                "dm_policy": "open",
+                "allow_from": [],
             },
         },
     )
 
-    config = svc.apply_saved_channel_settings(
-        {"plugins": {"entries": {}}},
-        instance,
-        dingtalk_gateway_base_url="http://core.example/api/v1/llm-gateway",
-        dingtalk_gateway_token="slk_dingtalk_gateway",
-    )
+    config = svc.apply_saved_channel_settings({}, instance)
 
-    channel = config["channels"]["dingtalk-connector"]
-    assert channel["gatewayBaseUrl"] == "http://core.example/api/v1/llm-gateway"
-    assert channel["gatewayToken"] == "slk_dingtalk_gateway"
+    assert config["channels"]["feishu"]["allowFrom"] == ["*"]

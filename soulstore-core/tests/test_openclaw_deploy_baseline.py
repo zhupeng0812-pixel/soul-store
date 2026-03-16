@@ -57,6 +57,17 @@ def test_generate_openclaw_config_uses_loopback_and_omits_control_ui():
     assert config["gateway"]["controlUi"] == {"enabled": False}
 
 
+def test_generate_compose_uses_tcp_healthcheck_for_openclaw_gateway():
+    instance = _make_instance()
+
+    compose = deploy_service.generate_compose([instance], ecs_id=uuid.uuid4())
+
+    assert "node openclaw.mjs health" not in compose
+    assert "node:net" in compose
+    assert "port:18789" in compose
+    assert "start_period: 45s" in compose
+
+
 def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     instance = _make_instance()
     config = {
@@ -90,7 +101,7 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
         "channels": {
             "feishu": {
                 "accounts": {
-                    "main": {
+                    config_svc.FEISHU_DEFAULT_ACCOUNT_ID: {
                         "appSecret": "feishu-secret",
                         "verificationToken": "verify-token",
                         "encryptKey": "encrypt-key",
@@ -102,8 +113,7 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
             },
             config_svc.DINGTALK_CONNECTOR_NAME: {
                 "clientSecret": "ding-secret",
-                "gatewayToken": "slk-dingtalk-key",
-                "gatewayBaseUrl": "http://core.example/api/v1/llm-gateway",
+                "gatewayToken": "gateway-token",
             },
         },
     }
@@ -117,103 +127,19 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     assert runtime_env["OPENCLAW_GATEWAY_TOKEN"] == "gateway-token"
     assert runtime_env["SOULSTORE_BRIDGE_TOKEN"] == "bridge-token"
     assert runtime_env["OPENAI_API_KEY"] == "openai-key"
-    assert runtime_env["OPENCLAW_FEISHU_MAIN_APP_SECRET"] == "feishu-secret"
-    assert runtime_env["OPENCLAW_FEISHU_MAIN_VERIFICATION_TOKEN"] == "verify-token"
-    assert runtime_env["OPENCLAW_FEISHU_MAIN_ENCRYPT_KEY"] == "encrypt-key"
+    assert runtime_env["OPENCLAW_FEISHU_DEFAULT_APP_SECRET"] == "feishu-secret"
+    assert runtime_env["OPENCLAW_FEISHU_DEFAULT_VERIFICATION_TOKEN"] == "verify-token"
+    assert runtime_env["OPENCLAW_FEISHU_DEFAULT_ENCRYPT_KEY"] == "encrypt-key"
     assert runtime_env["OPENCLAW_DISCORD_TOKEN"] == "discord-token"
     assert runtime_env["OPENCLAW_DINGTALK_CLIENT_SECRET"] == "ding-secret"
-    assert runtime_env["OPENCLAW_DINGTALK_GATEWAY_TOKEN"] == "slk-dingtalk-key"
 
     assert runtime_config["gateway"]["auth"]["token"] == "${OPENCLAW_GATEWAY_TOKEN}"
     assert runtime_config["plugins"]["entries"]["soul-bridge"]["config"]["bridge"]["token"] == "${SOULSTORE_BRIDGE_TOKEN}"
     assert runtime_config["plugins"]["entries"]["soul-bridge"]["config"]["gateway"]["token"] == "${OPENCLAW_GATEWAY_TOKEN}"
     assert runtime_config["models"]["providers"]["openai"]["apiKey"] == "${OPENAI_API_KEY}"
-    assert runtime_config["channels"]["feishu"]["accounts"]["main"]["appSecret"] == "${OPENCLAW_FEISHU_MAIN_APP_SECRET}"
+    assert runtime_config["channels"]["feishu"]["accounts"][config_svc.FEISHU_DEFAULT_ACCOUNT_ID]["appSecret"] == "${OPENCLAW_FEISHU_DEFAULT_APP_SECRET}"
     assert runtime_config["channels"]["discord"]["token"] == "${OPENCLAW_DISCORD_TOKEN}"
     assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["clientSecret"] == "${OPENCLAW_DINGTALK_CLIENT_SECRET}"
-    assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["gatewayToken"] == "${OPENCLAW_DINGTALK_GATEWAY_TOKEN}"
-
-
-@pytest.mark.asyncio
-async def test_build_generated_openclaw_config_provisions_dingtalk_gateway_key_in_direct_mode(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    instance = _make_instance(
-        name="ding-direct",
-        owner_id=uuid.uuid4(),
-        llm_access_mode="direct",
-        llm_client_key_id=None,
-    )
-    config_svc.save_channel_settings(
-        instance,
-        {
-            "dingtalk": {
-                "enabled": True,
-                "client_id": "ding-client",
-                "client_secret": "ding-secret",
-                "session_timeout_ms": 900000,
-            },
-        },
-    )
-
-    managed_key_id = uuid.uuid4()
-    managed_key = SimpleNamespace(
-        id=managed_key_id,
-        user_id=instance.owner_id,
-        key_secret_encrypted=encrypt_credential("slk-dingtalk-key"),
-    )
-
-    class FakeAsyncSession:
-        def __init__(self):
-            self.flush_calls = 0
-
-        async def flush(self):
-            self.flush_calls += 1
-
-        async def get(self, *args, **kwargs):
-            return None
-
-    fake_db = FakeAsyncSession()
-
-    async def fake_get_instance_models(db, instance_id):
-        return []
-
-    async def fake_get_key(db, key_id):
-        return None
-
-    async def fake_find_managed_openclaw_key_for_instance(db, instance_id):
-        return None
-
-    async def fake_ensure_managed_openclaw_key(db, user_id, instance_id, instance_name):
-        assert user_id == instance.owner_id
-        assert instance_id == instance.id
-        assert instance_name == instance.name
-        return managed_key
-
-    monkeypatch.setattr(deploy_service.model_svc, "get_instance_models", fake_get_instance_models)
-    monkeypatch.setattr(deploy_service.llm_key_svc, "get_key", fake_get_key)
-    monkeypatch.setattr(
-        deploy_service.llm_key_svc,
-        "find_managed_openclaw_key_for_instance",
-        fake_find_managed_openclaw_key_for_instance,
-    )
-    monkeypatch.setattr(
-        deploy_service.llm_key_svc,
-        "ensure_managed_openclaw_key",
-        fake_ensure_managed_openclaw_key,
-    )
-
-    config = await deploy_service.build_generated_openclaw_config(
-        fake_db,
-        instance,
-        "ws://core.example/api/v1/bridge/ws",
-    )
-
-    channel = config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]
-    assert instance.llm_client_key_id == managed_key_id
-    assert fake_db.flush_calls == 1
-    assert channel["gatewayBaseUrl"] == "http://core.example/api/v1/llm-gateway"
-    assert channel["gatewayToken"] == "slk-dingtalk-key"
 
 
 def test_build_runtime_config_artifacts_manual_mode_reuses_saved_placeholder_env():
@@ -316,7 +242,8 @@ async def test_write_instance_runtime_files_flushes_content_before_local_upload(
 async def test_apply_runtime_config_if_running_restarts_instance(monkeypatch: pytest.MonkeyPatch):
     instance = _make_instance(deploy_status="needs_redeploy", bridge_connected=True)
 
-    async def fake_restart(db, inst):
+    async def fake_restart(db, inst, *, config=None):
+        assert config == {"channels": {"feishu": {"enabled": True}}}
         inst.deploy_status = "deployed"
         inst.bridge_connected = False
         return True
@@ -327,6 +254,7 @@ async def test_apply_runtime_config_if_running_restarts_instance(monkeypatch: py
         object(),
         instance,
         was_running=True,
+        config={"channels": {"feishu": {"enabled": True}}},
     )
 
     assert applied is True
@@ -347,31 +275,68 @@ async def test_resolve_plugin_dir_raises_for_local_ecs_when_plugin_build_missing
 
 
 @pytest.mark.asyncio
-async def test_ensure_runtime_plugins_on_remote_skips_when_runtime_image_missing(
+async def test_ensure_channel_plugins_ready_uses_bundled_feishu_and_cleans_stale_dir(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    instance = _make_instance(
-        ecs_id=uuid.uuid4(),
-        image=SimpleNamespace(image_ref="ghcr.io/openclaw/openclaw:latest"),
-    )
-    commands: list[str] = []
+    instance = _make_instance(ecs_id=uuid.uuid4())
+    executed: list[str] = []
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
-        commands.append(command)
-        return SimpleNamespace(exit_code=1, stdout="", stderr="missing image")
+    async def fake_execute_command(db, ecs_id, command, timeout=0):
+        executed.append(command)
+        if f"rm -rf /opt/soulstore/instances/{instance.id}/config/extensions/feishu" in command:
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
     monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
 
-    error = await deploy_service._ensure_runtime_plugins_on_remote(
+    log = await deploy_service.ensure_channel_plugins_ready(
         object(),
         instance,
-        {"channels": {config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True}}},
-        base_dir="/tmp/soulstore",
+        config={"channels": {"feishu": {"enabled": True}}},
+        base_dir="/opt/soulstore/instances",
+        plugin_dir="/opt/soulstore/plugins/soul-bridge",
     )
 
-    assert error is None
-    assert commands
-    assert "docker image inspect" in commands[0]
+    assert log == "feishu: bundled"
+    assert any(f"rm -rf /opt/soulstore/instances/{instance.id}/config/extensions/feishu" in item for item in executed)
+    assert not any("plugins info feishu" in item for item in executed)
+    assert not any("plugins install --pin @openclaw/feishu" in item for item in executed)
+    assert not any("--env-file /opt/soulstore/instances/" in item for item in executed)
+
+
+@pytest.mark.asyncio
+async def test_ensure_channel_plugins_ready_installs_missing_external_plugin(monkeypatch: pytest.MonkeyPatch):
+    instance = _make_instance(ecs_id=uuid.uuid4())
+    executed: list[str] = []
+    seen = {"dingtalk": False}
+
+    async def fake_execute_command(db, ecs_id, command, timeout=0):
+        executed.append(command)
+        if "plugins info dingtalk-connector" in command:
+            return SimpleNamespace(
+                exit_code=0 if seen["dingtalk"] else 1,
+                stdout="",
+                stderr="",
+            )
+        if "plugins install --pin https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector" in command:
+            seen["dingtalk"] = True
+            return SimpleNamespace(exit_code=0, stdout="installed", stderr="")
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+
+    log = await deploy_service.ensure_channel_plugins_ready(
+        object(),
+        instance,
+        config={"channels": {config_svc.DINGTALK_CONNECTOR_NAME: {"enabled": True}}},
+        base_dir="/opt/soulstore/instances",
+        plugin_dir="/opt/soulstore/plugins/soul-bridge",
+    )
+
+    assert f"{config_svc.DINGTALK_CONNECTOR_NAME}: install attempted" in log
+    assert f"{config_svc.DINGTALK_CONNECTOR_NAME}: installed" in log
+    assert any("plugins install --pin https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector" in item for item in executed)
+    assert any("--env-file /opt/soulstore/instances/" in item for item in executed)
 
 
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:
@@ -491,6 +456,106 @@ async def test_update_openclaw_channel_settings_rejects_manual_mode_without_side
 
 
 @pytest.mark.asyncio
+async def test_update_openclaw_channel_settings_persists_feishu_config(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async with async_session() as db:
+        instance = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        instance.deploy_status = "online"
+        instance.gateway_token = encrypt_credential("gateway-token")
+        instance.bridge_token = f"bridge-token-{instance.id.hex[:8]}"
+        await db.commit()
+
+    async def fake_resolve_effective_openclaw_config(db, instance, bridge_ws_url):
+        generated = {
+            "plugins": {
+                "allow": ["soul-bridge"],
+                "entries": {
+                    "soul-bridge": {
+                        "config": {
+                            "bridge": {"token": instance.bridge_token},
+                            "gateway": {"token": "gateway-token"},
+                        }
+                    }
+                },
+            }
+        }
+        effective = config_svc.apply_saved_channel_settings(generated, instance)
+        return "generated", generated, None, effective
+
+    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config, **kwargs):
+        return f"/opt/soulstore/instances/{instance.id}/config/openclaw.json", None
+
+    async def fake_apply_runtime_config_if_running(db, instance, *, was_running, config=None):
+        assert was_running is True
+        assert config["channels"]["feishu"]["defaultAccount"] == config_svc.FEISHU_DEFAULT_ACCOUNT_ID
+        assert config["channels"]["feishu"]["accounts"][config_svc.FEISHU_DEFAULT_ACCOUNT_ID]["appId"] == "cli-feishu"
+        assert config["channels"]["feishu"]["dmPolicy"] == "allowlist"
+        assert "feishu" in config["plugins"]["allow"]
+        assert config["plugins"]["entries"]["feishu"]["enabled"] is True
+        return True, "restart", None
+
+    monkeypatch.setattr(deploy_service, "resolve_effective_openclaw_config", fake_resolve_effective_openclaw_config)
+    monkeypatch.setattr(deploy_service, "sync_effective_openclaw_config_to_remote", fake_sync_effective_openclaw_config_to_remote)
+    monkeypatch.setattr(deploy_service, "apply_runtime_config_if_running", fake_apply_runtime_config_if_running)
+
+    payload = {
+        "feishu": {
+            "enabled": True,
+            "app_id": "cli-feishu",
+            "app_secret": "feishu-secret",
+            "bot_name": "Feishu Bot",
+            "domain": "lark",
+            "connection_mode": "websocket",
+            "verification_token": None,
+            "encrypt_key": "encrypt-key",
+            "dm_policy": "allowlist",
+            "allow_from": ["ou_1"],
+            "group_policy": "open",
+            "group_allow_from": ["ou_2"],
+        },
+        "discord": {
+            "enabled": False,
+            "token": "",
+            "dm_policy": "open",
+            "allow_from": [],
+            "group_mode": "open",
+            "require_mention": True,
+        },
+        "dingtalk": {
+            "enabled": False,
+            "client_id": "",
+            "client_secret": "",
+            "session_timeout_ms": 1800000,
+        },
+    }
+    resp = await client_with_auth.put(
+        f"/api/v1/shells/openclaw/{instance_id}/channels",
+        json=payload,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["feishu"]["app_id"] == "cli-feishu"
+    assert data["remote_synced"] is True
+    assert data["runtime_applied"] is True
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        saved = ((reloaded.provision or {}).get("openclaw_settings") or {}).get("channels") or {}
+        assert saved["feishu"]["app_id"] == "cli-feishu"
+        assert saved["feishu"]["app_secret"] == "feishu-secret"
+        assert saved["feishu"]["dm_policy"] == "allowlist"
+        assert saved["feishu"]["group_policy"] == "open"
+
+
+@pytest.mark.asyncio
 async def test_update_openclaw_json_config_returns_runtime_apply_fields(
     client_with_auth: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -536,8 +601,31 @@ async def test_update_openclaw_json_config_returns_runtime_apply_fields(
     async def fake_sync_effective_openclaw_config_to_remote(db, instance, config, **kwargs):
         return f"/opt/soulstore/instances/{instance.id}/config/openclaw.json", None
 
-    async def fake_apply_runtime_config_if_running(db, instance, *, was_running):
+    async def fake_apply_runtime_config_if_running(db, instance, *, was_running, config=None):
         assert was_running is True
+        assert config == {
+            "models": {
+                "providers": {
+                    "step": {
+                        "apiKey": "raw-step-key",
+                    }
+                }
+            },
+            "gateway": {
+                "bind": "loopback",
+                "auth": {"token": "gateway-token"},
+            },
+            "plugins": {
+                "entries": {
+                    "soul-bridge": {
+                        "config": {
+                            "bridge": {"token": instance.bridge_token},
+                            "gateway": {"token": "gateway-token"},
+                        }
+                    }
+                }
+            },
+        }
         instance.deploy_status = "deployed"
         return True, "restart", None
 

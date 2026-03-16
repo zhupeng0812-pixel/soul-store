@@ -12,10 +12,11 @@ OPENCLAW_SETTINGS_KEY = "openclaw_settings"
 MANUAL_SECRET_ENV_KEY = "manual_secret_env"
 OPENCLAW_CHANNEL_KEYS = ("feishu", "dingtalk", "discord")
 
+FEISHU_PLUGIN_ID = "feishu"
+FEISHU_DEFAULT_ACCOUNT_ID = "default"
+
 DINGTALK_CONNECTOR_NAME = "dingtalk-connector"
-DINGTALK_CONNECTOR_PACKAGE = "@dingtalk-real-ai/dingtalk-connector"
-DINGTALK_CONNECTOR_VERSION = "0.7.9"
-DINGTALK_CONNECTOR_SPEC = f"{DINGTALK_CONNECTOR_PACKAGE}@{DINGTALK_CONNECTOR_VERSION}"
+DINGTALK_CONNECTOR_SPEC = "https://github.com/DingTalk-Real-AI/dingtalk-moltbot-connector"
 DINGTALK_CONNECTOR_PATH = "/home/node/.openclaw/extensions/dingtalk-connector"
 
 
@@ -125,12 +126,45 @@ def save_manual_secret_env(
     instance.provision = provision
 
 
+def _ensure_plugin_runtime(
+    config: dict[str, Any],
+    *,
+    plugin_id: str,
+    install_spec: str | None = None,
+    install_path: str | None = None,
+) -> None:
+    plugins = config.setdefault("plugins", {})
+    allow = plugins.setdefault("allow", [])
+    if plugin_id not in allow:
+        allow.append(plugin_id)
+
+    entries = plugins.setdefault("entries", {})
+    entry = _copy_mapping(entries.get(plugin_id))
+    entry["enabled"] = True
+    entries[plugin_id] = entry
+
+    if install_spec and install_path:
+        installs = plugins.setdefault("installs", {})
+        install = _copy_mapping(installs.get(plugin_id))
+        install.update(
+            {
+                "source": "npm",
+                "spec": install_spec,
+                "installPath": install_path,
+            }
+        )
+        installs[plugin_id] = install
+    else:
+        installs = plugins.get("installs")
+        if isinstance(installs, dict):
+            installs.pop(plugin_id, None)
+            if not installs:
+                plugins.pop("installs", None)
+
+
 def apply_saved_channel_settings(
     base_config: dict[str, Any],
     instance: OpenClawInstance,
-    *,
-    dingtalk_gateway_base_url: str | None = None,
-    dingtalk_gateway_token: str | None = None,
 ) -> dict[str, Any]:
     config = deepcopy(base_config)
     saved = get_channel_settings(instance)
@@ -139,31 +173,24 @@ def apply_saved_channel_settings(
     feishu = _build_feishu_channel(saved.get("feishu") or {})
     if feishu:
         runtime_channels["feishu"] = feishu
+        _ensure_plugin_runtime(
+            config,
+            plugin_id=FEISHU_PLUGIN_ID,
+        )
 
     discord = _build_discord_channel(saved.get("discord") or {})
     if discord:
         runtime_channels["discord"] = discord
 
-    dingtalk = _build_dingtalk_channel(
-        saved.get("dingtalk") or {},
-        instance,
-        gateway_base_url=dingtalk_gateway_base_url,
-        gateway_token=dingtalk_gateway_token,
-    )
+    dingtalk = _build_dingtalk_channel(saved.get("dingtalk") or {}, instance)
     if dingtalk:
         runtime_channels[DINGTALK_CONNECTOR_NAME] = dingtalk
-        plugins = config.setdefault("plugins", {})
-        allow = plugins.setdefault("allow", [])
-        if isinstance(allow, list) and DINGTALK_CONNECTOR_NAME not in allow:
-            allow.append(DINGTALK_CONNECTOR_NAME)
-        entries = plugins.setdefault("entries", {})
-        entries[DINGTALK_CONNECTOR_NAME] = {"enabled": True}
-        installs = plugins.setdefault("installs", {})
-        installs[DINGTALK_CONNECTOR_NAME] = {
-            "source": "npm",
-            "spec": DINGTALK_CONNECTOR_SPEC,
-            "installPath": DINGTALK_CONNECTOR_PATH,
-        }
+        _ensure_plugin_runtime(
+            config,
+            plugin_id=DINGTALK_CONNECTOR_NAME,
+            install_spec=DINGTALK_CONNECTOR_SPEC,
+            install_path=DINGTALK_CONNECTOR_PATH,
+        )
 
     if runtime_channels:
         config["channels"] = runtime_channels
@@ -202,22 +229,22 @@ def _build_feishu_channel(raw: dict[str, Any]) -> dict[str, Any] | None:
     if encrypt_key:
         account["encryptKey"] = encrypt_key
 
+    dm_policy = str(raw.get("dm_policy") or "pairing").strip() or "pairing"
+    group_policy = str(raw.get("group_policy") or "open").strip() or "open"
     channel: dict[str, Any] = {
         "enabled": True,
-        "accounts": {"main": account},
+        "defaultAccount": FEISHU_DEFAULT_ACCOUNT_ID,
+        "dmPolicy": dm_policy,
+        "groupPolicy": group_policy,
+        "accounts": {FEISHU_DEFAULT_ACCOUNT_ID: account},
     }
 
-    dm_policy = str(raw.get("dm_policy") or "pairing").strip() or "pairing"
-    dm: dict[str, Any] = {"policy": dm_policy}
     allow_from = _clean_string_list(raw.get("allow_from"))
+    if dm_policy == "open" and "*" not in allow_from:
+        allow_from = [*allow_from, "*"] if allow_from else ["*"]
     if allow_from:
-        dm["allowFrom"] = allow_from
-    if dm_policy != "pairing" or allow_from:
-        channel["dm"] = dm
+        channel["allowFrom"] = allow_from
 
-    group_policy = str(raw.get("group_policy") or "open").strip() or "open"
-    if group_policy != "open":
-        channel["groupPolicy"] = group_policy
     group_allow_from = _clean_string_list(raw.get("group_allow_from"))
     if group_allow_from:
         channel["groupAllowFrom"] = group_allow_from
@@ -238,12 +265,10 @@ def _build_discord_channel(raw: dict[str, Any]) -> dict[str, Any] | None:
     }
 
     dm_policy = str(raw.get("dm_policy") or "open").strip() or "open"
-    dm: dict[str, Any] = {"policy": dm_policy}
+    channel["dmPolicy"] = dm_policy
     allow_from = _clean_string_list(raw.get("allow_from"))
     if allow_from:
-        dm["allowFrom"] = allow_from
-    if dm_policy != "open" or allow_from:
-        channel["dm"] = dm
+        channel["allowFrom"] = allow_from
 
     group_mode = str(raw.get("group_mode") or "open").strip() or "open"
     channel["groupPolicy"] = "open" if group_mode == "open" else "disabled"
@@ -260,9 +285,6 @@ def _build_discord_channel(raw: dict[str, Any]) -> dict[str, Any] | None:
 def _build_dingtalk_channel(
     raw: dict[str, Any],
     instance: OpenClawInstance,
-    *,
-    gateway_base_url: str | None = None,
-    gateway_token: str | None = None,
 ) -> dict[str, Any] | None:
     if not raw.get("enabled"):
         return None
@@ -271,14 +293,11 @@ def _build_dingtalk_channel(
     if not client_id or not client_secret:
         return None
 
-    resolved_gateway_token = gateway_token or decrypt_credential(instance.gateway_token or "")
-    channel = {
+    gateway_token = decrypt_credential(instance.gateway_token or "")
+    return {
         "enabled": True,
         "clientId": client_id,
         "clientSecret": client_secret,
-        "gatewayToken": resolved_gateway_token,
+        "gatewayToken": gateway_token,
         "sessionTimeout": int(raw.get("session_timeout_ms") or 1_800_000),
     }
-    if gateway_base_url:
-        channel["gatewayBaseUrl"] = gateway_base_url
-    return channel
