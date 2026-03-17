@@ -190,7 +190,7 @@ test('mergeRemoteChatMessages preserves paginated older messages outside the lat
   )
 })
 
-test('mergeRemoteChatMessages preserves local tool traces after the assistant reply is fetched', () => {
+test('mergeRemoteChatMessages preserves local runtime traces after the assistant reply is fetched', () => {
   const merged = mergeRemoteChatMessages(
     [
       {
@@ -217,9 +217,9 @@ test('mergeRemoteChatMessages preserves local tool traces after the assistant re
         createdAt: '2026-03-11T10:05:00.000Z',
       },
       {
-        messageId: 'remote-trace:session-a:tool:run-1:tool-1',
+        messageId: 'remote-trace:session-a:trace:run-1',
         role: 'system',
-        content: '**工具 · logs**\n\n执行完成\n结果：found 12 lines',
+        content: '**运行过程**\n\n当前状态：本轮处理完成\n\n**工具调用**\n\n`logs` · 执行完成\n结果：found 12 lines',
         attachments: [],
         createdAt: '2026-03-11T10:05:10.000Z',
       },
@@ -228,7 +228,7 @@ test('mergeRemoteChatMessages preserves local tool traces after the assistant re
 
   assert.deepEqual(
     merged.map((item) => item.messageId),
-    ['remote-user', 'remote-trace:session-a:tool:run-1:tool-1', 'remote-assistant'],
+    ['remote-user', 'remote-trace:session-a:trace:run-1', 'remote-assistant'],
   )
 })
 

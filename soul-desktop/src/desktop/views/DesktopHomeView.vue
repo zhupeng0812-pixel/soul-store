@@ -349,7 +349,7 @@ onMounted(() => {
         <NButton size="small" tertiary @click="router.push('/desktop/workspaces')">查看全部</NButton>
       </div>
 
-      <NSpin :show="loading">
+      <NSpin :show="loading" style="height: calc(100% - 60px); overflow: auto;padding-right: 10px;margin-right: -10px;">
         <NEmpty
           v-if="recentWorkspaces.length === 0"
           :description="desktopFeedbackCopy.home.recentWorkspacesEmpty"

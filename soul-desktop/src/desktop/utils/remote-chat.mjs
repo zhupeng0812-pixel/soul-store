@@ -1,5 +1,7 @@
 /** @typedef {import('../types').DesktopMessage} DesktopMessage */
 
+import { isRemoteTraceMessage } from './remote-chat-format.mjs'
+
 export function resolveRemoteSessionKeyAfterRefresh({
   currentSessionKey,
   restoredSessionKey,
@@ -25,9 +27,6 @@ export function resolveRemoteSessionKeyAfterRefresh({
 }
 
 const MESSAGE_EQUIVALENCE_WINDOW_MS = 30_000
-const REMOTE_TRACE_MESSAGE_PREFIX = 'remote-trace:'
-const REMOTE_TRACE_TOOL_SEGMENT = ':tool:'
-
 function toTimestamp(value) {
   const timestamp = Date.parse(String(value || ''))
   return Number.isFinite(timestamp) ? timestamp : null
@@ -53,15 +52,6 @@ function buildMessageSignature(message) {
     String(message.content || '').trim(),
     buildAttachmentSignature(message.attachments),
   ].join('::')
-}
-
-function isRemoteToolTraceMessage(message) {
-  const messageId = String(message?.messageId || '')
-  return (
-    message?.role === 'system' &&
-    messageId.startsWith(REMOTE_TRACE_MESSAGE_PREFIX) &&
-    messageId.includes(REMOTE_TRACE_TOOL_SEGMENT)
-  )
 }
 
 /**
@@ -103,7 +93,7 @@ export function mergeRemoteChatMessages(fetchedMessages = [], localMessages = []
       continue
     }
 
-    if (isRemoteToolTraceMessage(message)) {
+    if (isRemoteTraceMessage(message)) {
       preservedLocalMessages.push(message)
       continue
     }

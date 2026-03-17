@@ -2,8 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  buildRemoteTraceMarkdown,
   formatRemoteChatMessageForCopy,
   formatRemoteChatMessageForQuote,
+  getRemoteTraceDetail,
+  getRemoteTraceTitle,
+  isRemoteTraceMessage,
 } from '../src/desktop/utils/remote-chat-format.mjs'
 
 const sampleMessage = {
@@ -55,4 +59,54 @@ test('formatRemoteChatMessageForCopy supports system messages without attachment
   })
 
   assert.equal(text, '[系统]\n系统提示')
+})
+
+test('buildRemoteTraceMarkdown merges process, reasoning, and tools into one block', () => {
+  const markdown = buildRemoteTraceMarkdown({
+    statusLabel: '正在生成回复',
+    statusDetail: '已读取 2 个文件',
+    reasoning: '先整理需求，再输出结果。',
+    tools: [
+      {
+        toolName: 'read',
+        phaseLabel: '执行完成',
+        argsSummary: 'MEMORY.md',
+        resultSummary: 'loaded',
+        isError: false,
+      },
+      {
+        toolName: 'grep',
+        phaseLabel: '执行失败',
+        argsSummary: 'REMOTE_TRACE',
+        resultSummary: 'permission denied',
+        isError: true,
+      },
+    ],
+  })
+
+  assert.match(markdown, /\*\*运行过程\*\*/)
+  assert.match(markdown, /当前状态：正在生成回复 · 已读取 2 个文件/)
+  assert.match(markdown, /\*\*思考\*\*/)
+  assert.match(markdown, /先整理需求，再输出结果。/)
+  assert.match(markdown, /\*\*工具调用\*\*/)
+  assert.match(markdown, /`read` · 执行完成/)
+  assert.match(markdown, /结果：loaded/)
+  assert.match(markdown, /`grep` · 执行失败/)
+  assert.match(markdown, /错误：permission denied/)
+})
+
+test('trace helpers derive collapsed summary from the merged block', () => {
+  const traceMessage = {
+    messageId: 'remote-trace:session-a:trace:run-1',
+    role: 'system',
+    content: buildRemoteTraceMarkdown({
+      statusLabel: '开始处理请求',
+      statusDetail: '准备工具调用',
+      tools: [],
+    }),
+  }
+
+  assert.equal(isRemoteTraceMessage(traceMessage), true)
+  assert.equal(getRemoteTraceTitle(traceMessage), '运行过程')
+  assert.equal(getRemoteTraceDetail(traceMessage), '当前状态：开始处理请求 · 准备工具调用')
 })

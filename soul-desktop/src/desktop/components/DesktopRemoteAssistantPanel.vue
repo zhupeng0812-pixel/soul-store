@@ -38,8 +38,15 @@ import {
   resolveRemoteSessionKeyAfterRefresh,
 } from '../utils/remote-chat.mjs'
 import {
+  buildRemoteTraceMarkdown,
   formatRemoteChatMessageForCopy,
   formatRemoteChatMessageForQuote,
+  formatRemoteStatusPhase,
+  formatRemoteToolPhase,
+  getRemoteTraceDetail,
+  getRemoteTraceTitle,
+  isRemoteTraceMessage,
+  REMOTE_TRACE_MESSAGE_PREFIX,
 } from '../utils/remote-chat-format.mjs'
 import {
   buildRemoteChatExportFilename,
@@ -131,6 +138,25 @@ interface FailedRemoteMessage {
   attachments: ComposerAttachment[]
 }
 
+interface RemoteTraceToolState {
+  key: string
+  toolName: string
+  phase: string
+  phaseLabel: string
+  argsSummary: string
+  resultSummary: string
+  isError: boolean
+}
+
+interface RemoteTraceSnapshot {
+  messageId: string
+  scope: string
+  statusLabel: string
+  statusDetail: string
+  reasoning: string
+  tools: Map<string, RemoteTraceToolState>
+}
+
 type AttachmentPreviewKind = 'image' | 'pdf'
 type ChatExportFormat = 'markdown' | 'json'
 type RemoteCloudEvent = Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0]>[0]
@@ -145,7 +171,6 @@ const emit = defineEmits<{
 const router = useRouter()
 const message = useMessage()
 const marked = new Marked()
-const REMOTE_TRACE_MESSAGE_PREFIX = 'remote-trace'
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
@@ -189,6 +214,7 @@ interface RemoteReplyPerfTrace {
 }
 let remoteReplyPerfTrace: RemoteReplyPerfTrace | null = null
 const remoteReasoningBuffers = new Map<string, string>()
+const remoteTraceSnapshots = new Map<string, RemoteTraceSnapshot>()
 const pendingRemoteTraceEvents: RemoteCloudEvent[] = []
 const awaitingRemoteReply = ref(false)
 const slowRemoteReply = ref(false)
@@ -345,8 +371,8 @@ const selectedMessages = computed(() =>
   chatMessages.value.filter((item) => selectedMessageIds.value.includes(item.messageId)),
 )
 const shareSelectionCount = computed(() => selectedMessageIds.value.length)
-const expandedRemoteToolTraceIds = ref<string[]>([])
-const settledRemoteToolTraceIds = computed(() => {
+const expandedRemoteTraceIds = ref<string[]>([])
+const settledRemoteTraceIds = computed(() => {
   const ids = new Set<string>()
   let assistantSeen = false
   for (let index = chatMessages.value.length - 1; index >= 0; index -= 1) {
@@ -356,7 +382,7 @@ const settledRemoteToolTraceIds = computed(() => {
       assistantSeen = true
       continue
     }
-    if (assistantSeen && isRemoteToolTraceMessage(item)) {
+    if (assistantSeen && isRemoteTraceMessage(item)) {
       ids.add(item.messageId)
     }
   }
@@ -570,7 +596,7 @@ function setCurrentSessionKeySilently(sessionKey: string) {
     }
     return
   }
-  expandedRemoteToolTraceIds.value = []
+  expandedRemoteTraceIds.value = []
   if (sessionKey) {
     draftingNewSession.value = false
   }
@@ -661,50 +687,26 @@ function renderMarkdown(content: string) {
   }
 }
 
-function isRemoteToolTraceMessage(message: DesktopMessage | null | undefined) {
-  const messageId = String(message?.messageId || '')
-  return (
-    message?.role === 'system' &&
-    messageId.startsWith(`${REMOTE_TRACE_MESSAGE_PREFIX}:`) &&
-    messageId.includes(':tool:')
-  )
+function canToggleRemoteTrace(message: DesktopMessage) {
+  return isRemoteTraceMessage(message) && settledRemoteTraceIds.value.has(message.messageId)
 }
 
-function getRemoteToolTraceLines(message: DesktopMessage) {
-  return String(message.content || '')
-    .split('\n')
-    .map((line) => line.replace(/\*\*/g, '').trim())
-    .filter(Boolean)
+function isRemoteTraceExpanded(messageId: string) {
+  return expandedRemoteTraceIds.value.includes(messageId)
 }
 
-function getRemoteToolTraceTitle(message: DesktopMessage) {
-  return getRemoteToolTraceLines(message)[0] || '工具调用'
+function isCollapsedRemoteTrace(message: DesktopMessage) {
+  return canToggleRemoteTrace(message) && !isRemoteTraceExpanded(message.messageId)
 }
 
-function getRemoteToolTraceDetail(message: DesktopMessage) {
-  return getRemoteToolTraceLines(message).slice(1).join(' · ')
-}
-
-function canToggleRemoteToolTrace(message: DesktopMessage) {
-  return isRemoteToolTraceMessage(message) && settledRemoteToolTraceIds.value.has(message.messageId)
-}
-
-function isRemoteToolTraceExpanded(messageId: string) {
-  return expandedRemoteToolTraceIds.value.includes(messageId)
-}
-
-function isCollapsedRemoteToolTrace(message: DesktopMessage) {
-  return canToggleRemoteToolTrace(message) && !isRemoteToolTraceExpanded(message.messageId)
-}
-
-function toggleRemoteToolTrace(messageId: string) {
-  const next = new Set(expandedRemoteToolTraceIds.value)
+function toggleRemoteTrace(messageId: string) {
+  const next = new Set(expandedRemoteTraceIds.value)
   if (next.has(messageId)) {
     next.delete(messageId)
   } else {
     next.add(messageId)
   }
-  expandedRemoteToolTraceIds.value = [...next]
+  expandedRemoteTraceIds.value = [...next]
 }
 
 function scrollToBottom(force = false) {
@@ -2124,7 +2126,7 @@ function removeChatMessageById(messageId: string) {
 }
 
 function buildRemoteTraceMessageId(
-  kind: 'status' | 'tool' | 'reasoning',
+  kind: 'trace' | 'status' | 'tool' | 'reasoning',
   scope: string,
   extra?: string | null,
 ) {
@@ -2151,36 +2153,6 @@ function getRemoteTraceTimestamp(payload: Record<string, unknown>) {
   return new Date().toISOString()
 }
 
-function formatRemoteStatusPhase(phase: string) {
-  switch (phase) {
-    case 'start':
-      return '开始处理请求'
-    case 'answering':
-      return '正在生成回复'
-    case 'end':
-      return '本轮处理完成'
-    case 'error':
-      return '处理失败'
-    default:
-      return phase ? `状态更新：${phase}` : '状态更新'
-  }
-}
-
-function formatRemoteToolPhase(phase: string) {
-  switch (phase) {
-    case 'start':
-      return '开始执行'
-    case 'partial':
-      return '返回中间结果'
-    case 'result':
-      return '执行完成'
-    case 'error':
-      return '执行失败'
-    default:
-      return phase ? `阶段：${phase}` : ''
-  }
-}
-
 function upsertRemoteTraceMessage(params: {
   messageId: string
   content: string
@@ -2201,25 +2173,69 @@ function upsertRemoteTraceMessage(params: {
   )
 }
 
+function getRemoteTraceScope(payload: Record<string, unknown>) {
+  return normalizeRemoteTraceText(payload.runId) || 'active'
+}
+
+function getRemoteTraceScopeFromMessageId(messageId: string) {
+  return String(messageId || '').split(':')[3] || ''
+}
+
+function ensureRemoteTraceSnapshot(scope: string) {
+  const messageId = buildRemoteTraceMessageId('trace', scope)
+  const existing = remoteTraceSnapshots.get(messageId)
+  if (existing) {
+    return existing
+  }
+  const snapshot: RemoteTraceSnapshot = {
+    messageId,
+    scope,
+    statusLabel: '',
+    statusDetail: '',
+    reasoning: '',
+    tools: new Map<string, RemoteTraceToolState>(),
+  }
+  remoteTraceSnapshots.set(messageId, snapshot)
+  return snapshot
+}
+
+function removeRemoteTraceMessagesForScope(scope: string, keepMessageId: string) {
+  const nextMessages = chatMessages.value.filter((item) => {
+    if (!isRemoteTraceMessage(item)) return true
+    if (item.messageId === keepMessageId) return true
+    return getRemoteTraceScopeFromMessageId(item.messageId) !== scope
+  })
+  if (nextMessages.length !== chatMessages.value.length) {
+    chatMessages.value = nextMessages
+  }
+}
+
+function syncRemoteTraceSnapshot(snapshot: RemoteTraceSnapshot, updatedAt: string) {
+  removeRemoteTraceMessagesForScope(snapshot.scope, snapshot.messageId)
+  upsertRemoteTraceMessage({
+    messageId: snapshot.messageId,
+    content: buildRemoteTraceMarkdown({
+      statusLabel: snapshot.statusLabel,
+      statusDetail: snapshot.statusDetail,
+      reasoning: snapshot.reasoning,
+      tools: [...snapshot.tools.values()],
+    }),
+    updatedAt,
+  })
+}
+
 function handleRemoteStatusTrace(payload: Record<string, unknown>) {
   const phase = normalizeRemoteTraceText(payload.phase)
   if (phase === 'tool') return
 
-  const label = formatRemoteStatusPhase(phase)
-  const detail = normalizeRemoteTraceText(payload.message)
-  const messageId = buildRemoteTraceMessageId(
-    'status',
-    normalizeRemoteTraceText(payload.runId),
-    phase || normalizeRemoteTraceText(payload.rawPhase),
-  )
-  upsertRemoteTraceMessage({
-    messageId,
-    content: ['**过程**', '', detail ? `${label}：${detail}` : label].join('\n'),
-    updatedAt: getRemoteTraceTimestamp(payload),
-  })
+  const snapshot = ensureRemoteTraceSnapshot(getRemoteTraceScope(payload))
+  snapshot.statusLabel = formatRemoteStatusPhase(phase)
+  snapshot.statusDetail = normalizeRemoteTraceText(payload.message)
+  syncRemoteTraceSnapshot(snapshot, getRemoteTraceTimestamp(payload))
 }
 
 function handleRemoteToolTrace(payload: Record<string, unknown>) {
+  const snapshot = ensureRemoteTraceSnapshot(getRemoteTraceScope(payload))
   const toolName = normalizeRemoteTraceText(payload.toolName) || 'tool'
   const toolCallId = normalizeRemoteTraceText(payload.toolCallId) || toolName
   const phase = normalizeRemoteTraceText(payload.phase)
@@ -2227,30 +2243,22 @@ function handleRemoteToolTrace(payload: Record<string, unknown>) {
   const argsSummary = normalizeRemoteTraceText(payload.argsSummary)
   const resultSummary = normalizeRemoteTraceText(payload.resultSummary)
   const isError = Boolean(payload.isError)
-  const lines = [`**工具 · ${toolName}**`, '']
-  if (phaseLabel) {
-    lines.push(isError && phase !== 'error' ? `${phaseLabel}（异常）` : phaseLabel)
-  }
-  if (argsSummary) {
-    lines.push(`参数：${argsSummary}`)
-  }
-  if (resultSummary) {
-    lines.push(`结果：${resultSummary}`)
-  } else if (isError) {
-    lines.push('工具执行失败')
-  }
-  upsertRemoteTraceMessage({
-    messageId: buildRemoteTraceMessageId('tool', normalizeRemoteTraceText(payload.runId), toolCallId),
-    content: lines.join('\n'),
-    updatedAt: getRemoteTraceTimestamp(payload),
+  const previous = snapshot.tools.get(toolCallId)
+  snapshot.tools.set(toolCallId, {
+    key: toolCallId,
+    toolName,
+    phase,
+    phaseLabel: isError && phase !== 'error' ? `${phaseLabel}（异常）` : phaseLabel,
+    argsSummary: argsSummary || previous?.argsSummary || '',
+    resultSummary: resultSummary || previous?.resultSummary || '',
+    isError: isError || previous?.isError || false,
   })
+  syncRemoteTraceSnapshot(snapshot, getRemoteTraceTimestamp(payload))
 }
 
 function handleRemoteReasoningTrace(payload: Record<string, unknown>) {
-  const messageId = buildRemoteTraceMessageId(
-    'reasoning',
-    normalizeRemoteTraceText(payload.runId),
-  )
+  const snapshot = ensureRemoteTraceSnapshot(getRemoteTraceScope(payload))
+  const messageId = snapshot.messageId
   const phase = normalizeRemoteTraceText(payload.phase)
   const delta = normalizeRemoteTraceText(payload.delta)
   const text = normalizeRemoteTraceText(payload.text)
@@ -2266,11 +2274,8 @@ function handleRemoteReasoningTrace(payload: Record<string, unknown>) {
   }
 
   remoteReasoningBuffers.set(messageId, next)
-  upsertRemoteTraceMessage({
-    messageId,
-    content: next ? `**思考**\n\n${next}` : '**思考中**',
-    updatedAt: getRemoteTraceTimestamp(payload),
-  })
+  snapshot.reasoning = next
+  syncRemoteTraceSnapshot(snapshot, getRemoteTraceTimestamp(payload))
 }
 
 function applyRemoteTraceEvent(event: RemoteCloudEvent) {
@@ -2297,8 +2302,9 @@ function flushPendingRemoteTraceEvents() {
 
 function clearRemoteTraceState() {
   remoteReasoningBuffers.clear()
+  remoteTraceSnapshots.clear()
   pendingRemoteTraceEvents.length = 0
-  expandedRemoteToolTraceIds.value = []
+  expandedRemoteTraceIds.value = []
 }
 
 function resetChatPaginationState() {
@@ -3340,20 +3346,20 @@ defineExpose({
                   {{ isMessageSelected(item.messageId) ? '✓' : '' }}
                 </button>
                 <button
-                  v-if="isCollapsedRemoteToolTrace(item)"
+                  v-if="isCollapsedRemoteTrace(item)"
                   type="button"
                   class="desktop-remote-chat-trace-toggle flex w-full items-center justify-between gap-3 text-left"
-                  @click.stop="toggleRemoteToolTrace(item.messageId)"
+                  @click.stop="toggleRemoteTrace(item.messageId)"
                 >
                   <div class="min-w-0 flex-1">
                     <div class="truncate text-[11px] font-semibold text-[var(--desktop-text)]">
-                      {{ getRemoteToolTraceTitle(item) }}
+                      {{ getRemoteTraceTitle(item) }}
                     </div>
                     <div
-                      v-if="getRemoteToolTraceDetail(item)"
+                      v-if="getRemoteTraceDetail(item)"
                       class="mt-0.5 truncate text-[10px] text-[var(--desktop-soft)]"
                     >
-                      {{ getRemoteToolTraceDetail(item) }}
+                      {{ getRemoteTraceDetail(item) }}
                     </div>
                   </div>
                   <span class="shrink-0 text-[10px] font-medium text-[var(--desktop-soft)]">
@@ -3362,13 +3368,13 @@ defineExpose({
                 </button>
                 <template v-else>
                   <div
-                    v-if="canToggleRemoteToolTrace(item)"
+                    v-if="canToggleRemoteTrace(item)"
                     class="mb-1 flex justify-end"
                   >
                     <button
                       type="button"
                       class="desktop-remote-chat-trace-link text-[10px] font-medium"
-                      @click.stop="toggleRemoteToolTrace(item.messageId)"
+                      @click.stop="toggleRemoteTrace(item.messageId)"
                     >
                       收起
                     </button>

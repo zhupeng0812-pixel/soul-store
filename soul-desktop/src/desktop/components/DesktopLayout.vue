@@ -233,6 +233,7 @@ watch(sidebarCollapsed, (value) => {
             <button
               type="button"
               class="wc-btn wc-btn-feedback"
+              style="app-region:no-drag"
               aria-label="建议反馈"
               @click="openFeedbackForm"
             >
@@ -242,14 +243,14 @@ watch(sidebarCollapsed, (value) => {
           建议反馈
         </NTooltip>
       <div
-        class="flex shrink-0 items-center gap-1 px-1.5"
+        class="flex shrink-0 items-center gap-1 "
         style="-webkit-app-region: no-drag"
       >
         
         <template v-if="!isMac">
         <NTooltip trigger="hover">
           <template #trigger>
-            <button type="button" class="wc-btn" aria-label="Minimize" @click="minimizeWindow">
+            <button type="button" class="wc-btn ml-2" aria-label="Minimize" @click="minimizeWindow">
               <DesktopIcon name="minus" :size="20" />
             </button>
           </template>
@@ -259,7 +260,7 @@ watch(sidebarCollapsed, (value) => {
           <template #trigger>
             <button
               type="button"
-              class="wc-btn"
+              class="wc-btn  ml-2"
               aria-label="Maximize or Restore"
               @click="toggleMaximizeWindow"
             >
@@ -272,7 +273,7 @@ watch(sidebarCollapsed, (value) => {
           <template #trigger>
             <button
               type="button"
-              class="wc-btn wc-btn-close"
+              class="wc-btn wc-btn-close  ml-2"
               aria-label="Close"
               @click="closeWindow"
             >
@@ -298,7 +299,7 @@ watch(sidebarCollapsed, (value) => {
           fullBleed ? '' : 'px-[var(--desktop-page-gutter)] pb-[var(--desktop-page-gutter)] pt-3',
         ]"
       >
-        <div class="desktop-shell-stage min-h-0 min-w-0 flex-1 w-full">
+        <div class="desktop-shell-stage min-h-0 min-w-0 flex-1 w-full" style="height: 600px;">
           <router-view />
         </div>
       </main>
