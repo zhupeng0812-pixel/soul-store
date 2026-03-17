@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NTooltip } from 'naive-ui'
+import { NButton, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
   DesktopTitlebarContextKey,
   type DesktopTitlebarAction,
 } from '../titlebar'
+import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopSidebar from './DesktopSidebar.vue'
 
 const route = useRoute()
 const desktopCommands = useDesktopCommands()
+const message = useMessage()
 const hideSidebar = computed(() => Boolean(route.meta.hideSidebar))
 const fullBleed = computed(() => Boolean(route.meta.fullBleed))
 const lockMainScroll = computed(() =>
@@ -21,6 +23,9 @@ const lockMainScroll = computed(() =>
 const titlebarActions = shallowRef<DesktopTitlebarAction[]>([])
 const sidebarCollapsed = ref(true)
 const sidebarStorageKey = 'soul-desktop.sidebar-collapsed'
+const feedbackFormUrl = normalizeSafeExternalUrl(
+  'https://alidocs.dingtalk.com/notable/share/form/v01J9LnW6j6Q7MEZlvD_2vM99EP_ciphHVL',
+)
 
 const isMac = (window as any).desktop?.env?.platform === 'darwin'
 
@@ -38,6 +43,19 @@ function openQuickOpen() {
 
 function openShortcutHelp() {
   desktopCommands.openPalette('help')
+}
+
+async function openFeedbackForm() {
+  if (!feedbackFormUrl) {
+    message.error('建议反馈链接无效')
+    return
+  }
+  try {
+    await desktopApi.app.openExternal(feedbackFormUrl)
+  } catch (error) {
+    console.error('Failed to open feedback form', error)
+    message.error('无法打开建议反馈表单')
+  }
 }
 
 async function minimizeWindow() {
@@ -181,10 +199,23 @@ watch(sidebarCollapsed, (value) => {
       </div>
 
       <div
-        v-if="!isMac"
         class="flex shrink-0 items-center gap-1 pr-1"
         style="-webkit-app-region: no-drag"
       >
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <button
+              type="button"
+              class="wc-btn wc-btn-feedback"
+              aria-label="建议反馈"
+              @click="openFeedbackForm"
+            >
+              <DesktopIcon name="feedback" :size="13" />
+            </button>
+          </template>
+          建议反馈
+        </NTooltip>
+        <template v-if="!isMac">
         <NTooltip trigger="hover">
           <template #trigger>
             <button type="button" class="wc-btn" aria-label="Minimize" @click="minimizeWindow">
@@ -219,6 +250,7 @@ watch(sidebarCollapsed, (value) => {
           </template>
           Close
         </NTooltip>
+        </template>
       </div>
     </div>
 
@@ -315,7 +347,17 @@ watch(sidebarCollapsed, (value) => {
   transition:
     background 0.15s ease,
     border-color 0.15s ease,
-    color 0.15s ease;
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.wc-btn-feedback {
+  border-color: transparent;
+  opacity: 0.74;
+}
+
+.wc-btn-feedback:hover {
+  opacity: 1;
 }
 
 .wc-btn:hover {

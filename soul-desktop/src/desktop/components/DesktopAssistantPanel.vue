@@ -6,7 +6,6 @@ import {
   NEmpty,
   NInput,
   NModal,
-  NScrollbar,
   NSelect,
   NSpace,
   NTabPane,
@@ -29,7 +28,6 @@ import type {
 } from '../types'
 import { buildModelOptions, getFirstAvailableModelId, resolveModelConfig } from '../utils/model-catalog'
 import { deriveRunState } from '../utils/runtime-state.mjs'
-import { useDesktopWorkspaceContext } from '../workspace/context'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 
 const props = defineProps<{
@@ -44,11 +42,7 @@ const emit = defineEmits<{
   (e: 'openFile', relativePath: string): void
 }>()
 
-const context = useDesktopWorkspaceContext()
 const message = useMessage()
-const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 124
-const MIN_COLLABORATE_SIDEBAR_WIDTH = 104
-const MIN_COLLABORATE_MAIN_WIDTH = 420
 const settings = ref<DesktopSettings | null>(null)
 const sessions = ref<DesktopSession[]>([])
 const sessionMessages = ref<DesktopMessage[]>([])
@@ -68,7 +62,6 @@ const sending = ref(false)
 const cancelling = ref(false)
 const testingModel = ref(false)
 const respondingTool = ref(false)
-const sessionFilter = ref('')
 const activityTab = ref<'activity' | 'artifacts' | 'actions'>('activity')
 const modelTestResult = ref<{ ok: boolean; detail: string } | null>(null)
 const renameSessionVisible = ref(false)
@@ -76,9 +69,6 @@ const renameSessionTitle = ref('')
 const deleteSessionVisible = ref(false)
 const liveAssistantMessage = ref('')
 const composerFieldRef = ref<HTMLElement | null>(null)
-const collaborateSplitRef = ref<HTMLElement | null>(null)
-const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
-const resizingCollaborateSidebar = ref(false)
 const pendingTool = ref<{
   runId: string
   toolCallId: string
@@ -102,11 +92,12 @@ const currentRunState = computed<DesktopRun['state'] | null>(() => {
 const currentResolvedModel = computed(() => resolveModelConfig(settings.value, selectedModelId.value))
 const modelCount = computed(() => settings.value?.models.length || 0)
 const modelOptions = computed(() => buildModelOptions(settings.value))
-const filteredSessions = computed(() => {
-  if (!sessionFilter.value.trim()) return sessions.value
-  const query = sessionFilter.value.trim().toLowerCase()
-  return sessions.value.filter((item) => item.title.toLowerCase().includes(query))
-})
+const sessionOptions = computed(() =>
+  sessions.value.map((session) => ({
+    label: session.title || '未命名任务',
+    value: session.sessionId,
+  })),
+)
 const sortedEvents = computed(() => {
   const persisted = [...runtimeEvents.value]
   const pending = liveEvents.value.filter(
@@ -157,90 +148,6 @@ function formatEventLabel(event: DesktopRuntimeEvent) {
   const title = String(event.payload.title || '')
   const detail = String(event.payload.detail || event.payload.summary || '')
   return [title || event.type, detail].filter(Boolean).join(' · ')
-}
-
-function clampCollaborateSidebarWidth(nextWidth: number) {
-  const fallbackWidth = Number.isFinite(nextWidth)
-    ? nextWidth
-    : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
-  const containerWidth = collaborateSplitRef.value?.clientWidth || 0
-  const maxWidth = containerWidth
-    ? Math.max(MIN_COLLABORATE_SIDEBAR_WIDTH, containerWidth - MIN_COLLABORATE_MAIN_WIDTH)
-    : fallbackWidth
-  return Math.round(
-    Math.min(Math.max(fallbackWidth, MIN_COLLABORATE_SIDEBAR_WIDTH), maxWidth),
-  )
-}
-
-function syncCollaborateSidebarWidth(width: number | null | undefined) {
-  const nextWidth =
-    typeof width === 'number' && Number.isFinite(width)
-      ? width
-      : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(nextWidth)
-}
-
-function setResizeCursor(active: boolean) {
-  if (active) {
-    document.body.style.userSelect = 'none'
-    document.documentElement.style.cursor = 'col-resize'
-    return
-  }
-  document.body.style.removeProperty('user-select')
-  document.documentElement.style.removeProperty('cursor')
-}
-
-function persistCollaborateSidebarWidth() {
-  context.persistWorkspaceState({
-    collaborateSidebarWidth: collaborateSidebarWidth.value,
-  })
-}
-
-function updateCollaborateSidebarWidth(clientX: number) {
-  const bounds = collaborateSplitRef.value?.getBoundingClientRect()
-  if (!bounds) return
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(clientX - bounds.left)
-}
-
-function startCollaborateResize(event: PointerEvent) {
-  if (event.button !== 0) return
-  resizingCollaborateSidebar.value = true
-  updateCollaborateSidebarWidth(event.clientX)
-  setResizeCursor(true)
-  event.preventDefault()
-}
-
-function finishCollaborateResize() {
-  if (!resizingCollaborateSidebar.value) return
-  resizingCollaborateSidebar.value = false
-  setResizeCursor(false)
-  persistCollaborateSidebarWidth()
-}
-
-function handleCollaborateResizeMove(event: PointerEvent) {
-  if (!resizingCollaborateSidebar.value) return
-  updateCollaborateSidebarWidth(event.clientX)
-}
-
-function resetCollaborateSidebarWidth() {
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
-    DEFAULT_COLLABORATE_SIDEBAR_WIDTH,
-  )
-  persistCollaborateSidebarWidth()
-}
-
-function nudgeCollaborateSidebarWidth(offset: number) {
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
-    collaborateSidebarWidth.value + offset,
-  )
-  persistCollaborateSidebarWidth()
-}
-
-function handleCollaborateViewportResize() {
-  if (resizingCollaborateSidebar.value) return
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
-    collaborateSidebarWidth.value,
-  )
 }
 
 function patchCurrentRun(patch: Partial<DesktopRun>) {
@@ -576,33 +483,12 @@ watch(
   },
 )
 
-watch(
-  () => context.workspaceState.value?.collaborateSidebarWidth,
-  (width) => {
-    if (resizingCollaborateSidebar.value) return
-    syncCollaborateSidebarWidth(width)
-  },
-  { immediate: true },
-)
-
 onMounted(() => {
   unsubscribeRuntime = desktopApi.runtime.onEvent(handleRuntimeEvent)
-  window.addEventListener('pointermove', handleCollaborateResizeMove)
-  window.addEventListener('pointerup', finishCollaborateResize)
-  window.addEventListener('pointercancel', finishCollaborateResize)
-  window.addEventListener('blur', finishCollaborateResize)
-  window.addEventListener('resize', handleCollaborateViewportResize)
-  syncCollaborateSidebarWidth(context.workspaceState.value?.collaborateSidebarWidth)
 })
 
 onBeforeUnmount(() => {
   unsubscribeRuntime?.()
-  window.removeEventListener('pointermove', handleCollaborateResizeMove)
-  window.removeEventListener('pointerup', finishCollaborateResize)
-  window.removeEventListener('pointercancel', finishCollaborateResize)
-  window.removeEventListener('blur', finishCollaborateResize)
-  window.removeEventListener('resize', handleCollaborateViewportResize)
-  setResizeCursor(false)
 })
 
 defineExpose({
@@ -615,74 +501,19 @@ defineExpose({
 </script>
 
 <template>
-  <div
-    ref="collaborateSplitRef"
-    class="desktop-panel-strong flex h-full min-h-0 overflow-hidden"
-  >
-    <div
-      class="desktop-local-chat-sidebar flex shrink-0 flex-col"
-      :style="{ width: `${collaborateSidebarWidth}px` }"
-    >
-      <div class="desktop-local-chat-sidebar-header border-b border-[var(--desktop-border)] px-2.5 py-2">
-        <div class="flex items-center gap-1.5">
-          <span class="flex-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Tasks</span>
-          <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">+</NButton>
-        </div>
-        <NInput
-          v-model:value="sessionFilter"
-          size="tiny"
-          placeholder="搜索…"
-          clearable
-          class="mt-1.5"
-        />
-      </div>
-      <NScrollbar class="flex-1">
-        <div class="space-y-1 p-1.5">
-          <button
-            v-for="session in filteredSessions"
-            :key="session.sessionId"
-            type="button"
-            class="desktop-local-chat-session-card w-full rounded-[12px] border px-2.5 py-1.5 text-left transition"
-            :class="
-              session.sessionId === currentSessionId
-                ? 'desktop-local-chat-session-card-active'
-                : 'desktop-local-chat-session-card-idle'
-            "
-            @click="currentSessionId = session.sessionId"
-          >
-            <div class="line-clamp-2 text-[11px] font-medium leading-[1.45]">{{ session.title }}</div>
-            <div class="mt-0.5 flex items-center justify-between text-[10px] opacity-70">
-              <span>{{ session.mode }}</span>
-              <span>{{ formatTime(session.updatedAt) }}</span>
-            </div>
-          </button>
-          <NEmpty v-if="!filteredSessions.length" description="还没有任务" />
-        </div>
-      </NScrollbar>
-    </div>
-
-    <div
-      class="desktop-local-chat-resizer group relative w-2 shrink-0 cursor-col-resize touch-none select-none"
-      :class="resizingCollaborateSidebar ? 'desktop-local-chat-resizer-active' : ''"
-      role="separator"
-      aria-orientation="vertical"
-      tabindex="0"
-      @pointerdown="startCollaborateResize"
-      @dblclick="resetCollaborateSidebarWidth"
-      @keydown.left.prevent="nudgeCollaborateSidebarWidth(-12)"
-      @keydown.right.prevent="nudgeCollaborateSidebarWidth(12)"
-    >
-      <div class="desktop-local-chat-resizer-line absolute inset-y-2 left-1/2 w-px -translate-x-1/2 rounded-full transition" />
-    </div>
-
+  <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
     <div class="flex min-w-0 flex-1 flex-col">
       <div class="desktop-local-chat-toolbar border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">
-                {{ currentSession?.title || '新任务' }}
-              </span>
+            <div class="flex min-w-0 items-center gap-1.5">
+              <NSelect
+                v-model:value="currentSessionId"
+                :options="sessionOptions"
+                placeholder="选择任务"
+                size="small"
+                class="min-w-[220px] max-w-[360px] flex-1"
+              />
               <NTag size="small" :bordered="false" type="info">{{ selectedMode }}</NTag>
               <NTag v-if="currentResolvedModel" size="small" :bordered="false">
                 {{ currentResolvedModel.model.displayName }}
@@ -693,6 +524,7 @@ defineExpose({
             </div>
           </div>
           <div class="flex shrink-0 gap-1">
+            <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">新建</NButton>
             <NButton size="tiny" quaternary :disabled="!currentSession" @click="openRenameSessionModal">重命名</NButton>
             <NButton size="tiny" quaternary :disabled="!currentSession" @click="deleteSessionVisible = true">删除</NButton>
           </div>
@@ -961,49 +793,6 @@ defineExpose({
 </template>
 
 <style scoped>
-.desktop-local-chat-sidebar {
-  border-right: 1px solid color-mix(in srgb, var(--desktop-border) 88%, transparent);
-  background: var(--desktop-panel-muted-bg);
-}
-
-.desktop-local-chat-sidebar-header {
-  background: color-mix(in srgb, var(--desktop-panel) 90%, transparent);
-}
-
-.desktop-local-chat-session-card-idle {
-  border-color: transparent;
-  background: transparent;
-  color: var(--desktop-muted);
-}
-
-.desktop-local-chat-session-card-idle:hover {
-  border-color: var(--desktop-border);
-  background: var(--desktop-highlight);
-}
-
-.desktop-local-chat-session-card-active {
-  border-color: color-mix(in srgb, var(--desktop-brand) 22%, var(--desktop-border));
-  background: color-mix(in srgb, var(--desktop-brand-soft) 84%, var(--desktop-panel-strong));
-  color: var(--desktop-text);
-}
-
-.desktop-local-chat-resizer {
-  transition: background 0.18s ease;
-}
-
-.desktop-local-chat-resizer-active {
-  background: color-mix(in srgb, var(--desktop-brand) 6%, transparent);
-}
-
-.desktop-local-chat-resizer-line {
-  background: color-mix(in srgb, var(--desktop-border) 92%, transparent);
-}
-
-.desktop-local-chat-resizer:hover .desktop-local-chat-resizer-line,
-.desktop-local-chat-resizer-active .desktop-local-chat-resizer-line {
-  background: color-mix(in srgb, var(--desktop-brand) 36%, var(--desktop-border));
-}
-
 .desktop-local-chat-toolbar {
   background: var(--desktop-panel);
 }

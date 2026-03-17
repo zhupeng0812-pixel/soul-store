@@ -25,7 +25,6 @@ import type {
   DesktopSession,
   DesktopWorkspace,
 } from '../types'
-import { useDesktopWorkspaceContext } from '../workspace/context'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopIcon from './DesktopIcon.vue'
@@ -47,10 +46,6 @@ import {
   exportRemoteChatAsJson,
   exportRemoteChatAsMarkdown,
 } from '../utils/remote-chat-export.mjs'
-import {
-  buildRemoteChatSessionListItems,
-  formatRemoteChatSessionTokens,
-} from '../utils/remote-chat-session-list.mjs'
 import {
   formatRemoteModelLabel,
   resolveRemoteModelBadge,
@@ -147,13 +142,9 @@ const emit = defineEmits<{
   (e: 'open-file', relativePath: string): void
 }>()
 
-const context = useDesktopWorkspaceContext()
 const router = useRouter()
 const message = useMessage()
 const marked = new Marked()
-const DEFAULT_COLLABORATE_SIDEBAR_WIDTH = 172
-const MIN_COLLABORATE_SIDEBAR_WIDTH = 136
-const MIN_COLLABORATE_MAIN_WIDTH = 520
 const REMOTE_TRACE_MESSAGE_PREFIX = 'remote-trace'
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
@@ -204,21 +195,19 @@ const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
 const pendingReplySessionKey = ref<string | null>(null)
 const composer = ref('')
+const renameSessionVisible = ref(false)
+const renameSessionTitle = ref('')
 const deleteSessionVisible = ref(false)
 const renamingSession = ref(false)
 const deletingSession = ref(false)
 const loadingMore = ref(false)
 const hasMoreMessages = ref(true)
-const editingSessionKey = ref('')
-const editingSessionTitle = ref('')
 const messageViewportRef = ref<HTMLElement | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
 const composerFieldRef = ref<HTMLElement | null>(null)
-const collaborateSplitRef = ref<HTMLElement | null>(null)
-const collaborateSidebarWidth = ref(DEFAULT_COLLABORATE_SIDEBAR_WIDTH)
-const resizingCollaborateSidebar = ref(false)
 const mentionListRef = ref<HTMLElement | null>(null)
 const hashListRef = ref<HTMLElement | null>(null)
+const sessionPickerVisible = ref(false)
 const modelPickerVisible = ref(false)
 const remoteModelError = ref('')
 const hashOpen = ref(false)
@@ -336,7 +325,22 @@ const currentLocalSession = computed(
     localSessions.value.find((item) => item.backendSessionKey === currentSessionKey.value) || null,
 )
 
-const sessionListItems = computed(() => buildRemoteChatSessionListItems(remoteSessions.value))
+const currentRemoteSession = computed(
+  () => remoteSessions.value.find((item) => item.sessionKey === currentSessionKey.value) || null,
+)
+const currentSessionDisplayTitle = computed(() => {
+  if (currentRemoteSession.value) {
+    return getSessionDisplayTitle(currentRemoteSession.value)
+  }
+  return currentSessionKey.value || ''
+})
+const orderedRemoteSessions = computed(() =>
+  remoteSessions.value.map((session) => ({
+    ...session,
+    displayTitle: getSessionDisplayTitle(session),
+    isCurrent: session.sessionKey === currentSessionKey.value,
+  })),
+)
 const selectedMessages = computed(() =>
   chatMessages.value.filter((item) => selectedMessageIds.value.includes(item.messageId)),
 )
@@ -535,90 +539,6 @@ const slashCommandNotice = computed(() => {
   }
   return 'Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。'
 })
-
-function clampCollaborateSidebarWidth(nextWidth: number) {
-  const fallbackWidth = Number.isFinite(nextWidth)
-    ? nextWidth
-    : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
-  const containerWidth = collaborateSplitRef.value?.clientWidth || 0
-  const maxWidth = containerWidth
-    ? Math.max(MIN_COLLABORATE_SIDEBAR_WIDTH, containerWidth - MIN_COLLABORATE_MAIN_WIDTH)
-    : fallbackWidth
-  return Math.round(
-    Math.min(Math.max(fallbackWidth, MIN_COLLABORATE_SIDEBAR_WIDTH), maxWidth),
-  )
-}
-
-function syncCollaborateSidebarWidth(width: number | null | undefined) {
-  const nextWidth =
-    typeof width === 'number' && Number.isFinite(width)
-      ? width
-      : DEFAULT_COLLABORATE_SIDEBAR_WIDTH
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(nextWidth)
-}
-
-function setResizeCursor(active: boolean) {
-  if (active) {
-    document.body.style.userSelect = 'none'
-    document.documentElement.style.cursor = 'col-resize'
-    return
-  }
-  document.body.style.removeProperty('user-select')
-  document.documentElement.style.removeProperty('cursor')
-}
-
-function persistCollaborateSidebarWidth() {
-  context.persistWorkspaceState({
-    collaborateSidebarWidth: collaborateSidebarWidth.value,
-  })
-}
-
-function updateCollaborateSidebarWidth(clientX: number) {
-  const bounds = collaborateSplitRef.value?.getBoundingClientRect()
-  if (!bounds) return
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(clientX - bounds.left)
-}
-
-function startCollaborateResize(event: PointerEvent) {
-  if (event.button !== 0) return
-  resizingCollaborateSidebar.value = true
-  updateCollaborateSidebarWidth(event.clientX)
-  setResizeCursor(true)
-  event.preventDefault()
-}
-
-function finishCollaborateResize() {
-  if (!resizingCollaborateSidebar.value) return
-  resizingCollaborateSidebar.value = false
-  setResizeCursor(false)
-  persistCollaborateSidebarWidth()
-}
-
-function handleCollaborateResizeMove(event: PointerEvent) {
-  if (!resizingCollaborateSidebar.value) return
-  updateCollaborateSidebarWidth(event.clientX)
-}
-
-function resetCollaborateSidebarWidth() {
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
-    DEFAULT_COLLABORATE_SIDEBAR_WIDTH,
-  )
-  persistCollaborateSidebarWidth()
-}
-
-function nudgeCollaborateSidebarWidth(offset: number) {
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
-    collaborateSidebarWidth.value + offset,
-  )
-  persistCollaborateSidebarWidth()
-}
-
-function handleCollaborateViewportResize() {
-  if (resizingCollaborateSidebar.value) return
-  collaborateSidebarWidth.value = clampCollaborateSidebarWidth(
-    collaborateSidebarWidth.value,
-  )
-}
 
 function toCachedRemoteSession(session: DesktopSession) {
   return {
@@ -2674,59 +2594,76 @@ function removeAttachment(targetPath: string) {
   pendingAttachments.value = pendingAttachments.value.filter((item) => item.path !== targetPath)
 }
 
-function cancelInlineRename() {
-  editingSessionKey.value = ''
-  editingSessionTitle.value = ''
-}
-
 function openDeleteSession(sessionKey: string) {
+  sessionPickerVisible.value = false
   currentSessionKey.value = sessionKey
   deleteSessionVisible.value = true
 }
 
-function startInlineRename(session: {
-  sessionKey: string
-  title: string | null
-  firstMessage: string | null
-}) {
-  if (session.sessionKey !== currentSessionKey.value) return
-  editingSessionKey.value = session.sessionKey
-  editingSessionTitle.value = getSessionDisplayTitle(session)
-  nextTick(() => {
-    const input = document.querySelector<HTMLInputElement>('[data-inline-session-rename="true"]')
-    input?.focus()
-    input?.select()
-  })
-}
-
-async function submitInlineRename() {
-  if (!props.workspace.remoteInstanceId || !editingSessionKey.value) return
-  const sessionKey = editingSessionKey.value
-  const title = editingSessionTitle.value.trim()
-  const session = remoteSessions.value.find((item) => item.sessionKey === sessionKey)
-  if (!session) {
-    cancelInlineRename()
+function openRenameSessionFor(sessionKey: string) {
+  const session = remoteSessions.value.find((item) => item.sessionKey === sessionKey) || null
+  if (!session) return
+  sessionPickerVisible.value = false
+  const openModal = () => {
+    renameSessionTitle.value = getSessionDisplayTitle(session)
+    renameSessionVisible.value = true
+  }
+  if (currentSessionKey.value === sessionKey) {
+    openModal()
     return
   }
-  if (!title || title === getSessionDisplayTitle(session)) {
-    cancelInlineRename()
+  currentSessionKey.value = sessionKey
+  nextTick(openModal)
+}
+
+async function submitRenameSession() {
+  if (!props.workspace.remoteInstanceId || !currentRemoteSession.value) return
+  const title = renameSessionTitle.value.trim()
+  if (!title || title === getSessionDisplayTitle(currentRemoteSession.value)) {
+    renameSessionVisible.value = false
     return
   }
   renamingSession.value = true
   try {
     await desktopApi.cloud.renameChatSession(
       props.workspace.remoteInstanceId,
-      sessionKey,
+      currentRemoteSession.value.sessionKey,
       title,
     )
     await loadRemoteSessions()
-    cancelInlineRename()
+    renameSessionVisible.value = false
     message.success('远程任务标题已更新')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '更新远程任务标题失败')
   } finally {
     renamingSession.value = false
   }
+}
+
+function stopSessionOptionAction(event: MouseEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function selectRemoteSession(sessionKey: string) {
+  if (!sessionKey) return
+  currentSessionKey.value = sessionKey
+  sessionPickerVisible.value = false
+}
+
+function handleSessionPickerRefresh(event: MouseEvent) {
+  stopSessionOptionAction(event)
+  void refreshSessionPicker()
+}
+
+function handleSessionDeleteClick(event: MouseEvent, sessionKey: string) {
+  stopSessionOptionAction(event)
+  openDeleteSession(sessionKey)
+}
+
+async function refreshSessionPicker() {
+  sessionPickerVisible.value = false
+  await refresh()
 }
 
 async function confirmDeleteSession() {
@@ -2978,9 +2915,7 @@ watch(
       draftingNewSession.value = false
     }
     syncSelectedSession()
-    if (editingSessionKey.value && editingSessionKey.value !== sessionKey) {
-      cancelInlineRename()
-    }
+    renameSessionVisible.value = false
     if (pendingReplySessionKey.value && sessionKey !== pendingReplySessionKey.value) {
       finishReplyWait()
     }
@@ -3024,6 +2959,8 @@ watch(
   () => {
     modelPickerVisible.value = false
     draftingNewSession.value = false
+    renameSessionVisible.value = false
+    renameSessionTitle.value = ''
     clearRemoteTraceState()
     setCurrentSessionKeySilently('')
     remoteSessions.value = []
@@ -3057,23 +2994,8 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => context.workspaceState.value?.collaborateSidebarWidth,
-  (width) => {
-    if (resizingCollaborateSidebar.value) return
-    syncCollaborateSidebarWidth(width)
-  },
-  { immediate: true },
-)
-
 onMounted(() => {
   unsubscribeCloud = desktopApi.cloud.onEvent(handleCloudEvent)
-  window.addEventListener('pointermove', handleCollaborateResizeMove)
-  window.addEventListener('pointerup', finishCollaborateResize)
-  window.addEventListener('pointercancel', finishCollaborateResize)
-  window.addEventListener('blur', finishCollaborateResize)
-  window.addEventListener('resize', handleCollaborateViewportResize)
-  syncCollaborateSidebarWidth(context.workspaceState.value?.collaborateSidebarWidth)
 })
 
 onBeforeUnmount(() => {
@@ -3085,12 +3007,6 @@ onBeforeUnmount(() => {
   hiddenMentionRootKey.value = undefined
   closeHashSuggestions()
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
-  window.removeEventListener('pointermove', handleCollaborateResizeMove)
-  window.removeEventListener('pointerup', finishCollaborateResize)
-  window.removeEventListener('pointercancel', finishCollaborateResize)
-  window.removeEventListener('blur', finishCollaborateResize)
-  window.removeEventListener('resize', handleCollaborateViewportResize)
-  setResizeCursor(false)
 })
 
 defineExpose({
@@ -3104,7 +3020,7 @@ defineExpose({
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="desktop-remote-chat-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
+    <div class="desktop-remote-chat-toolbar flex items-start border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
           <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Tasks</span>
@@ -3112,6 +3028,108 @@ defineExpose({
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
+        </div>
+        <div class="mt-1 flex items-center gap-1.5">
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="!cloudSession?.loggedIn"
+                aria-label="新建任务"
+                @click="startNewSession"
+              >
+                <template #icon>
+                  <DesktopIcon name="plus" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            新建任务
+          </NTooltip>
+          <div class="desktop-remote-session-picker">
+            <NPopover
+              v-model:show="sessionPickerVisible"
+              trigger="click"
+              placement="bottom-start"
+              :show-arrow="false"
+              content-style="padding: 3px 0; border-radius: 12px; overflow: hidden"
+              raw
+            >
+              <template #trigger>
+                <div
+                  class="desktop-remote-session-trigger group inline-flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left transition"
+                  role="button"
+                  tabindex="0"
+                  :aria-expanded="sessionPickerVisible"
+                  aria-haspopup="listbox"
+                  @keydown.enter.prevent="sessionPickerVisible = !sessionPickerVisible"
+                  @keydown.space.prevent="sessionPickerVisible = !sessionPickerVisible"
+                >
+                  <span
+                    class="desktop-remote-session-trigger-label min-w-0 flex-1 truncate text-[12px] font-medium"
+                    :title="currentSessionDisplayTitle || '选择任务'"
+                  >
+                    {{ currentSessionDisplayTitle || '选择任务' }}
+                  </span>
+                  <span
+                    v-if="currentSessionKey"
+                    role="button"
+                    class="desktop-remote-session-trigger-action inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-[var(--desktop-soft)] opacity-0 pointer-events-none transition-all duration-150 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--desktop-highlight)] hover:text-[var(--desktop-text)]"
+                    aria-label="刷新任务列表"
+                    title="刷新任务列表"
+                    @mousedown="stopSessionOptionAction"
+                    @click="handleSessionPickerRefresh"
+                  >
+                    <DesktopIcon name="refresh" :size="12" />
+                  </span>
+                </div>
+              </template>
+
+              <div class="desktop-remote-session-popover">
+                <div
+                  v-if="!orderedRemoteSessions.length"
+                  class="desktop-remote-session-empty  px-3 py-3 text-sm text-[var(--desktop-soft)]"
+                >
+                  暂无远程任务
+                </div>
+                <div v-else class="desktop-scrollbar max-h-72 space-y-1 overflow-y-auto" role="listbox">
+                  <div
+                    v-for="session in orderedRemoteSessions"
+                    :key="session.sessionKey"
+                    class="desktop-remote-session-option group flex w-full min-w-0 items-center justify-between gap-3 px-3 py-2 text-left transition"
+                    :data-state="session.isCurrent ? 'current' : 'idle'"
+                    role="option"
+                    tabindex="0"
+                    :aria-selected="session.isCurrent"
+                    @click="selectRemoteSession(session.sessionKey)"
+                    @dblclick.stop="openRenameSessionFor(session.sessionKey)"
+                    @keydown.enter.prevent="selectRemoteSession(session.sessionKey)"
+                    @keydown.space.prevent="selectRemoteSession(session.sessionKey)"
+                  >
+                    <span
+                      class="desktop-remote-session-option-label min-w-0 flex-1 truncate text-[12px] font-medium"
+                      :title="session.displayTitle"
+                    >
+                      {{ session.displayTitle }}
+                    </span>
+                    <span class="desktop-remote-session-option-icon-shell inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                      <span
+                        role="button"
+                        class="desktop-remote-session-option-icon inline-flex h-5 w-5 items-center justify-center rounded-full border-0 bg-transparent text-[var(--desktop-soft)] opacity-0 transition-all duration-150 hover:bg-rose-500/10 hover:text-rose-700 group-hover:opacity-100"
+                        aria-label="删除任务"
+                        title="删除任务"
+                        @mousedown="stopSessionOptionAction"
+                        @click="(event) => handleSessionDeleteClick(event, session.sessionKey)"
+                      >
+                        <DesktopIcon name="trash" :size="12" />
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </NPopover>
+          </div>
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
@@ -3199,132 +3217,7 @@ defineExpose({
       </div>
     </NAlert>
 
-    <div
-      ref="collaborateSplitRef"
-      class="flex min-h-0 flex-1 overflow-hidden"
-    >
-      <div
-        class="desktop-remote-chat-sidebar flex shrink-0 flex-col"
-        :style="{ width: `${collaborateSidebarWidth}px` }"
-      >
-        <div class="desktop-remote-chat-sidebar-header flex items-center justify-between px-2.5 py-2">
-          <div class="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--desktop-soft)]">任务</div>
-        </div>
-        <div class="desktop-scrollbar desktop-remote-chat-sidebar-body flex-1 overflow-y-auto px-1.5 pb-1.5">
-          <template v-for="item in sessionListItems" :key="item.key">
-            <div
-              v-if="item.type === 'divider'"
-              class="desktop-remote-chat-divider sticky top-0 z-10 mb-1 rounded-full px-2 py-0.5 text-center text-[10px] font-medium text-[var(--desktop-soft)]"
-            >
-              {{ item.label }}
-            </div>
-            <div
-              v-else
-              class="desktop-remote-chat-session-card mb-1 cursor-pointer rounded-[12px] border px-2.5 py-1.5 text-[12px] transition"
-              :class="
-                item.session.sessionKey === currentSessionKey
-                  ? 'desktop-remote-chat-session-card-active'
-                  : 'desktop-remote-chat-session-card-idle'
-              "
-              @click="currentSessionKey = item.session.sessionKey"
-              @dblclick="startInlineRename(item.session)"
-            >
-              <div class="flex items-start gap-2">
-                <input
-                  v-if="editingSessionKey === item.session.sessionKey"
-                  v-model="editingSessionTitle"
-                  type="text"
-                  data-inline-session-rename="true"
-                  class="desktop-remote-chat-rename-input min-w-0 flex-1 rounded-lg border px-2 py-1 text-[12px] font-medium text-[var(--desktop-text)] outline-none"
-                  :disabled="renamingSession"
-                  @click.stop
-                  @dblclick.stop
-                  @keydown.enter.prevent="submitInlineRename"
-                  @keydown.esc.prevent="cancelInlineRename"
-                  @blur="submitInlineRename"
-                />
-                <div
-                  v-else
-                  class="min-w-0 flex-1 truncate font-medium text-[var(--desktop-text)]"
-                >
-                  {{ getSessionDisplayTitle(item.session) }}
-                </div>
-                <NTooltip v-if="item.session.sessionKey === currentSessionKey" trigger="hover">
-                  <template #trigger>
-                    <button
-                      type="button"
-                      class="desktop-remote-chat-delete-button flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--desktop-soft)] transition"
-                      aria-label="删除任务"
-                      @click.stop="openDeleteSession(item.session.sessionKey)"
-                    >
-                      <DesktopIcon name="trash" :size="14" />
-                    </button>
-                  </template>
-                  删除任务
-                </NTooltip>
-              </div>
-              <div class="mt-0.5 text-[10px] text-[var(--desktop-soft)]">
-                {{ item.session.messageCount }} 条 · {{ formatTime(item.session.lastMessageAt) }}
-                <span v-if="item.session.totalTokens > 0" class="ml-1">
-                  {{ formatRemoteChatSessionTokens(item.session.totalTokens) }}
-                </span>
-              </div>
-            </div>
-          </template>
-          <NEmpty v-if="!remoteSessions.length && !loading" size="small" description="暂无远程任务" />
-        </div>
-        <div class="desktop-remote-chat-sidebar-footer flex items-center gap-1.5 border-t border-[var(--desktop-border)] px-2.5 py-1.5">
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                size="small"
-                quaternary
-                circle
-                :disabled="!cloudSession?.loggedIn"
-                aria-label="新建任务"
-                @click="startNewSession"
-              >
-                <template #icon>
-                  <DesktopIcon name="plus" :size="14" />
-                </template>
-              </NButton>
-            </template>
-            新建任务
-          </NTooltip>
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                size="small"
-                quaternary
-                circle
-                :disabled="!cloudSession?.loggedIn"
-                :loading="refreshing || loading"
-                aria-label="刷新任务"
-                @click="refresh"
-              >
-                <template #icon>
-                  <DesktopIcon name="refresh" :size="14" />
-                </template>
-              </NButton>
-            </template>
-            刷新任务
-          </NTooltip>
-        </div>
-      </div>  
-
-      <div
-        class="desktop-remote-chat-resizer group relative w-2 shrink-0 cursor-col-resize touch-none select-none"
-        role="separator"
-        aria-orientation="vertical"
-        tabindex="0"
-        @pointerdown="startCollaborateResize"
-        @dblclick="resetCollaborateSidebarWidth"
-        @keydown.left.prevent="nudgeCollaborateSidebarWidth(-12)"
-        @keydown.right.prevent="nudgeCollaborateSidebarWidth(12)"
-      >
-      </div>
-
-      <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           ref="messageViewportRef"
           class="desktop-scrollbar desktop-remote-chat-messages flex-1 overflow-y-auto px-2.5 py-2.5"
@@ -3832,7 +3725,32 @@ defineExpose({
           </div>
         </div>
       </div>
-    </div>
+
+    <NModal
+      v-model:show="renameSessionVisible"
+      preset="card"
+      :style="{ width: '440px', maxWidth: 'calc(100vw - 32px)' }"
+      title="重命名远程任务"
+    >
+      <NInput
+        v-model:value="renameSessionTitle"
+        placeholder="输入新的任务名称"
+        :disabled="renamingSession"
+      />
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="renameSessionVisible = false">取消</NButton>
+          <NButton
+            type="primary"
+            strong
+            :loading="renamingSession"
+            @click="submitRenameSession"
+          >
+            保存
+          </NButton>
+        </div>
+      </template>
+    </NModal>
 
     <DesktopConfirmModal
       v-model:show="deleteSessionVisible"
@@ -3924,56 +3842,80 @@ defineExpose({
   color: var(--desktop-brand-strong);
 }
 
-.desktop-remote-chat-sidebar {
-  border-right: 1px solid color-mix(in srgb, var(--desktop-border) 88%, transparent);
-  background: var(--desktop-panel-muted-bg);
-}
-
-.desktop-remote-chat-sidebar-header,
-.desktop-remote-chat-sidebar-footer {
-  background: color-mix(in srgb, var(--desktop-panel) 90%, transparent);
-}
-
-.desktop-remote-chat-divider {
-  border: 1px solid var(--desktop-border);
-  background: var(--desktop-panel);
-}
-
-.desktop-remote-chat-session-card-idle {
-  border-color: transparent;
-  background: transparent;
-  color: var(--desktop-muted);
-}
-
-.desktop-remote-chat-session-card-idle:hover {
-  border-color: var(--desktop-border);
-  background: var(--desktop-highlight);
-}
-
-.desktop-remote-chat-session-card-active {
-  border-color: color-mix(in srgb, var(--desktop-brand) 18%, var(--desktop-border));
-  background: color-mix(in srgb, var(--desktop-brand-soft) 82%, var(--desktop-panel-strong));
-}
-
-.desktop-remote-chat-rename-input {
-  border-color: color-mix(in srgb, var(--desktop-border-strong) 92%, transparent);
-  background: var(--desktop-panel);
-}
-
-.desktop-remote-chat-delete-button:hover {
-  background: rgba(244, 63, 94, 0.1);
-  color: rgb(190, 24, 93);
-}
-
-
-
-.desktop-remote-chat-resizer:hover::before,
-.desktop-remote-chat-resizer:focus-visible::before {
-  background: color-mix(in srgb, var(--desktop-brand) 38%, var(--desktop-border));
+.desktop-remote-session-picker {
+  width: 300px;
+  height: 28px;
+  max-width: min(300px, calc(100vw - 260px));
+  flex: 0 0 300px;
+  min-width: 0;
 }
 
 .desktop-remote-chat-messages {
   background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
+}
+
+.desktop-remote-session-trigger   {
+  min-height: 28px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-panel) 92%, white 8%);
+  color: var(--desktop-text);
+  outline: none;
+}
+
+.desktop-remote-session-trigger:hover,
+.desktop-remote-session-trigger[aria-expanded='true'],
+.desktop-remote-session-trigger:focus-visible {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--desktop-brand) 76%, white 24%),
+    0 0 0 4px color-mix(in srgb, var(--desktop-brand) 16%, transparent);
+}
+
+.desktop-remote-session-popover {
+  overflow: hidden;
+  width: min(300px, calc(100vw - 48px));
+  border: 1px solid var(--desktop-border);
+  border-radius: 0;
+  background: var(--desktop-panel);
+  box-shadow: var(--desktop-shadow-strong);
+}
+
+.desktop-remote-session-empty {
+  background: var(--desktop-panel-muted-bg);
+}
+
+.desktop-remote-session-option {
+  background: color-mix(in srgb, var(--desktop-panel) 94%, white 6%);
+  color: var(--desktop-text);
+  outline: none;
+}
+
+.desktop-remote-session-option[data-state='current'] {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, var(--desktop-panel));
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-remote-session-option:hover,
+.desktop-remote-session-option:focus-visible {
+  background: color-mix(in srgb, var(--desktop-highlight) 88%, var(--desktop-panel));
+}
+
+.desktop-remote-session-option-icon {
+  pointer-events: none;
+}
+
+.desktop-remote-session-option:hover .desktop-remote-session-option-icon,
+.desktop-remote-session-option:focus-visible .desktop-remote-session-option-icon {
+  pointer-events: auto;
+}
+
+@media (max-width: 900px) {
+  .desktop-remote-session-picker {
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
 }
 
 .desktop-remote-chat-bubble-user {
