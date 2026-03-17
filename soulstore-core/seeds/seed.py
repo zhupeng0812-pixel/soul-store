@@ -21,6 +21,7 @@ from app.auth.password import hash_password
 from app.config import settings
 from app.db.database import async_session
 from app.models.ecs import EcsInstance, EcsSshCredential
+from app.models.llm_gateway import LLMClientKey  # noqa: F401
 from app.models.openclaw_image import OpenClawImage  # noqa: F401
 from app.models.openclaw_instance import OpenClawInstance
 from app.models.organization import Organization
