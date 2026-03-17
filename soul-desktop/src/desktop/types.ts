@@ -394,6 +394,13 @@ export interface DesktopRemoteWorkspaceSummary {
   updatedAt: string
 }
 
+export interface DesktopRemoteWorkspacePage {
+  items: DesktopRemoteWorkspaceSummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export interface DesktopRemoteInstanceRequest {
   id: string
   orgId: string | null
@@ -929,6 +936,11 @@ export interface DesktopBridge {
     retryRemoteInstanceRequest(requestId: string): Promise<DesktopRemoteInstanceRequest>
     deleteRemoteInstanceRequest(requestId: string): Promise<{ ok: true }>
     listRemoteWorkspaces(): Promise<DesktopRemoteWorkspaceSummary[]>
+    listRemoteWorkspacesPage(params?: {
+      search?: string
+      limit?: number
+      offset?: number
+    }): Promise<DesktopRemoteWorkspacePage>
     openRemoteWorkspace(instanceId: string): Promise<DesktopWorkspace>
     updateRemoteWorkspace(
       instanceId: string,

@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { NAlert, NButton, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NEmpty,
+  NInput,
+  NPagination,
+  NSpin,
+  NTag,
+  useMessage,
+} from 'naive-ui'
+
 import { desktopApi } from '../api/desktop'
 import { desktopFeedbackCopy } from '../copy/feedback'
 import { useDesktopCommands } from '../commands/command-context'
@@ -26,10 +36,19 @@ import type {
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
+
+const REMOTE_WORKSPACE_PAGE_SIZE = 10
+const REMOTE_WORKSPACE_SEARCH_DEBOUNCE_MS = 240
+
 const loading = ref(true)
 const remoteLoading = ref(false)
 const cloudSession = ref<DesktopCloudSession | null>(null)
 const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
+const remoteWorkspaceTotal = ref(0)
+const remoteWorkspaceOverallTotal = ref(0)
+const remoteWorkspacePage = ref(1)
+const remoteWorkspaceSearch = ref('')
+const appliedRemoteWorkspaceSearch = ref('')
 const remoteRequests = ref<DesktopRemoteInstanceRequest[]>([])
 const remoteErrorMessage = ref('')
 const remoteRequestErrorMessage = ref('')
@@ -41,48 +60,65 @@ const deletingRemoteRequestId = ref<string | null>(null)
 const restartingRemoteWorkspaceId = ref<string | null>(null)
 const deletingRemoteWorkspaceId = ref<string | null>(null)
 const requestRemoteWorkspaceVisible = ref(false)
-let remoteRequestPollTimer: ReturnType<typeof setTimeout> | null = null
-let unregisterCommands: (() => void) | null = null
-const pendingRemoteWorkspaceRequestStorageKey = 'soul-desktop.workspaces.open-request'
 
-type DesktopRemoteListEntry =
-  | {
-      kind: 'request'
-      key: string
-      updatedAt: number
-      request: DesktopRemoteInstanceRequest
-    }
-  | {
-      kind: 'workspace'
-      key: string
-      updatedAt: number
-      summary: DesktopRemoteWorkspaceSummary
-    }
+let remoteRequestPollTimer: ReturnType<typeof setTimeout> | null = null
+let remoteWorkspaceSearchTimer: ReturnType<typeof setTimeout> | null = null
+let remoteWorkspaceLoadToken = 0
+let unregisterCommands: (() => void) | null = null
+
+const pendingRemoteWorkspaceRequestStorageKey = 'soul-desktop.workspaces.open-request'
 
 function toTimestamp(value: string | null | undefined) {
   const next = value ? Date.parse(value) : Number.NaN
   return Number.isNaN(next) ? 0 : next
 }
 
-const remoteEntries = computed<DesktopRemoteListEntry[]>(() => {
-  const requestEntries: DesktopRemoteListEntry[] = remoteRequests.value
+const visibleRemoteRequests = computed(() =>
+  remoteRequests.value
     .filter((item) => shouldDisplayRemoteRequest(item.status))
-    .map((request) => ({
-      kind: 'request',
-      key: `request-${request.id}`,
-      updatedAt: toTimestamp(request.updatedAt || request.createdAt),
-      request,
-    }))
+    .slice()
+    .sort(
+      (left, right) =>
+        toTimestamp(right.updatedAt || right.createdAt) - toTimestamp(left.updatedAt || left.createdAt),
+    ),
+)
 
-  const workspaceEntries: DesktopRemoteListEntry[] = remoteWorkspaces.value.map((summary) => ({
-    kind: 'workspace',
-    key: `workspace-${summary.workspace.workspaceId}`,
-    updatedAt: toTimestamp(summary.updatedAt || summary.workspace.updatedAt),
-    summary,
-  }))
-
-  return [...requestEntries, ...workspaceEntries].sort((left, right) => right.updatedAt - left.updatedAt)
+const hasPendingSearchInput = computed(() => Boolean(String(remoteWorkspaceSearch.value || '').trim()))
+const hasAppliedSearch = computed(() => Boolean(appliedRemoteWorkspaceSearch.value))
+const remoteWorkspacePageOffset = computed(() =>
+  Math.max(0, (remoteWorkspacePage.value - 1) * REMOTE_WORKSPACE_PAGE_SIZE),
+)
+const remoteWorkspacePageCount = computed(() =>
+  Math.max(1, Math.ceil(remoteWorkspaceTotal.value / REMOTE_WORKSPACE_PAGE_SIZE)),
+)
+const remoteWorkspaceRangeStart = computed(() =>
+  remoteWorkspaceTotal.value ? remoteWorkspacePageOffset.value + 1 : 0,
+)
+const remoteWorkspaceRangeEnd = computed(() =>
+  remoteWorkspaceTotal.value
+    ? Math.min(remoteWorkspaceTotal.value, remoteWorkspacePageOffset.value + remoteWorkspaces.value.length)
+    : 0,
+)
+const remoteWorkspaceResultsCopy = computed(() => {
+  if (hasAppliedSearch.value) {
+    if (!remoteWorkspaceTotal.value) {
+      return `没有匹配“${appliedRemoteWorkspaceSearch.value}”的远程工作区`
+    }
+    return `匹配 ${remoteWorkspaceTotal.value} 个结果，显示 ${remoteWorkspaceRangeStart.value}-${remoteWorkspaceRangeEnd.value}`
+  }
+  if (!remoteWorkspaceOverallTotal.value) {
+    return '当前没有远程工作区'
+  }
+  return `显示 ${remoteWorkspaceRangeStart.value}-${remoteWorkspaceRangeEnd.value} / ${remoteWorkspaceOverallTotal.value}`
 })
+const remoteWorkspaceEmptyDescription = computed(() =>
+  hasAppliedSearch.value
+    ? `没有匹配“${appliedRemoteWorkspaceSearch.value}”的远程工作区`
+    : '当前账号下还没有远程工作区。先申请一个实例，或稍后再来查看。',
+)
+const hasRemoteContent = computed(
+  () => visibleRemoteRequests.value.length > 0 || remoteWorkspaceTotal.value > 0 || hasPendingSearchInput.value,
+)
 
 useDesktopTitlebarActions(() => {
   if (!cloudSession.value?.loggedIn) {
@@ -95,18 +131,8 @@ useDesktopTitlebarActions(() => {
     ]
   }
 
-  return [
-    
-  ]
+  return []
 })
-
-function getRemoteRequest(entry: DesktopRemoteListEntry) {
-  return (entry as Extract<DesktopRemoteListEntry, { kind: 'request' }>).request
-}
-
-function getRemoteWorkspace(entry: DesktopRemoteListEntry) {
-  return (entry as Extract<DesktopRemoteListEntry, { kind: 'workspace' }>).summary
-}
 
 function requestStatusType(request: DesktopRemoteInstanceRequest) {
   if (request.status === 'fulfilled') return 'success'
@@ -162,14 +188,14 @@ function scheduleRemoteRequestPolling() {
 async function load() {
   loading.value = true
   try {
-    const [nextCloudSession] = await Promise.all([
-      desktopApi.cloud.getSession(),
-    ])
+    const nextCloudSession = await desktopApi.cloud.getSession()
     cloudSession.value = nextCloudSession
     if (nextCloudSession.loggedIn) {
       await refreshRemoteSection()
     } else {
       remoteWorkspaces.value = []
+      remoteWorkspaceTotal.value = 0
+      remoteWorkspaceOverallTotal.value = 0
       remoteErrorMessage.value = ''
       remoteRequests.value = []
       remoteRequestErrorMessage.value = ''
@@ -180,17 +206,55 @@ async function load() {
   }
 }
 
-async function loadRemoteWorkspaces() {
+async function loadRemoteWorkspacesPage() {
   remoteLoading.value = true
   remoteErrorMessage.value = ''
+  const currentLoadToken = ++remoteWorkspaceLoadToken
   try {
-    remoteWorkspaces.value = await desktopApi.cloud.listRemoteWorkspaces()
+    const search = appliedRemoteWorkspaceSearch.value
+    const [pageResult, overallResult] = await Promise.all([
+      desktopApi.cloud.listRemoteWorkspacesPage({
+        search,
+        limit: REMOTE_WORKSPACE_PAGE_SIZE,
+        offset: remoteWorkspacePageOffset.value,
+      }),
+      search
+        ? desktopApi.cloud.listRemoteWorkspacesPage({
+            limit: 1,
+            offset: 0,
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ])
+
+    if (currentLoadToken !== remoteWorkspaceLoadToken) return
+
+    remoteWorkspaces.value = pageResult.items
+    remoteWorkspaceTotal.value = pageResult.total
+    remoteWorkspaceOverallTotal.value = overallResult?.total ?? pageResult.total
+
+    const nextPageCount = Math.max(1, Math.ceil(pageResult.total / REMOTE_WORKSPACE_PAGE_SIZE))
+    if (pageResult.total === 0) {
+      if (remoteWorkspacePage.value !== 1) {
+        remoteWorkspacePage.value = 1
+      }
+      return
+    }
+
+    if (!pageResult.items.length && remoteWorkspacePage.value > nextPageCount) {
+      remoteWorkspacePage.value = nextPageCount
+      await loadRemoteWorkspacesPage()
+    }
   } catch (error) {
+    if (currentLoadToken !== remoteWorkspaceLoadToken) return
     remoteWorkspaces.value = []
+    remoteWorkspaceTotal.value = 0
+    remoteWorkspaceOverallTotal.value = 0
     remoteErrorMessage.value =
       normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.remoteListLoadFailed
   } finally {
-    remoteLoading.value = false
+    if (currentLoadToken === remoteWorkspaceLoadToken) {
+      remoteLoading.value = false
+    }
   }
 }
 
@@ -237,7 +301,22 @@ async function loadRemoteRequests() {
 }
 
 async function refreshRemoteSection() {
-  await Promise.all([loadRemoteWorkspaces(), loadRemoteRequests()])
+  await Promise.all([loadRemoteWorkspacesPage(), loadRemoteRequests()])
+}
+
+function applyRemoteWorkspaceSearch() {
+  const nextSearch = String(remoteWorkspaceSearch.value || '').trim()
+  if (appliedRemoteWorkspaceSearch.value === nextSearch) return
+  appliedRemoteWorkspaceSearch.value = nextSearch
+  remoteWorkspacePage.value = 1
+  void loadRemoteWorkspacesPage()
+}
+
+function handleRemoteWorkspacePageChange(page: number) {
+  const nextPage = Math.min(remoteWorkspacePageCount.value, Math.max(1, Number(page) || 1))
+  if (nextPage === remoteWorkspacePage.value) return
+  remoteWorkspacePage.value = nextPage
+  void loadRemoteWorkspacesPage()
 }
 
 function openRemoteWorkspaceRequestModal() {
@@ -281,7 +360,7 @@ function handleRemoteRequestCreated(request: DesktopRemoteInstanceRequest) {
 
 async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
   await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
-  await refreshRemoteSection()
+  await loadRemoteWorkspacesPage()
 }
 
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
@@ -289,46 +368,29 @@ async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   router.push(`/desktop/workspaces/${workspace.workspaceId}`)
 }
 
-async function handleRemoteWorkspaceUpdated(summary: DesktopRemoteWorkspaceSummary) {
-  const normalizedInstanceId = normalizeRemoteInstanceId(summary.workspace.remoteInstanceId)
-  remoteWorkspaces.value = remoteWorkspaces.value.map((item) =>
-    normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId
-      ? summary
-      : item,
-  )
+async function handleRemoteWorkspaceUpdated(_summary: DesktopRemoteWorkspaceSummary) {
   editingRemoteWorkspace.value = null
-  await refreshRemoteSection()
+  await loadRemoteWorkspacesPage()
 }
 
 function handleRemoteWorkspaceRefreshed(summary: DesktopRemoteWorkspaceSummary) {
-  const normalizedInstanceId = normalizeRemoteInstanceId(summary.workspace.remoteInstanceId)
-  remoteWorkspaces.value = remoteWorkspaces.value.map((item) =>
-    normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId
-      ? summary
-      : item,
-  )
   if (
     editingRemoteWorkspace.value
-    && normalizeRemoteInstanceId(editingRemoteWorkspace.value.workspace.remoteInstanceId) === normalizedInstanceId
+    && normalizeRemoteInstanceId(editingRemoteWorkspace.value.workspace.remoteInstanceId)
+      === normalizeRemoteInstanceId(summary.workspace.remoteInstanceId)
   ) {
     editingRemoteWorkspace.value = summary
   }
-  void refreshRemoteSection()
+  void loadRemoteWorkspacesPage()
 }
 
 async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const instanceId = summary.workspace.remoteInstanceId || ''
-  const normalizedInstanceId = normalizeRemoteInstanceId(instanceId)
   restartingRemoteWorkspaceId.value = instanceId
   try {
-    const nextSummary = await desktopApi.cloud.restartRemoteWorkspace(instanceId)
-    remoteWorkspaces.value = remoteWorkspaces.value.map((item) =>
-      normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId
-        ? nextSummary
-        : item,
-    )
+    await desktopApi.cloud.restartRemoteWorkspace(instanceId)
     message.success(desktopFeedbackCopy.workspaces.remoteRestarted)
-    await refreshRemoteSection()
+    await loadRemoteWorkspacesPage()
   } catch (error) {
     message.error(normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.remoteRestartFailed)
   } finally {
@@ -348,7 +410,7 @@ async function removeRemoteWorkspace() {
     )
     message.success(desktopFeedbackCopy.workspaces.remoteDeleted)
     deletingRemoteWorkspace.value = null
-    await refreshRemoteSection()
+    await loadRemoteWorkspacesPage()
   } catch (error) {
     message.error(normalizeDesktopErrorMessage(error) || desktopFeedbackCopy.workspaces.remoteDeleteFailed)
   } finally {
@@ -392,6 +454,15 @@ async function removeRemoteRequest() {
   }
 }
 
+watch(remoteWorkspaceSearch, () => {
+  if (remoteWorkspaceSearchTimer) {
+    clearTimeout(remoteWorkspaceSearchTimer)
+  }
+  remoteWorkspaceSearchTimer = setTimeout(() => {
+    applyRemoteWorkspaceSearch()
+  }, REMOTE_WORKSPACE_SEARCH_DEBOUNCE_MS)
+})
+
 onMounted(() => {
   load()
     .then(() => {
@@ -400,6 +471,7 @@ onMounted(() => {
       }
     })
     .catch(() => {})
+
   unregisterCommands = desktopCommands.registerCommands([
     {
       id: 'workspaces.refresh-view',
@@ -413,11 +485,16 @@ onMounted(() => {
       },
     },
   ])
+
   window.addEventListener(DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST, handleRemoteWorkspaceRequestEvent)
 })
 
 onBeforeUnmount(() => {
   clearRemoteRequestPolling()
+  if (remoteWorkspaceSearchTimer) {
+    clearTimeout(remoteWorkspaceSearchTimer)
+    remoteWorkspaceSearchTimer = null
+  }
   unregisterCommands?.()
   unregisterCommands = null
   window.removeEventListener(DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST, handleRemoteWorkspaceRequestEvent)
@@ -429,23 +506,24 @@ onBeforeUnmount(() => {
     <NSpin :show="loading" class="min-h-0 flex flex-1 flex-col">
       <section class="workspaces-shell desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-3.5">
         <div class="workspaces-header shrink-0">
-          <div class="desktop-page-header min-w-0">
+          <div class="desktop-page-header workspaces-page-header min-w-0" style="display: block;">
+            <div class="desktop-kicker">Workspaces</div>
             <div class="desktop-section-title">远程工作区</div>
-            <div class="desktop-section-copy mt-0.5">远程申请和远程实例统一展示在这一个列表里</div>
           </div>
 
-          <div v-if="cloudSession?.loggedIn" class="workspaces-stats flex shrink-0 flex-wrap gap-1.5">
-            <div class="density-stat">
-              <span class="density-stat-label">Entries</span>
-              <span class="density-stat-value">{{ remoteEntries.length }}</span>
-            </div>
-            <div class="density-stat">
-              <span class="density-stat-label">Requests</span>
-              <span class="density-stat-value">{{ remoteRequests.length }}</span>
-            </div>
-            <div class="density-stat">
-              <span class="density-stat-label">Instances</span>
-              <span class="density-stat-value">{{ remoteWorkspaces.length }}</span>
+          <div v-if="cloudSession?.loggedIn" class="workspaces-header-controls shrink-0">
+            <NInput
+              v-model:value="remoteWorkspaceSearch"
+              clearable
+              class="workspaces-search-input"
+              placeholder="搜索名称、实例 ID、服务地址、模型"
+              @keydown.enter.prevent="applyRemoteWorkspaceSearch"
+            />
+            <div class="workspaces-stats flex shrink-0 flex-wrap gap-1.5">
+              <div class="density-stat">
+                <span class="density-stat-label">Workspaces</span>
+                <span class="density-stat-value">{{ remoteWorkspaceOverallTotal }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -467,133 +545,149 @@ onBeforeUnmount(() => {
         </div>
 
         <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
-          <div v-if="remoteEntries.length" class="desktop-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-            <div class="remote-entry-list">
-              <template v-for="entry in remoteEntries" :key="entry.key">
-                <article
-                  v-if="entry.kind === 'request'"
-                  class="remote-entry-row"
-                >
-                  <div class="remote-entry-main">
-                    <div class="flex min-w-0 flex-wrap items-center gap-2">
-                      <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
-                        {{ getRemoteRequest(entry).name }}
+          <div v-if="hasRemoteContent" class="min-h-0 flex flex-1 flex-col overflow-hidden">
+            <div class="remote-sections">
+              <section v-if="visibleRemoteRequests.length" class="remote-section">
+                <div class="remote-section-heading">
+                  <div class="desktop-kicker">Requests</div>
+                  <div class="remote-section-copy">最近的远程实例申请记录</div>
+                </div>
+
+                <div class="remote-entry-list">
+                  <article v-for="request in visibleRemoteRequests" :key="`request-${request.id}`" class="remote-entry-row">
+                    <div class="remote-entry-main">
+                      <div class="flex min-w-0 flex-wrap items-center gap-2">
+                        <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                          {{ request.name }}
+                        </div>
+                        <NTag size="small" :bordered="false" type="info">申请</NTag>
+                        <NTag size="small" :bordered="false" :type="requestStatusType(request)">
+                          {{ requestStatusLabel(request) }}
+                        </NTag>
+                        <NTag v-if="request.modelName" size="small" :bordered="false">
+                          {{ request.modelName }}
+                        </NTag>
                       </div>
-                      <NTag size="small" :bordered="false" type="info">申请</NTag>
-                      <NTag
-                        size="small"
-                        :bordered="false"
-                        :type="requestStatusType(getRemoteRequest(entry))"
-                      >
-                        {{ requestStatusLabel(getRemoteRequest(entry)) }}
-                      </NTag>
-                      <NTag v-if="getRemoteRequest(entry).modelName" size="small" :bordered="false">
-                        {{ getRemoteRequest(entry).modelName }}
-                      </NTag>
-                    </div>
-                    <div class="remote-entry-copy">
-                      {{ getRemoteRequest(entry).reason || getRemoteRequest(entry).failureReason || '等待平台处理实例申请。' }}
-                    </div>
-                    <div class="remote-entry-meta">
-                      <span>{{ getRemoteRequest(entry).approvalMode }}</span>
-                      <span v-if="getRemoteRequest(entry).instanceId">{{ getRemoteRequest(entry).instanceId }}</span>
-                      <span>{{ formatRemoteUpdatedAt(getRemoteRequest(entry).updatedAt || getRemoteRequest(entry).createdAt) }}</span>
-                    </div>
-                  </div>
-                  <div class="remote-entry-actions">
-                    <NButton
-                      v-if="canRetryRequest(getRemoteRequest(entry))"
-                      size="small"
-                      tertiary
-                      :loading="retryingRemoteRequestId === getRemoteRequest(entry).id"
-                      @click="retryRemoteRequest(getRemoteRequest(entry))"
-                    >
-                      重试
-                    </NButton>
-                    <NButton
-                      v-if="canDeleteRequest(getRemoteRequest(entry))"
-                      size="small"
-                      tertiary
-                      type="error"
-                      :loading="deletingRemoteRequestId === getRemoteRequest(entry).id"
-                      @click="deletingRemoteRequest = getRemoteRequest(entry)"
-                    >
-                      删除
-                    </NButton>
-                  </div>
-                </article>
-                <article
-                  v-else
-                  class="remote-entry-row"
-                >
-                  <div class="remote-entry-main">
-                    <div class="flex min-w-0 flex-wrap items-center gap-2">
-                      <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
-                        {{ getRemoteWorkspace(entry).workspace.name }}
+                      <div class="remote-entry-copy">
+                        {{ request.reason || request.failureReason || '等待平台处理实例申请。' }}
                       </div>
-                      <NTag v-if="getRemoteWorkspace(entry).workspace.primary" size="small" :bordered="false" type="primary">
-                        主工作区
-                      </NTag>
-                      <NTag
+                      <div class="remote-entry-meta">
+                        <span>{{ request.approvalMode }}</span>
+                        <span v-if="request.instanceId">{{ request.instanceId }}</span>
+                        <span>{{ formatRemoteUpdatedAt(request.updatedAt || request.createdAt) }}</span>
+                      </div>
+                    </div>
+                    <div class="remote-entry-actions">
+                      <NButton
+                        v-if="canRetryRequest(request)"
                         size="small"
-                        :bordered="false"
-                        :type="getRemoteWorkspace(entry).bridgeConnected ? 'success' : 'warning'"
+                        tertiary
+                        :loading="retryingRemoteRequestId === request.id"
+                        @click="retryRemoteRequest(request)"
                       >
-                        {{ getRemoteWorkspace(entry).bridgeConnected ? 'bridge 在线' : 'bridge 离线' }}
-                      </NTag>
-                      <NTag v-if="getRemoteWorkspace(entry).deployStatus" size="small" :bordered="false">
-                        {{ getRemoteWorkspace(entry).deployStatus }}
-                      </NTag>
-                      <NTag v-if="getRemoteWorkspace(entry).modelName" size="small" :bordered="false">
-                        {{ getRemoteWorkspace(entry).modelName }}
-                      </NTag>
+                        重试
+                      </NButton>
+                      <NButton
+                        v-if="canDeleteRequest(request)"
+                        size="small"
+                        tertiary
+                        type="error"
+                        :loading="deletingRemoteRequestId === request.id"
+                        @click="deletingRemoteRequest = request"
+                      >
+                        删除
+                      </NButton>
                     </div>
-                    <div class="remote-entry-copy">
-                      {{ getRemoteWorkspace(entry).workspace.remoteInstanceId || '未记录实例 ID' }}
-                    </div>
-                    <div class="remote-entry-meta">
-                      <span>{{ getRemoteWorkspace(entry).workspace.serverOrigin || '未记录服务地址' }}</span>
-                      <span>{{ formatRemoteUpdatedAt(getRemoteWorkspace(entry).updatedAt || getRemoteWorkspace(entry).workspace.updatedAt) }}</span>
-                    </div>
+                  </article>
+                </div>
+              </section>
+
+              <section class="remote-section remote-workspaces-section">
+                <div class="remote-section-heading">
+                  <div class="desktop-kicker">Workspaces</div>
+                  <div class="remote-section-copy">
+                    {{ hasAppliedSearch ? `筛选结果 ${remoteWorkspaceTotal} 个` : `当前共 ${remoteWorkspaceOverallTotal} 个远程工作区` }}
                   </div>
-                  <div class="remote-entry-actions">
-                    <NButton size="small" tertiary @click="togglePrimaryWorkspace(getRemoteWorkspace(entry).workspace)">
-                      {{ getRemoteWorkspace(entry).workspace.primary ? '取消主工作区' : '设为主工作区' }}
-                    </NButton>
-                    <NButton size="small" tertiary @click="editingRemoteWorkspace = getRemoteWorkspace(entry)">
-                      编辑
-                    </NButton>
-                    <NButton size="small" tertiary :loading="remoteLoading" @click="refreshRemoteSection">
-                      刷新
-                    </NButton>
-                    <NButton
-                      size="small"
-                      tertiary
-                      :loading="restartingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
-                      @click="restartRemoteWorkspace(getRemoteWorkspace(entry))"
-                    >
-                      重启
-                    </NButton>
-                    <NButton
-                      size="small"
-                      tertiary
-                      type="error"
-                      :loading="deletingRemoteWorkspaceId === getRemoteWorkspace(entry).workspace.remoteInstanceId"
-                      @click="deletingRemoteWorkspace = getRemoteWorkspace(entry)"
-                    >
-                      删除
-                    </NButton>
-                    <NButton
-                      size="small"
-                      type="primary"
-                      strong
-                      @click="openRemoteWorkspace(getRemoteWorkspace(entry))"
-                    >
-                      打开
-                    </NButton>
+                </div>
+
+                <div class="desktop-scrollbar remote-workspaces-scroller">
+                  <div v-if="remoteWorkspaces.length" class="remote-entry-list">
+                    <article v-for="summary in remoteWorkspaces" :key="`workspace-${summary.workspace.workspaceId}`" class="remote-entry-row">
+                      <div class="remote-entry-main">
+                        <div class="flex min-w-0 flex-wrap items-center gap-2">
+                          <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                            {{ summary.workspace.name }}
+                          </div>
+                          <NTag v-if="summary.workspace.primary" size="small" :bordered="false" type="primary">
+                            主工作区
+                          </NTag>
+                          <NTag size="small" :bordered="false" :type="summary.bridgeConnected ? 'success' : 'warning'">
+                            {{ summary.bridgeConnected ? 'bridge 在线' : 'bridge 离线' }}
+                          </NTag>
+                          <NTag v-if="summary.deployStatus" size="small" :bordered="false">
+                            {{ summary.deployStatus }}
+                          </NTag>
+                          <NTag v-if="summary.modelName" size="small" :bordered="false">
+                            {{ summary.modelName }}
+                          </NTag>
+                        </div>
+                        <div class="remote-entry-copy">
+                          {{ summary.workspace.remoteInstanceId || '未记录实例 ID' }}
+                        </div>
+                        <div class="remote-entry-meta">
+                          <span>{{ summary.workspace.serverOrigin || '未记录服务地址' }}</span>
+                          <span>{{ formatRemoteUpdatedAt(summary.updatedAt || summary.workspace.updatedAt) }}</span>
+                        </div>
+                      </div>
+                      <div class="remote-entry-actions">
+                        <NButton size="small" tertiary @click="togglePrimaryWorkspace(summary.workspace)">
+                          {{ summary.workspace.primary ? '取消主工作区' : '设为主工作区' }}
+                        </NButton>
+                        <NButton size="small" tertiary @click="editingRemoteWorkspace = summary">
+                          编辑
+                        </NButton>
+                        <NButton size="small" tertiary :loading="remoteLoading" @click="refreshRemoteSection">
+                          刷新
+                        </NButton>
+                        <NButton
+                          size="small"
+                          tertiary
+                          :loading="restartingRemoteWorkspaceId === summary.workspace.remoteInstanceId"
+                          @click="restartRemoteWorkspace(summary)"
+                        >
+                          重启
+                        </NButton>
+                        <NButton
+                          size="small"
+                          tertiary
+                          type="error"
+                          :loading="deletingRemoteWorkspaceId === summary.workspace.remoteInstanceId"
+                          @click="deletingRemoteWorkspace = summary"
+                        >
+                          删除
+                        </NButton>
+                        <NButton size="small" type="primary" strong @click="openRemoteWorkspace(summary)">
+                          打开
+                        </NButton>
+                      </div>
+                    </article>
                   </div>
-                </article>
-              </template>
+                  <div v-else class="remote-workspaces-empty">
+                    <NEmpty :description="remoteWorkspaceEmptyDescription" />
+                  </div>
+
+                  <div v-if="remoteWorkspaceTotal > REMOTE_WORKSPACE_PAGE_SIZE" class="workspaces-pagination">
+                    <div class="workspaces-pagination-copy">{{ remoteWorkspaceResultsCopy }}</div>
+                    <NPagination
+                      :page="remoteWorkspacePage"
+                      :page-size="REMOTE_WORKSPACE_PAGE_SIZE"
+                      :item-count="remoteWorkspaceTotal"
+                      :page-slot="7"
+                      @update:page="handleRemoteWorkspacePageChange"
+                    />
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
           <div v-else class="flex min-h-0 flex-1 items-center justify-center">
@@ -637,12 +731,41 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.workspaces-shell {
+  min-height: 0;
+  height: 100%;
+}
+
 .workspaces-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
   padding-bottom: 2px;
+}
+
+.workspaces-page-header {
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.workspaces-page-copy {
+  max-width: min(100%, 36rem);
+  padding-bottom: 1px;
+}
+
+.workspaces-header-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.workspaces-search-input {
+  min-width: 0;
+  width: clamp(240px, 28vw, 360px);
 }
 
 .workspaces-stats {
@@ -677,6 +800,47 @@ onBeforeUnmount(() => {
 
 .workspaces-alert {
   --n-padding: 10px 14px;
+}
+
+.remote-sections {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.remote-section {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.remote-workspaces-section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.remote-workspaces-scroller {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.remote-section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.remote-section-copy {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--desktop-muted);
 }
 
 .remote-entry-list {
@@ -722,6 +886,31 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
+.remote-workspaces-empty {
+  display: flex;
+  min-height: 220px;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--desktop-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-panel) 86%, white 14%);
+}
+
+.workspaces-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.workspaces-pagination-copy {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--desktop-muted);
+}
+
 @media (min-width: 960px) {
   .remote-entry-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -734,8 +923,48 @@ onBeforeUnmount(() => {
     align-items: stretch;
   }
 
+  .workspaces-header-controls {
+    justify-content: flex-start;
+  }
+
   .workspaces-stats {
     justify-content: flex-start;
+  }
+
+  .workspaces-search-input {
+    width: min(100%, 360px);
+  }
+
+  .remote-section-heading {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .workspaces-pagination {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 720px) {
+  .workspaces-page-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .workspaces-page-copy {
+    padding-bottom: 0;
+  }
+
+  .workspaces-header-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .workspaces-search-input {
+    width: 100%;
   }
 }
 </style>

@@ -420,6 +420,8 @@ useDesktopTitlebarActions(() => {
       id: 'workspace-mode-chat',
       label: '对话',
       icon: 'layout-single',
+      iconOnly: true,
+      placement: 'right',
       emphasis: activeMode.value === 'chat' ? 'primary' : 'default',
       onClick: () => {
         void navigateToMode('chat')
@@ -429,6 +431,8 @@ useDesktopTitlebarActions(() => {
       id: 'workspace-mode-split',
       label: '协作',
       icon: 'layout-split',
+      iconOnly: true,
+      placement: 'right',
       emphasis: activeMode.value === 'split' ? 'primary' : 'default',
       onClick: () => {
         void navigateToMode('split')
@@ -438,6 +442,8 @@ useDesktopTitlebarActions(() => {
       id: 'workspace-mode-file',
       label: '文件',
       icon: 'layout-browser',
+      iconOnly: true,
+      placement: 'right',
       emphasis: activeMode.value === 'file' ? 'primary' : 'default',
       onClick: () => {
         void navigateToMode('file')

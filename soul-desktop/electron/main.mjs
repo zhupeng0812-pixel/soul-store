@@ -84,6 +84,7 @@ import {
   listRemoteSkills,
   listRemoteSouls,
   listRemoteWorkspaces,
+  listRemoteWorkspacesPage,
   listRemoteCronJobs,
   getRemoteCronJob,
   updateRemoteCronJob,
@@ -729,6 +730,7 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:retry-instance-request', (_event, requestId) => retryRemoteInstanceRequest(requestId))
   ipcMain.handle('desktop:cloud:delete-instance-request', (_event, requestId) => deleteRemoteInstanceRequest(requestId))
   ipcMain.handle('desktop:cloud:list-workspaces', () => listRemoteWorkspaces())
+  ipcMain.handle('desktop:cloud:list-workspaces-page', (_event, params) => listRemoteWorkspacesPage(params))
   ipcMain.handle('desktop:cloud:open-workspace', (_event, instanceId) => openRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:update-workspace', (_event, instanceId, payload) => updateRemoteWorkspace(instanceId, payload))
   ipcMain.handle('desktop:cloud:get-channel-settings', (_event, instanceId) => getRemoteChannelSettings(instanceId))

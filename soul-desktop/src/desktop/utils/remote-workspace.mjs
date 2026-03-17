@@ -36,6 +36,19 @@ export function unwrapRemoteCollectionItems(payload) {
   return []
 }
 
+export function unwrapRemoteCollectionTotal(payload) {
+  if (Array.isArray(payload)) {
+    return payload.length
+  }
+  if (!payload || typeof payload !== 'object') {
+    return 0
+  }
+  if (typeof payload.total === 'number' && Number.isFinite(payload.total)) {
+    return Math.max(0, payload.total)
+  }
+  return unwrapRemoteCollectionItems(payload).length
+}
+
 export function normalizeRemoteServerOrigin(serverOrigin) {
   return String(serverOrigin || '').trim().replace(/\/+$/, '')
 }

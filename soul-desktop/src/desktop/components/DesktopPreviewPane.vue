@@ -297,7 +297,7 @@ watch(
       </NTabs>
     </div>
     <div class="desktop-file-preview-content flex-1 min-h-0 overflow-auto p-2">
-      <NSpin :show="loading" class="h-full">
+      <NSpin :show="loading" class="h-full min-h-0">
         <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
         <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
           <DesktopImageViewer :src="current.dataUrl" :alt="activeTab?.title || '图片预览'" />
@@ -327,8 +327,8 @@ watch(
               @update:model-value="handleDraftChange"
             />
           </div>
-          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
-            <div class="min-h-0">
+          <div class="desktop-file-preview-grid grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
+            <div class="desktop-file-preview-editor min-h-0">
               <DesktopCodeEditor
                 fill-height
                 :model-value="activeTab?.draft || ''"
@@ -337,7 +337,10 @@ watch(
                 @update:model-value="handleDraftChange"
               />
             </div>
-            <div class="desktop-file-preview-surface desktop-panel-muted h-full min-h-0 overflow-auto p-2.5" @click="handleMarkdownPreviewClick">
+            <div
+              class="desktop-file-preview-surface desktop-panel-muted desktop-scrollbar h-full min-h-0 p-2.5"
+              @click="handleMarkdownPreviewClick"
+            >
               <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-[var(--desktop-muted)]">{{ activeTab?.draft }}</pre>
             </div>
@@ -403,6 +406,23 @@ watch(
 
 .desktop-file-preview-content {
   background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
+}
+
+.desktop-file-preview-grid {
+  align-items: stretch;
+}
+
+.desktop-file-preview-editor {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.desktop-file-preview-surface {
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .desktop-file-preview-pdf,

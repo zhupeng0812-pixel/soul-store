@@ -21,6 +21,7 @@ import {
   describeRemoteWorkspaceSessionMismatch,
   findRemoteWorkspaceForSession,
   unwrapRemoteCollectionItems,
+  unwrapRemoteCollectionTotal,
 } from '../src/desktop/utils/remote-workspace.mjs'
 import { buildDingtalkAuthorizeUrl } from '../src/desktop/utils/dingtalk-auth.mjs'
 
@@ -973,6 +974,42 @@ async function pruneMissingRemoteWorkspaces(summaries, auth) {
   }
 }
 
+async function fetchRemoteWorkspacePage(params = {}, auth = null) {
+  const nextAuth = auth || await getCloudAuthContext()
+  const limit = Math.min(Math.max(Number(params.limit) || 20, 1), 100)
+  const offset = Math.max(Number(params.offset) || 0, 0)
+  const search = String(params.search || '').trim()
+
+  if (!nextAuth.serverUrl) {
+    return {
+      items: [],
+      total: 0,
+      limit,
+      offset,
+    }
+  }
+
+  const query = new URLSearchParams()
+  query.set('limit', String(limit))
+  if (offset > 0) {
+    query.set('offset', String(offset))
+  }
+  if (search) {
+    query.set('search', search)
+  }
+
+  const payload = await fetchJson(`/api/v1/shells/openclaw/list?${query.toString()}`)
+  const items = unwrapRemoteCollectionItems(payload)
+  const summaries = await Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, nextAuth)))
+
+  return {
+    items: summaries,
+    total: Math.max(unwrapRemoteCollectionTotal(payload), summaries.length),
+    limit,
+    offset,
+  }
+}
+
 export async function requestRemoteInstance(payload) {
   const data = await fetchJson('/api/v1/openclaw-instance-requests', {
     method: 'POST',
@@ -1049,10 +1086,27 @@ export async function deleteRemoteInstanceRequest(requestId) {
 export async function listRemoteWorkspaces() {
   const auth = await getCloudAuthContext()
   if (!auth.serverUrl) return []
-  const items = unwrapRemoteCollectionItems(await fetchJson('/api/v1/shells/openclaw/list'))
-  const summaries = await Promise.all(items.map((item) => mapRemoteWorkspaceSummary(item, auth)))
+  const summaries = []
+  let offset = 0
+  const limit = 100
+  let total = 0
+
+  do {
+    const page = await fetchRemoteWorkspacePage({ limit, offset }, auth)
+    total = page.total
+    summaries.push(...page.items)
+    if (!page.items.length) {
+      break
+    }
+    offset += page.items.length
+  } while (summaries.length < total)
+
   await pruneMissingRemoteWorkspaces(summaries, auth)
   return summaries
+}
+
+export async function listRemoteWorkspacesPage(params = {}) {
+  return fetchRemoteWorkspacePage(params)
 }
 
 export async function openRemoteWorkspace(instanceId) {

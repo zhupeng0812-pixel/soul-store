@@ -219,6 +219,8 @@ export const desktopApi = {
     deleteRemoteInstanceRequest: (requestId: string) =>
       requireCloudMethod('deleteRemoteInstanceRequest')(requestId),
     listRemoteWorkspaces: () => bridge().cloud.listRemoteWorkspaces(),
+    listRemoteWorkspacesPage: (params?: { search?: string; limit?: number; offset?: number }) =>
+      requireCloudMethod('listRemoteWorkspacesPage')(toPlainJson(params || {})),
     openRemoteWorkspace: async (instanceId: string) => {
       const workspace = await bridge().cloud.openRemoteWorkspace(instanceId)
       emitWorkspacesUpdated()

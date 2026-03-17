@@ -621,7 +621,7 @@ onMounted(() => {
       <aside class="desktop-panel-strong settings-nav flex min-h-0 flex-col p-3">
         <div class="mb-3">
           <div class="desktop-kicker">Settings Workbench</div>
-          <div class="mt-1.5 text-[18px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
+          <div class="text-[18px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">
             设置工作台
           </div>
           <div class="desktop-section-copy mt-1.5">
@@ -653,9 +653,6 @@ onMounted(() => {
           </button>
         </div>
 
-        <div class="desktop-panel-muted mt-auto px-3 py-2.5 text-xs leading-6 text-[var(--desktop-muted)]">
-          品牌主题预设已接入本地设置模型，切换会立即预览并持久化。
-        </div>
       </aside>
 
       <div class="settings-detail min-h-0 flex flex-col gap-3">

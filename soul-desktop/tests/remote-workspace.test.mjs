@@ -15,6 +15,7 @@ import {
   resolveRemoteSessionKey,
   shouldDisplayRemoteRequest,
   unwrapRemoteCollectionItems,
+  unwrapRemoteCollectionTotal,
 } from '../src/desktop/utils/remote-workspace.mjs'
 
 test('deriveRemoteUploadDir prefers selected directory and falls back to parent directory', () => {
@@ -57,6 +58,17 @@ test('unwrapRemoteCollectionItems accepts array and wrapped list payloads', () =
   assert.deepEqual(unwrapRemoteCollectionItems({ data: items }), items)
   assert.deepEqual(unwrapRemoteCollectionItems({ total: 1 }), [])
   assert.deepEqual(unwrapRemoteCollectionItems(null), [])
+})
+
+test('unwrapRemoteCollectionTotal prefers explicit totals and falls back to current item count', () => {
+  const items = [{ id: 'workspace-1' }, { id: 'workspace-2' }]
+
+  assert.equal(unwrapRemoteCollectionTotal(items), 2)
+  assert.equal(unwrapRemoteCollectionTotal({ total: 48, items }), 48)
+  assert.equal(unwrapRemoteCollectionTotal({ items }), 2)
+  assert.equal(unwrapRemoteCollectionTotal({ results: items }), 2)
+  assert.equal(unwrapRemoteCollectionTotal({ data: items }), 2)
+  assert.equal(unwrapRemoteCollectionTotal(null), 0)
 })
 
 test('remote workspace session matching honors current server and account scope', () => {

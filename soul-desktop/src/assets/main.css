@@ -48,6 +48,9 @@
   --desktop-chip-border: rgba(15, 23, 42, 0.08);
   --desktop-chip-hover-bg: rgba(24, 155, 87, 0.08);
   --desktop-chip-hover-border: rgba(24, 155, 87, 0.24);
+  --desktop-scrollbar-size: 10px;
+  --desktop-scrollbar-thumb: rgba(148, 163, 184, 0.78);
+  --desktop-scrollbar-thumb-hover: rgba(100, 116, 139, 0.9);
   --desktop-page-gutter: 12px;
   --desktop-radius-panel: 12px;
   --desktop-radius-soft: 10px;
@@ -439,29 +442,34 @@ select:focus-visible {
   background: rgba(120, 53, 15, 0.16) !important;
 }
 
-.desktop-scrollbar {
+#app,
+#app * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.9) transparent;
+  scrollbar-color: var(--desktop-scrollbar-thumb) transparent;
 }
 
-.desktop-scrollbar::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+#app::-webkit-scrollbar,
+#app *::-webkit-scrollbar {
+  width: var(--desktop-scrollbar-size);
+  height: var(--desktop-scrollbar-size);
 }
 
-.desktop-scrollbar::-webkit-scrollbar-track {
+#app::-webkit-scrollbar-track,
+#app *::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.desktop-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.78);
+#app::-webkit-scrollbar-thumb,
+#app *::-webkit-scrollbar-thumb {
+  background: var(--desktop-scrollbar-thumb);
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
-.desktop-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.9);
+#app::-webkit-scrollbar-thumb:hover,
+#app *::-webkit-scrollbar-thumb:hover {
+  background: var(--desktop-scrollbar-thumb-hover);
   border: 2px solid transparent;
   background-clip: padding-box;
 }

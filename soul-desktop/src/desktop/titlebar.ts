@@ -12,6 +12,8 @@ export interface DesktopTitlebarAction {
   label: string
   icon?: DesktopIconName
   emphasis?: 'primary' | 'default' | 'danger'
+  iconOnly?: boolean
+  placement?: 'center' | 'right'
   disabled?: boolean
   loading?: boolean
   onClick: () => void | Promise<unknown>

@@ -260,7 +260,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
       </div>
     </div>
     <div class="flex-1 min-h-0 overflow-hidden px-2 pb-2 pt-2">
-      <NSpin :show="loading" class="h-full">
+      <NSpin :show="loading" class="h-full min-h-0">
         <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
         <div
           v-else-if="isOfficeDocumentSelected"
@@ -322,8 +322,8 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               @update:model-value="handleDraftUpdate"
             />
           </div>
-          <div v-else class="grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
-            <div class="min-h-0">
+          <div v-else class="desktop-remote-preview-grid grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
+            <div class="desktop-remote-preview-editor min-h-0">
               <DesktopCodeEditor
                 fill-height
                 :model-value="draft"
@@ -332,7 +332,10 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
                 @update:model-value="handleDraftUpdate"
               />
             </div>
-            <div class="desktop-panel-muted h-full min-h-0 overflow-auto p-2.5" @click="handleMarkdownPreviewClick">
+            <div
+              class="desktop-panel-muted desktop-scrollbar desktop-remote-preview-surface h-full min-h-0 p-2.5"
+              @click="handleMarkdownPreviewClick"
+            >
               <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
             </div>
@@ -395,6 +398,23 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
   min-width: 0;
   overflow: hidden;
   flex-direction: column;
+}
+
+.desktop-remote-preview-grid {
+  align-items: stretch;
+}
+
+.desktop-remote-preview-editor {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.desktop-remote-preview-surface {
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .desktop-pdf-frame {

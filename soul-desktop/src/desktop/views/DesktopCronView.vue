@@ -385,7 +385,7 @@ onMounted(() => {
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div class="desktop-kicker">Cron</div>
-          <div class="mt-1 desktop-section-title">定时任务面板</div>
+          <div class=" desktop-section-title">定时任务面板</div>
           <div class="desktop-section-copy mt-1 max-w-2xl">
             查看 OpenClaw 创建的定时任务、最近运行结果，并直接执行暂停、启用、编辑、删除和立即运行。
           </div>

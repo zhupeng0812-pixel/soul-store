@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld('desktop', {
     retryRemoteInstanceRequest: (requestId) => ipcRenderer.invoke('desktop:cloud:retry-instance-request', requestId),
     deleteRemoteInstanceRequest: (requestId) => ipcRenderer.invoke('desktop:cloud:delete-instance-request', requestId),
     listRemoteWorkspaces: () => ipcRenderer.invoke('desktop:cloud:list-workspaces'),
+    listRemoteWorkspacesPage: (params = {}) => ipcRenderer.invoke('desktop:cloud:list-workspaces-page', params),
     openRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:open-workspace', instanceId),
     updateRemoteWorkspace: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-workspace', instanceId, payload),
     getRemoteChannelSettings: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-channel-settings', instanceId),
