@@ -504,8 +504,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="desktop-page">
     <NSpin :show="loading" class="min-h-0 flex flex-1 flex-col">
-      <section class="workspaces-shell desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-3.5">
-        <div class="workspaces-header shrink-0">
+      <section class="workspaces-shell desktop-panel-strong flex min-h-0 flex-1 flex-col gap-3 p-3.5" style="padding-right: 0;">
+        <div class="workspaces-header shrink-0 pr-4.5">
           <div class="desktop-page-header workspaces-page-header min-w-0" style="display: block;">
             <div class="desktop-kicker">Workspaces</div>
             <div class="desktop-section-title">远程工作区</div>
@@ -519,12 +519,6 @@ onBeforeUnmount(() => {
               placeholder="搜索名称、实例 ID、服务地址、模型"
               @keydown.enter.prevent="applyRemoteWorkspaceSearch"
             />
-            <div class="workspaces-stats flex shrink-0 flex-wrap gap-1.5">
-              <div class="density-stat">
-                <span class="density-stat-label">Workspaces</span>
-                <span class="density-stat-value">{{ remoteWorkspaceOverallTotal }}</span>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -547,69 +541,8 @@ onBeforeUnmount(() => {
         <NSpin v-else :show="remoteLoading" class="min-h-0 flex flex-1 flex-col">
           <div v-if="hasRemoteContent" class="min-h-0 flex flex-1 flex-col overflow-hidden">
             <div class="remote-sections">
-              <section v-if="visibleRemoteRequests.length" class="remote-section">
-                <div class="remote-section-heading">
-                  <div class="desktop-kicker">Requests</div>
-                  <div class="remote-section-copy">最近的远程实例申请记录</div>
-                </div>
-
-                <div class="remote-entry-list">
-                  <article v-for="request in visibleRemoteRequests" :key="`request-${request.id}`" class="remote-entry-row">
-                    <div class="remote-entry-main">
-                      <div class="flex min-w-0 flex-wrap items-center gap-2">
-                        <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
-                          {{ request.name }}
-                        </div>
-                        <NTag size="small" :bordered="false" type="info">申请</NTag>
-                        <NTag size="small" :bordered="false" :type="requestStatusType(request)">
-                          {{ requestStatusLabel(request) }}
-                        </NTag>
-                        <NTag v-if="request.modelName" size="small" :bordered="false">
-                          {{ request.modelName }}
-                        </NTag>
-                      </div>
-                      <div class="remote-entry-copy">
-                        {{ request.reason || request.failureReason || '等待平台处理实例申请。' }}
-                      </div>
-                      <div class="remote-entry-meta">
-                        <span>{{ request.approvalMode }}</span>
-                        <span v-if="request.instanceId">{{ request.instanceId }}</span>
-                        <span>{{ formatRemoteUpdatedAt(request.updatedAt || request.createdAt) }}</span>
-                      </div>
-                    </div>
-                    <div class="remote-entry-actions">
-                      <NButton
-                        v-if="canRetryRequest(request)"
-                        size="small"
-                        tertiary
-                        :loading="retryingRemoteRequestId === request.id"
-                        @click="retryRemoteRequest(request)"
-                      >
-                        重试
-                      </NButton>
-                      <NButton
-                        v-if="canDeleteRequest(request)"
-                        size="small"
-                        tertiary
-                        type="error"
-                        :loading="deletingRemoteRequestId === request.id"
-                        @click="deletingRemoteRequest = request"
-                      >
-                        删除
-                      </NButton>
-                    </div>
-                  </article>
-                </div>
-              </section>
 
               <section class="remote-section remote-workspaces-section">
-                <div class="remote-section-heading">
-                  <div class="desktop-kicker">Workspaces</div>
-                  <div class="remote-section-copy">
-                    {{ hasAppliedSearch ? `筛选结果 ${remoteWorkspaceTotal} 个` : `当前共 ${remoteWorkspaceOverallTotal} 个远程工作区` }}
-                  </div>
-                </div>
-
                 <div class="desktop-scrollbar remote-workspaces-scroller">
                   <div v-if="remoteWorkspaces.length" class="remote-entry-list">
                     <article v-for="summary in remoteWorkspaces" :key="`workspace-${summary.workspace.workspaceId}`" class="remote-entry-row">
@@ -676,7 +609,9 @@ onBeforeUnmount(() => {
                     <NEmpty :description="remoteWorkspaceEmptyDescription" />
                   </div>
 
-                  <div v-if="remoteWorkspaceTotal > REMOTE_WORKSPACE_PAGE_SIZE" class="workspaces-pagination">
+                </div>
+                
+                <div v-if="remoteWorkspaceTotal > REMOTE_WORKSPACE_PAGE_SIZE" class="workspaces-pagination pr-5">
                     <div class="workspaces-pagination-copy">{{ remoteWorkspaceResultsCopy }}</div>
                     <NPagination
                       :page="remoteWorkspacePage"
@@ -686,7 +621,6 @@ onBeforeUnmount(() => {
                       @update:page="handleRemoteWorkspacePageChange"
                     />
                   </div>
-                </div>
               </section>
             </div>
           </div>
@@ -732,7 +666,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .workspaces-shell {
-  min-height: 0;
+  min-height: 0;    
   height: 100%;
 }
 
@@ -824,8 +758,8 @@ onBeforeUnmount(() => {
 }
 
 .remote-workspaces-scroller {
+  height: calc(100vh - 200px);
   min-height: 0;
-  flex: 1;
   overflow-y: auto;
   padding-right: 4px;
 }

@@ -299,7 +299,7 @@ watch(sidebarCollapsed, (value) => {
           fullBleed ? '' : 'px-[var(--desktop-page-gutter)] pb-[var(--desktop-page-gutter)] pt-3',
         ]"
       >
-        <div class="desktop-shell-stage min-h-0 min-w-0 flex-1 w-full" style="height: 600px;">
+        <div class="desktop-shell-stage min-h-0 min-w-0 flex-1 w-full">
           <router-view />
         </div>
       </main>
