@@ -5,10 +5,12 @@ import {
   type InjectionKey,
   type ShallowRef,
 } from 'vue'
+import type { DesktopIconName } from './components/desktop-icon-names'
 
 export interface DesktopTitlebarAction {
   id: string
   label: string
+  icon?: DesktopIconName
   emphasis?: 'primary' | 'default' | 'danger'
   disabled?: boolean
   loading?: boolean

@@ -1,40 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-
-type IconName =
-  | 'app'
-  | 'command'
-  | 'feedback'
-  | 'home'
-  | 'keyboard'
-  | 'workspaces'
-  | 'primary'
-  | 'skills'
-  | 'cron'
-  | 'cloud'
-  | 'quick-open'
-  | 'settings'
-  | 'plus'
-  | 'refresh'
-  | 'handoff'
-  | 'download'
-  | 'share'
-  | 'copy'
-  | 'quote'
-  | 'trash'
-  | 'upload'
-  | 'paperclip'
-  | 'sidebar-open'
-  | 'sidebar-close'
-  | 'minus'
-  | 'fit-screen'
-  | 'rotate-left'
-  | 'rotate-right'
-  | 'maximize'
-  | 'close'
+import type { DesktopIconName } from './desktop-icon-names'
 
 const props = withDefaults(defineProps<{
-  name: IconName
+  name: DesktopIconName
   size?: number
   strokeWidth?: number
 }>(), {
@@ -176,6 +145,33 @@ const paths = computed(() => {
         'M4 5h16v14H4z',
         'M9 5v14',
         'm12 12 3-3-3-3',
+      ]
+    case 'layout-single':
+      return [
+        'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
+        'M7.5 9.5h9',
+        'M7.5 12h7',
+        'M7.5 14.5H15',
+      ]
+    case 'layout-split':
+      return [
+        'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
+        'M12 7.5v9',
+        'M7.5 9.5h2',
+        'M7.5 12h2',
+        'M14.5 9.5h2',
+        'M14.5 12h2',
+      ]
+    case 'layout-browser':
+      return [
+        'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
+        'M8.5 7.5v9',
+        'M6 9.5h1.5',
+        'M6 12h1.5',
+        'M6 14.5h1.5',
+        'M11 9.5h6',
+        'M11 12h5',
+        'M11 14.5h6',
       ]
     case 'minus':
       return ['M5 12h14']

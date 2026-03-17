@@ -193,6 +193,9 @@ watch(sidebarCollapsed, (value) => {
             style="-webkit-app-region: no-drag"
             @click="action.onClick"
           >
+            <template v-if="action.icon" #icon>
+              <DesktopIcon :name="action.icon" :size="14" />
+            </template>
             {{ action.label }}
           </NButton>
         </div>

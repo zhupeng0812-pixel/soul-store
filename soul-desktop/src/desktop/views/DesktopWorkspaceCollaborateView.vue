@@ -33,6 +33,7 @@ useDesktopTitlebarActions(() => {
     {
       id: 'workspace-tab-collaborate',
       label: '协作',
+      icon: 'layout-split',
       emphasis: 'primary',
       onClick: () => {
         if (workspace.value) {
@@ -43,6 +44,7 @@ useDesktopTitlebarActions(() => {
     {
       id: 'workspace-tab-files',
       label: '文件',
+      icon: 'layout-browser',
       onClick: () => {
         if (workspace.value) {
           router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)

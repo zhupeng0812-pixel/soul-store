@@ -26,3 +26,29 @@ test('desktop icon registry includes feedback glyph', async () => {
   assert.match(source, /\| 'feedback'/)
   assert.match(source, /case 'feedback':/)
 })
+
+test('workspace titlebar supports layout icons for mode switches', async () => {
+  const layoutSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopLayout.vue', import.meta.url),
+    'utf8',
+  )
+  const iconSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopIcon.vue', import.meta.url),
+    'utf8',
+  )
+  const workbenchSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(layoutSource, /<template v-if="action\.icon" #icon>/)
+  assert.match(iconSource, /\| 'layout-single'/)
+  assert.match(iconSource, /\| 'layout-split'/)
+  assert.match(iconSource, /\| 'layout-browser'/)
+  assert.match(iconSource, /case 'layout-single':/)
+  assert.match(iconSource, /case 'layout-split':/)
+  assert.match(iconSource, /case 'layout-browser':/)
+  assert.match(workbenchSource, /icon: 'layout-single'/)
+  assert.match(workbenchSource, /icon: 'layout-split'/)
+  assert.match(workbenchSource, /icon: 'layout-browser'/)
+})
