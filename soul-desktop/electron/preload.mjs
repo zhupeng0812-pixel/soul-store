@@ -9,7 +9,14 @@ contextBridge.exposeInMainWorld('desktop', {
     getVersion: () => ipcRenderer.invoke('desktop:app:get-version'),
     getLaunchState: () => ipcRenderer.invoke('desktop:app:get-launch-state'),
     getPaths: () => ipcRenderer.invoke('desktop:app:get-paths'),
+    getUpdateState: () => ipcRenderer.invoke('desktop:app:get-update-state'),
     checkForUpdates: () => ipcRenderer.invoke('desktop:app:check-updates'),
+    installUpdate: () => ipcRenderer.invoke('desktop:app:install-update'),
+    onUpdate: (listener) => {
+      const wrapped = (_event, payload) => listener(payload)
+      ipcRenderer.on('desktop:app:update-event', wrapped)
+      return () => ipcRenderer.removeListener('desktop:app:update-event', wrapped)
+    },
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
     saveClipboardImage: () => ipcRenderer.invoke('desktop:app:save-clipboard-image'),

@@ -137,6 +137,7 @@ npm run desktop:pack:mac:universal
 - `desktop:pack` 走 Windows 打包脚本，产物输出到 `soul-desktop/release/`
 - `desktop:pack:unsigned` 只用于本机验证，不适合作为正式发布包
 - `desktop:pack:mac` 默认按当前机器架构打包；在 Apple Silicon 上默认产出 `arm64`
+- 如需生成自动更新元数据，在打包前设置 `SOUL_DESKTOP_UPDATE_BASE_URL=https://<your-download-root>`；Windows 会生成 `latest.yml`，macOS 会生成 `latest-mac.yml`
 - 如果没有 Apple Developer ID / 公证环境，mac 打包脚本会保留仅用于本机验证的 ad-hoc 签名产物，不作为正式分发包
 - mac 图标会在打包前由 `public/favicon.svg` 生成到临时构建目录，不需要手工维护 `.icns`
 - Windows 图标生成脚本：

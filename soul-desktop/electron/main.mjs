@@ -122,6 +122,13 @@ import {
   openRemoteOfficeDocument,
   setOfficeSyncEventBroadcaster,
 } from './office-sync-manager.mjs'
+import {
+  checkForUpdates,
+  getUpdateState,
+  initializeUpdateManager,
+  installDownloadedUpdate,
+  setUpdateEventBroadcaster,
+} from './update-manager.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -575,13 +582,9 @@ function registerHandlers() {
   ipcMain.handle('desktop:app:get-version', () => app.getVersion())
   ipcMain.handle('desktop:app:get-launch-state', () => getLaunchState())
   ipcMain.handle('desktop:app:get-paths', () => getDesktopPathInfo())
-  ipcMain.handle('desktop:app:check-updates', () => ({
-    supported: false,
-    currentVersion: app.getVersion(),
-    latestVersion: null,
-    status: 'not_configured',
-    detail: '当前版本未接入自动更新发布通道，请使用安装包手动升级。',
-  }))
+  ipcMain.handle('desktop:app:get-update-state', () => getUpdateState())
+  ipcMain.handle('desktop:app:check-updates', () => checkForUpdates())
+  ipcMain.handle('desktop:app:install-update', () => installDownloadedUpdate())
   ipcMain.handle('desktop:app:select-directory', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
       properties: ['openDirectory', 'createDirectory'],
@@ -819,6 +822,7 @@ if (gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     await markAppLaunch()
+    await initializeUpdateManager()
     registerHandlers()
     setRuntimeEventBroadcaster((event) => {
       mainWindow?.webContents.send('desktop:runtime:event', event)
@@ -828,6 +832,9 @@ if (gotSingleInstanceLock) {
     })
     setOfficeSyncEventBroadcaster((event) => {
       mainWindow?.webContents.send('desktop:cloud:event', event)
+    })
+    setUpdateEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:app:update-event', event)
     })
     createMainWindow()
 

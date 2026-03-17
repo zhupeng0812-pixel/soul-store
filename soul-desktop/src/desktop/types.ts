@@ -772,8 +772,21 @@ export interface DesktopUpdateCheck {
   supported: boolean
   currentVersion: string
   latestVersion: string | null
-  status: 'idle' | 'up_to_date' | 'update_available' | 'not_configured'
+  status:
+    | 'idle'
+    | 'checking'
+    | 'up_to_date'
+    | 'update_available'
+    | 'downloading'
+    | 'downloaded'
+    | 'error'
+    | 'not_configured'
   detail: string
+  releaseDate?: string | null
+  downloadPercent?: number | null
+  downloadedBytes?: number | null
+  totalBytes?: number | null
+  canInstall?: boolean
 }
 
 export interface DesktopLaunchState {
@@ -804,7 +817,10 @@ export interface DesktopBridge {
     getVersion(): Promise<string>
     getLaunchState(): Promise<DesktopLaunchState>
     getPaths(): Promise<DesktopAppPaths>
+    getUpdateState(): Promise<DesktopUpdateCheck>
     checkForUpdates(): Promise<DesktopUpdateCheck>
+    installUpdate(): Promise<{ ok: true }>
+    onUpdate(listener: (payload: DesktopUpdateCheck) => void): () => void
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
     saveClipboardImage(): Promise<string | null>

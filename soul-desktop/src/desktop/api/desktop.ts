@@ -43,7 +43,11 @@ export const desktopApi = {
     getVersion: () => bridge().app.getVersion(),
     getLaunchState: () => bridge().app.getLaunchState(),
     getPaths: () => bridge().app.getPaths(),
+    getUpdateState: () => bridge().app.getUpdateState(),
     checkForUpdates: () => bridge().app.checkForUpdates(),
+    installUpdate: () => bridge().app.installUpdate(),
+    onUpdate: (listener: Parameters<DesktopBridge['app']['onUpdate']>[0]) =>
+      bridge().app.onUpdate(listener),
     selectDirectory: () => bridge().app.selectDirectory(),
     selectFiles: () => bridge().app.selectFiles(),
     saveClipboardImage: () => bridge().app.saveClipboardImage(),

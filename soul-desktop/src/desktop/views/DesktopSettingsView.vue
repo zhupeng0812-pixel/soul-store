@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -72,6 +72,7 @@ const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>>
 const draftApiKeys = ref<Record<string, string>>({})
 const providerApiKeyDraft = ref('')
 const expandedProviders = ref<string[]>([])
+let disposeUpdateListener: (() => void) | null = null
 
 const providerModalVisible = ref(false)
 const providerModalTitle = ref('新增 Provider')
@@ -106,6 +107,17 @@ const modelForm = reactive<DesktopModelConfig>({
 
 const providers = computed(() => settings.value?.modelProviders || [])
 const models = computed(() => settings.value?.models || [])
+const canInstallUpdate = computed(() => Boolean(updateInfo.value?.canInstall))
+const latestVersionLabel = computed(() => updateInfo.value?.latestVersion || '未检查')
+const updateProgressLabel = computed(() => {
+  if (updateInfo.value?.status !== 'downloading') {
+    return null
+  }
+  if (typeof updateInfo.value.downloadPercent === 'number') {
+    return `${updateInfo.value.downloadPercent.toFixed(updateInfo.value.downloadPercent >= 10 ? 0 : 1)}%`
+  }
+  return '下载中'
+})
 const modelsByProvider = computed(() => {
   const grouped = new Map<string, DesktopModelConfig[]>()
   for (const provider of providers.value) {
@@ -270,7 +282,7 @@ async function load() {
   try {
     const [nextSettings, nextUpdateInfo, nextLocalPaths, nextCloudSession] = await Promise.all([
       desktopApi.settings.get(),
-      desktopApi.app.checkForUpdates(),
+      desktopApi.app.getUpdateState(),
       desktopApi.app.getPaths(),
       desktopApi.cloud.getSession(),
     ])
@@ -395,6 +407,14 @@ async function checkUpdates() {
     updateInfo.value = await desktopApi.app.checkForUpdates()
   } finally {
     checkingUpdates.value = false
+  }
+}
+
+async function installUpdate() {
+  try {
+    await desktopApi.app.installUpdate()
+  } catch (error) {
+    message.error(resolveDesktopFeedbackMessage(error, '启动更新安装失败'))
   }
 }
 
@@ -611,7 +631,15 @@ watch(
 
 onMounted(() => {
   syncRouteQueryToState()
+  disposeUpdateListener = desktopApi.app.onUpdate((nextUpdateInfo) => {
+    updateInfo.value = nextUpdateInfo
+  })
   load().catch(() => {})
+})
+
+onBeforeUnmount(() => {
+  disposeUpdateListener?.()
+  disposeUpdateListener = null
 })
 </script>
 
@@ -989,12 +1017,23 @@ onMounted(() => {
                   <span class="font-medium text-stone-700">{{ updateInfo?.currentVersion || '加载中' }}</span>
                 </div>
                 <div class="flex items-center justify-between gap-3">
+                  <span class="text-xs text-stone-400">最新版本</span>
+                  <span class="text-xs text-stone-600">{{ latestVersionLabel }}</span>
+                </div>
+                <div class="flex items-center justify-between gap-3">
                   <span class="text-xs text-stone-400">更新状态</span>
                   <span class="text-xs text-stone-600">{{ updateInfo?.detail || '等待检查' }}</span>
+                </div>
+                <div v-if="updateProgressLabel" class="flex items-center justify-between gap-3">
+                  <span class="text-xs text-stone-400">下载进度</span>
+                  <span class="text-xs text-stone-600">{{ updateProgressLabel }}</span>
                 </div>
               </div>
               <div class="mt-auto flex flex-wrap gap-2">
                 <NButton size="small" tertiary :loading="checkingUpdates" @click="checkUpdates">检查更新</NButton>
+                <NButton v-if="canInstallUpdate" size="small" type="primary" strong secondary @click="installUpdate">
+                  重启安装更新
+                </NButton>
                 <NButton size="small" tertiary @click="revealStateFile">定位状态文件</NButton>
               </div>
             </div>
@@ -1033,8 +1072,16 @@ onMounted(() => {
                 <span class="font-medium text-stone-700">{{ updateInfo?.currentVersion || '加载中' }}</span>
               </div>
               <div class="flex items-center justify-between">
+                <span class="text-xs text-stone-400">最新版本</span>
+                <span class="text-xs text-stone-600">{{ latestVersionLabel }}</span>
+              </div>
+              <div class="flex items-center justify-between">
                 <span class="text-xs text-stone-400">更新状态</span>
                 <span class="text-xs text-stone-600">{{ updateInfo?.detail || '正在检查' }}</span>
+              </div>
+              <div v-if="updateProgressLabel" class="flex items-center justify-between">
+                <span class="text-xs text-stone-400">下载进度</span>
+                <span class="text-xs text-stone-600">{{ updateProgressLabel }}</span>
               </div>
               <div class="h-px bg-[var(--desktop-border)]" />
               <div class="text-xs leading-6 text-stone-500">
@@ -1055,6 +1102,9 @@ onMounted(() => {
             </div>
             <div class="flex flex-wrap gap-2">
               <NButton size="small" tertiary :loading="checkingUpdates" @click="checkUpdates">检查更新</NButton>
+              <NButton v-if="canInstallUpdate" size="small" type="primary" strong secondary @click="installUpdate">
+                重启安装更新
+              </NButton>
               <NButton size="small" tertiary @click="openDesktopHome">打开目录</NButton>
               <NButton size="small" tertiary @click="revealStateFile">定位状态文件</NButton>
             </div>
