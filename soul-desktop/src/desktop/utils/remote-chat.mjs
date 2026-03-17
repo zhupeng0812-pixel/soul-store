@@ -25,6 +25,8 @@ export function resolveRemoteSessionKeyAfterRefresh({
 }
 
 const MESSAGE_EQUIVALENCE_WINDOW_MS = 30_000
+const REMOTE_TRACE_MESSAGE_PREFIX = 'remote-trace:'
+const REMOTE_TRACE_TOOL_SEGMENT = ':tool:'
 
 function toTimestamp(value) {
   const timestamp = Date.parse(String(value || ''))
@@ -51,6 +53,15 @@ function buildMessageSignature(message) {
     String(message.content || '').trim(),
     buildAttachmentSignature(message.attachments),
   ].join('::')
+}
+
+function isRemoteToolTraceMessage(message) {
+  const messageId = String(message?.messageId || '')
+  return (
+    message?.role === 'system' &&
+    messageId.startsWith(REMOTE_TRACE_MESSAGE_PREFIX) &&
+    messageId.includes(REMOTE_TRACE_TOOL_SEGMENT)
+  )
 }
 
 /**
@@ -89,6 +100,11 @@ export function mergeRemoteChatMessages(fetchedMessages = [], localMessages = []
   for (const message of localMessages) {
     const messageId = String(message?.messageId || '')
     if (messageId && fetchedIds.has(messageId)) {
+      continue
+    }
+
+    if (isRemoteToolTraceMessage(message)) {
+      preservedLocalMessages.push(message)
       continue
     }
 

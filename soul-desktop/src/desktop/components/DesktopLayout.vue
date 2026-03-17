@@ -138,7 +138,7 @@ watch(sidebarCollapsed, (value) => {
                 @click="openCommandPalette"
               >
                 <template #icon>
-                  <DesktopIcon name="command" :size="15" />
+                  <DesktopIcon name="command" :size="20" />
                 </template>
               </NButton>
             </template>
@@ -154,7 +154,7 @@ watch(sidebarCollapsed, (value) => {
                 @click="openQuickOpen"
               >
                 <template #icon>
-                  <DesktopIcon name="quick-open" :size="15" />
+                  <DesktopIcon name="quick-open" :size="20" />
                 </template>
               </NButton>
             </template>
@@ -170,7 +170,7 @@ watch(sidebarCollapsed, (value) => {
                 @click="openShortcutHelp"
               >
                 <template #icon>
-                  <DesktopIcon name="keyboard" :size="15" />
+                  <DesktopIcon name="keyboard" :size="20" />
                 </template>
               </NButton>
             </template>
@@ -180,13 +180,13 @@ watch(sidebarCollapsed, (value) => {
       </div>
 
       <div
-        class="desktop-titlebar-actions-shell mx-3 flex min-w-0 flex-1 items-center"
+        class="desktop-titlebar-actions-shell mx-1 flex min-w-0 flex-1 items-center"
         :class="titlebarActionsPlacement === 'right' ? 'justify-end' : 'justify-center'"
         style="-webkit-app-region: drag"
       >
         <div
           v-if="titlebarActions.length"
-          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 items-center gap-1.5 overflow-x-auto py-0.5"
+          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 items-center gap-1.5 overflow-x-auto"
           :class="[
             titlebarActionsPlacement === 'right' ? 'flex-none justify-end' : 'flex-1 justify-center',
             titlebarActionsIconOnly ? 'desktop-titlebar-actions--icon-only' : '',
@@ -204,7 +204,7 @@ watch(sidebarCollapsed, (value) => {
                   style="-webkit-app-region: no-drag"
                   @click="action.onClick"
                 >
-                  <DesktopIcon :name="action.icon" :size="16" />
+                  <DesktopIcon :name="action.icon" :size="20" />
                 </button>
               </template>
               {{ action.label }}
@@ -221,19 +221,14 @@ watch(sidebarCollapsed, (value) => {
               @click="action.onClick"
             >
               <template v-if="action.icon" #icon>
-                <DesktopIcon :name="action.icon" :size="14" />
+                <DesktopIcon :name="action.icon" :size="20" />
               </template>
               {{ action.label }}
             </NButton>
           </template>
         </div>
       </div>
-
-      <div
-        class="flex shrink-0 items-center gap-1 pr-1"
-        style="-webkit-app-region: no-drag"
-      >
-        <NTooltip trigger="hover">
+      <NTooltip trigger="hover">
           <template #trigger>
             <button
               type="button"
@@ -241,16 +236,21 @@ watch(sidebarCollapsed, (value) => {
               aria-label="建议反馈"
               @click="openFeedbackForm"
             >
-              <DesktopIcon name="feedback" :size="13" />
+              <DesktopIcon name="feedback" :size="20" />
             </button>
           </template>
           建议反馈
         </NTooltip>
+      <div
+        class="flex shrink-0 items-center gap-1 px-1.5"
+        style="-webkit-app-region: no-drag"
+      >
+        
         <template v-if="!isMac">
         <NTooltip trigger="hover">
           <template #trigger>
             <button type="button" class="wc-btn" aria-label="Minimize" @click="minimizeWindow">
-              <DesktopIcon name="minus" :size="12" />
+              <DesktopIcon name="minus" :size="20" />
             </button>
           </template>
           Minimize
@@ -263,7 +263,7 @@ watch(sidebarCollapsed, (value) => {
               aria-label="Maximize or Restore"
               @click="toggleMaximizeWindow"
             >
-              <DesktopIcon name="maximize" :size="11" />
+              <DesktopIcon name="maximize" :size="20" />
             </button>
           </template>
           Maximize or Restore
@@ -276,7 +276,7 @@ watch(sidebarCollapsed, (value) => {
               aria-label="Close"
               @click="closeWindow"
             >
-              <DesktopIcon name="close" :size="12" />
+              <DesktopIcon name="close" :size="20" />
             </button>
           </template>
           Close

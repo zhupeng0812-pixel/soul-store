@@ -230,21 +230,6 @@ onMounted(() => {
 <template>
   <div class="desktop-page">
     <section
-      v-if="launchState && false"
-      class="desktop-panel-strong shrink-0 border-rose-200 bg-rose-50/90 px-5 py-3.5"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="text-sm font-semibold text-rose-900">检测到上次退出可能不完整</div>
-          <div class="mt-0.5 text-xs leading-6 text-rose-800">
-            上次文件：<span class="font-medium">{{ launchState?.lastOpenedFile || '未记录' }}</span>
-          </div>
-        </div>
-        <NButton size="small" type="primary" strong @click="resumeLastWorkspace">恢复工作区</NButton>
-      </div>
-    </section>
-
-    <section
       v-if="!onboardingCompleted"
       class="desktop-panel-strong shrink-0 border-amber-200 bg-amber-50/90 px-4 py-3"
     >
@@ -259,8 +244,8 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="desktop-panel-strong shrink-0 overflow-hidden">
-      <div class="grid gap-3 px-4 py-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.9fr)] xl:items-start">
+    <section class="desktop-panel-strong  shrink-0 overflow-hidden">
+      <div class="grid gap-3 px-4 py-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.9fr)] xl:items-start" style="display:flex;width: 100%;justify-content: space-between;" >
         <div class="min-w-0 flex-1">
           <div class="inline-flex rounded-full bg-[var(--desktop-brand-soft)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-brand-strong)]">
             Soul Desktop
@@ -344,7 +329,7 @@ onMounted(() => {
             <div class="mt-1.5 text-sm font-semibold text-slate-900">
               返回最近打开的工作区
             </div>
-            <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
+            <div class="mt-1 mb-5 text-xs leading-6 text-[var(--desktop-muted)]">
               直接恢复到上次离开的上下文，不需要重新从列表里查找。
             </div>
             <NButton class="mt-3 w-full" size="small" secondary @click="resumeLastWorkspace">

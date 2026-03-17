@@ -345,6 +345,23 @@ const selectedMessages = computed(() =>
   chatMessages.value.filter((item) => selectedMessageIds.value.includes(item.messageId)),
 )
 const shareSelectionCount = computed(() => selectedMessageIds.value.length)
+const expandedRemoteToolTraceIds = ref<string[]>([])
+const settledRemoteToolTraceIds = computed(() => {
+  const ids = new Set<string>()
+  let assistantSeen = false
+  for (let index = chatMessages.value.length - 1; index >= 0; index -= 1) {
+    const item = chatMessages.value[index]
+    if (!item) continue
+    if (item.role === 'assistant') {
+      assistantSeen = true
+      continue
+    }
+    if (assistantSeen && isRemoteToolTraceMessage(item)) {
+      ids.add(item.messageId)
+    }
+  }
+  return ids
+})
 
 const currentModelBinding = computed(() => {
   if (!remoteInstanceModels.value.length) return null
@@ -445,12 +462,7 @@ const composerStatusText = computed(() => {
   return parts.join(' · ')
 })
 
-const pendingReplyNotice = computed(() => {
-  if (!awaitingRemoteReply.value) return ''
-  return slowRemoteReply.value
-    ? '远程实例已经收到消息，Gemini 这次响应较慢，我会继续自动刷新结果。'
-    : '远程实例已经收到消息，正在等待模型回复。'
-})
+
 
 const hashDirectoryLabel = computed(() => {
   const displayDirectory = getDisplayRemoteSuggestionPath(hashDirectory.value)
@@ -558,6 +570,7 @@ function setCurrentSessionKeySilently(sessionKey: string) {
     }
     return
   }
+  expandedRemoteToolTraceIds.value = []
   if (sessionKey) {
     draftingNewSession.value = false
   }
@@ -646,6 +659,52 @@ function renderMarkdown(content: string) {
   } catch {
     return content
   }
+}
+
+function isRemoteToolTraceMessage(message: DesktopMessage | null | undefined) {
+  const messageId = String(message?.messageId || '')
+  return (
+    message?.role === 'system' &&
+    messageId.startsWith(`${REMOTE_TRACE_MESSAGE_PREFIX}:`) &&
+    messageId.includes(':tool:')
+  )
+}
+
+function getRemoteToolTraceLines(message: DesktopMessage) {
+  return String(message.content || '')
+    .split('\n')
+    .map((line) => line.replace(/\*\*/g, '').trim())
+    .filter(Boolean)
+}
+
+function getRemoteToolTraceTitle(message: DesktopMessage) {
+  return getRemoteToolTraceLines(message)[0] || '工具调用'
+}
+
+function getRemoteToolTraceDetail(message: DesktopMessage) {
+  return getRemoteToolTraceLines(message).slice(1).join(' · ')
+}
+
+function canToggleRemoteToolTrace(message: DesktopMessage) {
+  return isRemoteToolTraceMessage(message) && settledRemoteToolTraceIds.value.has(message.messageId)
+}
+
+function isRemoteToolTraceExpanded(messageId: string) {
+  return expandedRemoteToolTraceIds.value.includes(messageId)
+}
+
+function isCollapsedRemoteToolTrace(message: DesktopMessage) {
+  return canToggleRemoteToolTrace(message) && !isRemoteToolTraceExpanded(message.messageId)
+}
+
+function toggleRemoteToolTrace(messageId: string) {
+  const next = new Set(expandedRemoteToolTraceIds.value)
+  if (next.has(messageId)) {
+    next.delete(messageId)
+  } else {
+    next.add(messageId)
+  }
+  expandedRemoteToolTraceIds.value = [...next]
 }
 
 function scrollToBottom(force = false) {
@@ -2239,6 +2298,7 @@ function flushPendingRemoteTraceEvents() {
 function clearRemoteTraceState() {
   remoteReasoningBuffers.clear()
   pendingRemoteTraceEvents.length = 0
+  expandedRemoteToolTraceIds.value = []
 }
 
 function resetChatPaginationState() {
@@ -3279,11 +3339,46 @@ defineExpose({
                 >
                   {{ isMessageSelected(item.messageId) ? '✓' : '' }}
                 </button>
-                <div
-                  class="prose prose-sm max-w-none"
-                  :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert' : ''"
-                  v-html="renderMarkdown(item.content)"
-                />
+                <button
+                  v-if="isCollapsedRemoteToolTrace(item)"
+                  type="button"
+                  class="desktop-remote-chat-trace-toggle flex w-full items-center justify-between gap-3 text-left"
+                  @click.stop="toggleRemoteToolTrace(item.messageId)"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-[11px] font-semibold text-[var(--desktop-text)]">
+                      {{ getRemoteToolTraceTitle(item) }}
+                    </div>
+                    <div
+                      v-if="getRemoteToolTraceDetail(item)"
+                      class="mt-0.5 truncate text-[10px] text-[var(--desktop-soft)]"
+                    >
+                      {{ getRemoteToolTraceDetail(item) }}
+                    </div>
+                  </div>
+                  <span class="shrink-0 text-[10px] font-medium text-[var(--desktop-soft)]">
+                    展开
+                  </span>
+                </button>
+                <template v-else>
+                  <div
+                    v-if="canToggleRemoteToolTrace(item)"
+                    class="mb-1 flex justify-end"
+                  >
+                    <button
+                      type="button"
+                      class="desktop-remote-chat-trace-link text-[10px] font-medium"
+                      @click.stop="toggleRemoteToolTrace(item.messageId)"
+                    >
+                      收起
+                    </button>
+                  </div>
+                  <div
+                    class="prose prose-sm max-w-none"
+                    :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert' : ''"
+                    v-html="renderMarkdown(item.content)"
+                  />
+                </template>
                 <div
                   v-if="item.attachments?.length"
                   class="mt-1.5 flex flex-col gap-1"
@@ -3706,9 +3801,7 @@ defineExpose({
             <NTag v-if="slashCommandNotice" size="small" :bordered="false" type="info">
               {{ slashCommandNotice }}
             </NTag>
-            <NTag v-if="pendingReplyNotice" size="small" :bordered="false" type="warning">
-              {{ pendingReplyNotice }}
-            </NTag>
+    
             <NButton
               type="primary"
               strong
@@ -3932,6 +4025,20 @@ defineExpose({
 .desktop-remote-chat-bubble-system {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
   background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
+  color: var(--desktop-text);
+}
+
+.desktop-remote-chat-trace-toggle {
+  padding: 2px 0;
+  color: inherit;
+}
+
+.desktop-remote-chat-trace-link {
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-remote-chat-trace-link:hover,
+.desktop-remote-chat-trace-link:focus-visible {
   color: var(--desktop-text);
 }
 

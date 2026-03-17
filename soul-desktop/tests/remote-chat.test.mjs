@@ -190,6 +190,48 @@ test('mergeRemoteChatMessages preserves paginated older messages outside the lat
   )
 })
 
+test('mergeRemoteChatMessages preserves local tool traces after the assistant reply is fetched', () => {
+  const merged = mergeRemoteChatMessages(
+    [
+      {
+        messageId: 'remote-user',
+        role: 'user',
+        content: '请帮我查下日志',
+        attachments: [],
+        createdAt: '2026-03-11T10:05:00.000Z',
+      },
+      {
+        messageId: 'remote-assistant',
+        role: 'assistant',
+        content: '我已经查完了。',
+        attachments: [],
+        createdAt: '2026-03-11T10:05:20.000Z',
+      },
+    ],
+    [
+      {
+        messageId: 'remote-user',
+        role: 'user',
+        content: '请帮我查下日志',
+        attachments: [],
+        createdAt: '2026-03-11T10:05:00.000Z',
+      },
+      {
+        messageId: 'remote-trace:session-a:tool:run-1:tool-1',
+        role: 'system',
+        content: '**工具 · logs**\n\n执行完成\n结果：found 12 lines',
+        attachments: [],
+        createdAt: '2026-03-11T10:05:10.000Z',
+      },
+    ],
+  )
+
+  assert.deepEqual(
+    merged.map((item) => item.messageId),
+    ['remote-user', 'remote-trace:session-a:tool:run-1:tool-1', 'remote-assistant'],
+  )
+})
+
 test('resolveRemoteChatMessagesForSession replaces stale messages after switching sessions', () => {
   const resolved = resolveRemoteChatMessagesForSession({
     incomingSessionKey: 'session-b',
