@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Marked } from 'marked'
-import { NButton, NEmpty, NModal, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import DesktopIcon from './DesktopIcon.vue'
@@ -26,6 +26,7 @@ const props = defineProps<{
   onRefreshFiles?: () => void
   onCreateDirectory?: () => void
   onUploadFiles?: () => void
+  onDeleteSelected?: () => void
 }>()
 
 const emit = defineEmits<{
@@ -218,6 +219,31 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           </template>
           上传文件
         </NTooltip>
+        <NPopconfirm
+          :disabled="!bridgeConnected || !entry"
+          @positive-click="onDeleteSelected?.()"
+        >
+          <template #trigger>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton
+                  size="small"
+                  quaternary
+                  circle
+                  type="error"
+                  :disabled="!bridgeConnected || !entry"
+                  aria-label="删除选中项"
+                >
+                  <template #icon>
+                    <DesktopIcon name="trash" :size="14" />
+                  </template>
+                </NButton>
+              </template>
+              删除选中项
+            </NTooltip>
+          </template>
+          确认删除“{{ entry?.name || '当前项' }}”？
+        </NPopconfirm>
         <NButton
           v-if="isOfficeDocumentSelected"
           size="small"

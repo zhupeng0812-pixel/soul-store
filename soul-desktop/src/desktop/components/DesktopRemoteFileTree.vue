@@ -5,7 +5,6 @@ import {
   NButton,
   NEmpty,
   NInput,
-  NPopconfirm,
   NSpin,
   NTree,
   NTooltip,
@@ -610,7 +609,7 @@ function renderLabel({ option }: { option: TreeOption }) {
   return h(
     'div',
     {
-      class: 'group flex w-full items-center justify-between gap-2',
+      class: 'flex w-full items-center gap-2',
       onContextmenu: (event: MouseEvent) => {
         void openNodeContextMenu(event, node)
       },
@@ -633,53 +632,9 @@ function renderLabel({ option }: { option: TreeOption }) {
               },
               String(node.label || ''),
             ),
-          default: () => node.relativePath || String(node.label || ''),
+          default: () => String(node.label || ''),
         },
       ),
-      h('span', { class: 'ml-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100' }, [
-        !node.isDir
-          ? h(
-              NTooltip,
-              { trigger: 'hover' },
-              {
-                trigger: () =>
-                  h(
-                    NButton,
-                    {
-                      size: 'tiny',
-                      quaternary: true,
-                      onClick: (event: MouseEvent) => {
-                        event.stopPropagation()
-                        downloadFile(node)
-                      },
-                    },
-                    { default: () => '⬇' },
-                  ),
-                default: () => '下载',
-              },
-            )
-          : null,
-        h(
-          NPopconfirm,
-          {
-            onPositiveClick: () => handleDelete(node),
-          },
-          {
-            trigger: () =>
-              h(
-                NButton,
-                {
-                  size: 'tiny',
-                  quaternary: true,
-                  type: 'error',
-                  onClick: (event: MouseEvent) => event.stopPropagation(),
-                },
-                { default: () => '✕' },
-              ),
-            default: () => `确认删除「${node.label}」？`,
-          },
-        ),
-      ]),
     ],
   )
 }

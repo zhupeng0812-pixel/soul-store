@@ -728,6 +728,7 @@ onBeforeUnmount(() => {
               :on-refresh-files="refreshRemoteFiles"
               :on-create-directory="createRemoteDirectory"
               :on-upload-files="uploadRemoteFiles"
+              :on-delete-selected="deleteSelectedEntry"
               @saved="handlePreviewSaved"
             />
           </div>
