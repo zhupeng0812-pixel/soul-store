@@ -12,6 +12,15 @@ import type {
   DesktopRemoteWorkspaceSummary,
 } from '../types'
 
+interface CachedEnvironmentSnapshot {
+  overview: DesktopRemoteEnvironmentOverview | null
+  recipes: DesktopRemoteEnvironmentRecipe[]
+  tasks: DesktopRemoteEnvironmentTask[]
+}
+
+let cachedEnvironmentWorkspaceSummaries: DesktopRemoteWorkspaceSummary[] | null = null
+const cachedEnvironmentByInstanceId = new Map<string, CachedEnvironmentSnapshot>()
+
 const props = defineProps<{
   cloudSession: DesktopCloudSession | null
   initialInstanceId?: string | null
@@ -142,6 +151,63 @@ function resetState() {
   creatingRecipeKey.value = null
 }
 
+function cloneEnvironmentOverview(value: DesktopRemoteEnvironmentOverview | null) {
+  if (!value) return null
+  return {
+    ...value,
+    availableBins: [...value.availableBins],
+    availableEnv: [...value.availableEnv],
+    capabilities: value.capabilities.map((item) => ({ ...item })),
+    notes: [...value.notes],
+  }
+}
+
+function cloneEnvironmentRecipes(items: DesktopRemoteEnvironmentRecipe[]) {
+  return items.map((item) => ({
+    ...item,
+    capabilityKeys: [...item.capabilityKeys],
+  }))
+}
+
+function cloneEnvironmentTasks(items: DesktopRemoteEnvironmentTask[]) {
+  return items.map((item) => ({
+    ...item,
+    capabilityKeys: [...item.capabilityKeys],
+    logs: [...item.logs],
+  }))
+}
+
+function cloneRemoteWorkspaceSummaries(items: DesktopRemoteWorkspaceSummary[]) {
+  return items.map((item) => ({
+    ...item,
+    workspace: { ...item.workspace },
+  }))
+}
+
+function applyEnvironmentSnapshot(snapshot: CachedEnvironmentSnapshot | null) {
+  overview.value = cloneEnvironmentOverview(snapshot?.overview || null)
+  recipes.value = cloneEnvironmentRecipes(snapshot?.recipes || [])
+  tasks.value = cloneEnvironmentTasks(snapshot?.tasks || [])
+}
+
+function persistEnvironmentSnapshot(instanceId: string) {
+  cachedEnvironmentByInstanceId.set(instanceId, {
+    overview: cloneEnvironmentOverview(overview.value),
+    recipes: cloneEnvironmentRecipes(recipes.value),
+    tasks: cloneEnvironmentTasks(tasks.value),
+  })
+}
+
+function getCachedEnvironmentSnapshot(instanceId: string) {
+  const cached = cachedEnvironmentByInstanceId.get(instanceId)
+  if (!cached) return null
+  return {
+    overview: cloneEnvironmentOverview(cached.overview),
+    recipes: cloneEnvironmentRecipes(cached.recipes),
+    tasks: cloneEnvironmentTasks(cached.tasks),
+  }
+}
+
 function stopTasksPolling() {
   if (tasksPollTimer !== null) {
     window.clearInterval(tasksPollTimer)
@@ -151,11 +217,6 @@ function stopTasksPolling() {
 
 function startTasksPolling() {
   stopTasksPolling()
-  const instanceId = normalizeInstanceId(selectedInstanceId.value)
-  if (!instanceId || runningTaskCount.value === 0) return
-  tasksPollTimer = window.setInterval(() => {
-    void loadEnvironmentData(instanceId, { silent: true, preserveSpinner: true }).catch(() => {})
-  }, 5000)
 }
 
 function formatDateTime(value: string | null | undefined) {
@@ -288,13 +349,20 @@ function showEnvironmentError(error: unknown, fallback: string) {
 
 async function loadEnvironmentData(
   instanceId: string,
-  options: { silent?: boolean; preserveSpinner?: boolean } = {},
+  options: { silent?: boolean; preserveSpinner?: boolean; force?: boolean } = {},
 ) {
   const normalizedInstanceId = normalizeInstanceId(instanceId)
   if (!normalizedInstanceId) {
     overview.value = null
     recipes.value = []
     tasks.value = []
+    return
+  }
+  const cached = !options.force ? getCachedEnvironmentSnapshot(normalizedInstanceId) : null
+  if (cached) {
+    applyEnvironmentSnapshot(cached)
+    loading.value = false
+    reloading.value = false
     return
   }
   if (!options.silent) {
@@ -312,6 +380,7 @@ async function loadEnvironmentData(
     overview.value = nextOverview
     recipes.value = nextRecipes
     tasks.value = nextTasks
+    persistEnvironmentSnapshot(normalizedInstanceId)
   } finally {
     loading.value = false
     reloading.value = false
@@ -325,7 +394,7 @@ async function load() {
   }
   if (embeddedMode.value) {
     const nextInstanceId = normalizeInstanceId(props.initialInstanceId)
-    remoteWorkspaces.value = props.workspaceSummary ? [props.workspaceSummary] : []
+    remoteWorkspaces.value = props.workspaceSummary ? cloneRemoteWorkspaceSummaries([props.workspaceSummary]) : []
     selectedInstanceId.value = nextInstanceId
     if (nextInstanceId) {
       await loadEnvironmentData(nextInstanceId, { preserveSpinner: true })
@@ -338,8 +407,11 @@ async function load() {
   }
   loading.value = true
   try {
-    const workspaces = await desktopApi.cloud.listRemoteWorkspaces()
-    remoteWorkspaces.value = workspaces
+    const workspaces = cachedEnvironmentWorkspaceSummaries
+      ? cloneRemoteWorkspaceSummaries(cachedEnvironmentWorkspaceSummaries)
+      : await desktopApi.cloud.listRemoteWorkspaces()
+    cachedEnvironmentWorkspaceSummaries = cloneRemoteWorkspaceSummaries(workspaces)
+    remoteWorkspaces.value = cloneRemoteWorkspaceSummaries(workspaces)
     const nextInstanceId = pickDefaultInstanceId(workspaces)
     selectedInstanceId.value = nextInstanceId
     if (nextInstanceId) {
@@ -361,7 +433,7 @@ async function refreshCurrent() {
   if (!instanceId) return
   reloading.value = true
   try {
-    await loadEnvironmentData(instanceId, { silent: true, preserveSpinner: true })
+    await loadEnvironmentData(instanceId, { silent: true, preserveSpinner: true, force: true })
     message.success(settingsFeedback.environmentRefreshed)
   } catch (error) {
     showEnvironmentError(error, settingsFeedback.environmentRefreshFailed)
@@ -380,7 +452,8 @@ async function installRecipe(recipe: DesktopRemoteEnvironmentRecipe) {
       triggerSource: 'settings_panel',
     })
     tasks.value = [createdTask, ...tasks.value.filter((task) => task.id !== createdTask.id)]
-    await loadEnvironmentData(instanceId, { preserveSpinner: true })
+    persistEnvironmentSnapshot(instanceId)
+    await loadEnvironmentData(instanceId, { preserveSpinner: true, force: true })
     message.success(settingsFeedback.environmentTaskCreated(recipe.label))
   } catch (error) {
     showEnvironmentError(error, settingsFeedback.environmentTaskCreateFailed)

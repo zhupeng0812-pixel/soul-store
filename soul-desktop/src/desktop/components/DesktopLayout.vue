@@ -193,12 +193,12 @@ watch(sidebarCollapsed, (value) => {
       </div>
 
       <div
-        class="desktop-titlebar-right-shell flex shrink-0 items-center gap-1"
+        class="desktop-titlebar-right-shell flex shrink-0 items-center"
         style="-webkit-app-region: no-drag"
       >
         <div
           v-if="rightTitlebarActions.length"
-          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[560px] items-center gap-1 overflow-x-auto"
+          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[560px] items-center overflow-x-auto"
         >
           <template v-for="action in rightTitlebarActions" :key="action.id">
             <button
@@ -229,7 +229,7 @@ watch(sidebarCollapsed, (value) => {
           </template>
         </div>
 
-        <div class="desktop-titlebar-tools flex shrink-0 items-center gap-1">
+        <div class="desktop-titlebar-tools flex shrink-0 items-center">
           <button
             type="button"
             class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
@@ -367,6 +367,7 @@ watch(sidebarCollapsed, (value) => {
 }
 
 .desktop-titlebar-actions {
+  gap: 5px;
   border: none;
   border-radius: 0;
   padding: 0;
@@ -380,11 +381,16 @@ watch(sidebarCollapsed, (value) => {
 
 .desktop-titlebar-right-shell {
   min-width: 0;
+  gap: 5px;
+}
+
+.desktop-titlebar-tools {
+  gap: 5px;
 }
 
 .desktop-titlebar-stack-button {
   display: inline-flex;
-  min-width: 58px;
+  min-width: 45px;
   min-height: 50px;
   flex-direction: column;
   align-items: center;
@@ -392,7 +398,7 @@ watch(sidebarCollapsed, (value) => {
   gap: 2px;
   border: 1px solid transparent;
   border-radius: 10px;
-  padding: 4px 8px;
+  padding: 4px 0;
   background: transparent;
   color: var(--desktop-muted);
   transition:

@@ -41,7 +41,7 @@ const activeKey = computed(() => {
 
 <template>
   <nav class="desktop-top-nav min-w-0 shrink-0">
-    <div class="desktop-top-nav-track desktop-scrollbar flex min-w-0 items-center gap-2 overflow-x-auto">
+    <div class="desktop-top-nav-track desktop-scrollbar flex min-w-0 items-center overflow-x-auto">
       <button
         v-for="item in navItems"
         :key="item.key"
@@ -66,9 +66,13 @@ const activeKey = computed(() => {
   -webkit-app-region: no-drag;
 }
 
+.desktop-top-nav-track {
+  gap: 5px;
+}
+
 .desktop-top-nav-item {
   display: inline-flex;
-  min-width: 58px;
+  min-width: 45px;
   min-height: 50px;
   flex-direction: column;
   align-items: center;
@@ -76,7 +80,7 @@ const activeKey = computed(() => {
   gap: 2px;
   border: 1px solid transparent;
   border-radius: 10px;
-  padding: 4px 8px;
+  padding: 4px 0;
   background: transparent;
   color: var(--desktop-muted);
   transition:

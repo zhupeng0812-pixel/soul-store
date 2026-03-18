@@ -26,6 +26,8 @@ import {
   buildWorkspaceModeActions,
 } from '../workspace/titlebar-actions'
 
+let cachedRuntimeCloudSession: DesktopCloudSession | null | undefined
+
 const context = useDesktopWorkspaceContext()
 const route = useRoute()
 const router = useRouter()
@@ -198,11 +200,17 @@ function handleRemoteWorkspaceRefreshed(summary: Parameters<typeof context.apply
 }
 
 onMounted(() => {
-  desktopApi.cloud.getSession().then((session) => {
-    cloudSession.value = session
-  }).catch(() => {
-    cloudSession.value = null
-  })
+  if (cachedRuntimeCloudSession?.loggedIn) {
+    cloudSession.value = cachedRuntimeCloudSession
+  } else {
+    desktopApi.cloud.getSession().then((session) => {
+      cachedRuntimeCloudSession = session.loggedIn ? session : undefined
+      cloudSession.value = session
+    }).catch(() => {
+      cachedRuntimeCloudSession = undefined
+      cloudSession.value = null
+    })
+  }
   unregisterCommands = desktopCommands.registerCommands([
     {
       id: 'workspace.refresh-runtime-view',
