@@ -70,12 +70,10 @@ const props = withDefaults(defineProps<{
   workspace: DesktopWorkspace
   currentEntry?: DesktopFileEntry | null
   initialSessionId?: string | null
-  initialModelFullName?: string | null
   showSessionPicker?: boolean
 }>(), {
   currentEntry: null,
   initialSessionId: null,
-  initialModelFullName: null,
   showSessionPicker: true,
 })
 
@@ -179,7 +177,7 @@ interface RemoteAssistantWorkspaceCache {
   remoteSessions: RemoteSessionSummary[]
   remoteInstanceModels: DesktopRemoteInstanceModelBinding[]
   localSessions: DesktopSession[]
-  currentModelFullName: string | null
+  sessionModelFullNames: Record<string, string>
   currentSessionKey: string
   loadedMessageSessionKey: string
   messagesBySessionKey: Map<string, DesktopMessage[]>
@@ -191,9 +189,13 @@ function clonePlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+function normalizeRemoteModelFullName(value: string | null | undefined) {
+  const normalized = String(value || '').trim()
+  return normalized || null
+}
+
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
-  (e: 'model-changed', modelFullName: string | null): void
   (e: 'files-changed'): void
   (e: 'open-file', relativePath: string): void
 }>()
@@ -207,6 +209,7 @@ const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>>
 const remoteSessions = ref<RemoteSessionSummary[]>([])
 const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
+const sessionModelFullNames = ref<Record<string, string>>({})
 const currentSessionKey = ref('')
 const draftingNewSession = ref(false)
 const loadedMessageSessionKey = ref('')
@@ -239,6 +242,7 @@ let remoteReplyPerfTrace: RemoteReplyPerfTrace | null = null
 const remoteReasoningBuffers = new Map<string, string>()
 const remoteTraceSnapshots = new Map<string, RemoteTraceSnapshot>()
 const pendingRemoteTraceEvents: RemoteCloudEvent[] = []
+let suppressNextComposerSuggestionRefresh = false
 const awaitingRemoteReply = ref(false)
 const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
@@ -480,18 +484,24 @@ const currentModelTriggerLabel = computed(() => {
   return rawIndicatorLabel.split('·')[0]?.trim() || rawIndicatorLabel
 })
 
-function selectRemoteModel(modelFullName: string) {
+async function selectRemoteModel(modelFullName: string) {
   const normalizedModelFullName = String(modelFullName || '').trim()
   if (!normalizedModelFullName) return
   const selectedModel =
     remoteInstanceModels.value.find((item) => item.fullName === normalizedModelFullName) || null
   const changed = currentModelFullName.value !== normalizedModelFullName
-  currentModelFullName.value = normalizedModelFullName
   modelPickerVisible.value = false
-  if (changed) {
-    message.success(
-      `后续消息将使用 ${getRemoteModelDisplayName(selectedModel) || normalizedModelFullName}`,
-    )
+  if (!changed) {
+    nextTick(() => focusComposer())
+    return
+  }
+  const switched = await sendMessage({
+    retryContent: `/model ${normalizedModelFullName}`,
+    retryAttachments: [],
+    preserveComposerState: true,
+  })
+  if (switched) {
+    message.success(`已切换到 ${getRemoteModelDisplayName(selectedModel) || normalizedModelFullName}`)
   }
   nextTick(() => focusComposer())
 }
@@ -619,7 +629,7 @@ function readWorkspaceCache(workspaceId = props.workspace.workspaceId) {
     remoteSessions: clonePlain(cached.remoteSessions),
     remoteInstanceModels: clonePlain(cached.remoteInstanceModels),
     localSessions: clonePlain(cached.localSessions),
-    currentModelFullName: cached.currentModelFullName,
+    sessionModelFullNames: clonePlain(cached.sessionModelFullNames),
     currentSessionKey: cached.currentSessionKey,
     loadedMessageSessionKey: cached.loadedMessageSessionKey,
     messagesBySessionKey: new Map(
@@ -642,7 +652,7 @@ function writeWorkspaceCacheSnapshot(options: {
     remoteSessions: [],
     remoteInstanceModels: [],
     localSessions: [],
-    currentModelFullName: null,
+    sessionModelFullNames: {},
     currentSessionKey: '',
     loadedMessageSessionKey: '',
     messagesBySessionKey: new Map<string, DesktopMessage[]>(),
@@ -650,7 +660,7 @@ function writeWorkspaceCacheSnapshot(options: {
   cached.remoteSessions = clonePlain(remoteSessions.value)
   cached.remoteInstanceModels = clonePlain(remoteInstanceModels.value)
   cached.localSessions = clonePlain(localSessions.value)
-  cached.currentModelFullName = currentModelFullName.value
+  cached.sessionModelFullNames = clonePlain(sessionModelFullNames.value)
   cached.currentSessionKey = options.currentSessionKey ?? currentSessionKey.value
   cached.loadedMessageSessionKey = options.loadedMessageSessionKey ?? loadedMessageSessionKey.value
   const messageSessionKey = options.loadedMessageSessionKey ?? loadedMessageSessionKey.value
@@ -672,6 +682,30 @@ function restoreMessagesFromWorkspaceCache(sessionKey: string) {
   syncSelectedSession()
   scrollToBottom(true)
   return true
+}
+
+function getRememberedSessionModel(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return null
+  return normalizeRemoteModelFullName(sessionModelFullNames.value[normalizedSessionKey])
+}
+
+function rememberSessionModel(sessionKey: string | null | undefined, modelFullName: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return
+  const normalizedModelFullName = normalizeRemoteModelFullName(modelFullName)
+  const next = { ...sessionModelFullNames.value }
+  if (normalizedModelFullName) {
+    next[normalizedSessionKey] = normalizedModelFullName
+  } else {
+    delete next[normalizedSessionKey]
+  }
+  sessionModelFullNames.value = next
+  writeWorkspaceCacheSnapshot()
+}
+
+function syncCurrentModelForSession(sessionKey: string | null | undefined) {
+  currentModelFullName.value = getRememberedSessionModel(sessionKey)
 }
 
 async function hydrateMessagesFromLocalSession(sessionKey: string) {
@@ -700,7 +734,7 @@ function hydrateFromWorkspaceCache() {
   remoteSessions.value = cached.remoteSessions
   remoteInstanceModels.value = cached.remoteInstanceModels
   localSessions.value = cached.localSessions
-  currentModelFullName.value = cached.currentModelFullName
+  sessionModelFullNames.value = cached.sessionModelFullNames
 
   const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, cached.localSessions)
   const currentExists =
@@ -716,6 +750,7 @@ function hydrateFromWorkspaceCache() {
       : restoredKey || cached.localSessions[0]?.backendSessionKey || cached.remoteSessions[0]?.sessionKey || ''
 
   setCurrentSessionKeySilently(nextSessionKey)
+  syncCurrentModelForSession(nextSessionKey)
 
   if (nextSessionKey && cached.messagesBySessionKey.has(nextSessionKey)) {
     chatMessages.value = cached.messagesBySessionKey.get(nextSessionKey) || []
@@ -765,6 +800,7 @@ async function hydrateFromLocalCache() {
       : restoredKey || cachedSessions[0]?.backendSessionKey || ''
 
   setCurrentSessionKeySilently(nextSessionKey)
+  syncCurrentModelForSession(nextSessionKey)
 
   if (nextSessionKey) {
     const cachedSession = cachedSessions.find((item) => item.backendSessionKey === nextSessionKey) || null
@@ -1404,6 +1440,11 @@ function scheduleHashRefresh(selectionStart?: number | null) {
 
 function scheduleComposerSuggestionRefresh(selectionStart?: number | null) {
   window.requestAnimationFrame(() => {
+    if (suppressNextComposerSuggestionRefresh) {
+      suppressNextComposerSuggestionRefresh = false
+      closeSlashSuggestions()
+      return
+    }
     if (refreshSlashSuggestions(selectionStart)) return
     refreshHashSuggestions(selectionStart)
       .then(() => {
@@ -1485,7 +1526,8 @@ function applySlashSuggestion(
   const browseChildren = Boolean(options?.browseChildren && suggestion.hasChildren)
   const before = composer.value.slice(0, slashReplaceStart.value)
   const after = browseChildren ? '' : composer.value.slice(slashReplaceEnd.value)
-  composer.value = `${before}${suggestion.insertText}${after}`
+  const nextComposerValue = `${before}${suggestion.insertText}${after}`
+  composer.value = nextComposerValue
   const nextCursor = `${before}${suggestion.insertText}`.length
   updateComposerSelection(nextCursor)
 
@@ -1493,10 +1535,29 @@ function applySlashSuggestion(
     window.requestAnimationFrame(() => {
       refreshSlashSuggestions(nextCursor)
     })
-    return
+    return { browseChildren, nextComposerValue }
   }
 
   closeSlashSuggestions()
+  return { browseChildren, nextComposerValue }
+}
+
+async function submitSlashSuggestion(suggestion: SlashSuggestionOption) {
+  suppressNextComposerSuggestionRefresh = true
+  const result = applySlashSuggestion(suggestion)
+  if (!result || result.browseChildren) return
+  await sendMessage({
+    retryContent: result.nextComposerValue,
+    retryAttachments: [],
+  })
+}
+
+function handleSlashSuggestionClick(suggestion: SlashSuggestionOption) {
+  if (suggestion.hasChildren) {
+    applySlashSuggestion(suggestion, { browseChildren: true })
+    return
+  }
+  void submitSlashSuggestion(suggestion)
 }
 
 function moveMentionHighlight(offset: number) {
@@ -1549,12 +1610,22 @@ function handleComposerKeydown(event: KeyboardEvent) {
       applySlashSuggestion(highlightedSlash.value, { browseChildren: true })
       return
     }
-    if ((event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) && highlightedSlash.value) {
+    if (event.key === 'Tab' && highlightedSlash.value) {
       skipNextMentionCursorSync = true
       event.preventDefault()
       applySlashSuggestion(highlightedSlash.value, {
         browseChildren: highlightedSlash.value.hasChildren,
       })
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey && highlightedSlash.value) {
+      skipNextMentionCursorSync = true
+      event.preventDefault()
+      if (highlightedSlash.value.hasChildren) {
+        applySlashSuggestion(highlightedSlash.value, { browseChildren: true })
+        return
+      }
+      void submitSlashSuggestion(highlightedSlash.value)
       return
     }
     if (event.key === 'Escape') {
@@ -1976,22 +2047,12 @@ async function loadRemoteInstanceModels() {
       props.workspace.remoteInstanceId,
     )
     remoteInstanceModels.value = bindings.filter((item) => item.fullName)
-    const rememberedModel =
-      props.initialModelFullName &&
-      remoteInstanceModels.value.some((item) => item.fullName === props.initialModelFullName)
-        ? props.initialModelFullName
+    const rememberedModel = getRememberedSessionModel(currentSessionKey.value)
+    currentModelFullName.value =
+      rememberedModel &&
+      remoteInstanceModels.value.some((item) => item.fullName === rememberedModel)
+        ? rememberedModel
         : null
-    const fallbackModel =
-      rememberedModel ||
-      remoteInstanceModels.value.find((item) => item.isDefault)?.fullName ||
-      remoteInstanceModels.value[0]?.fullName ||
-      null
-    if (
-      !currentModelFullName.value ||
-      !remoteInstanceModels.value.some((item) => item.fullName === currentModelFullName.value)
-    ) {
-      currentModelFullName.value = fallbackModel
-    }
     writeWorkspaceCacheSnapshot()
   } catch (error) {
     modelPickerVisible.value = false
@@ -2554,11 +2615,12 @@ async function sendMessage(options?: {
   retryMessageId?: string
   retryContent?: string
   retryAttachments?: ComposerAttachment[]
+  preserveComposerState?: boolean
 }) {
-  if (!props.workspace.remoteInstanceId) return
+  if (!props.workspace.remoteInstanceId) return false
   if (awaitingRemoteReply.value) {
     message.warning('上一条远程消息还在处理中，请等待当前回复返回')
-    return
+    return false
   }
   const content = options?.retryContent ?? composer.value.trim()
   const slashMode = content.startsWith('/')
@@ -2566,7 +2628,7 @@ async function sendMessage(options?: {
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
   if (slashMode && pendingRetryAttachments.length) {
     message.warning('Slash 命令不能和附件一起发送，请先移除附件')
-    return
+    return false
   }
   const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
   const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
@@ -2577,9 +2639,9 @@ async function sendMessage(options?: {
   if (unsupportedAttachments.length) {
     const modelLabel = currentModelBinding.value?.displayName || '当前模型'
     message.warning(`${modelLabel} 不支持图片输入，请移除图片附件或切换到支持图片的模型`)
-    return
+    return false
   }
-  if (!content && attachments.length === 0) return
+  if (!content && attachments.length === 0) return false
   beginRemoteReplyPerf(sessionKey, content.length)
   sending.value = true
   closeSlashSuggestions()
@@ -2613,7 +2675,7 @@ async function sendMessage(options?: {
     if (options?.retryMessageId) {
       failedMessages.value.delete(options.retryMessageId)
       removeChatMessageById(options.retryMessageId)
-    } else {
+    } else if (!options?.preserveComposerState) {
       composer.value = ''
       pendingAttachments.value = []
     }
@@ -2622,6 +2684,11 @@ async function sendMessage(options?: {
     }
     draftingNewSession.value = false
     setCurrentSessionKeySilently(result.sessionKey)
+    if (slashSelectedModel) {
+      rememberSessionModel(result.sessionKey, slashSelectedModel)
+    } else {
+      writeWorkspaceCacheSnapshot({ currentSessionKey: result.sessionKey })
+    }
     attachRemoteReplyPerfMessage(result.messageId)
     if (result.sessionKey !== sessionKey) {
       void startStream(result.sessionKey).catch(() => {})
@@ -2642,6 +2709,7 @@ async function sendMessage(options?: {
     if (hasReplyAfterPending()) {
       finishReplyWait()
     }
+    return true
   } catch (error) {
     clearRemoteTraceState()
     finishReplyWait()
@@ -2662,6 +2730,7 @@ async function sendMessage(options?: {
       )
     }
     message.error(error instanceof Error ? error.message : '发送失败')
+    return false
   } finally {
     sending.value = false
   }
@@ -2673,6 +2742,7 @@ function startNewSession() {
   remoteReplyPerfTrace = null
   clearRemoteTraceState()
   setCurrentSessionKeySilently('')
+  currentModelFullName.value = null
   chatMessages.value = []
   loadedMessageSessionKey.value = ''
   resetChatPaginationState()
@@ -3126,6 +3196,7 @@ watch(
       if (sessionKey) {
         draftingNewSession.value = false
       }
+      syncCurrentModelForSession(sessionKey)
       syncSelectedSession()
       if (!sessionKey) {
         finishReplyWait()
@@ -3148,6 +3219,7 @@ watch(
     if (sessionKey) {
       draftingNewSession.value = false
     }
+    syncCurrentModelForSession(sessionKey)
     syncSelectedSession()
     renameSessionVisible.value = false
     if (pendingReplySessionKey.value && sessionKey !== pendingReplySessionKey.value) {
@@ -3198,13 +3270,6 @@ watch(
 )
 
 watch(
-  () => currentModelFullName.value,
-  (modelFullName) => {
-    emit('model-changed', modelFullName || null)
-  },
-)
-
-watch(
   () => props.workspace.workspaceId,
   (_workspaceId, previousWorkspaceId) => {
     if (previousWorkspaceId) {
@@ -3222,6 +3287,7 @@ watch(
     setCurrentSessionKeySilently('')
     remoteSessions.value = []
     localSessions.value = []
+    sessionModelFullNames.value = {}
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
     currentModelFullName.value = null
@@ -3739,11 +3805,7 @@ defineExpose({
                   "
                   :data-slash-option-index="index"
                   @mousedown.prevent
-                  @click="
-                    applySlashSuggestion(suggestion, {
-                      browseChildren: Boolean(suggestion.hasChildren),
-                    })
-                  "
+                  @click="handleSlashSuggestionClick(suggestion)"
                 >
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-2">
@@ -3771,7 +3833,7 @@ defineExpose({
               </div>
 
               <div class="border-t border-[var(--desktop-border)] px-2.5 py-1.5 text-[11px] text-[var(--desktop-soft)]">
-                命令会直接发送到当前远程实例。上下键选择，Enter 或 Tab 插入，右方向键可展开模型命令。
+                命令会直接发送到当前远程实例。上下键选择，Enter 发送，Tab 插入，右方向键可展开模型命令。
               </div>
             </div>
 

@@ -81,10 +81,6 @@ function openFileFromCollaborate(relativePath: string) {
   router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
 }
 
-function updateRemoteModel(modelFullName: string | null) {
-  context.persistWorkspaceState({ preferredRemoteModel: modelFullName })
-}
-
 function handleWorkspaceSessionRequest(event: Event) {
   const detail = (event as CustomEvent<DesktopWorkspaceSessionRequestDetail>).detail
   if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
@@ -170,9 +166,7 @@ onBeforeUnmount(() => {
       :workspace="workspace"
       :current-entry="context.selectedEntry.value"
       :initial-session-id="context.workspaceState.value?.lastSessionId || null"
-      :initial-model-full-name="context.workspaceState.value?.preferredRemoteModel || null"
       @open-file="openFileFromCollaborate"
-      @model-changed="updateRemoteModel"
       @session-changed="context.setLastSessionId"
     />
 

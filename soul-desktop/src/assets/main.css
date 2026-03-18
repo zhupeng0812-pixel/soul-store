@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./desktop-markdown.css";
 
 :root {
   --desktop-bg: #f3f6f4;

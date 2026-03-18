@@ -249,10 +249,6 @@ function isOfficeDocumentPath(targetPath: string | null | undefined) {
   return /\.(doc|docx)$/i.test(String(targetPath || ''))
 }
 
-function updateRemoteModel(modelFullName: string | null) {
-  context.persistWorkspaceState({ preferredRemoteModel: modelFullName })
-}
-
 async function openFileFromCollaborate(relativePath: string) {
   if (!workspace.value) return
   const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
@@ -650,10 +646,8 @@ onBeforeUnmount(() => {
           :workspace="workspace"
           :current-entry="context.selectedEntry.value"
           :initial-session-id="context.workspaceState.value?.lastSessionId || null"
-          :initial-model-full-name="context.workspaceState.value?.preferredRemoteModel || null"
           :show-session-picker="false"
           @open-file="openFileFromCollaborate"
-          @model-changed="updateRemoteModel"
           @session-changed="context.setLastSessionId"
         />
 

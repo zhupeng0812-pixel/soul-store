@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NEmpty, NModal, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
-import { Marked } from 'marked'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { desktopApi } from '../api/desktop'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopEditorTab, DesktopFileContent, DesktopFileEntry, DesktopWorkspaceViewState } from '../types'
+import { renderMarkdownPreview } from '../utils/markdown-preview'
 import {
   closeEditorTab,
   createEditorTabsState,
@@ -48,8 +48,6 @@ const mediaPlayerRef = ref<{
 const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
 
-const marked = new Marked()
-
 const activeTab = computed<DesktopEditorTab | null>(
   () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
 )
@@ -70,7 +68,7 @@ const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : 'Editor'))
 
 const markdownHtml = computed(() => {
   if (current.value?.kind !== 'markdown') return ''
-  return marked.parse(activeTab.value?.draft || '') as string
+  return renderMarkdownPreview(activeTab.value?.draft || '')
 })
 
 function emitState() {
@@ -341,7 +339,7 @@ watch(
               class="desktop-file-preview-surface desktop-panel-muted desktop-scrollbar h-full min-h-0 p-2.5"
               @click="handleMarkdownPreviewClick"
             >
-              <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
+              <div v-if="current?.kind === 'markdown'" class="desktop-markdown-preview" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-[var(--desktop-muted)]">{{ activeTab?.draft }}</pre>
             </div>
           </div>

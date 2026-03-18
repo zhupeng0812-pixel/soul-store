@@ -267,6 +267,17 @@ def test_instance_runtime_model_refs_prefer_gateway_published_name():
     assert refs[0].full_name == "gateway/chat-default"
 
 
+def test_instance_runtime_model_refs_avoid_duplicate_provider_and_model_name():
+    binding = _make_model_binding("step-3.5-flash", "step-3.5-flash")
+
+    refs = derive_instance_runtime_model_refs([binding])
+
+    assert len(refs) == 1
+    assert refs[0].provider_alias == "step-3.5-flash"
+    assert refs[0].model_id == "step-3.5-flash"
+    assert refs[0].full_name == "step-3.5-flash"
+
+
 def test_generate_openclaw_config_gateway_mode_uses_single_platform_provider():
     instance = _make_instance(
         llm_access_mode="gateway",

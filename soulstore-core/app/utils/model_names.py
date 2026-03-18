@@ -107,7 +107,7 @@ def derive_instance_runtime_model_refs(
                     binding=binding,
                     provider_alias=provider_alias,
                     model_id=model_id,
-                    full_name=f"{provider_alias}/{model_id}",
+                    full_name=build_model_full_name(provider_alias, model_id),
                 )
             )
             continue
@@ -138,7 +138,7 @@ def derive_instance_runtime_model_refs(
                 binding=binding,
                 provider_alias=provider_alias,
                 model_id=model_ref.model_id,
-                full_name=f"{provider_alias}/{model_ref.model_id}",
+                full_name=build_model_full_name(provider_alias, model_ref.model_id),
             )
         )
 

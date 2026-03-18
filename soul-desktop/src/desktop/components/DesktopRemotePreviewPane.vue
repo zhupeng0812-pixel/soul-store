@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Marked } from 'marked'
 import { NButton, NEmpty, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
@@ -9,6 +8,7 @@ import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 import type { DesktopFileContent, DesktopFileEntry } from '../types'
+import { renderMarkdownPreview } from '../utils/markdown-preview'
 
 const props = defineProps<{
   instanceId: string
@@ -43,8 +43,6 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
-const marked = new Marked()
-
 const isTextLike = computed(() => {
   const kind = current.value?.kind
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
@@ -63,7 +61,7 @@ const isOfficeDocumentSelected = computed(() =>
 
 const markdownHtml = computed(() => {
   if (current.value?.kind !== 'markdown') return ''
-  return marked.parse(draft.value) as string
+  return renderMarkdownPreview(draft.value)
 })
 
 function handleDraftUpdate(value: string) {
@@ -336,7 +334,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               class="desktop-panel-muted desktop-scrollbar desktop-remote-preview-surface h-full min-h-0 p-2.5"
               @click="handleMarkdownPreviewClick"
             >
-              <div v-if="current?.kind === 'markdown'" class="prose max-w-none" v-html="markdownHtml" />
+              <div v-if="current?.kind === 'markdown'" class="desktop-markdown-preview" v-html="markdownHtml" />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
             </div>
           </div>
