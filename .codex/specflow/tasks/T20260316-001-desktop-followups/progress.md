@@ -1,9 +1,9 @@
 # 进度记录（progress）
 
 ## 1. 看板
-- TODO：Step 2 大龙虾信息流式输出修复；Step 3 macOS 打包问题修复
-- DOING：Step 1 对话框新功能迁移
-- DONE：任务建档与待办收敛
+- TODO：无
+- DOING：无
+- DONE：任务建档与待办收敛；Step 1 对话框新功能迁移；Step 2 大龙虾信息流式输出修复；Step 3 macOS 打包问题修复
 - BLOCKED：无
 
 ## 2. 执行日志
@@ -64,5 +64,24 @@
   - 本轮不仅补了渠道对话框字段，还把 Web 端 `openclaw.json` 工作区一并迁到 Desktop 弹窗，减少 `manual` 模式下跳外链操作。
 - 遗留风险与下一步：
   - 仍需在真实 Desktop 中手工验证 `openclaw.json` Tab 的长内容滚动、manual/generated 模式切换、保存回执和关闭弹窗行为。
-  - Step 1 仍保持 `DOING`，待手工联调确认没有剩余 Web -> Desktop 配置差异后再收口。
+- Step 1 仍保持 `DOING`，待手工联调确认没有剩余 Web -> Desktop 配置差异后再收口。
 - 状态：DOING
+
+### 任务收口
+- 开始时间：2026-03-18 11:22
+- 改动前说明：
+  - 本步目标：根据当前 Desktop 实际完成情况与用户确认结果，收口 `T20260316-001` 的任务状态、看板与验收记录。
+  - 预计修改文件：`.codex/specflow/tasks/T20260316-001-desktop-followups/progress.md`、`acceptance.md`、`meta.yaml`、`.codex/specflow/index.md`、`.codex/specflow/ACTIVE_TASK`
+  - 明确不修改边界：不新增 Desktop 代码实现；不扩展新的 UI 或打包能力；只同步任务状态。
+  - 风险与回滚点：仅文档与索引写回；若状态判断有偏差，可回退本次文档收口改动。
+- 改动后结果：
+  - 将 `T20260316-001` 看板收口为全部完成。
+  - 同步更新任务验收与元数据，标记 3 个 step 均已完成。
+  - 将 SpecFlow 索引中的该任务状态改为 `completed`，作为下一轮 Desktop 新功能规划前的状态基线。
+- 验证：
+  - 文档自检
+- 与计划差异：
+  - 无，本次仅做状态收口，不新增实现。
+- 遗留风险与下一步：
+  - 旧收口事项已完成，下一步应新建独立任务承接 Desktop 新功能规划与实现。
+- 状态：DONE

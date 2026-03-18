@@ -14,8 +14,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/desktop/desktop-001-analysis-by-opus4.6.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 Sprint B 计划
 
 > 迭代定位：`Sprint B / Alpha Co-Creation`

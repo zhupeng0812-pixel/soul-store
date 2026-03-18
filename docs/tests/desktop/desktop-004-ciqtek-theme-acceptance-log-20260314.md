@@ -1,3 +1,20 @@
+---
+id: desktop-004-ciqtek-theme-acceptance-log-20260314
+title: Soul Desktop CIQTEK Theme Acceptance Log 2026-03-14
+type: test
+status: completed
+track: desktop
+owner: codex
+created: 2026-03-14
+updated: 2026-03-16
+related_docs:
+  - docs/plans/desktop/desktop-004-ciqtek-theme-plan-v1.md
+  - docs/plans/desktop/desktop-007-soul-desktop-global-redesign-design-v1.md
+module: theme-and-shell
+mainline_stage: ui-redesign
+source_tasks:
+  - .codex/specflow/tasks/T20260314-002-ciqtek-theme
+---
 # desktop-004 CIQTEK 主题验收记录 2026-03-14
 
 ## 1. 范围

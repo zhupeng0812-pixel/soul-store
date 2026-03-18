@@ -87,6 +87,7 @@ export function provideDesktopCommandService() {
       routeName: route.name ? String(route.name) : null,
       routePath: route.path,
       workspaceId: typeof route.params.workspaceId === 'string' ? route.params.workspaceId : null,
+      paletteOpen: palette.open,
       hideSidebar: Boolean(route.meta.hideSidebar),
       sidebarCollapsed: state.sidebarCollapsed,
       isTextInput,

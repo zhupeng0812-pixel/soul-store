@@ -22,8 +22,12 @@ related_docs:
   - soul-desktop/src/desktop/views/DesktopSettingsView.vue
   - soul-desktop/src/desktop/components/DesktopLayout.vue
   - soul-desktop/src/desktop/components/DesktopSidebar.vue
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-b
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-c
 ---
-
 # Soul Desktop 工作台体验升级计划
 
 > 文档角色：把桌面端下一阶段的“体验升级”收口成一份可执行开发计划。

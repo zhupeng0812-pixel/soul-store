@@ -1,0 +1,49 @@
+# Desktop Docs Hub
+
+`docs/desktop/` 是 `Soul Desktop` 的统一检索入口。
+
+这里不重复存放正文，正式生命周期文档仍保留在：
+
+- `docs/requirements/desktop/`
+- `docs/plans/desktop/`
+- `docs/tests/desktop/`
+- `docs/summary/`
+
+## 从哪里开始
+
+1. 如果你要理解 Desktop 整体演进，先看 [主线阅读](mainline.md)。
+2. 如果你要快速定位某个主题，先看 [Work ID 注册表](work-items.md)。
+3. 如果你已经知道功能域，直接从 [模块页](modules/foundation-and-baseline.md) 进入。
+4. 如果你在找尚未 formalize 的后续主题，看 [Backlog](backlog.md)。
+
+## 主线阅读
+
+1. [基线与产品壳层](mainline.md#1-基线与产品壳层)
+2. [工作台与工作区效率](mainline.md#2-工作台与工作区效率)
+3. [OpenClaw 实例运维](mainline.md#3-openclaw-实例运维)
+4. [Runtime / 对话 / Skills](mainline.md#4-runtime--对话--skills)
+5. [主题与全局界面](mainline.md#5-主题与全局界面)
+6. [登录与交付补齐](mainline.md#6-登录与交付补齐)
+
+## 按模块查找
+
+- [Foundation And Baseline](modules/foundation-and-baseline.md)
+- [Auth And Login](modules/auth-and-login.md)
+- [Runtime Chat And Skills](modules/runtime-chat-and-skills.md)
+- [Workbench And Workspace](modules/workbench-and-workspace.md)
+- [OpenClaw Instance Operations](modules/openclaw-instance-operations.md)
+- [Theme And Shell](modules/theme-and-shell.md)
+- [Release And Packaging](modules/release-and-packaging.md)
+
+## 按 Work ID 查找
+
+- [Desktop Work ID 注册表](work-items.md)
+- 新补齐的正式链路：
+  - [desktop-009](../requirements/desktop/desktop-009-dingtalk-desktop-login-requirement.md)
+  - [desktop-010](../requirements/desktop/desktop-010-runtime-skills-center-requirement.md)
+  - [desktop-011](../requirements/desktop/desktop-011-openclaw-cron-panel-requirement.md)
+
+## Backlog / 待 Formalize
+
+- [T20260316-001 Backlog 收口](backlog.md)
+- 当前 backlog 只保留范围尚未冻结、还不适合单独分配 `desktop-xxx` 的主题。

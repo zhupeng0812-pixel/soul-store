@@ -17,8 +17,10 @@ related_docs:
   - docs/requirements/rls1/rls1-001-release-1-0-mvp-requirement.md
   - docs/summary/release-1.0-status-summary-20260307.md
   - docs/helps/documentation-process-spec.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 需求说明书
 
 > 版本定位：`Soul Desktop 1.0.x`

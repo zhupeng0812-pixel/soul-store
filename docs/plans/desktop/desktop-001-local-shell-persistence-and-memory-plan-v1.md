@@ -12,8 +12,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
   - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
+module: workbench-and-workspace
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 本地 Shell 持久化与记忆模型
 
 > 文档角色：收口本地 Shell 工作区的持久化、记忆、克隆与降级规则

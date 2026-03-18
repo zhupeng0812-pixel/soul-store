@@ -82,6 +82,9 @@ macOS 上 `desktop:dev` 直接可用，不需要额外平台脚本。
 | 打开设置 | `Cmd/Ctrl+,` |
 | 切换侧边栏 | `Cmd/Ctrl+B` |
 | 新建远程工作区入口 | `Cmd/Ctrl+Shift+N` |
+| 下一个已打开工作区 | `Ctrl+Tab` |
+| 上一个已打开工作区 | `Ctrl+Shift+Tab` |
+| 切回上一个工作区 | `Ctrl+\`` |
 
 说明：
 

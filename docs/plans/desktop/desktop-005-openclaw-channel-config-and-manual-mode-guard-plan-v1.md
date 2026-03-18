@@ -12,8 +12,11 @@ related_docs:
   - docs/plans/desktop/desktop-005-openclaw-channel-config-and-manual-mode-guard-design-v1.md
   - docs/requirements/sec/sec-004-openclaw-runtime-config-and-channel-management-requirement.md
   - docs/issues/iss-007-openclaw-manual-config-env-loss-20260313.md
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-003-desktop-openclaw-channels
 ---
-
 # Soul Desktop OpenClaw 渠道配置与 Manual 模式防误导开发计划
 
 > 使用 `$codex-spec-zh` 的 spec-plan 思路收口本任务。

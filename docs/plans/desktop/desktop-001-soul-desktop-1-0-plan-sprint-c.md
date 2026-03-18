@@ -13,8 +13,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 Sprint C 计划
 
 > 迭代定位：`Sprint C / Beta Cloud Integration`

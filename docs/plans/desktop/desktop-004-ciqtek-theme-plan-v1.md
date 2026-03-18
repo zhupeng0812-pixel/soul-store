@@ -1,3 +1,22 @@
+---
+id: desktop-004
+title: Soul Desktop CIQTEK Theme Plan V1
+type: plan
+status: draft
+track: desktop
+owner: codex
+created: 2026-03-14
+updated: 2026-03-16
+related_docs:
+  - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
+  - docs/tests/desktop/desktop-004-ciqtek-theme-acceptance-log-20260314.md
+  - soul-desktop/src/desktop/theme-presets.ts
+  - soul-desktop/src/assets/themes/ciqtek/
+module: theme-and-shell
+mainline_stage: ui-redesign
+source_tasks:
+  - .codex/specflow/tasks/T20260314-002-ciqtek-theme
+---
 # desktop-004 CIQTEK 主题方案 v1
 
 ## 1. 背景

@@ -139,3 +139,56 @@ test('workspace mode shortcuts map to chat, split, file, and runtime in order', 
     /id:\s*'workspace\.open-runtime'[\s\S]*?defaultShortcut:\s*'Mod\+4'[\s\S]*?workspace\.value\?\.workspaceType !== 'remote_shell'/,
   )
 })
+
+test('workspace switching commands use dedicated shortcuts instead of reusing mode shortcuts', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  const source = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/default-commands.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    source,
+    /id:\s*'workspace\.switch-next'[\s\S]*?defaultShortcut:\s*'Ctrl\+Tab'/,
+  )
+  assert.match(
+    source,
+    /id:\s*'workspace\.switch-prev'[\s\S]*?defaultShortcut:\s*'Ctrl\+Shift\+Tab'/,
+  )
+  assert.match(
+    source,
+    /id:\s*'workspace\.switch-last'[\s\S]*?defaultShortcut:\s*'Ctrl\+`'/,
+  )
+  assert.match(
+    source,
+    /id:\s*`workspace\.switch-to-index-\$\{index \+ 1\}`[\s\S]*?defaultShortcut:\s*`Mod\+Alt\+\$\{index \+ 1\}`/,
+  )
+})
+
+test('workspace switching shortcuts are allowed outside the text-input guard but blocked while palette is open', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  const source = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/default-commands.ts'),
+    'utf8',
+  )
+  const commandContextSource = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/command-types.ts'),
+    'utf8',
+  )
+  const commandServiceSource = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/use-desktop-commands.ts'),
+    'utf8',
+  )
+
+  assert.match(commandContextSource, /paletteOpen:\s*boolean/)
+  assert.match(commandServiceSource, /paletteOpen:\s*palette\.open/)
+  assert.match(source, /const whenWorkspaceSwitcherReady = \(\{ paletteOpen \}:[^)]*\) => !paletteOpen/)
+  assert.match(
+    source,
+    /id:\s*'workspace\.switch-next'[\s\S]*?when:\s*\(\{ workspaceId, paletteOpen \}\)\s*=>[\s\S]*?!paletteOpen/,
+  )
+  assert.doesNotMatch(
+    source,
+    /id:\s*'workspace\.switch-next'[\s\S]*?when:\s*whenNotTextInput/,
+  )
+})

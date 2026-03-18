@@ -12,8 +12,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-local-runtime-ask-plan-agent-plan-v1.md
   - docs/pmm/soul-desktop-competitor-research-report.md
   - docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md
+module: runtime-chat-and-skills
+mainline_stage: runtime
+source_tasks: []
 ---
-
 # Soul Desktop 当前 Agent 编排框架与 AionUi DAG 方案深度对比
 
 > 文档角色：为 Soul Desktop 的本地 Agent 编排路线提供一次“当前选型 vs 竞品架构”的深度对比

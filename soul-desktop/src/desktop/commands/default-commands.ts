@@ -1,12 +1,48 @@
 import { desktopApi } from '../api/desktop'
 import {
+  buildWorkspaceSwitchRouteTarget,
+  getAdjacentOpenedWorkspace,
+  getOpenedWorkspaceAt,
+  getPreviousOpenedWorkspace,
+  hasOpenedWorkspaces,
+  hasPreviousOpenedWorkspace,
+  removeOpenedWorkspace,
+} from '../workspace/use-workspace-switcher'
+import {
   DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST,
   dispatchDesktopCommandEvent,
 } from './command-events'
-import type { DesktopCommandDefinition } from './command-types'
+import type { DesktopCommandDefinition, DesktopCommandExecutionContext } from './command-types'
 
 const pendingRemoteWorkspaceRequestStorageKey = 'soul-desktop.workspaces.open-request'
 const whenNotTextInput = ({ isTextInput }: { isTextInput: boolean }) => !isTextInput
+const whenWorkspaceSwitcherReady = ({ paletteOpen }: DesktopCommandExecutionContext) => !paletteOpen
+
+async function resolveWorkspaceSwitchTarget(
+  workspaceId: string,
+  attempts = 0,
+) {
+  const workspace = await desktopApi.workspaces.get(workspaceId).catch(() => null)
+  if (workspace) {
+    return workspace
+  }
+  removeOpenedWorkspace(workspaceId)
+  if (attempts > 8) {
+    return null
+  }
+  return null
+}
+
+async function navigateToWorkspaceSwitchTarget(
+  context: DesktopCommandExecutionContext,
+  workspaceId: string,
+) {
+  const workspace = await resolveWorkspaceSwitchTarget(workspaceId)
+  if (!workspace) {
+    return
+  }
+  await context.navigate(buildWorkspaceSwitchRouteTarget(context.currentRoute, workspace))
+}
 
 export const desktopFoundationCommands: DesktopCommandDefinition[] = [
   {
@@ -105,6 +141,62 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
       }, 60)
     },
   },
+  {
+    id: 'workspace.switch-next',
+    title: '切换到下一个工作区',
+    description: '按当前窗口的已打开顺序切换到下一个工作区',
+    scope: 'global',
+    defaultShortcut: 'Ctrl+Tab',
+    when: ({ workspaceId, paletteOpen }) =>
+      !paletteOpen && Boolean(workspaceId) && hasOpenedWorkspaces(2),
+    run: async (context) => {
+      const nextWorkspace = getAdjacentOpenedWorkspace(context.workspaceId, 1)
+      if (!nextWorkspace) return
+      await navigateToWorkspaceSwitchTarget(context, nextWorkspace.workspaceId)
+    },
+  },
+  {
+    id: 'workspace.switch-prev',
+    title: '切换到上一个工作区',
+    description: '按当前窗口的已打开顺序切换到上一个工作区',
+    scope: 'global',
+    defaultShortcut: 'Ctrl+Shift+Tab',
+    when: ({ workspaceId, paletteOpen }) =>
+      !paletteOpen && Boolean(workspaceId) && hasOpenedWorkspaces(2),
+    run: async (context) => {
+      const previousWorkspace = getAdjacentOpenedWorkspace(context.workspaceId, -1)
+      if (!previousWorkspace) return
+      await navigateToWorkspaceSwitchTarget(context, previousWorkspace.workspaceId)
+    },
+  },
+  {
+    id: 'workspace.switch-last',
+    title: '切回上一个工作区',
+    description: '在最近两个激活过的工作区之间快速切换',
+    scope: 'global',
+    defaultShortcut: 'Ctrl+`',
+    when: ({ workspaceId, paletteOpen }) =>
+      !paletteOpen && Boolean(workspaceId) && hasPreviousOpenedWorkspace(workspaceId),
+    run: async (context) => {
+      const previousWorkspace = getPreviousOpenedWorkspace(context.workspaceId)
+      if (!previousWorkspace) return
+      await navigateToWorkspaceSwitchTarget(context, previousWorkspace.workspaceId)
+    },
+  },
+  ...Array.from({ length: 9 }, (_item, index) => ({
+    id: `workspace.switch-to-index-${index + 1}`,
+    title: `切换到工作区 ${index + 1}`,
+    description: `跳转到当前窗口中第 ${index + 1} 个已打开工作区`,
+    scope: 'global' as const,
+    defaultShortcut: `Mod+Alt+${index + 1}`,
+    when: ({ paletteOpen }: DesktopCommandExecutionContext) =>
+      !paletteOpen && Boolean(getOpenedWorkspaceAt(index)),
+    run: async (context: DesktopCommandExecutionContext) => {
+      const targetWorkspace = getOpenedWorkspaceAt(index)
+      if (!targetWorkspace) return
+      await navigateToWorkspaceSwitchTarget(context, targetWorkspace.workspaceId)
+    },
+  })),
   {
     id: 'app.toggle-sidebar',
     title: '切换侧边栏',

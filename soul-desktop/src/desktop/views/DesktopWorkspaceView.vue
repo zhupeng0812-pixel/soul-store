@@ -21,6 +21,7 @@ import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
+import { rememberOpenedWorkspace } from '../workspace/use-workspace-switcher'
 
 const route = useRoute()
 const router = useRouter()
@@ -253,6 +254,15 @@ watch(
   () => {
     ensureCompatibleWorkspaceRoute()
   },
+)
+
+watch(
+  () => [workspace.value?.workspaceId, workspace.value?.name, workspace.value?.workspaceType] as const,
+  () => {
+    if (!workspace.value) return
+    rememberOpenedWorkspace(workspace.value)
+  },
+  { immediate: true },
 )
 
 onMounted(() => {

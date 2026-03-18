@@ -12,8 +12,11 @@ related_docs:
   - docs/plans/desktop/desktop-005-openclaw-channel-config-and-manual-mode-guard-design-v1.md
   - soul-desktop/src/desktop/components/DesktopRemoteWorkspaceEditModal.vue
   - soul-desktop/src/desktop/components/DesktopRemoteChannelConfigPanel.vue
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-003-desktop-openclaw-channels
 ---
-
 # Soul Desktop OpenClaw 渠道配置 UI 重构设计
 
 > 文档角色：在不改接口语义的前提下，重新设计 Desktop 远程实例“渠道配置”tab 的信息架构、布局结构和交互规则。

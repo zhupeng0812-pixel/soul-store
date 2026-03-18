@@ -1,3 +1,20 @@
+---
+id: desktop-001-analysis-by-opus4.6
+title: Soul Desktop 1.0 Requirement Analysis By Opus 4.6
+type: analysis
+status: draft
+track: desktop
+owner: damon
+created: 2026-03-07
+updated: 2026-03-07
+related_docs:
+  - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
+  - docs/pmm/product-roadmap-20260307.md
+  - docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
+---
 一、版本定位与路线图冲突
 问题：product-roadmap-20260307.md 第 177-179 行明确将 "Soul Desktop 正式产品化" 排除在 1.2 之外，放在 Release 1.3 候选范围。而本文档定义了独立版本线 Soul Desktop 1.0.x，两边缺乏交叉引用和优先级说明。
 

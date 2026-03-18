@@ -1,7 +1,7 @@
 ---
 id: desktop-001-interaction
 title: Soul Desktop 1.0 Interaction Design
-type: interaction-design
+type: design
 status: draft
 track: desktop
 owner: damon
@@ -10,12 +10,14 @@ updated: 2026-03-16
 related_docs:
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 客户端交互设计说明
 
 > 本文档定义 Soul Desktop 1.0 的详细交互行为、界面布局、动效与反馈机制。
-> 
+>
 > 设计原则：**效率优先、信息密度最大化、渐进披露、上下文保持、错误可逆**
 >
 > 修订说明：本文已按 `desktop-001-soul-desktop-interaction-plan-v1.md` 回写更新。若旧理解与“工作区 = 智能体容器”“远程实例 = 远程 Shell 工作区”“不做应用级本地/远程模式切换”冲突，以本版正文为准。
@@ -378,7 +380,7 @@ Hover 显示操作按钮：
 ├── 重命名                    (F2)
 ├── 在 Finder/资源管理器 中显示 (Cmd+Enter)
 ├── ─────────────────────────
-├── 添加到会话上下文           
+├── 添加到会话上下文
 ├── 作为附件发送
 ├── ─────────────────────────
 └── 属性                      (Cmd+I)
@@ -483,14 +485,14 @@ interface MessageRendering {
     copyCode: true;           // 代码块右上角复制按钮
     links: 'preview';         // 链接显示预览卡片
   };
-  
+
   // 2. 文件引用消息
   fileReference: {
     inlinePreview: true;      // 内联显示文件内容摘要
     openButton: true;         // 打开文件按钮
     locateButton: true;       // 在文件树中定位
   };
-  
+
   // 3. 执行步骤消息
   executionSteps: {
     collapsible: true;        // 可折叠的步骤列表
@@ -498,7 +500,7 @@ interface MessageRendering {
     expandOnRunning: true;    // 执行中自动展开
     showLogs: true;           // 显示日志摘要
   };
-  
+
   // 4. 产物消息
   artifact: {
     preview: true;            // 产物预览
@@ -744,14 +746,14 @@ interface MessageRendering {
 交互流程：
 1. 用户拖拽文件到输入框
    └─→ 文件显示为附件标签 [📄 filename.md]
-   
+
 2. 用户输入指令："帮我把这个文档整理成需求列表"
    └─→ 输入框发送，消息添加到会话
-   
+
 3. 智能体开始处理
    └─→ 显示 "正在读取文件..." 进度指示
    └─→ 右侧执行面板自动切换到 "步骤流" 标签
-   
+
 4. 智能体请求确认
    ┌─────────────────────────────────────────┐
    │ 🤖 我将执行以下操作：                    │
@@ -761,9 +763,9 @@ interface MessageRendering {
    │                                         │
    │ [查看详情] [确认执行] [修改指令]         │
    └─────────────────────────────────────────┘
-   
+
 5. 用户确认后，实时显示执行步骤
-   
+
 6. 完成时
    ┌─────────────────────────────────────────┐
    │ ✅ 任务完成                              │
@@ -887,20 +889,20 @@ interface MessageRendering {
 1. 骨架屏（Skeleton）
    适用：页面初始化、列表加载
    样式：灰色占位块，脉冲动画
-   
+
 2. 进度条（Progress Bar）
    适用：文件上传/下载、长任务
    样式：顶部蓝色进度条
    交互：点击显示详情
-   
+
 3. 旋转指示器（Spinner）
    适用：短操作（< 2s）
    样式：旋转的加载图标
-   
+
 4. 步骤进度（Step Progress）
    适用：多步骤任务
    样式：步骤列表 + 当前步骤高亮
-   
+
 5. 无限进度（Indeterminate）
    适用：未知完成时间的操作
    样式：流动的进度条动画

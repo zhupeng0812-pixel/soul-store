@@ -1,7 +1,7 @@
 ---
 id: desktop-003-phase-c-input-focus-rerun-20260313
 title: Soul Desktop Phase C Input Focus Rerun 2026-03-13
-type: test-report
+type: test
 status: partial
 track: desktop
 owner: codex
@@ -12,8 +12,11 @@ related_docs:
   - docs/tests/desktop/desktop-003-phase-c-smoke-checklist-v1.md
   - soul-desktop/src/desktop/commands/default-commands.ts
   - soul-desktop/tests/desktop-commands.test.mjs
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-c
 ---
-
 # Soul Desktop Input Focus Rerun
 
 ## 1. Execution

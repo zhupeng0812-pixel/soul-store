@@ -15,8 +15,11 @@ related_docs:
   - soul-desktop/src/desktop/views/DesktopSettingsView.vue
   - soul-desktop/src/desktop/views/DesktopSkillsView.vue
   - soulstore-core/app/api/shells.py
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-004-environment-config-center
 ---
-
 # Soul Desktop OpenClaw 环境配置中心详细设计
 
 > 文档角色：把 `desktop-006` 需求收敛为一份可指导前后端增量实现的详细设计。

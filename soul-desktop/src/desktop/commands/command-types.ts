@@ -25,6 +25,7 @@ export interface DesktopCommandExecutionContext {
   routeName: string | null
   routePath: string
   workspaceId: string | null
+  paletteOpen: boolean
   hideSidebar: boolean
   sidebarCollapsed: boolean
   isTextInput: boolean

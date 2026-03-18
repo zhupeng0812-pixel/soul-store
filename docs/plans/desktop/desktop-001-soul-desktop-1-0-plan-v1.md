@@ -16,8 +16,10 @@ related_docs:
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
   - docs/requirements/rls1/rls1-001-release-1-0-mvp-requirement.md
   - docs/helps/documentation-process-spec.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 需求拆解与 Sprint 规划
 
 > 版本定位：`Soul Desktop 1.0.x`

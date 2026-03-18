@@ -1,3 +1,21 @@
+---
+id: desktop-006-openclaw-environment-configuration-center-acceptance-log-20260314
+title: Soul Desktop OpenClaw Environment Configuration Center Acceptance Log 2026-03-14
+type: test
+status: completed
+track: desktop
+owner: codex
+created: 2026-03-14
+updated: 2026-03-16
+related_docs:
+  - docs/requirements/desktop/desktop-006-openclaw-environment-configuration-center-requirement.md
+  - docs/plans/desktop/desktop-006-openclaw-environment-configuration-center-design-v1.md
+  - docs/plans/desktop/desktop-006-openclaw-environment-configuration-center-plan-v1.md
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-004-environment-config-center
+---
 # Desktop 006 OpenClaw 环境配置中心验收记录
 
 - 日期：2026-03-14

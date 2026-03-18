@@ -66,7 +66,7 @@
 - LLM Token 用量治理真实联调指南：`docs/tests/sec/sec-008-real-openclaw-validation-guide-20260309.md`
 - LLM Token 用量治理总结：`docs/summary/sec-008-token-governance-summary-20260309.md`
 - 用户行为统计计划（post-1.0.x）：`docs/plans/sec/sec-007-user-behavior-analytics-plan-v1.md`
-- 桌面端 1.0 需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
+- 桌面端总入口：`docs/desktop/README.md`
 - Soul UI Introduce 落地页需求：`docs/requirements/soul-ui/soul-ui-002-introduce-landing-page-requirement.md`
 - Soul UI Introduce 落地页计划：`docs/plans/soul-ui/soul-ui-002-introduce-landing-page-plan-v1.md`
 - Soul UI 聊天与文件管理体验增强需求：`docs/requirements/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-requirement.md`
@@ -75,17 +75,12 @@
 - Soul UI 客户端发布文件管理计划：`docs/plans/soul-ui/soul-ui-004-client-release-management-plan-v1.md`
 - Soul UI 聊天与文件管理体验增强验收记录：`docs/tests/soul-ui/soul-ui-003-chat-and-file-experience-enhancement-acceptance-log-20260312.md`
 - Soul UI 聊天与文件管理体验增强总结：`docs/summary/soul-ui-003-chat-and-file-experience-enhancement-summary-20260312.md`
-- 桌面端 1.0 Sprint 规划：`docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md`
-- 桌面端 Alpha Baseline 总结：`docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md`
-- 桌面端 Rebaseline 执行计划：`docs/plans/desktop/desktop-001-soul-desktop-rebaseline-plan-v1.md`
-- 桌面端 Sprint A 验收记录：`docs/tests/desktop/desktop-001-sprint-a-acceptance-log-20260308.md`
-- 桌面端 Sprint B 验收记录：`docs/tests/desktop/desktop-001-sprint-b-acceptance-log-20260308.md`
-- 桌面端 Sprint C 验收记录：`docs/tests/desktop/desktop-001-sprint-c-acceptance-log-20260308.md`
-- 桌面端交互设计基线：`docs/plans/desktop/desktop-001-soul-desktop-interaction-plan-v1.md`
-- 桌面端技术可行性分析：`docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md`
-- 桌面端本地 Shell 持久化与记忆模型：`docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md`
-- 桌面端本地 Runtime Ask / Plan / Agent 实现方案：`docs/plans/desktop/desktop-001-local-runtime-ask-plan-agent-plan-v1.md`
-- 桌面端 PydanticAI 与 AionUi Agent 架构对比：`docs/plans/desktop/desktop-001-pydanticai-vs-aionui-agent-architecture-comparison-v1.md`
+- 桌面端主线阅读：`docs/desktop/mainline.md`
+- 桌面端 Work ID 注册表：`docs/desktop/work-items.md`
+- 桌面端 Backlog：`docs/desktop/backlog.md`
+- 桌面端 1.0 基线需求：`docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md`
+- 桌面端 Workbench 体验升级计划：`docs/plans/desktop/desktop-003-workbench-experience-upgrade-plan-v1.md`
+- 桌面端 Cron 面板需求：`docs/requirements/desktop/desktop-011-openclaw-cron-panel-requirement.md`
 - Phase 1–6 总结：`docs/summary/release-1.0-foundation-summary-20260303.md`
 
 ## 归档说明

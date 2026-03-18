@@ -13,12 +13,15 @@ related_docs:
   - docs/tests/desktop/desktop-003-phase-c-smoke-results-20260313.md
   - soul-desktop/README.md
   - soul-desktop/package.json
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-c
 ---
-
 # Soul Desktop 体验回归清单
 
-> 用途：作为 `desktop-003 / Phase C / C4` 的固定回归口径。  
-> 适用范围：桌面端 workbench 主链路、命令系统、设置页、打包产物。  
+> 用途：作为 `desktop-003 / Phase C / C4` 的固定回归口径。
+> 适用范围：桌面端 workbench 主链路、命令系统、设置页、打包产物。
 > 记录规则：每项必须标记为 `PASS / FAIL / BLOCKED / NOT RUN`，并在备注里写清现象或问题单。
 
 ## 1. 执行信息

@@ -22,8 +22,11 @@ related_docs:
   - soul-desktop/src/desktop/views/DesktopWorkspacesView.vue
   - soul-desktop/src/desktop/views/DesktopSettingsView.vue
   - soul-desktop/src/desktop/views/DesktopCronView.vue
+module: theme-and-shell
+mainline_stage: ui-redesign
+source_tasks:
+  - .codex/specflow/tasks/T20260316-002-desktop-global-redesign
 ---
-
 # Soul Desktop 全局重构设计 V1
 
 > 文档角色：作为 `soul-desktop` 下一轮系统级 UI 重构的统一设计基线。

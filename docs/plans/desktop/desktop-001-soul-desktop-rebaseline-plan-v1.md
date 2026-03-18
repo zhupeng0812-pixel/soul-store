@@ -16,8 +16,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
   - docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md
   - docs/helps/documentation-process-spec.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 Rebaseline 计划
 
 > 文档角色：在现有 `desktop alpha baseline` 之上，重新定义 `Sprint A-D` 的执行方式

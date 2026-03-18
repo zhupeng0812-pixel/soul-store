@@ -15,8 +15,10 @@ related_docs:
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/pmm/soul-desktop-competitor-research-report.md
   - docs/summary/release-1.0-foundation-summary-20260303.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 技术可行性分析
 
 > 文档角色：桌面端 `1.0` 关键技术方案收口文档

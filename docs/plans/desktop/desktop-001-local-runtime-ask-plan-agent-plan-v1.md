@@ -12,8 +12,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-sprint-b.md
   - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
   - docs/summary/desktop-001-soul-desktop-alpha-baseline-summary-20260308.md
+module: runtime-chat-and-skills
+mainline_stage: runtime
+source_tasks: []
 ---
-
 # Soul Desktop 本地 Runtime 的 Ask / Plan / Agent 实现方案
 
 > 文档角色：说明当前 `soul-desktop` 本地智能体 runtime 的实际实现方式、执行链路和后续演进边界

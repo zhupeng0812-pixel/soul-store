@@ -15,8 +15,10 @@ related_docs:
   - docs/plans/desktop/desktop-001-soul-desktop-technical-feasibility-plan-v1.md
   - docs/plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md
   - docs/helps/documentation-process-spec.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop Alpha Baseline 总结
 
 > 版本定位：`desktop alpha baseline`

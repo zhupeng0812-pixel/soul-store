@@ -16,8 +16,10 @@ related_docs:
   - soul-desktop/src/desktop/components/DesktopRemotePreviewPane.vue
   - soul-desktop/electron/workspace-files.mjs
   - soul-desktop/electron/cloud-manager.mjs
+module: workbench-and-workspace
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # 工作区文件音频视频播放方案
 
 > 目标不是做一个独立媒体中心，而是在现有“工作区文件 -> 预览面板”链路里补齐音频/视频文件的原生播放能力。

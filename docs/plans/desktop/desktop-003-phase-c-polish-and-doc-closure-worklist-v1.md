@@ -18,10 +18,13 @@ related_docs:
   - soul-desktop/src/desktop/views/DesktopSkillsView.vue
   - soul-desktop/src/desktop/views/DesktopSettingsView.vue
   - soul-desktop/src/desktop/components/DesktopCommandPalette.vue
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-c
 ---
-
 # Soul Desktop Phase C：精修与文档收口工作清单
-> 文档角色：把 `desktop-003` 的 `Phase C` 从“收尾”明确成一套可执行的工作清单。  
+> 文档角色：把 `desktop-003` 的 `Phase C` 从“收尾”明确成一套可执行的工作清单。
 > 当前前提：`Phase A` 和 `Phase B` 已完成代码实现，`npm run build` 于 2026-03-13 通过；剩余缺口集中在人工冒烟、反馈语言统一、帮助入口、README 与验收口径收口。
 
 ## 1. 本阶段目标

@@ -1,7 +1,7 @@
 ---
 id: desktop-003-phase-c-smoke-results-20260313
 title: Soul Desktop Phase C Smoke Results 2026-03-13
-type: test-report
+type: test
 status: partial
 track: desktop
 owner: codex
@@ -11,8 +11,11 @@ related_docs:
   - docs/tests/desktop/desktop-003-phase-c-smoke-checklist-v1.md
   - docs/plans/desktop/desktop-003-phase-c-polish-and-doc-closure-worklist-v1.md
   - .codex/specflow/tasks/20260313-desktop-workbench-phase-c/progress.md
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-c
 ---
-
 # Soul Desktop Phase C 冒烟结果
 
 ## 1. 执行信息

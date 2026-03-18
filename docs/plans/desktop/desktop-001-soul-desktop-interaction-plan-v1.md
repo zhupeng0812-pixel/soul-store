@@ -12,8 +12,10 @@ related_docs:
   - docs/requirements/desktop/desktop-001-soul-desktop-interaction-design.md
   - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
   - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-v1.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
 ---
-
 # Soul Desktop 1.0 最终交互设计基线
 
 > 文档角色：桌面端 `1.0` 交互设计的最终指导文档

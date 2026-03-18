@@ -13,8 +13,11 @@ related_docs:
   - docs/requirements/sec/sec-012-openclaw-runtime-image-acr-cicd-requirement.md
   - docs/helps/openclaw-custom-runtime-image-guide-20260312.md
   - docs/plans/openclaw/openclaw-001-image-management-plan-v1.md
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-004-environment-config-center
 ---
-
 # Soul Desktop OpenClaw 环境配置中心需求
 
 > 版本定位：`Soul Desktop 1.0.x`

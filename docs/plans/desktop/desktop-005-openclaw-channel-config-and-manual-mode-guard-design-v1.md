@@ -16,8 +16,11 @@ related_docs:
   - soul-desktop/electron/cloud-manager.mjs
   - soulstore-core/app/api/shells.py
   - soulstore-core/app/schemas/shell.py
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-003-desktop-openclaw-channels
 ---
-
 # Soul Desktop OpenClaw 渠道配置与 Manual 模式防误导详细设计
 
 > 文档角色：把 `desktop-005` 需求收敛为一份可直接指导实现的详细设计。

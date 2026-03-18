@@ -12,8 +12,11 @@ related_docs:
   - docs/plans/desktop/desktop-006-openclaw-environment-configuration-center-design-v1.md
   - docs/requirements/rls11/rls11-002-cross-runtime-skills-management-requirement.md
   - docs/helps/openclaw-custom-runtime-image-guide-20260312.md
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-004-environment-config-center
 ---
-
 # Soul Desktop OpenClaw 环境配置中心开发计划
 
 > 使用 `desktop-006` 需求与设计文档作为实现基线。

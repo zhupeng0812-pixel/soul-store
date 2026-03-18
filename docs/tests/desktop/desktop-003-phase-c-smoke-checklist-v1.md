@@ -12,11 +12,14 @@ related_docs:
   - docs/plans/desktop/desktop-003-phase-b-efficiency-enhancement-worklist-v1.md
   - .codex/specflow/tasks/20260313-desktop-workbench-phase-b/acceptance.md
   - soul-desktop/package.json
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-c
 ---
-
 # Soul Desktop Phase C 冒烟清单
-> 目的：为 `desktop-003 / Phase C / C0` 提供统一人工冒烟口径。  
-> 适用版本：2026-03-13 当日 `Phase B` 完成后的桌面端实现。  
+> 目的：为 `desktop-003 / Phase C / C0` 提供统一人工冒烟口径。
+> 适用版本：2026-03-13 当日 `Phase B` 完成后的桌面端实现。
 > 默认启动方式：在 [package.json](/D:/code/soul-store/soul-desktop/package.json) 中使用 `npm run desktop:dev`。
 
 ## 1. 执行规则

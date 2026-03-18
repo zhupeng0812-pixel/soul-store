@@ -24,8 +24,11 @@ related_docs:
   - soul-desktop/src/desktop/components/DesktopRemoteFileTree.vue
   - soul-desktop/electron/main.mjs
   - soul-desktop/electron/preload.mjs
+module: workbench-and-workspace
+mainline_stage: efficiency
+source_tasks:
+  - .codex/specflow/tasks/20260313-desktop-workbench-phase-b
 ---
-
 # Soul Desktop Phase B：效率增强工作清单
 
 > 文档角色：把 `desktop-003` 的 `Phase B` 从“方向讨论”收口成一份可直接执行的工作清单。

@@ -1,0 +1,15 @@
+# Workbench And Workspace
+
+这个模块聚焦工作区模型、Workbench 密度提升、快捷键、工作区切换与文件预览相关主题。
+
+| 主题 | 状态 | 核心文档 |
+| --- | --- | --- |
+| `desktop-003` Workbench 体验升级 | `delivered` | [Plan](../../plans/desktop/desktop-003-workbench-experience-upgrade-plan-v1.md) / [Phase B](../../plans/desktop/desktop-003-phase-b-efficiency-enhancement-worklist-v1.md) / [Phase C](../../plans/desktop/desktop-003-phase-c-polish-and-doc-closure-worklist-v1.md) / [Checklist](../../tests/desktop/desktop-003-desktop-experience-checklist-v1.md) |
+| `desktop-008` 多工作区快捷切换 MVP | `design-only` | [Design](../../plans/desktop/desktop-008-workspace-switcher-keyboard-navigation-design-v1.md) |
+
+## 支撑材料
+
+- [Local Shell 持久化与记忆模型](../../plans/desktop/desktop-001-local-shell-persistence-and-memory-plan-v1.md)
+- [工作区音视频播放方案](../../plans/desktop/desktop-002-workspace-media-playback-plan-v1.md)
+- [Phase C Smoke Checklist](../../tests/desktop/desktop-003-phase-c-smoke-checklist-v1.md)
+- [Phase C Smoke Results](../../tests/desktop/desktop-003-phase-c-smoke-results-20260313.md)

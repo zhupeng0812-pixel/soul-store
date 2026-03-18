@@ -1,3 +1,20 @@
+---
+id: desktop-001-sprint-b-acceptance-log-20260308
+title: Soul Desktop 1.0 Sprint B Acceptance Log 2026-03-08
+type: test
+status: partial
+track: desktop
+owner: damon
+created: 2026-03-08
+updated: 2026-03-08
+related_docs:
+  - docs/requirements/desktop/desktop-001-soul-desktop-1-0-requirement.md
+  - docs/plans/desktop/desktop-001-soul-desktop-1-0-plan-sprint-b.md
+  - docs/plans/desktop/desktop-001-local-runtime-ask-plan-agent-plan-v1.md
+module: foundation-and-baseline
+mainline_stage: foundation
+source_tasks: []
+---
 # Soul Desktop 1.0 Sprint B 验收记录
 
 ## 文档定位

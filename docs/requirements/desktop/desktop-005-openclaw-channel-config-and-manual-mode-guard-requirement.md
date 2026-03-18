@@ -13,8 +13,11 @@ related_docs:
   - docs/requirements/sec/sec-013-openclaw-config-hardening-requirement.md
   - docs/issues/iss-007-openclaw-manual-config-env-loss-20260313.md
   - docs/plans/desktop/desktop-003-workbench-experience-upgrade-plan-v1.md
+module: openclaw-instance-operations
+mainline_stage: operations
+source_tasks:
+  - .codex/specflow/tasks/T20260314-003-desktop-openclaw-channels
 ---
-
 # Soul Desktop OpenClaw 渠道配置与 Manual 模式防误导需求
 
 > 版本定位：`Soul Desktop 1.0.x`
