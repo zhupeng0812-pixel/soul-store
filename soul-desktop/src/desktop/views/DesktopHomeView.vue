@@ -4,9 +4,22 @@ import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
-import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import { filterRemoteWorkspacesForSession, normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
 import type { DesktopCloudSession, DesktopLaunchState, DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
+
+interface DesktopHomeSnapshot {
+  allWorkspaces: DesktopWorkspace[]
+  cloudSession: DesktopCloudSession | null
+  remoteWorkspaceSessionScope: {
+    serverOrigin: string
+    accountId: string
+  }
+  onboardingCompleted: boolean
+  remoteWorkspaceSummaries: DesktopRemoteWorkspaceSummary[]
+  launchState: DesktopLaunchState | null
+}
+
+let cachedDesktopHomeSnapshot: DesktopHomeSnapshot | null = null
 
 const router = useRouter()
 const message = useMessage()
@@ -16,9 +29,7 @@ const cloudSession = ref<DesktopCloudSession | null>(null)
 const remoteWorkspaceSessionScope = ref({ serverOrigin: '', accountId: '' })
 const onboardingCompleted = ref(false)
 const remoteWorkspaceSummaries = ref<DesktopRemoteWorkspaceSummary[]>([])
-const deletingRemoteWorkspace = ref<DesktopRemoteWorkspaceSummary | null>(null)
 const restartingRemoteWorkspaceId = ref<string | null>(null)
-const deletingRemoteWorkspaceId = ref<string | null>(null)
 const launchState = ref<DesktopLaunchState | null>(null)
 const resumeDismissed = ref(false)
 const resumeDismissedStorageKey = 'desktop-home-resume-dismissed'
@@ -111,7 +122,86 @@ function syncResumeDismissedState() {
   )
 }
 
+function cloneWorkspaceList(items: DesktopWorkspace[]) {
+  return items.map((item) => ({ ...item }))
+}
+
+function cloneRemoteWorkspaceSummaryList(items: DesktopRemoteWorkspaceSummary[]) {
+  return items.map((summary) => ({
+    ...summary,
+    workspace: { ...summary.workspace },
+  }))
+}
+
+function cloneCloudSession(session: DesktopCloudSession | null) {
+  if (!session) return null
+  return {
+    ...session,
+    user: session.user ? { ...session.user } : null,
+  }
+}
+
+function cloneLaunchState(state: DesktopLaunchState | null) {
+  return state ? { ...state } : null
+}
+
+function buildHomeSnapshot(): DesktopHomeSnapshot {
+  return {
+    allWorkspaces: cloneWorkspaceList(allWorkspaces.value),
+    cloudSession: cloneCloudSession(cloudSession.value),
+    remoteWorkspaceSessionScope: { ...remoteWorkspaceSessionScope.value },
+    onboardingCompleted: onboardingCompleted.value,
+    remoteWorkspaceSummaries: cloneRemoteWorkspaceSummaryList(remoteWorkspaceSummaries.value),
+    launchState: cloneLaunchState(launchState.value),
+  }
+}
+
+function applyHomeSnapshot(snapshot: DesktopHomeSnapshot) {
+  allWorkspaces.value = cloneWorkspaceList(snapshot.allWorkspaces)
+  cloudSession.value = cloneCloudSession(snapshot.cloudSession)
+  remoteWorkspaceSessionScope.value = { ...snapshot.remoteWorkspaceSessionScope }
+  onboardingCompleted.value = snapshot.onboardingCompleted
+  remoteWorkspaceSummaries.value = cloneRemoteWorkspaceSummaryList(snapshot.remoteWorkspaceSummaries)
+  launchState.value = cloneLaunchState(snapshot.launchState)
+}
+
+function persistHomeSnapshot() {
+  cachedDesktopHomeSnapshot = buildHomeSnapshot()
+}
+
+function maybeRedirectToPrimaryWorkspace(items: DesktopWorkspace[], nextLaunchState: DesktopLaunchState | null) {
+  const nextPrimaryWorkspace = items.find(
+    (item) => item.primary && item.workspaceType === 'remote_shell',
+  ) || null
+  const canResume = Boolean(
+    nextLaunchState?.lastOpenedWorkspaceId &&
+    items.some(
+      (item) =>
+        item.workspaceId === nextLaunchState.lastOpenedWorkspaceId &&
+        item.workspaceType === 'remote_shell',
+    ),
+  )
+  if (
+    nextPrimaryWorkspace &&
+    router.currentRoute.value.name === 'DesktopHome' &&
+    (nextLaunchState?.previousExitWasClean || !canResume)
+  ) {
+    router.replace(`/desktop/workspaces/${nextPrimaryWorkspace.workspaceId}`)
+  }
+}
+
 async function load() {
+  if (cachedDesktopHomeSnapshot) {
+    applyHomeSnapshot(cachedDesktopHomeSnapshot)
+    syncResumeDismissedState()
+    const cachedScopedRemoteWorkspaces = filterRemoteWorkspacesForSession(
+      allWorkspaces.value,
+      remoteWorkspaceSessionScope.value,
+    )
+    maybeRedirectToPrimaryWorkspace(cachedScopedRemoteWorkspaces, launchState.value)
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const [all, settings, nextLaunchState, nextRemoteWorkspaceSummaries, nextCloudSession] = await Promise.all([
@@ -130,26 +220,10 @@ async function load() {
     remoteWorkspaceSummaries.value = nextRemoteWorkspaceSummaries
     onboardingCompleted.value = settings.onboardingCompleted
     launchState.value = nextLaunchState
+    persistHomeSnapshot()
     syncResumeDismissedState()
     const nextScopedRemoteWorkspaces = filterRemoteWorkspacesForSession(all, remoteWorkspaceSessionScope.value)
-    const nextPrimaryWorkspace = nextScopedRemoteWorkspaces.find(
-      (item) => item.primary && item.workspaceType === 'remote_shell',
-    ) || null
-    const canResume = Boolean(
-      nextLaunchState.lastOpenedWorkspaceId &&
-      nextScopedRemoteWorkspaces.some(
-        (item) =>
-          item.workspaceId === nextLaunchState.lastOpenedWorkspaceId &&
-          item.workspaceType === 'remote_shell',
-      ),
-    )
-    if (
-      nextPrimaryWorkspace &&
-      router.currentRoute.value.name === 'DesktopHome' &&
-      (nextLaunchState.previousExitWasClean || !canResume)
-    ) {
-      router.replace(`/desktop/workspaces/${nextPrimaryWorkspace.workspaceId}`)
-    }
+    maybeRedirectToPrimaryWorkspace(nextScopedRemoteWorkspaces, nextLaunchState)
   } finally {
     loading.value = false
   }
@@ -158,6 +232,7 @@ async function load() {
 async function completeOnboarding() {
   await desktopApi.settings.set({ onboardingCompleted: true })
   onboardingCompleted.value = true
+  persistHomeSnapshot()
   message.success(desktopFeedbackCopy.home.onboardingCompleted)
 }
 
@@ -180,27 +255,12 @@ async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
     remoteWorkspaceSummaries.value = remoteWorkspaceSummaries.value.map((item) =>
       normalizeRemoteInstanceId(item.workspace.remoteInstanceId) === normalizedInstanceId ? nextSummary : item,
     )
+    persistHomeSnapshot()
     message.success(desktopFeedbackCopy.home.remoteRestarted)
   } catch (error) {
     message.error(resolveDesktopFeedbackMessage(error, desktopFeedbackCopy.home.remoteRestartFailed))
   } finally {
     restartingRemoteWorkspaceId.value = null
-  }
-}
-
-async function removeRemoteWorkspace() {
-  if (!deletingRemoteWorkspace.value?.workspace.remoteInstanceId) return
-  const instanceId = deletingRemoteWorkspace.value.workspace.remoteInstanceId
-  deletingRemoteWorkspaceId.value = instanceId
-  try {
-    await desktopApi.cloud.deleteRemoteWorkspace(instanceId)
-    deletingRemoteWorkspace.value = null
-    message.success(desktopFeedbackCopy.home.remoteDeleted)
-    await load()
-  } catch (error) {
-    message.error(resolveDesktopFeedbackMessage(error, desktopFeedbackCopy.home.remoteDeleteFailed))
-  } finally {
-    deletingRemoteWorkspaceId.value = null
   }
 }
 
@@ -385,9 +445,6 @@ onMounted(() => {
               <NButton size="small" tertiary :loading="restartingRemoteWorkspaceId === summary.workspace.remoteInstanceId" @click="restartRemoteWorkspace(summary)">
                 重启
               </NButton>
-              <NButton size="small" tertiary type="error" :loading="deletingRemoteWorkspaceId === summary.workspace.remoteInstanceId" @click="deletingRemoteWorkspace = summary">
-                删除
-              </NButton>
               <NButton size="small" type="primary" strong @click="openRemoteWorkspace(summary)">
                 打开
               </NButton>
@@ -396,15 +453,6 @@ onMounted(() => {
         </div>
       </NSpin>
     </section>
-    <DesktopConfirmModal
-      :show="!!deletingRemoteWorkspace"
-      title="删除远程实例"
-      :message="desktopFeedbackCopy.home.remoteDeleteMessage"
-      confirm-text="确认删除"
-      danger
-      @update:show="(value) => { if (!value) deletingRemoteWorkspace = null }"
-      @confirm="removeRemoteWorkspace"
-    />
   </div>
 </template>
 

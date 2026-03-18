@@ -58,6 +58,9 @@ const treeSearch = ref('')
 const workspaces = ref<DesktopWorkspace[]>([])
 const currentWorkspaceSessions = ref<TreeSessionEntry[]>([])
 const loadingSessions = ref(false)
+const collapsedExpandedWorkspaceIds = ref<string[]>([])
+const collapsedWorkspaceSessionsById = ref<Record<string, TreeSessionEntry[]>>({})
+const loadingCollapsedWorkspaceIds = ref<string[]>([])
 const renameSessionVisible = ref(false)
 const deleteSessionVisible = ref(false)
 const renameSessionTitle = ref('')
@@ -91,8 +94,7 @@ const filteredWorkspaces = computed(() => {
   return workspaces.value.filter((workspace) => {
     const matchesWorkspace = workspace.name.toLocaleLowerCase().includes(query)
     if (matchesWorkspace) return true
-    if (workspace.workspaceId !== props.currentWorkspaceId) return false
-    return filteredCurrentWorkspaceSessions.value.length > 0
+    return getFilteredSessionsForWorkspace(workspace).length > 0
   })
 })
 
@@ -177,6 +179,62 @@ function removeWorkspaceCaches(workspaceId: string) {
   if (props.currentWorkspaceId === workspaceId) {
     currentWorkspaceSessions.value = []
   }
+  collapsedExpandedWorkspaceIds.value = collapsedExpandedWorkspaceIds.value.filter((id) => id !== workspaceId)
+  delete collapsedWorkspaceSessionsById.value[workspaceId]
+  collapsedWorkspaceSessionsById.value = { ...collapsedWorkspaceSessionsById.value }
+  loadingCollapsedWorkspaceIds.value = loadingCollapsedWorkspaceIds.value.filter((id) => id !== workspaceId)
+}
+
+function isCollapsedWorkspaceExpanded(workspaceId: string) {
+  return collapsedExpandedWorkspaceIds.value.includes(workspaceId)
+}
+
+function isCollapsedWorkspaceLoading(workspaceId: string) {
+  return loadingCollapsedWorkspaceIds.value.includes(workspaceId)
+}
+
+function setCollapsedWorkspaceSessions(workspaceId: string, sessions: TreeSessionEntry[]) {
+  collapsedWorkspaceSessionsById.value = {
+    ...collapsedWorkspaceSessionsById.value,
+    [workspaceId]: cloneTreeSessions(sessions),
+  }
+}
+
+function clearCollapsedWorkspaceSessions(workspaceId: string) {
+  const next = { ...collapsedWorkspaceSessionsById.value }
+  delete next[workspaceId]
+  collapsedWorkspaceSessionsById.value = next
+}
+
+function setCollapsedWorkspaceLoading(workspaceId: string, loadingState: boolean) {
+  if (loadingState) {
+    if (!loadingCollapsedWorkspaceIds.value.includes(workspaceId)) {
+      loadingCollapsedWorkspaceIds.value = [...loadingCollapsedWorkspaceIds.value, workspaceId]
+    }
+    return
+  }
+  loadingCollapsedWorkspaceIds.value = loadingCollapsedWorkspaceIds.value.filter((id) => id !== workspaceId)
+}
+
+function filterSessionsByQuery(sessions: TreeSessionEntry[]) {
+  const query = normalizedTreeSearch.value
+  if (!query) return sessions
+  return sessions.filter((session) => {
+    const title = getSessionDisplayTitle(session).toLocaleLowerCase()
+    const preview = (session.firstMessage || '').toLocaleLowerCase()
+    return title.includes(query) || preview.includes(query)
+  })
+}
+
+function getSearchableSessionsForWorkspace(workspace: DesktopWorkspace) {
+  if (workspace.workspaceId === props.currentWorkspaceId) {
+    return currentWorkspaceSessions.value
+  }
+  return collapsedWorkspaceSessionsById.value[workspace.workspaceId] || []
+}
+
+function getFilteredSessionsForWorkspace(workspace: DesktopWorkspace) {
+  return filterSessionsByQuery(getSearchableSessionsForWorkspace(workspace))
 }
 
 function toTreeSessionEntryFromLocalSession(session: DesktopSession): TreeSessionEntry {
@@ -257,11 +315,64 @@ async function loadCurrentWorkspaceSessions(options: { force?: boolean } = {}) {
   }
 }
 
+async function loadCollapsedWorkspaceSessions(workspace: DesktopWorkspace, options: { force?: boolean } = {}) {
+  if (!workspace?.remoteInstanceId) {
+    clearCollapsedWorkspaceSessions(workspace.workspaceId)
+    return
+  }
+  if (!options.force) {
+    const cached = cachedRemoteWorkspaceSessions.get(workspace.workspaceId)
+    if (cached) {
+      setCollapsedWorkspaceSessions(workspace.workspaceId, cached)
+      return
+    }
+  }
+  setCollapsedWorkspaceLoading(workspace.workspaceId, true)
+  try {
+    const [remoteSessions, localSessions] = await Promise.all([
+      desktopApi.cloud.listChatSessions(workspace.remoteInstanceId),
+      desktopApi.sessions.list(workspace.workspaceId),
+    ])
+    const localSessionMap = new Map<string, DesktopSession>()
+    for (const item of localSessions) {
+      if (!item.backendSessionKey) continue
+      localSessionMap.set(item.backendSessionKey, item)
+    }
+    const nextSessions = remoteSessions.map((item) => ({
+      sessionKey: item.sessionKey,
+      localSessionId: localSessionMap.get(item.sessionKey)?.sessionId || null,
+      title: item.title,
+      firstMessage: item.firstMessage,
+      lastMessageAt: item.lastMessageAt,
+      messageCount: item.messageCount,
+    }))
+    cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
+    if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
+      setCollapsedWorkspaceSessions(workspace.workspaceId, nextSessions)
+    }
+  } catch (error) {
+    if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
+      clearCollapsedWorkspaceSessions(workspace.workspaceId)
+    }
+    message.error(error instanceof Error ? error.message : '加载远程会话失败')
+  } finally {
+    setCollapsedWorkspaceLoading(workspace.workspaceId, false)
+  }
+}
+
 async function refreshTree() {
   refreshing.value = true
   try {
     await loadWorkspaces({ force: true })
     await loadCurrentWorkspaceSessions({ force: true })
+    if (props.collapsed && collapsedExpandedWorkspaceIds.value.length) {
+      const expandedWorkspaces = workspaces.value.filter((workspace) =>
+        collapsedExpandedWorkspaceIds.value.includes(workspace.workspaceId),
+      )
+      for (const workspace of expandedWorkspaces) {
+        await loadCollapsedWorkspaceSessions(workspace, { force: true })
+      }
+    }
   } finally {
     refreshing.value = false
   }
@@ -269,6 +380,37 @@ async function refreshTree() {
 
 async function openWorkspace(workspace: DesktopWorkspace) {
   await router.push(buildWorkspaceSwitchRouteTarget(route, workspace))
+}
+
+async function toggleCollapsedWorkspace(workspace: DesktopWorkspace) {
+  if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
+    collapsedExpandedWorkspaceIds.value = collapsedExpandedWorkspaceIds.value.filter(
+      (id) => id !== workspace.workspaceId,
+    )
+    return
+  }
+  collapsedExpandedWorkspaceIds.value = [...collapsedExpandedWorkspaceIds.value, workspace.workspaceId]
+  if (workspace.workspaceId !== props.currentWorkspaceId) {
+    await openWorkspace(workspace)
+  }
+  await loadCollapsedWorkspaceSessions(workspace)
+}
+
+function getVisibleSessions(workspace: DesktopWorkspace) {
+  if (props.collapsed) {
+    return isCollapsedWorkspaceExpanded(workspace.workspaceId)
+      ? getFilteredSessionsForWorkspace(workspace)
+      : []
+  }
+  return workspace.workspaceId === props.currentWorkspaceId
+    ? filteredCurrentWorkspaceSessions.value
+    : []
+}
+
+function isWorkspaceSessionListVisible(workspace: DesktopWorkspace) {
+  return props.collapsed
+    ? isCollapsedWorkspaceExpanded(workspace.workspaceId)
+    : workspace.workspaceId === props.currentWorkspaceId
 }
 
 async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSessionEntry | null) {
@@ -393,6 +535,9 @@ async function submitRenameSession() {
     renameSessionVisible.value = false
     cachedRemoteWorkspaceSessions.delete(actingWorkspace.value.workspaceId)
     await loadCurrentWorkspaceSessions({ force: true })
+    if (isCollapsedWorkspaceExpanded(actingWorkspace.value.workspaceId)) {
+      await loadCollapsedWorkspaceSessions(actingWorkspace.value, { force: true })
+    }
     resetSessionDialogState()
   } catch (error) {
     message.error(error instanceof Error ? error.message : '更新任务标题失败')
@@ -416,6 +561,9 @@ async function confirmDeleteSession() {
     deleteSessionVisible.value = false
     cachedRemoteWorkspaceSessions.delete(targetWorkspace.workspaceId)
     await loadCurrentWorkspaceSessions({ force: true })
+    if (isCollapsedWorkspaceExpanded(targetWorkspace.workspaceId)) {
+      await loadCollapsedWorkspaceSessions(targetWorkspace, { force: true })
+    }
     if (
       targetWorkspace.workspaceId === props.currentWorkspaceId
       && deletedSession.localSessionId
@@ -447,12 +595,18 @@ async function syncMissingCurrentWorkspaceSession(sessionId: string) {
   ]
   cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
   currentWorkspaceSessions.value = cloneTreeSessions(nextSessions)
+  if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
+    setCollapsedWorkspaceSessions(workspace.workspaceId, nextSessions)
+  }
 }
 
 watch(
   () => props.currentWorkspaceId,
   () => {
     void loadCurrentWorkspaceSessions()
+    if (props.collapsed && isCollapsedWorkspaceExpanded(props.currentWorkspaceId) && currentWorkspace.value) {
+      void loadCollapsedWorkspaceSessions(currentWorkspace.value)
+    }
   },
   { immediate: true },
 )
@@ -477,10 +631,10 @@ onBeforeUnmount(() => {
 
 <template>
   <aside
-    class="desktop-remote-workspace-tree flex h-full min-h-0 shrink-0 flex-col"
+    class="desktop-panel-strong desktop-remote-workspace-tree flex h-full min-h-0 shrink-0 flex-col overflow-hidden"
     :class="props.collapsed ? 'w-[130px]' : 'w-[320px]'"
   >
-    <div class="px-3 py-3">
+    <div class="desktop-remote-workspace-tree-header px-2.5 py-2">
       <div class="flex items-center gap-2">
         <button
           type="button"
@@ -491,11 +645,11 @@ onBeforeUnmount(() => {
           <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
         </button>
         <input
-          v-if="!props.collapsed"
           v-model="treeSearch"
           type="text"
-          class="desktop-tree-search min-w-0 flex-1"
-          placeholder="搜索"
+          class="desktop-tree-search min-w-0"
+          :class="props.collapsed ? 'desktop-tree-search--compact w-[74px]' : 'flex-1'"
+          :placeholder="props.collapsed ? '搜' : '搜索'"
         >
         <button
           v-if="!props.collapsed && currentWorkspace"
@@ -519,7 +673,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="desktop-scrollbar desktop-tree-scroll flex-1 overflow-y-auto px-3 py-3">
+    <div class="desktop-remote-workspace-tree-body desktop-scrollbar desktop-tree-scroll flex-1 overflow-y-auto px-1.5 py-1.5">
       <div v-if="loading" class="flex h-full items-center justify-center">
         <NSpin size="small" />
       </div>
@@ -539,7 +693,7 @@ onBeforeUnmount(() => {
                 ? 'desktop-tree-workspace--active'
                 : 'desktop-tree-workspace--idle',
             ]"
-            @click="openWorkspace(workspace)"
+            @click="props.collapsed ? toggleCollapsedWorkspace(workspace) : openWorkspace(workspace)"
           >
             <span
               v-if="!props.collapsed"
@@ -570,38 +724,46 @@ onBeforeUnmount(() => {
           </button>
 
           <div
-            v-if="!props.collapsed && workspace.workspaceId === props.currentWorkspaceId"
-            class="desktop-tree-session-list ml-5 mt-1 pl-4"
+            v-if="isWorkspaceSessionListVisible(workspace)"
+            class="desktop-tree-session-list mt-1"
+            :class="props.collapsed ? '' : 'ml-5 pl-4'"
           >
-            <div v-if="loadingSessions" class="flex items-center gap-2 px-3 py-3 text-[12px] text-[var(--desktop-soft)]">
+            <div
+              v-if="props.collapsed ? isCollapsedWorkspaceLoading(workspace.workspaceId) : loadingSessions"
+              class="flex items-center gap-2 px-3 py-3 text-[12px] text-[var(--desktop-soft)]"
+            >
               <NSpin size="small" />
               正在加载会话
             </div>
             <div
-              v-else-if="!filteredCurrentWorkspaceSessions.length"
+              v-else-if="!getVisibleSessions(workspace).length"
               class="px-3 py-3 text-[12px] text-[var(--desktop-soft)]"
             >
               {{ normalizedTreeSearch ? '没有匹配的会话' : '暂无远程会话' }}
             </div>
             <button
-              v-for="session in filteredCurrentWorkspaceSessions"
+              v-for="session in getVisibleSessions(workspace)"
               :key="session.sessionKey"
               type="button"
-              class="desktop-tree-session group flex w-full items-center gap-2 rounded-[12px] px-3 py-2 text-left transition"
-              :class="session.localSessionId && session.localSessionId === props.currentSessionId
-                ? 'desktop-tree-session--active'
-                : 'desktop-tree-session--idle'"
+              class="desktop-tree-session group flex w-full items-center gap-2 rounded-[10px] text-left transition"
+              :class="[
+                props.collapsed ? 'px-2 py-1 text-[12px]' : 'px-3 py-2',
+                session.localSessionId && session.localSessionId === props.currentSessionId
+                  ? 'desktop-tree-session--active'
+                  : 'desktop-tree-session--idle',
+              ]"
               @click="requestSessionOpen(workspace, session)"
             >
               <span class="min-w-0 flex-1">
                 <span
-                  class="desktop-tree-session__title block truncate text-[13px] font-medium leading-6"
+                  class="desktop-tree-session__title block truncate font-medium"
+                  :class="props.collapsed ? 'text-[12px] leading-5' : 'text-[13px] leading-6'"
                   @dblclick.stop.prevent="openRenameSessionModal(workspace, session)"
                 >
                   {{ getSessionDisplayTitle(session) }}
                 </span>
               </span>
-              <span class="desktop-tree-session__meta shrink-0">
+              <span v-if="!props.collapsed" class="desktop-tree-session__meta shrink-0">
                 <span class="desktop-tree-session__time text-[12px] text-[var(--desktop-soft)]">
                   {{ formatSessionTime(session.lastMessageAt) }}
                 </span>
@@ -734,7 +896,16 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .desktop-remote-workspace-tree {
-  background: color-mix(in srgb, var(--desktop-sidebar-bg) 93%, white 7%);
+  background: var(--desktop-panel);
+}
+
+.desktop-remote-workspace-tree-header {
+  border-bottom: 1px solid var(--desktop-border);
+  background: var(--desktop-panel);
+}
+
+.desktop-remote-workspace-tree-body {
+  background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
 }
 
 .desktop-tree-toolbar-button {
@@ -759,6 +930,11 @@ onBeforeUnmount(() => {
   color: var(--desktop-text);
   font-size: 13px;
   outline: none;
+}
+
+.desktop-tree-search--compact {
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .desktop-tree-search::placeholder {

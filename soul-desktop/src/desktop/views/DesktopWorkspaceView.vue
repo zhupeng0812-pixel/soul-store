@@ -373,7 +373,7 @@ onBeforeUnmount(() => {
     <div v-else class="min-h-0 flex-1 overflow-hidden">
       <div
         v-if="isRemoteWorkspace"
-        class="flex h-full min-h-0 min-w-0 overflow-hidden"
+        class="grid h-full min-h-0 min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-1.5 overflow-hidden"
       >
         <DesktopRemoteWorkspaceTree
           :current-workspace-id="workspace.workspaceId"
