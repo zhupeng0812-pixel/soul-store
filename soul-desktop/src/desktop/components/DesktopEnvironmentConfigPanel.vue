@@ -15,6 +15,8 @@ import type {
 const props = defineProps<{
   cloudSession: DesktopCloudSession | null
   initialInstanceId?: string | null
+  embedded?: boolean
+  workspaceSummary?: DesktopRemoteWorkspaceSummary | null
 }>()
 
 const router = useRouter()
@@ -33,6 +35,7 @@ const creatingRecipeKey = ref<string | null>(null)
 let tasksPollTimer: ReturnType<typeof window.setInterval> | null = null
 
 const isLoggedIn = computed(() => Boolean(props.cloudSession?.loggedIn))
+const embeddedMode = computed(() => props.embedded === true)
 const hasSelection = computed(() => Boolean(normalizeInstanceId(selectedInstanceId.value)))
 const workspaceOptions = computed(() =>
   remoteWorkspaces.value
@@ -43,13 +46,63 @@ const workspaceOptions = computed(() =>
     })),
 )
 const selectedWorkspaceSummary = computed(() =>
-  remoteWorkspaces.value.find(
+  (
+    embeddedMode.value
+    && props.workspaceSummary
+    && normalizeInstanceId(props.workspaceSummary.workspace.remoteInstanceId) === normalizeInstanceId(selectedInstanceId.value)
+      ? props.workspaceSummary
+      : null
+  )
+  || remoteWorkspaces.value.find(
     (summary) => normalizeInstanceId(summary.workspace.remoteInstanceId) === normalizeInstanceId(selectedInstanceId.value),
   ) || null,
 )
 const runningTaskCount = computed(
   () => tasks.value.filter((task) => task.status === 'pending' || task.status === 'running').length,
 )
+const capabilityCards = computed(() => {
+  const capabilities = overview.value?.capabilities ?? []
+  return capabilities.map((capability) => ({
+    capability,
+    recipes: recipes.value.filter((recipe) => recipe.capabilityKeys.includes(capability.key)),
+  }))
+})
+const actionableCapabilityCards = computed(() =>
+  capabilityCards.value
+    .filter((card) => !isCapabilityReady(card.capability))
+    .sort((left, right) => compareCapabilityCards(left, right)),
+)
+const readyCapabilityCards = computed(() =>
+  capabilityCards.value
+    .filter((card) => isCapabilityReady(card.capability))
+    .sort((left, right) => left.capability.label.localeCompare(right.capability.label, 'zh-CN')),
+)
+const extraRecipes = computed(() => {
+  const capabilityKeys = new Set((overview.value?.capabilities ?? []).map((capability) => capability.key))
+  return recipes.value.filter((recipe) => !recipe.capabilityKeys.some((key) => capabilityKeys.has(key)))
+})
+const latestTaskByRecipeKey = computed(() => {
+  const map = new Map<string, DesktopRemoteEnvironmentTask>()
+  const orderedTasks = [...tasks.value].sort((left, right) => compareEnvironmentTasks(right, left))
+  for (const task of orderedTasks) {
+    if (!map.has(task.recipeKey)) {
+      map.set(task.recipeKey, task)
+    }
+  }
+  return map
+})
+const latestTaskByCapabilityKey = computed(() => {
+  const map = new Map<string, DesktopRemoteEnvironmentTask>()
+  const orderedTasks = [...tasks.value].sort((left, right) => compareEnvironmentTasks(right, left))
+  for (const task of orderedTasks) {
+    for (const key of task.capabilityKeys) {
+      if (!map.has(key)) {
+        map.set(key, task)
+      }
+    }
+  }
+  return map
+})
 
 function normalizeInstanceId(value: string | null | undefined) {
   return String(value || '')
@@ -112,6 +165,10 @@ function formatDateTime(value: string | null | undefined) {
   return date.toLocaleString('zh-CN')
 }
 
+function environmentTaskTimestamp(task: DesktopRemoteEnvironmentTask) {
+  return task.finishedAt || task.startedAt || task.createdAt
+}
+
 function statusTagType(status: string) {
   if (status === 'succeeded') return 'success'
   if (status === 'failed') return 'error'
@@ -124,11 +181,89 @@ function capabilityTagType(installed: boolean) {
   return installed ? 'success' : 'warning'
 }
 
+function normalizeCapabilityHealth(health: string | null | undefined) {
+  return String(health || '').trim().toLowerCase()
+}
+
+function isCapabilityReady(capability: { installed: boolean; health: string }) {
+  return capability.installed && normalizeCapabilityHealth(capability.health) === 'ready'
+}
+
+function capabilityHealthTagType(health: string | null | undefined) {
+  const normalized = normalizeCapabilityHealth(health)
+  if (normalized === 'ready') return 'success'
+  if (normalized === 'missing') return 'warning'
+  return 'default'
+}
+
+function capabilityHealthLabel(health: string | null | undefined) {
+  const normalized = normalizeCapabilityHealth(health)
+  if (!normalized || normalized === 'ready' || normalized === 'missing') return ''
+  if (normalized === 'live_probe') return '实时探测'
+  return normalized
+}
+
+function compareCapabilityCards(
+  left: { capability: { label: string; health: string; installed: boolean }; recipes: DesktopRemoteEnvironmentRecipe[] },
+  right: { capability: { label: string; health: string; installed: boolean }; recipes: DesktopRemoteEnvironmentRecipe[] },
+) {
+  const leftSupported = left.recipes.some((recipe) => recipe.supported)
+  const rightSupported = right.recipes.some((recipe) => recipe.supported)
+  if (leftSupported !== rightSupported) {
+    return leftSupported ? -1 : 1
+  }
+  const leftHealth = normalizeCapabilityHealth(left.capability.health)
+  const rightHealth = normalizeCapabilityHealth(right.capability.health)
+  if (leftHealth !== rightHealth) {
+    if (leftHealth === 'missing') return -1
+    if (rightHealth === 'missing') return 1
+  }
+  return left.capability.label.localeCompare(right.capability.label, 'zh-CN')
+}
+
+function compareEnvironmentTasks(left: DesktopRemoteEnvironmentTask, right: DesktopRemoteEnvironmentTask) {
+  const leftTime = new Date(environmentTaskTimestamp(left) || 0).getTime()
+  const rightTime = new Date(environmentTaskTimestamp(right) || 0).getTime()
+  return leftTime - rightTime
+}
+
+function latestRecipeTask(recipeKey: string) {
+  return latestTaskByRecipeKey.value.get(recipeKey) ?? null
+}
+
+function latestCapabilityTask(capabilityKey: string) {
+  return latestTaskByCapabilityKey.value.get(capabilityKey) ?? null
+}
+
+function shouldShowInstallButton(recipe: DesktopRemoteEnvironmentRecipe) {
+  if (creatingRecipeKey.value === recipe.recipeKey) return false
+  const task = latestRecipeTask(recipe.recipeKey)
+  return !task || task.status === 'failed'
+}
+
+function taskStatusLabel(task: DesktopRemoteEnvironmentTask | null) {
+  if (!task) return ''
+  if (task.status === 'pending') return '已提交'
+  if (task.status === 'running') return '运行中'
+  if (task.status === 'failed') return '失败'
+  if (task.status === 'succeeded') return '已完成'
+  return task.status
+}
+
+function taskStatusCopy(task: DesktopRemoteEnvironmentTask | null) {
+  if (!task) return ''
+  if (task.status === 'pending') return `等待执行 · ${formatDateTime(environmentTaskTimestamp(task))}`
+  if (task.status === 'running') return `正在执行 ${task.recipeLabel}`
+  if (task.status === 'failed') return `最近失败 · ${formatDateTime(environmentTaskTimestamp(task))}`
+  if (task.status === 'succeeded') return `最近完成 · ${formatDateTime(environmentTaskTimestamp(task))}`
+  return formatDateTime(environmentTaskTimestamp(task))
+}
+
 function buildLoginRedirect() {
-  const query = new URLSearchParams({ section: 'environment' })
-  const instanceId = normalizeInstanceId(selectedInstanceId.value || props.initialInstanceId)
-  if (instanceId) query.set('instanceId', instanceId)
-  return `/desktop/settings?${query.toString()}`
+  if (embeddedMode.value && props.workspaceSummary?.workspace.workspaceId) {
+    return `/desktop/workspaces/${props.workspaceSummary.workspace.workspaceId}/runtime`
+  }
+  return '/desktop/settings?section=runtime'
 }
 
 function isLegacyEnvironmentBridgeError(detail: string) {
@@ -188,6 +323,19 @@ async function load() {
     resetState()
     return
   }
+  if (embeddedMode.value) {
+    const nextInstanceId = normalizeInstanceId(props.initialInstanceId)
+    remoteWorkspaces.value = props.workspaceSummary ? [props.workspaceSummary] : []
+    selectedInstanceId.value = nextInstanceId
+    if (nextInstanceId) {
+      await loadEnvironmentData(nextInstanceId, { preserveSpinner: true })
+    } else {
+      overview.value = null
+      recipes.value = []
+      tasks.value = []
+    }
+    return
+  }
   loading.value = true
   try {
     const workspaces = await desktopApi.cloud.listRemoteWorkspaces()
@@ -227,10 +375,11 @@ async function installRecipe(recipe: DesktopRemoteEnvironmentRecipe) {
   if (!instanceId) return
   creatingRecipeKey.value = recipe.recipeKey
   try {
-    await desktopApi.cloud.createRemoteEnvironmentTask(instanceId, {
+    const createdTask = await desktopApi.cloud.createRemoteEnvironmentTask(instanceId, {
       recipeKey: recipe.recipeKey,
       triggerSource: 'settings_panel',
     })
+    tasks.value = [createdTask, ...tasks.value.filter((task) => task.id !== createdTask.id)]
     await loadEnvironmentData(instanceId, { preserveSpinner: true })
     message.success(settingsFeedback.environmentTaskCreated(recipe.label))
   } catch (error) {
@@ -297,8 +446,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="desktop-panel-strong environment-panel flex min-h-0 flex-col p-4">
-    <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+  <section
+    class="environment-panel flex min-h-0 flex-col"
+    :class="embeddedMode ? 'environment-panel--embedded' : 'desktop-panel-strong p-4'"
+  >
+    <div v-if="!embeddedMode" class="mb-3 flex flex-wrap items-start justify-between gap-3">
       <div>
         <div class="desktop-section-title">环境配置</div>
         <div class="desktop-section-copy mt-0.5">
@@ -327,7 +479,7 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else>
-      <div class="grid gap-2.5 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
+      <div v-if="!embeddedMode" class="grid gap-2.5 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
         <div>
           <div class="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-[var(--desktop-soft)]">目标实例</div>
           <NSelect
@@ -355,7 +507,7 @@ onBeforeUnmount(() => {
 
       <NEmpty v-if="!hasSelection && !loading" class="mt-10" description="先选择一个远程实例，再查看环境详情。" />
 
-      <NSpin :show="loading" class="mt-3 min-h-0 flex-1">
+      <NSpin :show="loading" :class="embeddedMode ? 'min-h-0 flex-1' : 'mt-3 min-h-0 flex-1'">
         <div v-if="overview" class="flex min-h-0 flex-col gap-3">
           <div class="grid gap-2 xl:grid-cols-4 md:grid-cols-2">
             <div class="environment-metric-card">
@@ -386,123 +538,277 @@ onBeforeUnmount(() => {
             </NAlert>
           </div>
 
-          <div class="grid gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <div class="text-sm font-semibold text-[var(--desktop-text)]">能力概览</div>
-                  <div class="mt-1 text-xs leading-6 text-[var(--desktop-soft)]">
-                    这些能力来自实例缓存和实时探测的合并结果。
-                  </div>
+          <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div class="text-sm font-semibold text-[var(--desktop-text)]">能力与安装</div>
+                <div class="mt-1 text-xs leading-6 text-[var(--desktop-soft)]">
+                  超出的能力卡片会在模块内部滚动，避免运行时面板内容被截断。
                 </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
                 <NTag size="small" :type="overview.supportsManagedInstall ? 'success' : 'warning'" :bordered="false">
                   {{ overview.supportsManagedInstall ? '可修复' : '仅诊断' }}
                 </NTag>
+                <NTag size="small" :bordered="false">{{ recipes.length }} 个动作</NTag>
               </div>
-              <div class="environment-capability-grid mt-3">
-                <article v-for="capability in overview.capabilities" :key="capability.key" class="environment-capability-card">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="text-sm font-medium text-[var(--desktop-text)]">{{ capability.label }}</div>
-                    <NTag size="small" :type="capabilityTagType(capability.installed)" :bordered="false">
-                      {{ capability.installed ? '已安装' : '缺失' }}
-                    </NTag>
-                  </div>
-                  <div class="mt-2 text-xs leading-6 text-[var(--desktop-soft)]">
-                    {{ capability.version || capability.source || '未发现版本信息' }}
-                  </div>
-                  <div class="mt-1 text-[11px] uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                    {{ capability.key }}
-                  </div>
-                </article>
-              </div>
-            </section>
+            </div>
 
-            <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <div class="text-sm font-semibold text-[var(--desktop-text)]">受控安装动作</div>
-                  <div class="mt-1 text-xs leading-6 text-[var(--desktop-soft)]">
-                    所有动作都通过 Core 在远端宿主上执行，不对 agent 暴露 root 能力。
-                  </div>
+            <div
+              v-if="actionableCapabilityCards.length || readyCapabilityCards.length || extraRecipes.length"
+              class="environment-capability-scroll mt-3 flex flex-col gap-4"
+            >
+              <div v-if="actionableCapabilityCards.length" class="environment-capability-group">
+                <div class="environment-capability-group-header">
+                  <div class="environment-capability-group-title">待处理能力</div>
+                  <NTag size="small" type="warning" :bordered="false">{{ actionableCapabilityCards.length }}</NTag>
                 </div>
-                <NTag size="small" :bordered="false">{{ recipes.length }} 个 recipe</NTag>
-              </div>
-              <div class="mt-3 flex min-h-0 flex-col gap-2">
-                <article v-for="recipe in recipes" :key="recipe.recipeKey" class="environment-recipe-card">
-                  <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <div class="text-sm font-semibold text-[var(--desktop-text)]">{{ recipe.label }}</div>
-                        <NTag size="small" :type="recipe.supported ? 'success' : 'warning'" :bordered="false">
-                          {{ recipe.supported ? '可执行' : '当前不可用' }}
-                        </NTag>
-                      </div>
-                      <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">{{ recipe.description }}</div>
-                      <div class="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--desktop-soft)]">
-                        <span v-for="key in recipe.capabilityKeys" :key="key" class="environment-chip">{{ key }}</span>
-                        <span class="environment-chip">{{ recipe.requiresRebuild ? '实例重建后可能失效' : '即时生效' }}</span>
-                      </div>
-                      <div v-if="recipe.unavailableReason" class="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900">
-                        {{ recipe.unavailableReason }}
+                <div class="environment-capability-grid environment-capability-grid--actionable">
+                  <article
+                    v-for="card in actionableCapabilityCards"
+                    :key="card.capability.key"
+                    class="environment-capability-card environment-capability-card--action"
+                  >
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0 flex-1">
+                        <div class="text-sm font-medium text-[var(--desktop-text)]">{{ card.capability.label }}</div>
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                          <NTag size="small" :type="capabilityTagType(card.capability.installed)" :bordered="false">
+                            {{ card.capability.installed ? '已安装' : '缺失' }}
+                          </NTag>
+                          <NTag
+                            v-if="capabilityHealthLabel(card.capability.health)"
+                            size="small"
+                            :type="capabilityHealthTagType(card.capability.health)"
+                            :bordered="false"
+                          >
+                            {{ capabilityHealthLabel(card.capability.health) }}
+                          </NTag>
+                        </div>
                       </div>
                     </div>
-                    <NButton
-                      size="small"
-                      type="primary"
-                      strong
-                      :disabled="!recipe.supported"
-                      :loading="creatingRecipeKey === recipe.recipeKey"
-                      @click="installRecipe(recipe)"
+                    <div class="mt-2 text-xs leading-6 text-[var(--desktop-text)]">
+                      {{ card.capability.version || card.capability.source || '未发现版本信息' }}
+                    </div>
+                    <div class="environment-capability-meta mt-1">
+                      <span class="environment-chip">{{ card.capability.key }}</span>
+                      <span v-if="card.capability.source">{{ card.capability.source }}</span>
+                    </div>
+
+                    <div v-if="card.recipes.length" class="mt-3 flex flex-col gap-2">
+                      <article v-for="recipe in card.recipes" :key="recipe.recipeKey" class="environment-inline-recipe">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                          <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <div class="text-xs font-semibold text-[var(--desktop-text)]">{{ recipe.label }}</div>
+                              <NTag size="small" :type="recipe.supported ? 'success' : 'warning'" :bordered="false">
+                                {{ recipe.supported ? '可执行' : '当前不可用' }}
+                              </NTag>
+                            </div>
+                            <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">{{ recipe.description }}</div>
+                            <div class="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--desktop-soft)]">
+                              <span
+                                v-for="key in recipe.capabilityKeys.filter((key) => key !== card.capability.key)"
+                                :key="`${recipe.recipeKey}-${key}`"
+                                class="environment-chip"
+                              >
+                                {{ key }}
+                              </span>
+                              <span v-if="recipe.requiresRestart" class="environment-chip">执行后需重启</span>
+                              <span v-if="recipe.requiresRebuild" class="environment-chip">实例重建后可能失效</span>
+                              <span v-if="!recipe.requiresRestart && !recipe.requiresRebuild" class="environment-chip">即时生效</span>
+                            </div>
+                            <div
+                              v-if="recipe.unavailableReason"
+                              class="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900"
+                            >
+                              {{ recipe.unavailableReason }}
+                            </div>
+                            <div
+                              v-if="creatingRecipeKey === recipe.recipeKey || latestRecipeTask(recipe.recipeKey)"
+                              class="environment-task-inline mt-2"
+                            >
+                              <div class="flex flex-wrap items-center gap-2">
+                                <NTag
+                                  size="small"
+                                  :type="creatingRecipeKey === recipe.recipeKey ? 'info' : statusTagType(latestRecipeTask(recipe.recipeKey)?.status || '')"
+                                  :bordered="false"
+                                >
+                                  {{ creatingRecipeKey === recipe.recipeKey ? '提交中' : taskStatusLabel(latestRecipeTask(recipe.recipeKey)) }}
+                                </NTag>
+                                <span class="text-xs text-[var(--desktop-muted)]">
+                                  {{
+                                    creatingRecipeKey === recipe.recipeKey
+                                      ? '正在创建安装任务'
+                                      : taskStatusCopy(latestRecipeTask(recipe.recipeKey))
+                                  }}
+                                </span>
+                              </div>
+                              <div
+                                v-if="latestRecipeTask(recipe.recipeKey)?.error"
+                                class="mt-2 rounded-[10px] bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900"
+                              >
+                                {{ latestRecipeTask(recipe.recipeKey)?.error }}
+                              </div>
+                              <details
+                                v-if="latestRecipeTask(recipe.recipeKey)?.status === 'failed' && latestRecipeTask(recipe.recipeKey)?.logs.length"
+                                class="mt-2 environment-task-logs"
+                              >
+                                <summary>查看日志（{{ latestRecipeTask(recipe.recipeKey)?.logs.length }} 行）</summary>
+                                <pre>{{ latestRecipeTask(recipe.recipeKey)?.logs.slice(-20).join('\n') }}</pre>
+                              </details>
+                            </div>
+                          </div>
+                          <NButton
+                            v-if="shouldShowInstallButton(recipe)"
+                            size="small"
+                            type="primary"
+                            strong
+                            :disabled="!recipe.supported"
+                            :loading="creatingRecipeKey === recipe.recipeKey"
+                            @click="installRecipe(recipe)"
+                          >
+                            安装
+                          </NButton>
+                        </div>
+                      </article>
+                    </div>
+                    <div v-else class="mt-3 text-xs leading-6 text-[var(--desktop-soft)]">
+                      当前没有可用的受控安装动作。
+                    </div>
+                  </article>
+                </div>
+              </div>
+
+              <div v-if="readyCapabilityCards.length" class="environment-capability-group">
+                <div class="environment-capability-group-header">
+                  <div class="environment-capability-group-title">已就绪能力</div>
+                  <NTag size="small" type="success" :bordered="false">{{ readyCapabilityCards.length }}</NTag>
+                </div>
+                <div class="environment-capability-grid environment-capability-grid--ready">
+                  <article
+                    v-for="card in readyCapabilityCards"
+                    :key="card.capability.key"
+                    class="environment-capability-card environment-capability-card--compact"
+                  >
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0 flex-1">
+                        <div class="text-sm font-medium text-[var(--desktop-text)]">{{ card.capability.label }}</div>
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                          <NTag size="small" type="success" :bordered="false">已就绪</NTag>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mt-2 text-xs leading-6 text-[var(--desktop-text)]">
+                      {{ card.capability.version || card.capability.source || '已安装' }}
+                    </div>
+                    <div class="environment-capability-meta mt-1">
+                      <span class="environment-chip">{{ card.capability.key }}</span>
+                      <span v-if="card.capability.source">{{ card.capability.source }}</span>
+                    </div>
+                    <div
+                      v-if="latestCapabilityTask(card.capability.key)?.status === 'succeeded'"
+                      class="environment-task-inline mt-2"
                     >
-                      安装
-                    </NButton>
-                  </div>
-                </article>
-              </div>
-            </section>
-          </div>
-
-          <section class="desktop-panel-muted flex min-h-0 flex-col px-3 py-3">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <div class="text-sm font-semibold text-[var(--desktop-text)]">安装任务</div>
-                <div class="mt-1 text-xs leading-6 text-[var(--desktop-soft)]">
-                  最近的环境变更任务会保留在这里，便于确认执行进度和失败日志。
+                      <div class="flex flex-wrap items-center gap-2">
+                        <NTag size="small" type="success" :bordered="false">最近完成</NTag>
+                        <span class="text-xs text-[var(--desktop-muted)]">
+                          {{ taskStatusCopy(latestCapabilityTask(card.capability.key)) }}
+                        </span>
+                      </div>
+                    </div>
+                  </article>
                 </div>
               </div>
-              <NTag size="small" :type="runningTaskCount ? 'info' : 'default'" :bordered="false">
-                运行中 {{ runningTaskCount }}
-              </NTag>
-            </div>
 
-            <NEmpty v-if="tasks.length === 0" class="mt-6" description="当前实例还没有环境安装任务。" />
-
-            <div v-else class="mt-3 flex flex-col gap-2">
-              <article v-for="task in tasks" :key="task.id" class="environment-task-card">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                  <div class="min-w-0 flex-1">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <div class="text-sm font-semibold text-[var(--desktop-text)]">{{ task.recipeLabel }}</div>
-                      <NTag size="small" :type="statusTagType(task.status)" :bordered="false">{{ task.status }}</NTag>
-                      <NTag v-if="task.requiresRebuild" size="small" type="warning" :bordered="false">可能需重建</NTag>
-                    </div>
-                    <div class="mt-1 flex flex-wrap gap-3 text-xs text-[var(--desktop-soft)]">
-                      <span>创建于 {{ formatDateTime(task.createdAt) }}</span>
-                      <span v-if="task.startedAt">开始于 {{ formatDateTime(task.startedAt) }}</span>
-                      <span v-if="task.finishedAt">结束于 {{ formatDateTime(task.finishedAt) }}</span>
-                    </div>
-                    <div v-if="task.error" class="mt-2 rounded-[10px] bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900">
-                      {{ task.error }}
-                    </div>
-                    <details v-if="task.logs.length" class="mt-3 environment-task-logs">
-                      <summary>查看日志（{{ task.logs.length }} 行）</summary>
-                      <pre>{{ task.logs.slice(-20).join('\n') }}</pre>
-                    </details>
-                  </div>
+              <div v-if="extraRecipes.length" class="environment-capability-group">
+                <div class="environment-capability-group-header">
+                  <div class="environment-capability-group-title">组合动作</div>
+                  <NTag size="small" :bordered="false">{{ extraRecipes.length }}</NTag>
                 </div>
-              </article>
+                <div class="environment-capability-grid environment-capability-grid--recipes">
+                  <article
+                    v-for="recipe in extraRecipes"
+                    :key="recipe.recipeKey"
+                    class="environment-capability-card environment-capability-card--action"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="text-sm font-medium text-[var(--desktop-text)]">{{ recipe.label }}</div>
+                      <NTag size="small" :type="recipe.supported ? 'success' : 'warning'" :bordered="false">
+                        {{ recipe.supported ? '可执行' : '当前不可用' }}
+                      </NTag>
+                    </div>
+                    <div class="mt-2 text-xs leading-6 text-[var(--desktop-muted)]">{{ recipe.description }}</div>
+                    <div class="mt-2 flex flex-wrap gap-2 text-[11px] text-[var(--desktop-soft)]">
+                      <span v-for="key in recipe.capabilityKeys" :key="`${recipe.recipeKey}-${key}`" class="environment-chip">{{ key }}</span>
+                      <span v-if="recipe.requiresRestart" class="environment-chip">执行后需重启</span>
+                      <span v-if="recipe.requiresRebuild" class="environment-chip">实例重建后可能失效</span>
+                      <span v-if="!recipe.requiresRestart && !recipe.requiresRebuild" class="environment-chip">即时生效</span>
+                    </div>
+                    <div
+                      v-if="recipe.unavailableReason"
+                      class="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900"
+                    >
+                      {{ recipe.unavailableReason }}
+                    </div>
+                    <div
+                      v-if="creatingRecipeKey === recipe.recipeKey || latestRecipeTask(recipe.recipeKey)"
+                      class="environment-task-inline mt-2"
+                    >
+                      <div class="flex flex-wrap items-center gap-2">
+                        <NTag
+                          size="small"
+                          :type="creatingRecipeKey === recipe.recipeKey ? 'info' : statusTagType(latestRecipeTask(recipe.recipeKey)?.status || '')"
+                          :bordered="false"
+                        >
+                          {{ creatingRecipeKey === recipe.recipeKey ? '提交中' : taskStatusLabel(latestRecipeTask(recipe.recipeKey)) }}
+                        </NTag>
+                        <span class="text-xs text-[var(--desktop-muted)]">
+                          {{
+                            creatingRecipeKey === recipe.recipeKey
+                              ? '正在创建安装任务'
+                              : taskStatusCopy(latestRecipeTask(recipe.recipeKey))
+                          }}
+                        </span>
+                      </div>
+                      <div
+                        v-if="latestRecipeTask(recipe.recipeKey)?.error"
+                        class="mt-2 rounded-[10px] bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900"
+                      >
+                        {{ latestRecipeTask(recipe.recipeKey)?.error }}
+                      </div>
+                      <details
+                        v-if="latestRecipeTask(recipe.recipeKey)?.status === 'failed' && latestRecipeTask(recipe.recipeKey)?.logs.length"
+                        class="mt-2 environment-task-logs"
+                      >
+                        <summary>查看日志（{{ latestRecipeTask(recipe.recipeKey)?.logs.length }} 行）</summary>
+                        <pre>{{ latestRecipeTask(recipe.recipeKey)?.logs.slice(-20).join('\n') }}</pre>
+                      </details>
+                    </div>
+                    <div v-if="shouldShowInstallButton(recipe)" class="mt-3 flex justify-end">
+                      <NButton
+                        size="small"
+                        type="primary"
+                        strong
+                        :disabled="!recipe.supported"
+                        :loading="creatingRecipeKey === recipe.recipeKey"
+                        @click="installRecipe(recipe)"
+                      >
+                        安装
+                      </NButton>
+                    </div>
+                  </article>
+                </div>
+              </div>
             </div>
+
+            <NEmpty
+              v-else
+              class="mt-6"
+              description="当前实例还没有可展示的环境能力或受控安装动作。"
+            />
           </section>
+
         </div>
       </NSpin>
     </template>
@@ -512,6 +818,29 @@ onBeforeUnmount(() => {
 <style scoped>
 .environment-panel {
   overflow: hidden;
+}
+
+.environment-panel--embedded {
+  overflow: visible;
+}
+
+.environment-panel--embedded .desktop-panel-muted {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+.environment-panel--embedded .environment-metric-card,
+.environment-panel--embedded .environment-capability-card,
+.environment-panel--embedded .environment-task-card {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 54%, white 46%);
+  box-shadow: none;
+}
+
+.environment-panel--embedded .environment-chip {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 62%, white 38%);
 }
 
 .environment-metric-card {
@@ -542,19 +871,94 @@ onBeforeUnmount(() => {
   color: var(--desktop-muted);
 }
 
+.environment-capability-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.environment-capability-scroll {
+  min-height: 0;
+  max-height: min(56vh, 560px);
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.environment-capability-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.environment-capability-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--desktop-soft) 24%, transparent 76%);
+}
+
+.environment-capability-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.environment-capability-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.environment-capability-group-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--desktop-text);
+}
+
 .environment-capability-grid {
   display: grid;
   gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.environment-capability-grid--ready {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
-.environment-capability-card,
-.environment-recipe-card,
-.environment-task-card {
+.environment-capability-grid--recipes {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.environment-capability-card {
   border: 1px solid var(--desktop-chip-border);
   border-radius: 12px;
   background: var(--desktop-panel);
   padding: 10px 12px;
+}
+
+.environment-capability-card--action {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.environment-capability-card--compact {
+  min-height: 0;
+}
+
+.environment-capability-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--desktop-soft);
+}
+
+.environment-inline-recipe {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 40%, white 60%);
+  padding: 10px;
+}
+
+.environment-task-inline {
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .environment-chip {

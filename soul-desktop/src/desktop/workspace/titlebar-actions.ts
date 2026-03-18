@@ -1,0 +1,97 @@
+import type { Router } from 'vue-router'
+
+import type { DesktopTitlebarAction } from '../titlebar'
+import type { DesktopWorkspace } from '../types'
+
+export function buildWorkspaceModeActions(
+  workspace: DesktopWorkspace | null | undefined,
+  routeName: string | null | undefined,
+  routeMode: string | null | undefined,
+  router: Router,
+): DesktopTitlebarAction[] {
+  if (!workspace) {
+    return []
+  }
+
+  const routeNameValue = String(routeName || '')
+  const routeModeValue = String(routeMode || '')
+  const basePath = `/desktop/workspaces/${workspace.workspaceId}`
+
+  return [
+    {
+      id: 'workspace-mode-chat',
+      label: '对话',
+      icon: 'layout-single',
+      placement: 'right',
+      emphasis:
+        routeNameValue === 'DesktopWorkspace' && routeModeValue !== 'split'
+          ? 'primary'
+          : 'default',
+      onClick: () => {
+        void router.push(basePath)
+      },
+    },
+    {
+      id: 'workspace-mode-split',
+      label: '协作',
+      icon: 'layout-split',
+      placement: 'right',
+      emphasis:
+        routeNameValue === 'DesktopWorkspace' && routeModeValue === 'split'
+          ? 'primary'
+          : 'default',
+      onClick: () => {
+        void router.push({
+          path: basePath,
+          query: { mode: 'split' },
+        })
+      },
+    },
+    {
+      id: 'workspace-mode-file',
+      label: '文件',
+      icon: 'layout-browser',
+      placement: 'right',
+      emphasis: routeNameValue === 'DesktopWorkspaceFiles' ? 'primary' : 'default',
+      onClick: () => {
+        void router.push(`${basePath}/files`)
+      },
+    },
+  ]
+}
+
+export function buildRemoteWorkspaceToolActions(
+  workspace: DesktopWorkspace | null | undefined,
+  routeName: string | null | undefined,
+  router: Router,
+): DesktopTitlebarAction[] {
+  if (!workspace || workspace.workspaceType !== 'remote_shell') {
+    return []
+  }
+
+  const routeNameValue = String(routeName || '')
+  const basePath = `/desktop/workspaces/${workspace.workspaceId}`
+
+  return [
+    {
+      id: 'workspace-remote-cron',
+      label: 'Cron',
+      icon: 'cron',
+      placement: 'right',
+      emphasis: routeNameValue === 'DesktopWorkspaceCron' ? 'primary' : 'default',
+      onClick: () => {
+        void router.push(`${basePath}/cron`)
+      },
+    },
+    {
+      id: 'workspace-remote-runtime',
+      label: 'Runtime',
+      icon: 'runtime',
+      placement: 'right',
+      emphasis: routeNameValue === 'DesktopWorkspaceRuntime' ? 'primary' : 'default',
+      onClick: () => {
+        void router.push(`${basePath}/runtime`)
+      },
+    },
+  ]
+}

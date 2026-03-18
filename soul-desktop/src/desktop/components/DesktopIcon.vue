@@ -74,6 +74,13 @@ const paths = computed(() => {
         'M12 7v5l3 2',
         'M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0Z',
       ]
+    case 'runtime':
+      return [
+        'M4 6h16v12H4z',
+        'M8 10h4',
+        'M8 14h8',
+        'm15 10 2 2-2 2',
+      ]
     case 'settings':
       return [
         'M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 1 0 12 8.5z',
@@ -110,6 +117,12 @@ const paths = computed(() => {
       return [
         'M9 9a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z',
         'M5 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1',
+      ]
+    case 'edit':
+      return [
+        'M4 20h4l10.5-10.5-4-4L4 16v4',
+        'm12.5 6.5 4 4',
+        'M14.5 4.5l4 4',
       ]
     case 'quote':
       return [

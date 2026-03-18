@@ -19,6 +19,10 @@ import type { DesktopFileEntry } from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import {
+  buildRemoteWorkspaceToolActions,
+  buildWorkspaceModeActions,
+} from '../workspace/titlebar-actions'
 
 type WorkbenchMode = 'chat' | 'split' | 'file'
 const SPLIT_DIVIDER_WIDTH = 8
@@ -375,7 +379,7 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
 function handleWorkspaceSessionRequest(event: Event) {
   const detail = (event as CustomEvent<DesktopWorkspaceSessionRequestDetail>).detail
   if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
-  void assistantPanelRef.value?.openSession(detail.sessionId)
+  void assistantPanelRef.value?.openSession(detail.sessionId || detail.sessionKey || null)
 }
 
 function updateSplitRatioFromClientX(clientX: number) {
@@ -416,39 +420,13 @@ function startSplitResize(event: MouseEvent) {
 useDesktopTitlebarActions(() => {
   if (!workspace.value) return []
   return [
-    {
-      id: 'workspace-mode-chat',
-      label: '对话',
-      icon: 'layout-single',
-      iconOnly: true,
-      placement: 'right',
-      emphasis: activeMode.value === 'chat' ? 'primary' : 'default',
-      onClick: () => {
-        void navigateToMode('chat')
-      },
-    },
-    {
-      id: 'workspace-mode-split',
-      label: '协作',
-      icon: 'layout-split',
-      iconOnly: true,
-      placement: 'right',
-      emphasis: activeMode.value === 'split' ? 'primary' : 'default',
-      onClick: () => {
-        void navigateToMode('split')
-      },
-    },
-    {
-      id: 'workspace-mode-file',
-      label: '文件',
-      icon: 'layout-browser',
-      iconOnly: true,
-      placement: 'right',
-      emphasis: activeMode.value === 'file' ? 'primary' : 'default',
-      onClick: () => {
-        void navigateToMode('file')
-      },
-    },
+    ...buildWorkspaceModeActions(
+      workspace.value,
+      route.name ? String(route.name) : null,
+      String(route.query.mode || ''),
+      router,
+    ),
+    ...buildRemoteWorkspaceToolActions(workspace.value, route.name ? String(route.name) : null, router),
   ]
 })
 
@@ -673,6 +651,7 @@ onBeforeUnmount(() => {
           :current-entry="context.selectedEntry.value"
           :initial-session-id="context.workspaceState.value?.lastSessionId || null"
           :initial-model-full-name="context.workspaceState.value?.preferredRemoteModel || null"
+          :show-session-picker="false"
           @open-file="openFileFromCollaborate"
           @model-changed="updateRemoteModel"
           @session-changed="context.setLastSessionId"

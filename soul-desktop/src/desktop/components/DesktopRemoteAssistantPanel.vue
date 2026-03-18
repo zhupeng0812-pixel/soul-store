@@ -66,12 +66,18 @@ import {
   toDisplayRemoteWorkspacePath,
 } from '../utils/remote-files.mjs'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   workspace: DesktopWorkspace
   currentEntry?: DesktopFileEntry | null
   initialSessionId?: string | null
   initialModelFullName?: string | null
-}>()
+  showSessionPicker?: boolean
+}>(), {
+  currentEntry: null,
+  initialSessionId: null,
+  initialModelFullName: null,
+  showSessionPicker: true,
+})
 
 interface MentionSuggestionOption {
   key: string
@@ -160,6 +166,30 @@ interface RemoteTraceSnapshot {
 type AttachmentPreviewKind = 'image' | 'pdf'
 type ChatExportFormat = 'markdown' | 'json'
 type RemoteCloudEvent = Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0]>[0]
+type RemoteSessionSummary = {
+  sessionKey: string
+  title: string | null
+  messageCount: number
+  lastMessageAt: string | null
+  firstMessage: string | null
+  totalTokens: number
+}
+
+interface RemoteAssistantWorkspaceCache {
+  remoteSessions: RemoteSessionSummary[]
+  remoteInstanceModels: DesktopRemoteInstanceModelBinding[]
+  localSessions: DesktopSession[]
+  currentModelFullName: string | null
+  currentSessionKey: string
+  loadedMessageSessionKey: string
+  messagesBySessionKey: Map<string, DesktopMessage[]>
+}
+
+const remoteAssistantWorkspaceCache = new Map<string, RemoteAssistantWorkspaceCache>()
+
+function clonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
 
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
@@ -174,14 +204,7 @@ const marked = new Marked()
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
-const remoteSessions = ref<Array<{
-  sessionKey: string
-  title: string | null
-  messageCount: number
-  lastMessageAt: string | null
-  firstMessage: string | null
-  totalTokens: number
-}>>([])
+const remoteSessions = ref<RemoteSessionSummary[]>([])
 const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const currentSessionKey = ref('')
@@ -589,6 +612,125 @@ function toCachedRemoteSession(session: DesktopSession) {
   }
 }
 
+function readWorkspaceCache(workspaceId = props.workspace.workspaceId) {
+  const cached = remoteAssistantWorkspaceCache.get(workspaceId)
+  if (!cached) return null
+  return {
+    remoteSessions: clonePlain(cached.remoteSessions),
+    remoteInstanceModels: clonePlain(cached.remoteInstanceModels),
+    localSessions: clonePlain(cached.localSessions),
+    currentModelFullName: cached.currentModelFullName,
+    currentSessionKey: cached.currentSessionKey,
+    loadedMessageSessionKey: cached.loadedMessageSessionKey,
+    messagesBySessionKey: new Map(
+      Array.from(cached.messagesBySessionKey.entries(), ([sessionKey, messages]) => [
+        sessionKey,
+        clonePlain(messages),
+      ]),
+    ),
+  } satisfies RemoteAssistantWorkspaceCache
+}
+
+function writeWorkspaceCacheSnapshot(options: {
+  workspaceId?: string
+  currentSessionKey?: string
+  loadedMessageSessionKey?: string
+} = {}) {
+  const workspaceId = options.workspaceId || props.workspace.workspaceId
+  if (!workspaceId) return
+  const cached = remoteAssistantWorkspaceCache.get(workspaceId) || {
+    remoteSessions: [],
+    remoteInstanceModels: [],
+    localSessions: [],
+    currentModelFullName: null,
+    currentSessionKey: '',
+    loadedMessageSessionKey: '',
+    messagesBySessionKey: new Map<string, DesktopMessage[]>(),
+  }
+  cached.remoteSessions = clonePlain(remoteSessions.value)
+  cached.remoteInstanceModels = clonePlain(remoteInstanceModels.value)
+  cached.localSessions = clonePlain(localSessions.value)
+  cached.currentModelFullName = currentModelFullName.value
+  cached.currentSessionKey = options.currentSessionKey ?? currentSessionKey.value
+  cached.loadedMessageSessionKey = options.loadedMessageSessionKey ?? loadedMessageSessionKey.value
+  const messageSessionKey = options.loadedMessageSessionKey ?? loadedMessageSessionKey.value
+  if (messageSessionKey) {
+    cached.messagesBySessionKey.set(messageSessionKey, clonePlain(chatMessages.value))
+  }
+  remoteAssistantWorkspaceCache.set(workspaceId, cached)
+}
+
+function restoreMessagesFromWorkspaceCache(sessionKey: string) {
+  const cached = readWorkspaceCache()
+  if (!cached) return false
+  const messages = cached.messagesBySessionKey.get(sessionKey)
+  if (!messages) return false
+  clearRemoteTraceState()
+  chatMessages.value = messages
+  loadedMessageSessionKey.value = sessionKey
+  hasMoreMessages.value = messages.length >= PAGE_SIZE
+  syncSelectedSession()
+  scrollToBottom(true)
+  return true
+}
+
+async function hydrateMessagesFromLocalSession(sessionKey: string) {
+  const localSession = localSessions.value.find((item) => item.backendSessionKey === sessionKey) || null
+  if (!localSession) return false
+  const messages = await desktopApi.sessions.listMessages(localSession.sessionId)
+  if (currentSessionKey.value !== sessionKey) {
+    return false
+  }
+  clearRemoteTraceState()
+  chatMessages.value = messages
+  loadedMessageSessionKey.value = sessionKey
+  hasMoreMessages.value = messages.length >= PAGE_SIZE
+  syncSelectedSession()
+  writeWorkspaceCacheSnapshot()
+  scrollToBottom(true)
+  return true
+}
+
+function hydrateFromWorkspaceCache() {
+  const cached = readWorkspaceCache()
+  if (!cached) return false
+  clearFailedMessages()
+  clearShareSelection()
+  resetChatPaginationState()
+  remoteSessions.value = cached.remoteSessions
+  remoteInstanceModels.value = cached.remoteInstanceModels
+  localSessions.value = cached.localSessions
+  currentModelFullName.value = cached.currentModelFullName
+
+  const restoredKey = resolveRemoteSessionKey(props.initialSessionId || null, cached.localSessions)
+  const currentExists =
+    Boolean(cached.currentSessionKey)
+    && (
+      cached.remoteSessions.some((item) => item.sessionKey === cached.currentSessionKey)
+      || cached.localSessions.some((item) => item.backendSessionKey === cached.currentSessionKey)
+    )
+  const nextSessionKey = draftingNewSession.value
+    ? ''
+    : currentExists
+      ? cached.currentSessionKey
+      : restoredKey || cached.localSessions[0]?.backendSessionKey || cached.remoteSessions[0]?.sessionKey || ''
+
+  setCurrentSessionKeySilently(nextSessionKey)
+
+  if (nextSessionKey && cached.messagesBySessionKey.has(nextSessionKey)) {
+    chatMessages.value = cached.messagesBySessionKey.get(nextSessionKey) || []
+    loadedMessageSessionKey.value = nextSessionKey
+    hasMoreMessages.value = chatMessages.value.length >= PAGE_SIZE
+    scrollToBottom(true)
+  } else {
+    chatMessages.value = []
+    loadedMessageSessionKey.value = ''
+  }
+
+  syncSelectedSession()
+  return true
+}
+
 function setCurrentSessionKeySilently(sessionKey: string) {
   if (currentSessionKey.value === sessionKey) {
     if (sessionKey) {
@@ -639,6 +781,7 @@ async function hydrateFromLocalCache() {
   }
 
   syncSelectedSession()
+  writeWorkspaceCacheSnapshot()
 }
 
 function syncSelectedSession() {
@@ -1815,6 +1958,7 @@ async function loadRemoteSessions() {
     setCurrentSessionKeySilently(nextSessionKey)
   }
   syncSelectedSession()
+  writeWorkspaceCacheSnapshot()
 }
 
 async function loadRemoteInstanceModels() {
@@ -1848,6 +1992,7 @@ async function loadRemoteInstanceModels() {
     ) {
       currentModelFullName.value = fallbackModel
     }
+    writeWorkspaceCacheSnapshot()
   } catch (error) {
     modelPickerVisible.value = false
     remoteInstanceModels.value = []
@@ -1902,6 +2047,7 @@ async function loadRemoteMessages(options?: {
     loadedMessageSessionKey.value = sessionKey
     localSessions.value = sessions
     syncSelectedSession()
+    writeWorkspaceCacheSnapshot()
     await nextTick()
     if (viewport) {
       viewport.scrollTop = viewport.scrollHeight - previousScrollHeight + previousScrollTop
@@ -1919,6 +2065,7 @@ async function loadRemoteMessages(options?: {
   loadedMessageSessionKey.value = sessionKey
   localSessions.value = sessions
   syncSelectedSession()
+  writeWorkspaceCacheSnapshot()
   void startStream(sessionKey).catch(() => {})
   scrollToBottom(true)
 }
@@ -2090,6 +2237,7 @@ function appendOptimisticRemoteMessage(message: DesktopMessage) {
     chatMessages.value = [...chatMessages.value, message]
   }
   syncSelectedSession()
+  writeWorkspaceCacheSnapshot()
   scrollToBottom(true)
 }
 
@@ -2535,6 +2683,10 @@ function startNewSession() {
   streamStatus.value = 'idle'
   desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
   syncSelectedSession()
+  writeWorkspaceCacheSnapshot({
+    currentSessionKey: '',
+    loadedMessageSessionKey: '',
+  })
 }
 
 async function submitCurrentMessage() {
@@ -2543,23 +2695,29 @@ async function submitCurrentMessage() {
   await sendMessage()
 }
 
-async function openSession(sessionId: string | null) {
-  if (!sessionId) {
+async function openSession(sessionRef: string | null) {
+  if (!sessionRef) {
     startNewSession()
     focusComposer()
     return
   }
 
-  let nextSessionKey = resolveRemoteSessionKey(sessionId, localSessions.value)
+  let nextSessionKey =
+    resolveRemoteSessionKey(sessionRef, localSessions.value)
+    || (remoteSessions.value.some((item) => item.sessionKey === sessionRef) ? sessionRef : '')
+
+  if (!nextSessionKey) {
+    hydrateFromWorkspaceCache()
+    nextSessionKey =
+      resolveRemoteSessionKey(sessionRef, localSessions.value)
+      || (remoteSessions.value.some((item) => item.sessionKey === sessionRef) ? sessionRef : '')
+  }
 
   if (!nextSessionKey) {
     await hydrateFromLocalCache().catch(() => {})
-    nextSessionKey = resolveRemoteSessionKey(sessionId, localSessions.value)
-  }
-
-  if (!nextSessionKey && props.workspace.remoteInstanceId) {
-    await loadRemoteSessions().catch(() => {})
-    nextSessionKey = resolveRemoteSessionKey(sessionId, localSessions.value)
+    nextSessionKey =
+      resolveRemoteSessionKey(sessionRef, localSessions.value)
+      || (remoteSessions.value.some((item) => item.sessionKey === sessionRef) ? sessionRef : '')
   }
 
   if (!nextSessionKey) return
@@ -2956,7 +3114,13 @@ watch(
 
 watch(
   () => currentSessionKey.value,
-  (sessionKey) => {
+  async (sessionKey, previousSessionKey) => {
+    if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
+      writeWorkspaceCacheSnapshot({
+        currentSessionKey: previousSessionKey || '',
+        loadedMessageSessionKey: loadedMessageSessionKey.value,
+      })
+    }
     if (ignoreNextSessionWatch) {
       ignoreNextSessionWatch = false
       if (sessionKey) {
@@ -2974,6 +3138,10 @@ watch(
         liveRemoteReply.value = ''
         streamStatus.value = 'idle'
         desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+        writeWorkspaceCacheSnapshot({
+          currentSessionKey: '',
+          loadedMessageSessionKey: '',
+        })
       }
       return
     }
@@ -2996,6 +3164,10 @@ watch(
       liveRemoteReply.value = ''
       streamStatus.value = 'idle'
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+      writeWorkspaceCacheSnapshot({
+        currentSessionKey: '',
+        loadedMessageSessionKey: '',
+      })
       return
     }
     if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
@@ -3009,6 +3181,18 @@ watch(
     liveRemoteReply.value = ''
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     streamStatus.value = 'idle'
+    if (restoreMessagesFromWorkspaceCache(sessionKey)) {
+      if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
+        void startStream(sessionKey).catch(() => {})
+      }
+      return
+    }
+    if (await hydrateMessagesFromLocalSession(sessionKey).catch(() => false)) {
+      if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
+        void startStream(sessionKey).catch(() => {})
+      }
+      return
+    }
     loadRemoteMessages().catch(() => {})
   },
 )
@@ -3022,7 +3206,14 @@ watch(
 
 watch(
   () => props.workspace.workspaceId,
-  () => {
+  (_workspaceId, previousWorkspaceId) => {
+    if (previousWorkspaceId) {
+      writeWorkspaceCacheSnapshot({
+        workspaceId: previousWorkspaceId,
+        currentSessionKey: currentSessionKey.value,
+        loadedMessageSessionKey: loadedMessageSessionKey.value,
+      })
+    }
     modelPickerVisible.value = false
     draftingNewSession.value = false
     renameSessionVisible.value = false
@@ -3051,6 +3242,19 @@ watch(
     finishReplyWait()
     streamStatus.value = 'idle'
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
+    void desktopApi.cloud.getSession()
+      .then((session) => {
+        cloudSession.value = session
+      })
+      .catch(() => {
+        cloudSession.value = null
+      })
+    if (hydrateFromWorkspaceCache()) {
+      if (currentSessionKey.value && (pendingReplySessionKey.value === currentSessionKey.value || awaitingRemoteReply.value)) {
+        void startStream(currentSessionKey.value).catch(() => {})
+      }
+      return
+    }
     hydrateFromLocalCache()
       .catch(() => {})
       .finally(() => {
@@ -3065,6 +3269,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  writeWorkspaceCacheSnapshot()
   unsubscribeCloud?.()
   clearReplyTimers()
   clearRemoteTraceState()
@@ -3095,7 +3300,7 @@ defineExpose({
             {{ streamStatus }}
           </NTag>
         </div>
-        <div class="mt-1 flex items-center gap-1.5">
+        <div v-if="props.showSessionPicker" class="mt-1 flex items-center gap-1.5">
           <NTooltip trigger="hover">
             <template #trigger>
               <NButton

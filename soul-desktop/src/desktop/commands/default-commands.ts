@@ -110,8 +110,8 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
   },
   {
     id: 'app.go-workspaces',
-    title: '打开工作区列表',
-    description: '跳转到远程工作区列表',
+    title: '打开工作区',
+    description: '跳转到最近一次打开的远程工作区',
     scope: 'global',
     run: async ({ navigate }) => {
       await navigate('/desktop/workspaces')
@@ -127,7 +127,7 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
     run: async ({ navigate }) => {
       const session = await desktopApi.cloud.getSession().catch(() => null)
       if (!session?.loggedIn) {
-        await navigate({ path: '/desktop/login', query: { redirect: '/desktop/workspaces' } })
+        await navigate({ path: '/desktop/login', query: { redirect: '/desktop/workspaces?manage=1' } })
         return
       }
       try {
@@ -135,7 +135,7 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
       } catch {
         // Ignore sessionStorage failures.
       }
-      await navigate('/desktop/workspaces')
+      await navigate('/desktop/workspaces?manage=1')
       window.setTimeout(() => {
         dispatchDesktopCommandEvent(DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST, { source: 'command' })
       }, 60)
@@ -200,11 +200,11 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
   {
     id: 'app.toggle-sidebar',
     title: '切换侧边栏',
-    description: '展开或收起导航侧边栏',
+    description: '展开或收起当前工作区侧栏',
     scope: 'route',
     defaultShortcut: 'Mod+B',
-    when: ({ hideSidebar, isTextInput, toggleSidebar }) =>
-      !hideSidebar && !isTextInput && typeof toggleSidebar === 'function',
+    when: ({ hideSidebar, isTextInput, toggleSidebar, workspaceId }) =>
+      !hideSidebar && !isTextInput && Boolean(workspaceId) && typeof toggleSidebar === 'function',
     run: ({ toggleSidebar }) => {
       toggleSidebar?.()
     },

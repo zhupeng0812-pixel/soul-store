@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NEmpty,
@@ -32,6 +32,14 @@ import type {
   DesktopRemoteRuntimeSkillPlatformInstall,
   DesktopRemoteWorkspaceSummary,
 } from '../types'
+import {
+  DesktopWorkspaceContextKey,
+  type DesktopWorkspaceContextValue,
+} from '../workspace/context'
+import {
+  buildRemoteWorkspaceToolActions,
+  buildWorkspaceModeActions,
+} from '../workspace/titlebar-actions'
 
 type SkillsCenterView = 'catalog' | 'installed'
 
@@ -87,10 +95,14 @@ const runtimeSkillPollIntervalMs = 60_000
 const targetStorageKey = 'soul-desktop.skills.selected-instance-id'
 const pendingSkillsSearchStorageKey = 'soul-desktop.skills.pending-search-query'
 
+const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
 const skillsFeedback = desktopFeedbackCopy.skills
+const workspaceContext = inject<DesktopWorkspaceContextValue | null>(DesktopWorkspaceContextKey, null)
+const scopedWorkspace = computed(() => workspaceContext?.workspace.value || null)
+const workspaceMode = computed(() => route.name === 'DesktopWorkspaceSkills')
 
 const categoryLabel: Record<string, string> = {
   tool: '工具',
@@ -410,6 +422,12 @@ const workspaceOptions = computed(() =>
 const selectedWorkspaceSummary = computed(() => {
   const selected = normalizeInstanceId(selectedInstanceId.value)
   return (
+    (workspaceMode.value
+      && workspaceContext?.remoteWorkspaceSummary.value
+      && normalizeInstanceId(workspaceContext.remoteWorkspaceSummary.value.workspace.remoteInstanceId) === selected
+      ? workspaceContext.remoteWorkspaceSummary.value
+      : null)
+    ||
     remoteWorkspaces.value.find(
       (summary) => normalizeInstanceId(summary.workspace.remoteInstanceId) === selected,
     ) || null
@@ -563,22 +581,21 @@ const unifiedCurrentViewEmptyDescription = computed(() =>
 
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
 
-useDesktopTitlebarActions(() => [
-  // {
-  //   id: 'skills-focus-search',
-  //   label: '搜索',
-  //   onClick: focusSearchInput,
-  // },
-  // {
-  //   id: 'skills-refresh',
-  //   label: '刷新',
-  //   loading: loading.value || targetLoading.value,
-  //   disabled: !isLoggedIn.value,
-  //   onClick: () => {
-  //     void refreshSkills()
-  //   },
-  // },
-])
+useDesktopTitlebarActions(() =>
+  [
+    ...buildWorkspaceModeActions(
+      scopedWorkspace.value,
+      route.name ? String(route.name) : null,
+      String(route.query.mode || ''),
+      router,
+    ),
+    ...buildRemoteWorkspaceToolActions(
+      scopedWorkspace.value,
+      route.name ? String(route.name) : null,
+      router,
+    ),
+  ],
+)
 
 function resetRuntimeState() {
   remoteWorkspaces.value = []
@@ -635,10 +652,14 @@ async function load() {
       return
     }
 
-    const workspaces = await desktopApi.cloud.listRemoteWorkspaces()
+    const workspaces = workspaceMode.value
+      ? []
+      : await desktopApi.cloud.listRemoteWorkspaces()
     remoteWorkspaces.value = workspaces
 
-    const nextTargetId = resolvePreferredTargetId(workspaces)
+    const nextTargetId = workspaceMode.value
+      ? normalizeInstanceId(scopedWorkspace.value?.remoteInstanceId)
+      : resolvePreferredTargetId(workspaces)
     selectedInstanceId.value = nextTargetId
     if (nextTargetId) {
       await loadTargetSkills(nextTargetId)
@@ -697,12 +718,21 @@ function clearEnvironmentDiagnosis() {
 }
 
 function openEnvironmentSettings() {
-  const query: Record<string, string> = { section: 'environment' }
-  if (selectedInstanceId.value) {
-    query.instanceId = selectedInstanceId.value
+  if (workspaceMode.value && scopedWorkspace.value) {
+    clearEnvironmentDiagnosis()
+    void router.push(`/desktop/workspaces/${scopedWorkspace.value.workspaceId}/runtime`)
+    return
   }
   clearEnvironmentDiagnosis()
-  void router.push({ path: '/desktop/settings', query })
+  const normalizedInstanceId = normalizeInstanceId(selectedInstanceId.value)
+  const targetWorkspace = remoteWorkspaces.value.find(
+    (summary) => normalizeInstanceId(summary.workspace.remoteInstanceId) === normalizedInstanceId,
+  )?.workspace || null
+  if (targetWorkspace?.workspaceId) {
+    void router.push(`/desktop/workspaces/${targetWorkspace.workspaceId}/runtime`)
+    return
+  }
+  void router.push('/desktop/workspaces?manage=1')
 }
 
 async function ensureSkillEnvironmentReady(item: RuntimeSkillCardEntry) {
@@ -862,7 +892,9 @@ async function confirmUninstall() {
 
 watch(selectedInstanceId, async (value, oldValue) => {
   const normalized = normalizeInstanceId(value)
-  writeStoredTargetId(normalized)
+  if (!workspaceMode.value) {
+    writeStoredTargetId(normalized)
+  }
   if (!ready.value || normalized === normalizeInstanceId(oldValue)) return
   try {
     await loadTargetSkills(normalized)
@@ -875,6 +907,17 @@ watch([isLoggedIn, selectedInstanceId], () => {
   startRuntimeSkillPolling()
 })
 
+watch(
+  () => scopedWorkspace.value?.remoteInstanceId || '',
+  (value) => {
+    const normalized = normalizeInstanceId(value)
+    if (!workspaceMode.value || !normalized || normalizeInstanceId(selectedInstanceId.value) === normalized) {
+      return
+    }
+    selectedInstanceId.value = normalized
+  },
+)
+
 onMounted(() => {
   void load()
   unregisterCommands = desktopCommands.registerCommands([
@@ -884,7 +927,9 @@ onMounted(() => {
       description: '刷新远程实例技能快照',
       scope: 'route',
       defaultShortcut: 'F5',
-      when: ({ routeName }) => routeName === 'DesktopSkills' && Boolean(isLoggedIn.value),
+      when: ({ routeName }) =>
+        (routeName === 'DesktopSkills' || routeName === 'DesktopWorkspaceSkills')
+        && Boolean(isLoggedIn.value),
       run: async () => {
         await refreshSkills()
       },
@@ -894,7 +939,8 @@ onMounted(() => {
       title: '聚焦技能搜索',
       description: '聚焦技能中心搜索框',
       scope: 'route',
-      when: ({ routeName }) => routeName === 'DesktopSkills',
+      when: ({ routeName }) =>
+        routeName === 'DesktopSkills' || routeName === 'DesktopWorkspaceSkills',
       run: () => {
         focusSearchInput()
       },
@@ -981,6 +1027,7 @@ onBeforeUnmount(() => {
               </div>
 
               <NSelect
+                v-if="!workspaceMode"
                 v-model:value="selectedInstanceId"
                 class="mt-3"
                 :options="workspaceOptions"

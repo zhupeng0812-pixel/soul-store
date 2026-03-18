@@ -9,6 +9,7 @@ export interface DesktopSkillsSearchRequestDetail {
 export interface DesktopWorkspaceSessionRequestDetail {
   workspaceId: string
   sessionId: string | null
+  sessionKey?: string | null
 }
 
 export function dispatchDesktopCommandEvent<T>(eventName: string, detail: T) {

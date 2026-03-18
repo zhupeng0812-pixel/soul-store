@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
@@ -12,8 +12,10 @@ import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import { buildRemoteWorkspaceToolActions } from '../workspace/titlebar-actions'
 
 const context = useDesktopWorkspaceContext()
+const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
@@ -72,6 +74,7 @@ useDesktopTitlebarActions(() => {
         }
       },
     },
+    ...buildRemoteWorkspaceToolActions(workspace.value, route.name ? String(route.name) : null, router),
   ]
 })
 

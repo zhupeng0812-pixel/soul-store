@@ -5,7 +5,9 @@ import { NAlert, NButton, NEmpty, NSpin } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
+import DesktopRemoteWorkspaceTree from '../components/DesktopRemoteWorkspaceTree.vue'
 import { desktopFeedbackCopy } from '../copy/feedback'
+import { useDesktopLayoutChrome } from '../layout/context'
 import type {
   DesktopFileEntry,
   DesktopRemoteWorkspaceSummary,
@@ -26,6 +28,7 @@ import { rememberOpenedWorkspace } from '../workspace/use-workspace-switcher'
 const route = useRoute()
 const router = useRouter()
 const desktopCommands = useDesktopCommands()
+const layoutChrome = useDesktopLayoutChrome()
 
 const workspace = ref<DesktopWorkspace | null>(null)
 const workspaceState = ref<DesktopWorkspaceViewState | null>(null)
@@ -53,8 +56,8 @@ const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys ||
 
 function ensureCompatibleWorkspaceRoute() {
   if (
-    route.name === 'DesktopWorkspaceRuntime' &&
-    workspace.value?.workspaceType === 'remote_shell'
+    (route.name === 'DesktopWorkspaceCron' || route.name === 'DesktopWorkspaceSkills')
+    && workspace.value?.workspaceType !== 'remote_shell'
   ) {
     void router.replace(`/desktop/workspaces/${workspaceId.value}`)
   }
@@ -313,10 +316,9 @@ onMounted(() => {
       description: '打开当前工作区运行时视图',
       scope: 'workspace',
       defaultShortcut: 'Mod+4',
-      when: ({ workspaceId: activeWorkspaceId }) =>
-        Boolean(activeWorkspaceId) && workspace.value?.workspaceType !== 'remote_shell',
+      when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
       run: async () => {
-        if (!workspaceId.value || workspace.value?.workspaceType === 'remote_shell') return
+        if (!workspaceId.value) return
         await router.push(`/desktop/workspaces/${workspaceId.value}/runtime`)
       },
     },
@@ -369,7 +371,22 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="min-h-0 flex-1 overflow-hidden">
-      <router-view />
+      <div
+        v-if="isRemoteWorkspace"
+        class="flex h-full min-h-0 min-w-0 overflow-hidden"
+      >
+        <DesktopRemoteWorkspaceTree
+          :current-workspace-id="workspace.workspaceId"
+          :current-session-id="workspaceState?.lastSessionId || null"
+          :collapsed="layoutChrome.sidebarCollapsed.value"
+          @toggle-collapse="layoutChrome.toggleSidebar"
+        />
+        <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <router-view />
+        </div>
+      </div>
+
+      <router-view v-else />
     </div>
   </div>
 

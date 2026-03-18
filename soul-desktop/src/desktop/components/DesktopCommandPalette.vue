@@ -69,7 +69,7 @@ const routeItems = computed<PaletteItem[]>(() => [
     key: 'route-workspaces',
     kind: 'route',
     title: '工作区',
-    subtitle: '远程工作区、申请与实例列表',
+    subtitle: '进入最近一次打开的远程工作区',
     badge: '页面',
     action: async () => {
       await router.push('/desktop/workspaces')
@@ -159,8 +159,8 @@ const searchItems = computed<PaletteItem[]>(() => {
     {
       key: 'search-workspaces',
       kind: 'search',
-      title: normalizedQuery ? `打开工作区列表：${normalizedQuery}` : '打开工作区列表',
-      subtitle: '工作区全文搜索尚未接入，本阶段先提供导航入口',
+      title: normalizedQuery ? `打开工作区：${normalizedQuery}` : '打开工作区',
+      subtitle: '当前默认进入最近一次打开的远程工作区',
       badge: '导航',
       action: async () => {
         await router.push('/desktop/workspaces')

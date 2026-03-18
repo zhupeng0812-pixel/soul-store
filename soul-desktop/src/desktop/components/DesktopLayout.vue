@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NTooltip, useMessage } from 'naive-ui'
+import { NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
+import { DesktopLayoutChromeContextKey } from '../layout/context'
 import {
   DesktopTitlebarContextKey,
   type DesktopTitlebarAction,
 } from '../titlebar'
+import type { DesktopIconName } from './desktop-icon-names'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import DesktopIcon from './DesktopIcon.vue'
-import DesktopSidebar from './DesktopSidebar.vue'
+import DesktopTopNav from './DesktopTopNav.vue'
 
 const route = useRoute()
 const desktopCommands = useDesktopCommands()
@@ -28,12 +30,24 @@ const feedbackFormUrl = normalizeSafeExternalUrl(
 )
 
 const isMac = (window as any).desktop?.env?.platform === 'darwin'
-const titlebarActionsPlacement = computed(() =>
-  titlebarActions.value.some((action) => action.placement === 'right') ? 'right' : 'center',
+const centerTitlebarActions = computed(() =>
+  titlebarActions.value.filter((action) => action.placement !== 'right'),
 )
-const titlebarActionsIconOnly = computed(() =>
-  titlebarActions.value.length > 0 && titlebarActions.value.every((action) => action.iconOnly && action.icon),
+const rightTitlebarActions = computed(() =>
+  titlebarActions.value.filter((action) => action.placement === 'right'),
 )
+
+const fallbackActionIcons: Record<string, DesktopIconName> = {
+  'cloud-login': 'cloud',
+  'rename-workspace': 'edit',
+  'refresh-runtime': 'refresh',
+  'remove-workspace': 'trash',
+  'edit-runtime-config': 'settings',
+  'restart-runtime': 'refresh',
+  'delete-remote-runtime': 'trash',
+  'upgrade-shell': 'handoff',
+  'clone-workspace': 'copy',
+}
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
@@ -84,10 +98,19 @@ function clearTitlebarActions() {
   titlebarActions.value = []
 }
 
+function resolveActionIcon(action: DesktopTitlebarAction) {
+  return action.icon || fallbackActionIcons[action.id] || null
+}
+
 provide(DesktopTitlebarContextKey, {
   actions: titlebarActions,
   setActions: setTitlebarActions,
   clearActions: clearTitlebarActions,
+})
+
+provide(DesktopLayoutChromeContextKey, {
+  sidebarCollapsed,
+  toggleSidebar,
 })
 
 onMounted(() => {
@@ -120,178 +143,182 @@ watch(sidebarCollapsed, (value) => {
         style="-webkit-app-region: no-drag"
       />
 
-      <div class="desktop-titlebar-brand flex min-w-0 max-w-[320px] flex-[0_1_320px] items-center gap-2">
+      <div
+        class="desktop-titlebar-leading flex min-w-0 flex-[0_0_auto] items-center gap-2"
+        style="-webkit-app-region: no-drag"
+      >
         <span class="desktop-titlebar-badge">
           Soul
         </span>
+        <DesktopTopNav v-if="!hideSidebar" />
+      </div>
+
+      <div
+        class="desktop-titlebar-actions-shell mx-1 flex min-w-0 flex-1 items-center justify-center"
+        style="-webkit-app-region: drag"
+      >
         <div
-          class="desktop-titlebar-tools flex shrink-0 items-center gap-2"
-          style="-webkit-app-region: no-drag"
+          v-if="centerTitlebarActions.length"
+          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 items-center gap-2 overflow-x-auto"
         >
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                size="small"
-                quaternary
-                circle
-                aria-label="命令面板"
-                @click="openCommandPalette"
-              >
-                <template #icon>
-                  <DesktopIcon name="command" :size="20" />
-                </template>
-              </NButton>
-            </template>
-            命令面板
-          </NTooltip>
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                size="small"
-                quaternary
-                circle
-                aria-label="快速打开"
-                @click="openQuickOpen"
-              >
-                <template #icon>
-                  <DesktopIcon name="quick-open" :size="20" />
-                </template>
-              </NButton>
-            </template>
-            快速打开
-          </NTooltip>
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                size="small"
-                quaternary
-                circle
-                aria-label="快捷键"
-                @click="openShortcutHelp"
-              >
-                <template #icon>
-                  <DesktopIcon name="keyboard" :size="20" />
-                </template>
-              </NButton>
-            </template>
-            快捷键
-          </NTooltip>
+          <template v-for="action in centerTitlebarActions" :key="action.id">
+            <button
+              type="button"
+              class="desktop-titlebar-stack-button"
+              :class="[
+                action.emphasis === 'primary'
+                  ? 'desktop-titlebar-stack-button--primary'
+                  : action.emphasis === 'danger'
+                    ? 'desktop-titlebar-stack-button--danger'
+                    : 'desktop-titlebar-stack-button--default',
+                action.loading ? 'desktop-titlebar-stack-button--loading' : '',
+              ]"
+              :aria-label="action.label"
+              :disabled="action.disabled || action.loading"
+              style="-webkit-app-region: no-drag"
+              @click="action.onClick"
+            >
+              <span class="desktop-titlebar-stack-button__icon-shell">
+                <span
+                  v-if="action.loading"
+                  class="desktop-titlebar-stack-spinner"
+                  aria-hidden="true"
+                />
+                <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="18" />
+              </span>
+              <span class="desktop-titlebar-stack-button__label">{{ action.label }}</span>
+            </button>
+          </template>
         </div>
       </div>
 
       <div
-        class="desktop-titlebar-actions-shell mx-1 flex min-w-0 flex-1 items-center"
-        :class="titlebarActionsPlacement === 'right' ? 'justify-end' : 'justify-center'"
-        style="-webkit-app-region: drag"
+        class="desktop-titlebar-right-shell flex shrink-0 items-center gap-2"
+        style="-webkit-app-region: no-drag"
       >
         <div
-          v-if="titlebarActions.length"
-          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[860px] min-w-0 items-center gap-1.5 overflow-x-auto"
-          :class="[
-            titlebarActionsPlacement === 'right' ? 'flex-none justify-end' : 'flex-1 justify-center',
-            titlebarActionsIconOnly ? 'desktop-titlebar-actions--icon-only' : '',
-          ]"
+          v-if="rightTitlebarActions.length"
+          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[560px] items-center gap-2 overflow-x-auto"
         >
-          <template v-for="action in titlebarActions" :key="action.id">
-            <NTooltip v-if="action.iconOnly && action.icon" trigger="hover">
+          <template v-for="action in rightTitlebarActions" :key="action.id">
+            <button
+              type="button"
+              class="desktop-titlebar-stack-button"
+              :class="[
+                action.emphasis === 'primary'
+                  ? 'desktop-titlebar-stack-button--primary'
+                  : action.emphasis === 'danger'
+                    ? 'desktop-titlebar-stack-button--danger'
+                    : 'desktop-titlebar-stack-button--default',
+                action.loading ? 'desktop-titlebar-stack-button--loading' : '',
+              ]"
+              :aria-label="action.label"
+              :disabled="action.disabled || action.loading"
+              @click="action.onClick"
+            >
+              <span class="desktop-titlebar-stack-button__icon-shell">
+                <span
+                  v-if="action.loading"
+                  class="desktop-titlebar-stack-spinner"
+                  aria-hidden="true"
+                />
+                <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="18" />
+              </span>
+              <span class="desktop-titlebar-stack-button__label">{{ action.label }}</span>
+            </button>
+          </template>
+        </div>
+
+        <div class="desktop-titlebar-tools flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
+            aria-label="命令面板"
+            @click="openCommandPalette"
+          >
+            <span class="desktop-titlebar-stack-button__icon-shell">
+              <DesktopIcon name="command" :size="18" />
+            </span>
+            <span class="desktop-titlebar-stack-button__label">命令面板</span>
+          </button>
+          <button
+            type="button"
+            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
+            aria-label="快速打开"
+            @click="openQuickOpen"
+          >
+            <span class="desktop-titlebar-stack-button__icon-shell">
+              <DesktopIcon name="quick-open" :size="18" />
+            </span>
+            <span class="desktop-titlebar-stack-button__label">快速打开</span>
+          </button>
+          <button
+            type="button"
+            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
+            aria-label="快捷键"
+            @click="openShortcutHelp"
+          >
+            <span class="desktop-titlebar-stack-button__icon-shell">
+              <DesktopIcon name="keyboard" :size="18" />
+            </span>
+            <span class="desktop-titlebar-stack-button__label">快捷键</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
+          aria-label="建议反馈"
+          @click="openFeedbackForm"
+        >
+          <span class="desktop-titlebar-stack-button__icon-shell">
+            <DesktopIcon name="feedback" :size="18" />
+          </span>
+          <span class="desktop-titlebar-stack-button__label">反馈</span>
+        </button>
+
+        <div class="flex shrink-0 items-center gap-1">
+          <template v-if="!isMac">
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <button type="button" class="wc-btn ml-2" aria-label="Minimize" @click="minimizeWindow">
+                  <DesktopIcon name="minus" :size="20" />
+                </button>
+              </template>
+              Minimize
+            </NTooltip>
+            <NTooltip trigger="hover">
               <template #trigger>
                 <button
                   type="button"
-                  class="wc-btn wc-btn-feedback desktop-titlebar-icon-action"
-                  :aria-label="action.label"
-                  :aria-pressed="action.emphasis === 'primary'"
-                  :disabled="action.disabled"
-                  style="-webkit-app-region: no-drag"
-                  @click="action.onClick"
+                  class="wc-btn ml-2"
+                  aria-label="Maximize or Restore"
+                  @click="toggleMaximizeWindow"
                 >
-                  <DesktopIcon :name="action.icon" :size="20" />
+                  <DesktopIcon name="maximize" :size="20" />
                 </button>
               </template>
-              {{ action.label }}
+              Maximize or Restore
             </NTooltip>
-            <NButton
-              v-else
-              size="small"
-              :type="action.emphasis === 'primary' ? 'primary' : action.emphasis === 'danger' ? 'error' : undefined"
-              :tertiary="action.emphasis !== 'primary'"
-              :strong="action.emphasis === 'primary'"
-              :loading="action.loading"
-              :disabled="action.disabled"
-              style="-webkit-app-region: no-drag"
-              @click="action.onClick"
-            >
-              <template v-if="action.icon" #icon>
-                <DesktopIcon :name="action.icon" :size="20" />
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <button
+                  type="button"
+                  class="wc-btn wc-btn-close ml-2"
+                  aria-label="Close"
+                  @click="closeWindow"
+                >
+                  <DesktopIcon name="close" :size="20" />
+                </button>
               </template>
-              {{ action.label }}
-            </NButton>
+              Close
+            </NTooltip>
           </template>
         </div>
-      </div>
-      <NTooltip trigger="hover">
-          <template #trigger>
-            <button
-              type="button"
-              class="wc-btn wc-btn-feedback"
-              style="app-region:no-drag"
-              aria-label="建议反馈"
-              @click="openFeedbackForm"
-            >
-              <DesktopIcon name="feedback" :size="20" />
-            </button>
-          </template>
-          建议反馈
-        </NTooltip>
-      <div
-        class="flex shrink-0 items-center gap-1 "
-        style="-webkit-app-region: no-drag"
-      >
-        
-        <template v-if="!isMac">
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <button type="button" class="wc-btn ml-2" aria-label="Minimize" @click="minimizeWindow">
-              <DesktopIcon name="minus" :size="20" />
-            </button>
-          </template>
-          Minimize
-        </NTooltip>
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <button
-              type="button"
-              class="wc-btn  ml-2"
-              aria-label="Maximize or Restore"
-              @click="toggleMaximizeWindow"
-            >
-              <DesktopIcon name="maximize" :size="20" />
-            </button>
-          </template>
-          Maximize or Restore
-        </NTooltip>
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <button
-              type="button"
-              class="wc-btn wc-btn-close  ml-2"
-              aria-label="Close"
-              @click="closeWindow"
-            >
-              <DesktopIcon name="close" :size="20" />
-            </button>
-          </template>
-          Close
-        </NTooltip>
-        </template>
       </div>
     </div>
 
     <div class="desktop-shell-body flex min-h-0 flex-1 overflow-hidden">
-      <DesktopSidebar
-        v-if="!hideSidebar"
-        :collapsed="sidebarCollapsed"
-        @toggle="toggleSidebar"
-      />
       <main
         class="desktop-shell-main flex min-h-0 min-w-0 flex-1 flex-col"
         :class="[
@@ -335,30 +362,15 @@ watch(sidebarCollapsed, (value) => {
   text-transform: uppercase;
 }
 
-.desktop-titlebar-actions {
-  border: 1px solid var(--desktop-border);
-  border-radius: 10px;
-  padding: 4px;
-  background: var(--desktop-panel);
+.desktop-titlebar-leading {
+  max-width: min(520px, 46vw);
 }
 
-.desktop-titlebar-actions--icon-only {
-  border: 0;
+.desktop-titlebar-actions {
+  border: none;
   border-radius: 0;
   padding: 0;
   background: transparent;
-}
-
-.desktop-titlebar-actions :deep(.n-button) {
-  --n-height: 28px;
-  --n-border-radius: 8px;
-  box-shadow: none;
-}
-
-.desktop-titlebar-tools :deep(.n-button) {
-  --n-height: 28px;
-  --n-border-radius: 8px;
-  box-shadow: none;
 }
 
 .desktop-shell-main {
@@ -366,7 +378,82 @@ watch(sidebarCollapsed, (value) => {
   isolation: isolate;
 }
 
+.desktop-titlebar-right-shell {
+  min-width: 0;
+}
 
+.desktop-titlebar-stack-button {
+  display: inline-flex;
+  min-width: 58px;
+  min-height: 50px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--desktop-muted);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.desktop-titlebar-stack-button:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--desktop-text);
+}
+
+.desktop-titlebar-stack-button:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+
+.desktop-titlebar-stack-button--primary {
+  border-color: transparent;
+  background: transparent;
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-titlebar-stack-button--primary:hover {
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-titlebar-stack-button--danger {
+  color: #b42318;
+}
+
+.desktop-titlebar-stack-button__icon-shell {
+  display: inline-flex;
+  min-height: 18px;
+  align-items: center;
+  justify-content: center;
+}
+
+.desktop-titlebar-stack-button__label {
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.desktop-titlebar-stack-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 999px;
+  animation: desktop-titlebar-spin 0.72s linear infinite;
+}
+
+@keyframes desktop-titlebar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 .desktop-shell-stage {
   position: relative;
@@ -388,24 +475,6 @@ watch(sidebarCollapsed, (value) => {
     border-color 0.15s ease,
     color 0.15s ease,
     opacity 0.15s ease;
-}
-
-.wc-btn-feedback {
-  border-color: transparent;
-  opacity: 0.74;
-}
-
-.wc-btn-feedback:hover {
-  opacity: 1;
-}
-
-.desktop-titlebar-icon-action[aria-pressed='true'] {
-  opacity: 0.9;
-}
-
-.desktop-titlebar-icon-action:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
 }
 
 .wc-btn:hover {

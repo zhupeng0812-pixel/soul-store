@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NForm,
@@ -8,6 +8,7 @@ import {
   NInput,
   NModal,
   NSelect,
+  NSpin,
   NTag,
   useMessage,
 } from 'naive-ui'
@@ -15,14 +16,22 @@ import {
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import DesktopEnvironmentConfigPanel from '../components/DesktopEnvironmentConfigPanel.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
+import type { DesktopCloudSession } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import {
+  buildRemoteWorkspaceToolActions,
+  buildWorkspaceModeActions,
+} from '../workspace/titlebar-actions'
 
 const context = useDesktopWorkspaceContext()
+const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
+const cloudSession = ref<DesktopCloudSession | null>(null)
 
 const workspace = computed(() => context.workspace.value)
 const remoteSummary = computed(() => context.remoteWorkspaceSummary.value)
@@ -43,32 +52,12 @@ const bridgeStatusType = computed(() => {
   if (!isRemoteWorkspace.value) return 'success'
   return remoteSummary.value?.bridgeConnected ? 'success' : 'warning'
 })
-const runtimeItems = computed(() => {
-  if (!workspace.value) return []
-  if (isRemoteWorkspace.value) {
-    return [
-      { label: '实例 ID', value: workspace.value.remoteInstanceId || '未绑定' },
-      { label: '服务地址', value: workspace.value.serverOrigin || '未记录' },
-      { label: '部署状态', value: remoteSummary.value?.deployStatus || '未知' },
-      { label: '最近更新', value: new Date(remoteSummary.value?.updatedAt || workspace.value.updatedAt).toLocaleString() },
-    ]
-  }
-  return [
-    { label: '工作目录', value: workspace.value.localRootPath || '未绑定' },
-    { label: 'Shell 名称', value: workspace.value.shellName || '未注册' },
-    { label: '记忆策略', value: workspace.value.memoryPolicy || '未设置' },
-    { label: '最近更新', value: new Date(workspace.value.updatedAt).toLocaleString() },
-  ]
-})
 
-const renameWorkspaceVisible = ref(false)
-const workspaceDeleteVisible = ref(false)
 const deleteRemoteWorkspaceVisible = ref(false)
 const upgradeShellVisible = ref(false)
 const cloneWorkspaceVisible = ref(false)
 const editRemoteWorkspaceVisible = ref(false)
 
-const workspaceName = ref('')
 const upgradeShellForm = ref({
   shellName: '',
   shellDescription: '',
@@ -83,94 +72,25 @@ let unregisterCommands: (() => void) | null = null
 useDesktopTitlebarActions(() => {
   if (!workspace.value) return []
 
-  const actions = [
-    {
-      id: 'rename-workspace',
-      label: '重命名',
-      onClick: openRenameWorkspaceModal,
-    },
-    {
-      id: 'refresh-runtime',
-      label: '刷新状态',
-      loading: context.refreshingRemote.value,
-      onClick: () => refreshRuntimeStatus(),
-    },
-    {
-      id: 'remove-workspace',
-      label: '从列表移除',
-      onClick: () => {
-        workspaceDeleteVisible.value = true
-      },
-    },
-  ]
-
   if (isRemoteWorkspace.value) {
     return [
-      ...actions,
-      {
-        id: 'edit-runtime-config',
-        label: '修改配置',
-        onClick: () => {
-          editRemoteWorkspaceVisible.value = true
-        },
-      },
-      {
-        id: 'restart-runtime',
-        label: '重启实例',
-        loading: context.restartingRemoteWorkspace.value,
-        onClick: () => restartRemoteWorkspace(),
-      },
-      {
-        id: 'delete-remote-runtime',
-        label: '删除实例',
-        emphasis: 'danger' as const,
-        loading: context.deletingRemoteWorkspace.value,
-        onClick: () => {
-          deleteRemoteWorkspaceVisible.value = true
-        },
-      },
+      ...buildWorkspaceModeActions(
+        workspace.value,
+        route.name ? String(route.name) : null,
+        String(route.query.mode || ''),
+        router,
+      ),
+      ...buildRemoteWorkspaceToolActions(workspace.value, route.name ? String(route.name) : null, router),
     ]
   }
 
-  if (workspace.value.workspaceType === 'local_temp') {
-    return [
-      ...actions,
-      {
-        id: 'upgrade-shell',
-        label: '注册 Shell',
-        onClick: openUpgradeShellModal,
-      },
-    ]
-  }
-
-  if (workspace.value.workspaceType === 'local_shell') {
-    return [
-      ...actions,
-      {
-        id: 'clone-workspace',
-        label: '克隆工作区',
-        onClick: openCloneWorkspaceModal,
-      },
-    ]
-  }
-
-  return actions
+  return buildWorkspaceModeActions(
+    workspace.value,
+    route.name ? String(route.name) : null,
+    String(route.query.mode || ''),
+    router,
+  )
 })
-
-function openRenameWorkspaceModal() {
-  if (!workspace.value) return
-  workspaceName.value = workspace.value.name
-  renameWorkspaceVisible.value = true
-}
-
-async function submitRenameWorkspace() {
-  if (!workspace.value || !workspaceName.value.trim()) return
-  context.workspace.value = await desktopApi.workspaces.update(workspace.value.workspaceId, {
-    name: workspaceName.value.trim(),
-  })
-  renameWorkspaceVisible.value = false
-  message.success('工作区名称已更新')
-}
 
 function openUpgradeShellModal() {
   if (!workspace.value) return
@@ -237,14 +157,6 @@ async function refreshRuntimeStatus() {
   await context.reloadWorkspace()
 }
 
-async function removeWorkspace() {
-  if (!workspace.value) return
-  await desktopApi.workspaces.delete(workspace.value.workspaceId)
-  workspaceDeleteVisible.value = false
-  message.success('工作区已移除')
-  router.push('/desktop/workspaces')
-}
-
 async function deleteRemoteWorkspace() {
   if (!workspace.value?.remoteInstanceId) return
   context.deletingRemoteWorkspace.value = true
@@ -286,6 +198,11 @@ function handleRemoteWorkspaceRefreshed(summary: Parameters<typeof context.apply
 }
 
 onMounted(() => {
+  desktopApi.cloud.getSession().then((session) => {
+    cloudSession.value = session
+  }).catch(() => {
+    cloudSession.value = null
+  })
   unregisterCommands = desktopCommands.registerCommands([
     {
       id: 'workspace.refresh-runtime-view',
@@ -297,26 +214,6 @@ onMounted(() => {
         routeName === 'DesktopWorkspaceRuntime' && !isTextInput && Boolean(workspace.value),
       run: async () => {
         await refreshRuntimeStatus()
-      },
-    },
-    {
-      id: 'workspace.rename-workspace',
-      title: '重命名工作区',
-      description: '修改当前工作区名称',
-      scope: 'workspace',
-      when: ({ routeName }) => routeName === 'DesktopWorkspaceRuntime' && Boolean(workspace.value),
-      run: () => {
-        openRenameWorkspaceModal()
-      },
-    },
-    {
-      id: 'workspace.remove-workspace',
-      title: '移除工作区',
-      description: '从桌面端移除当前工作区索引',
-      scope: 'workspace',
-      when: ({ routeName }) => routeName === 'DesktopWorkspaceRuntime' && Boolean(workspace.value),
-      run: () => {
-        workspaceDeleteVisible.value = true
       },
     },
     {
@@ -384,88 +281,72 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="workspace" class="flex h-full min-h-0 flex-col gap-2 overflow-auto pr-1">
-    <div class="grid gap-2 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
-      <section class="desktop-panel-strong p-4">
-        <div class="desktop-kicker">Runtime Overview</div>
-        <div class="mt-3 flex flex-wrap items-center gap-2">
-          <div class="text-lg font-semibold tracking-[-0.03em] text-slate-900">{{ runtimeTypeLabel }}</div>
-          <NTag size="small" :bordered="false" type="info">{{ workspaceTypeLabel }}</NTag>
-          <NTag size="small" :bordered="false" :type="bridgeStatusType">{{ bridgeStatusLabel }}</NTag>
-        </div>
-        <div class="mt-4 grid gap-3 text-sm leading-6 text-[var(--desktop-muted)]">
-          <div v-for="item in runtimeItems" :key="item.label" class="desktop-panel-muted rounded-[18px] px-4 py-3">
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">{{ item.label }}</div>
-            <div class="mt-1 break-all text-[13px] text-[var(--desktop-text)]">{{ item.value }}</div>
+  <div v-if="workspace" class="runtime-view flex h-full min-h-0 flex-col gap-3 overflow-auto pr-1">
+    <section class="desktop-panel-strong runtime-surface p-4">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0">
+          <div class="desktop-kicker">Runtime</div>
+          <div class="mt-1.5 flex flex-wrap items-center gap-2">
+            <div class="text-[18px] font-semibold tracking-[-0.03em] text-[var(--desktop-text)]">{{ runtimeTypeLabel }}</div>
+            <NTag size="small" :bordered="false" type="info">{{ workspaceTypeLabel }}</NTag>
+            <NTag size="small" :bordered="false" :type="bridgeStatusType">{{ bridgeStatusLabel }}</NTag>
           </div>
+ 
         </div>
-      </section>
+        <div class="runtime-action-strip">
+          <NButton size="small" tertiary :loading="context.refreshingRemote.value" @click="refreshRuntimeStatus">
+            刷新状态
+          </NButton>
+          <template v-if="isRemoteWorkspace">
+            <NButton size="small" tertiary @click="editRemoteWorkspaceVisible = true">修改配置</NButton>
+            <NButton
+              size="small"
+              tertiary
+              :loading="context.restartingRemoteWorkspace.value"
+              @click="restartRemoteWorkspace"
+            >
+              重启实例
+            </NButton>
+            <NButton
+              size="small"
+              tertiary
+              :loading="context.deletingRemoteWorkspace.value"
+              @click="deleteRemoteWorkspaceVisible = true"
+            >
+              删除实例
+            </NButton>
+          </template>
+          <template v-else-if="workspace.workspaceType === 'local_temp'">
+            <NButton size="small" tertiary @click="openUpgradeShellModal">注册 Shell</NButton>
+          </template>
+          <template v-else-if="workspace.workspaceType === 'local_shell'">
+            <NButton size="small" tertiary @click="openCloneWorkspaceModal">克隆工作区</NButton>
+          </template>
+        </div>
+      </div>
+    </section>
 
-      <section class="desktop-panel-strong p-4">
-        <div class="desktop-kicker">Runtime Configuration</div>
-        <div class="mt-3 space-y-3 text-sm leading-6 text-[var(--desktop-muted)]">
-          <div class="desktop-panel-muted rounded-[18px] px-4 py-3">
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">工作区名称</div>
-            <div class="mt-1 text-[13px] text-[var(--desktop-text)]">{{ workspace.name }}</div>
-          </div>
-          <div class="desktop-panel-muted rounded-[18px] px-4 py-3">
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-              {{ isRemoteWorkspace ? '模型配置' : 'Shell 配置' }}
-            </div>
-            <div class="mt-1 text-[13px] text-[var(--desktop-text)]">
-              <template v-if="isRemoteWorkspace">
-                {{ remoteSummary?.modelName || '尚未绑定模型' }}
-              </template>
-              <template v-else>
-                {{ workspace.shellName || '尚未注册 Shell' }}
-              </template>
-            </div>
-          </div>
-          <div class="desktop-panel-muted rounded-[18px] px-4 py-3">
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-              {{ isRemoteWorkspace ? '灵魂绑定' : '描述' }}
-            </div>
-            <div class="mt-1 text-[13px] text-[var(--desktop-text)]">
-              <template v-if="isRemoteWorkspace">
-                {{ remoteSummary?.soulId || '未绑定灵魂' }}
-              </template>
-              <template v-else>
-                {{ workspace.shellDescription || '暂无描述' }}
-              </template>
-            </div>
-          </div>
+    <section v-if="isRemoteWorkspace" class="desktop-panel-strong runtime-surface p-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="text-base font-semibold tracking-[-0.02em] text-[var(--desktop-text)]">环境与受控安装</div>
+   
         </div>
-        <div class="mt-4 flex flex-wrap gap-2">
-          <div class="text-xs text-[var(--desktop-soft)]">标题栏功能区已承载当前模块的主要操作。</div>
-        </div>
-      </section>
+      </div>
 
-      <section class="desktop-panel-strong p-4 xl:col-span-2">
-        <div class="desktop-kicker">Runtime Actions</div>
-        <div class="mt-3 text-sm leading-6 text-[var(--desktop-muted)]">
-          运行时操作已移动到标题栏功能区，方便在不同模块间保持统一入口。
+      <div class="mt-3">
+        <DesktopEnvironmentConfigPanel
+          v-if="cloudSession"
+          embedded
+          :cloud-session="cloudSession"
+          :initial-instance-id="workspace.remoteInstanceId || null"
+          :workspace-summary="remoteSummary"
+        />
+        <div v-else class="flex h-[140px] items-center justify-center">
+          <NSpin size="small" />
         </div>
-      </section>
-    </div>
-
-    <NModal
-      v-model:show="renameWorkspaceVisible"
-      preset="card"
-      :style="{ width: '480px', maxWidth: 'calc(100vw - 32px)' }"
-      title="重命名工作区"
-    >
-      <NForm label-placement="top">
-        <NFormItem label="工作区名称">
-          <NInput v-model:value="workspaceName" placeholder="输入新的工作区名称" />
-        </NFormItem>
-      </NForm>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <NButton @click="renameWorkspaceVisible = false">取消</NButton>
-          <NButton type="primary" strong @click="submitRenameWorkspace">保存</NButton>
-        </div>
-      </template>
-    </NModal>
+      </div>
+    </section>
 
     <NModal
       v-model:show="upgradeShellVisible"
@@ -533,15 +414,6 @@ onBeforeUnmount(() => {
     </NModal>
 
     <DesktopConfirmModal
-      v-model:show="workspaceDeleteVisible"
-      title="移除工作区"
-      message="移除后会从桌面端列表中删除这个工作区入口，但不会删除原始文件目录。"
-      confirm-text="确认移除"
-      danger
-      @confirm="removeWorkspace"
-    />
-
-    <DesktopConfirmModal
       v-model:show="deleteRemoteWorkspaceVisible"
       title="删除远程实例"
       message="删除后会停止并移除这台远程实例，相关运行时状态无法恢复。"
@@ -558,3 +430,21 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.runtime-view {
+  --runtime-surface-gap: 12px;
+}
+
+.runtime-surface {
+  border-radius: 14px;
+}
+
+.runtime-action-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+</style>

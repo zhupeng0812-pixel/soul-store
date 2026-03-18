@@ -165,6 +165,11 @@ export function hasOpenedWorkspaces(minimum = 1) {
   return workspaceSwitcherState.entries.length >= minimum
 }
 
+export function getActiveOpenedWorkspaceId() {
+  ensureWorkspaceSwitcherLoaded()
+  return workspaceSwitcherState.activeWorkspaceId
+}
+
 export function hasPreviousOpenedWorkspace(currentWorkspaceId: string | null = null) {
   ensureWorkspaceSwitcherLoaded()
   const currentId = resolveAnchorWorkspaceId(currentWorkspaceId)
@@ -232,11 +237,16 @@ export function buildWorkspaceSwitchRouteTarget(
     return `${basePath}/files`
   }
 
+  if (routeName === 'DesktopWorkspaceCron') {
+    return `${basePath}/cron`
+  }
+
+  if (routeName === 'DesktopWorkspaceSkills') {
+    return `${basePath}/skills`
+  }
+
   if (routeName === 'DesktopWorkspaceRuntime') {
-    if (workspace.workspaceType !== 'remote_shell') {
-      return `${basePath}/runtime`
-    }
-    return basePath
+    return `${basePath}/runtime`
   }
 
   if (routeName === 'DesktopWorkspace' && currentQuery.mode === 'split') {

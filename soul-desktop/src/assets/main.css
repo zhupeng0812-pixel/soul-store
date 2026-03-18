@@ -54,7 +54,7 @@
   --desktop-page-gutter: 12px;
   --desktop-radius-panel: 12px;
   --desktop-radius-soft: 10px;
-  --desktop-titlebar-height: 44px;
+  --desktop-titlebar-height: 52px;
 }
 
 :root[data-desktop-theme='dark'] {

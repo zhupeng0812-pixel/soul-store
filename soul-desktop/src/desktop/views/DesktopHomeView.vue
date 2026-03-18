@@ -304,7 +304,7 @@ onMounted(() => {
                 class="home-quick-link"
                 @click="router.push('/desktop/workspaces')"
               >
-                工作区列表
+                工作区
               </button>
               <button
                 v-if="primaryWorkspace"
@@ -346,7 +346,7 @@ onMounted(() => {
           <div class="desktop-section-title">最近远程工作区</div>
           <div class="desktop-section-copy mt-0.5">从最近打开的远程工作区里快速继续</div>
         </div>
-        <NButton size="small" tertiary @click="router.push('/desktop/workspaces')">查看全部</NButton>
+        <NButton size="small" tertiary @click="router.push('/desktop/workspaces')">进入工作区</NButton>
       </div>
 
       <NSpin :show="loading" style="height: calc(100% - 60px); overflow: auto;padding-right: 10px;margin-right: -10px;">

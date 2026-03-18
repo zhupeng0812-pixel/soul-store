@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NAlert,
   NButton,
   NEmpty,
-  NInput,
   NSelect,
   NSpin,
   NSwitch,
@@ -16,6 +15,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import { useDesktopTitlebarActions } from '../titlebar'
 import type {
   DesktopCloudSession,
   DesktopRemoteCronJob,
@@ -23,9 +23,21 @@ import type {
   DesktopRemoteWorkspaceSummary,
 } from '../types'
 import { normalizeDesktopErrorMessage } from '../utils/remote-workspace.mjs'
+import {
+  DesktopWorkspaceContextKey,
+  type DesktopWorkspaceContextValue,
+} from '../workspace/context'
+import {
+  buildRemoteWorkspaceToolActions,
+  buildWorkspaceModeActions,
+} from '../workspace/titlebar-actions'
 
+const route = useRoute()
 const router = useRouter()
 const message = useMessage()
+const workspaceContext = inject<DesktopWorkspaceContextValue | null>(DesktopWorkspaceContextKey, null)
+const scopedWorkspace = computed(() => workspaceContext?.workspace.value || null)
+const workspaceMode = computed(() => route.name === 'DesktopWorkspaceCron')
 
 const cloudSession = ref<DesktopCloudSession | null>(null)
 const remoteWorkspaces = ref<DesktopRemoteWorkspaceSummary[]>([])
@@ -42,10 +54,10 @@ const deletingJob = ref<DesktopRemoteCronJob | null>(null)
 const selectedJob = ref<DesktopRemoteCronJob | null>(null)
 const selectedJobRuns = ref<DesktopRemoteCronRun[]>([])
 const activeTab = ref<'jobs' | 'runs'>('jobs')
-const searchQuery = ref('')
 const jobStatusFilter = ref<'all' | 'enabled' | 'paused' | 'failed'>('all')
 const runStatusFilter = ref<'all' | 'success' | 'failed' | 'running'>('all')
 const errorMessage = ref('')
+const shouldAutoSelectInitialJob = ref(true)
 
 const editor = reactive({
   name: '',
@@ -72,20 +84,31 @@ const instanceOptions = computed(() =>
 
 const selectedWorkspace = computed(
   () =>
-    remoteWorkspaces.value.find((item) => item.workspace.remoteInstanceId === selectedInstanceId.value) ||
+    (workspaceMode.value && workspaceContext?.remoteWorkspaceSummary.value?.workspace.remoteInstanceId === selectedInstanceId.value
+      ? workspaceContext.remoteWorkspaceSummary.value
+      : null)
+    || remoteWorkspaces.value.find((item) => item.workspace.remoteInstanceId === selectedInstanceId.value) ||
     null,
 )
 
+useDesktopTitlebarActions(() =>
+  [
+    ...buildWorkspaceModeActions(
+      scopedWorkspace.value,
+      route.name ? String(route.name) : null,
+      String(route.query.mode || ''),
+      router,
+    ),
+    ...buildRemoteWorkspaceToolActions(
+      scopedWorkspace.value,
+      route.name ? String(route.name) : null,
+      router,
+    ),
+  ],
+)
+
 const filteredJobs = computed(() => {
-  const keyword = searchQuery.value.trim().toLowerCase()
   return jobs.value.filter((job) => {
-    const matchesKeyword =
-      !keyword ||
-      job.name.toLowerCase().includes(keyword) ||
-      (job.description || '').toLowerCase().includes(keyword) ||
-      (job.scheduleValue || '').toLowerCase().includes(keyword) ||
-      (job.sourceSessionKey || '').toLowerCase().includes(keyword)
-    if (!matchesKeyword) return false
     if (jobStatusFilter.value === 'enabled') return job.enabled === true
     if (jobStatusFilter.value === 'paused') return job.enabled === false
     if (jobStatusFilter.value === 'failed') return job.lastRunStatus === 'failed'
@@ -94,14 +117,7 @@ const filteredJobs = computed(() => {
 })
 
 const filteredRuns = computed(() => {
-  const keyword = searchQuery.value.trim().toLowerCase()
   return runs.value.filter((run) => {
-    const matchesKeyword =
-      !keyword ||
-      (run.jobName || '').toLowerCase().includes(keyword) ||
-      (run.jobId || '').toLowerCase().includes(keyword) ||
-      (run.errorMessage || '').toLowerCase().includes(keyword)
-    if (!matchesKeyword) return false
     if (runStatusFilter.value === 'success') return run.status === 'success'
     if (runStatusFilter.value === 'failed') return run.status === 'failed'
     if (runStatusFilter.value === 'running') return run.status === 'running'
@@ -173,11 +189,15 @@ async function loadInstances() {
   try {
     const [session, summaries] = await Promise.all([
       desktopApi.cloud.getSession(),
-      desktopApi.cloud.listRemoteWorkspaces().catch(() => []),
+      workspaceMode.value
+        ? Promise.resolve([] as DesktopRemoteWorkspaceSummary[])
+        : desktopApi.cloud.listRemoteWorkspaces().catch(() => []),
     ])
     cloudSession.value = session
     remoteWorkspaces.value = summaries
-    if (!selectedInstanceId.value || !remoteWorkspaces.value.some((item) => item.workspace.remoteInstanceId === selectedInstanceId.value)) {
+    if (workspaceMode.value) {
+      selectedInstanceId.value = scopedWorkspace.value?.remoteInstanceId || ''
+    } else if (!selectedInstanceId.value || !remoteWorkspaces.value.some((item) => item.workspace.remoteInstanceId === selectedInstanceId.value)) {
       selectedInstanceId.value = remoteWorkspaces.value[0]?.workspace.remoteInstanceId || ''
     }
     if (selectedInstanceId.value) {
@@ -210,6 +230,7 @@ async function loadJobs(options: { selectJobId?: string | null; preserveJob?: De
   if (!selectedInstanceId.value) {
     jobs.value = []
     selectedJob.value = null
+    shouldAutoSelectInitialJob.value = true
     return
   }
   refreshing.value = true
@@ -217,15 +238,25 @@ async function loadJobs(options: { selectJobId?: string | null; preserveJob?: De
   try {
     const fetchedJobs = await desktopApi.cloud.listCronJobs(selectedInstanceId.value, { refreshStatus: true })
     jobs.value = mergePreservedJob(fetchedJobs, options.preserveJob)
-    const nextSelectedId = options.selectJobId ?? selectedJob.value?.id ?? null
+    const nextSelectedId =
+      options.selectJobId
+      ?? selectedJob.value?.id
+      ?? (
+        shouldAutoSelectInitialJob.value && jobs.value.length
+          ? jobs.value[0]?.id || null
+          : null
+      )
     if (nextSelectedId) {
       const matched = jobs.value.find((item) => item.id === nextSelectedId) || null
       if (matched) {
         await selectJob(matched.id, matched)
+        shouldAutoSelectInitialJob.value = false
       } else {
         selectedJob.value = null
         selectedJobRuns.value = []
       }
+    } else if (!jobs.value.length) {
+      shouldAutoSelectInitialJob.value = true
     }
   } catch (error) {
     errorMessage.value = normalizeDesktopErrorMessage(error)
@@ -363,6 +394,7 @@ async function confirmDeleteJob() {
 
 watch(selectedInstanceId, async (value, previous) => {
   if (!value || value === previous) return
+  shouldAutoSelectInitialJob.value = true
   selectedJob.value = null
   selectedJobRuns.value = []
   runs.value = []
@@ -377,6 +409,14 @@ watch(activeTab, async () => {
 onMounted(() => {
   loadInstances().catch(() => {})
 })
+
+watch(
+  () => scopedWorkspace.value?.remoteInstanceId || '',
+  (value) => {
+    if (!workspaceMode.value || !value || selectedInstanceId.value === value) return
+    selectedInstanceId.value = value
+  },
+)
 </script>
 
 <template>
@@ -392,7 +432,7 @@ onMounted(() => {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <NButton size="small" tertiary @click="loadInstances">
-            刷新实例
+            {{ workspaceMode ? '刷新面板' : '刷新实例' }}
           </NButton>
           <NButton v-if="!cloudSession?.loggedIn" size="small" type="primary" strong @click="router.push('/desktop/settings')">
             去登录云端
@@ -411,7 +451,7 @@ onMounted(() => {
 
     <section class="desktop-panel-strong shrink-0 p-3">
       <div class="cron-filter-grid">
-        <div>
+        <div v-if="!workspaceMode">
           <div class="mb-1 text-xs font-medium text-[var(--desktop-soft)]">实例</div>
           <NSelect
             v-model:value="selectedInstanceId"
@@ -420,11 +460,7 @@ onMounted(() => {
             :disabled="!cloudSession?.loggedIn"
           />
         </div>
-        <div>
-          <div class="mb-1 text-xs font-medium text-[var(--desktop-soft)]">搜索</div>
-          <NInput v-model:value="searchQuery" placeholder="名称 / schedule / 会话" />
-        </div>
-        <div v-if="activeTab === 'jobs'">
+        <div v-if="activeTab === 'jobs'" class="cron-filter-field cron-filter-field--compact">
           <div class="mb-1 text-xs font-medium text-[var(--desktop-soft)]">任务筛选</div>
           <NSelect
             v-model:value="jobStatusFilter"
@@ -436,7 +472,7 @@ onMounted(() => {
             ]"
           />
         </div>
-        <div v-else>
+        <div v-else class="cron-filter-field cron-filter-field--compact">
           <div class="mb-1 text-xs font-medium text-[var(--desktop-soft)]">运行筛选</div>
           <NSelect
             v-model:value="runStatusFilter"
@@ -687,7 +723,12 @@ onMounted(() => {
 .cron-filter-grid {
   display: grid;
   gap: 10px;
-  grid-template-columns: minmax(280px, 1.35fr) minmax(180px, 0.72fr) minmax(180px, 0.72fr) auto;
+  grid-template-columns: minmax(280px, 1.35fr) minmax(180px, 0.72fr) auto;
+}
+
+.cron-filter-field--compact {
+  width: min(100%, 260px);
+  justify-self: start;
 }
 
 .cron-table th {

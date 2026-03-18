@@ -1,0 +1,954 @@
+<script setup lang="ts">
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  NInput,
+  NModal,
+  NSpin,
+  useMessage,
+} from 'naive-ui'
+
+import { desktopApi } from '../api/desktop'
+import {
+  DESKTOP_WORKSPACE_SESSION_REQUEST,
+  dispatchDesktopCommandEvent,
+  type DesktopWorkspaceSessionRequestDetail,
+} from '../commands/command-events'
+import DesktopIcon from './DesktopIcon.vue'
+import type { DesktopSession, DesktopWorkspace } from '../types'
+import {
+  DesktopWorkspaceContextKey,
+  type DesktopWorkspaceContextValue,
+} from '../workspace/context'
+import { buildWorkspaceSwitchRouteTarget } from '../workspace/use-workspace-switcher'
+
+let cachedRemoteWorkspaces: DesktopWorkspace[] | null = null
+const cachedRemoteWorkspaceSessions = new Map<string, TreeSessionEntry[]>()
+
+interface TreeSessionEntry {
+  sessionKey: string
+  localSessionId: string | null
+  title: string | null
+  firstMessage: string | null
+  lastMessageAt: string | null
+  messageCount: number
+}
+
+const props = withDefaults(defineProps<{
+  currentWorkspaceId: string
+  currentSessionId?: string | null
+  collapsed?: boolean
+}>(), {
+  currentSessionId: null,
+  collapsed: false,
+})
+
+const emit = defineEmits<{
+  (e: 'toggle-collapse'): void
+}>()
+
+const route = useRoute()
+const router = useRouter()
+const message = useMessage()
+const workspaceContext = inject<DesktopWorkspaceContextValue | null>(DesktopWorkspaceContextKey, null)
+
+const loading = ref(true)
+const refreshing = ref(false)
+const treeSearch = ref('')
+const workspaces = ref<DesktopWorkspace[]>([])
+const currentWorkspaceSessions = ref<TreeSessionEntry[]>([])
+const loadingSessions = ref(false)
+const renameSessionVisible = ref(false)
+const deleteSessionVisible = ref(false)
+const renameSessionTitle = ref('')
+const actingSession = ref<TreeSessionEntry | null>(null)
+const actingWorkspace = ref<DesktopWorkspace | null>(null)
+const renaming = ref(false)
+const deleting = ref(false)
+const renameWorkspaceVisible = ref(false)
+const deleteWorkspaceVisible = ref(false)
+const renameWorkspaceTitle = ref('')
+const actingWorkspaceItem = ref<DesktopWorkspace | null>(null)
+const renamingWorkspace = ref(false)
+const deletingWorkspace = ref(false)
+
+const currentWorkspace = computed(
+  () => workspaces.value.find((item) => item.workspaceId === props.currentWorkspaceId) || null,
+)
+const normalizedTreeSearch = computed(() => treeSearch.value.trim().toLocaleLowerCase())
+const filteredCurrentWorkspaceSessions = computed(() => {
+  const query = normalizedTreeSearch.value
+  if (!query) return currentWorkspaceSessions.value
+  return currentWorkspaceSessions.value.filter((session) => {
+    const title = getSessionDisplayTitle(session).toLocaleLowerCase()
+    const preview = (session.firstMessage || '').toLocaleLowerCase()
+    return title.includes(query) || preview.includes(query)
+  })
+})
+const filteredWorkspaces = computed(() => {
+  const query = normalizedTreeSearch.value
+  if (!query) return workspaces.value
+  return workspaces.value.filter((workspace) => {
+    const matchesWorkspace = workspace.name.toLocaleLowerCase().includes(query)
+    if (matchesWorkspace) return true
+    if (workspace.workspaceId !== props.currentWorkspaceId) return false
+    return filteredCurrentWorkspaceSessions.value.length > 0
+  })
+})
+
+function sortRemoteWorkspaces(items: DesktopWorkspace[]) {
+  return items.slice().sort((left, right) => {
+    if (left.primary !== right.primary) {
+      return left.primary ? -1 : 1
+    }
+    const leftTime = Date.parse(left.updatedAt || '') || 0
+    const rightTime = Date.parse(right.updatedAt || '') || 0
+    if (leftTime !== rightTime) {
+      return rightTime - leftTime
+    }
+    return left.name.localeCompare(right.name, 'zh-CN')
+  })
+}
+
+function getSessionDisplayTitle(session: TreeSessionEntry) {
+  return session.title || session.firstMessage || session.sessionKey
+}
+
+function formatSessionTime(value: string | null) {
+  if (!value) return '刚刚'
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  const diffMs = parsed.getTime() - Date.now()
+  const diffMinutes = Math.round(diffMs / (1000 * 60))
+  const absMinutes = Math.abs(diffMinutes)
+  const rtf = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' })
+  if (absMinutes < 1) return '刚刚'
+  if (absMinutes < 60) return rtf.format(diffMinutes, 'minute')
+  const diffHours = Math.round(diffMinutes / 60)
+  const absHours = Math.abs(diffHours)
+  if (absHours < 24) return rtf.format(diffHours, 'hour')
+  const diffDays = Math.round(diffHours / 24)
+  const absDays = Math.abs(diffDays)
+  if (absDays < 7) return rtf.format(diffDays, 'day')
+  const diffWeeks = Math.round(diffDays / 7)
+  const absWeeks = Math.abs(diffWeeks)
+  if (absWeeks < 5) return rtf.format(diffWeeks, 'week')
+  return parsed.toLocaleDateString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+  })
+}
+
+function cloneWorkspaces(items: DesktopWorkspace[]) {
+  return items.map((item) => ({ ...item }))
+}
+
+function cloneTreeSessions(items: TreeSessionEntry[]) {
+  return items.map((item) => ({ ...item }))
+}
+
+function syncWorkspaceCaches(nextWorkspaces: DesktopWorkspace[]) {
+  cachedRemoteWorkspaces = cloneWorkspaces(nextWorkspaces)
+  workspaces.value = cloneWorkspaces(nextWorkspaces)
+}
+
+function updateWorkspaceCaches(updatedWorkspace: DesktopWorkspace) {
+  const nextWorkspaces = workspaces.value.map((item) =>
+    item.workspaceId === updatedWorkspace.workspaceId
+      ? { ...item, ...updatedWorkspace }
+      : item,
+  )
+  syncWorkspaceCaches(nextWorkspaces)
+  if (workspaceContext?.workspace.value?.workspaceId === updatedWorkspace.workspaceId) {
+    workspaceContext.workspace.value = updatedWorkspace
+  }
+  if (workspaceContext?.remoteWorkspaceSummary.value?.workspace.workspaceId === updatedWorkspace.workspaceId) {
+    workspaceContext.remoteWorkspaceSummary.value = {
+      ...workspaceContext.remoteWorkspaceSummary.value,
+      workspace: updatedWorkspace,
+    }
+  }
+}
+
+function removeWorkspaceCaches(workspaceId: string) {
+  const nextWorkspaces = workspaces.value.filter((item) => item.workspaceId !== workspaceId)
+  syncWorkspaceCaches(nextWorkspaces)
+  cachedRemoteWorkspaceSessions.delete(workspaceId)
+  if (props.currentWorkspaceId === workspaceId) {
+    currentWorkspaceSessions.value = []
+  }
+}
+
+function toTreeSessionEntryFromLocalSession(session: DesktopSession): TreeSessionEntry {
+  return {
+    sessionKey: session.backendSessionKey || session.sessionId,
+    localSessionId: session.sessionId,
+    title: session.title || null,
+    firstMessage: null,
+    lastMessageAt: session.updatedAt || session.createdAt || null,
+    messageCount: 0,
+  }
+}
+
+async function loadWorkspaces(options: { force?: boolean } = {}) {
+  const shouldUseCache =
+    !options.force
+    && cachedRemoteWorkspaces
+    && cachedRemoteWorkspaces.some((item) => item.workspaceId === props.currentWorkspaceId)
+  if (shouldUseCache) {
+    workspaces.value = cloneWorkspaces(cachedRemoteWorkspaces || [])
+    loading.value = false
+    return
+  }
+  loading.value = true
+  try {
+    const items = await desktopApi.workspaces.list()
+    const sorted = sortRemoteWorkspaces(
+      items.filter(
+        (item) => item.workspaceType === 'remote_shell' && Boolean(item.remoteInstanceId),
+      ),
+    )
+    cachedRemoteWorkspaces = cloneWorkspaces(sorted)
+    workspaces.value = cloneWorkspaces(sorted)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadCurrentWorkspaceSessions(options: { force?: boolean } = {}) {
+  const workspace = currentWorkspace.value
+  if (!workspace?.remoteInstanceId) {
+    currentWorkspaceSessions.value = []
+    return
+  }
+  if (!options.force) {
+    const cached = cachedRemoteWorkspaceSessions.get(workspace.workspaceId)
+    if (cached) {
+      currentWorkspaceSessions.value = cloneTreeSessions(cached)
+      return
+    }
+  }
+  loadingSessions.value = true
+  try {
+    const [remoteSessions, localSessions] = await Promise.all([
+      desktopApi.cloud.listChatSessions(workspace.remoteInstanceId),
+      desktopApi.sessions.list(workspace.workspaceId),
+    ])
+    const localSessionMap = new Map<string, DesktopSession>()
+    for (const item of localSessions) {
+      if (!item.backendSessionKey) continue
+      localSessionMap.set(item.backendSessionKey, item)
+    }
+    const nextSessions = remoteSessions.map((item) => ({
+      sessionKey: item.sessionKey,
+      localSessionId: localSessionMap.get(item.sessionKey)?.sessionId || null,
+      title: item.title,
+      firstMessage: item.firstMessage,
+      lastMessageAt: item.lastMessageAt,
+      messageCount: item.messageCount,
+    }))
+    cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
+    currentWorkspaceSessions.value = cloneTreeSessions(nextSessions)
+  } catch (error) {
+    currentWorkspaceSessions.value = []
+    message.error(error instanceof Error ? error.message : '加载远程会话失败')
+  } finally {
+    loadingSessions.value = false
+  }
+}
+
+async function refreshTree() {
+  refreshing.value = true
+  try {
+    await loadWorkspaces({ force: true })
+    await loadCurrentWorkspaceSessions({ force: true })
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function openWorkspace(workspace: DesktopWorkspace) {
+  await router.push(buildWorkspaceSwitchRouteTarget(route, workspace))
+}
+
+async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSessionEntry | null) {
+  const workspaceId = workspace.workspaceId
+  const nextSessionId = session?.localSessionId || null
+  await desktopApi.workspaceView.updateState(workspaceId, {
+    lastSessionId: nextSessionId,
+    updatedAt: new Date().toISOString(),
+  }).catch(() => {})
+  await router.push(`/desktop/workspaces/${workspaceId}`)
+  window.setTimeout(() => {
+    dispatchDesktopCommandEvent<DesktopWorkspaceSessionRequestDetail>(
+      DESKTOP_WORKSPACE_SESSION_REQUEST,
+      {
+        workspaceId,
+        sessionId: nextSessionId,
+        sessionKey: session?.sessionKey || null,
+      },
+    )
+  }, 60)
+}
+
+async function startNewSession(workspace: DesktopWorkspace) {
+  await requestSessionOpen(workspace, null)
+}
+
+function openRenameWorkspaceModal(workspace: DesktopWorkspace) {
+  actingWorkspaceItem.value = workspace
+  renameWorkspaceTitle.value = workspace.name
+  renameWorkspaceVisible.value = true
+}
+
+function openDeleteWorkspaceModal(workspace: DesktopWorkspace) {
+  actingWorkspaceItem.value = workspace
+  deleteWorkspaceVisible.value = true
+}
+
+function resetWorkspaceDialogState() {
+  renameWorkspaceVisible.value = false
+  deleteWorkspaceVisible.value = false
+  renameWorkspaceTitle.value = ''
+  actingWorkspaceItem.value = null
+}
+
+async function submitRenameWorkspace() {
+  if (!actingWorkspaceItem.value) return
+  const nextTitle = renameWorkspaceTitle.value.trim()
+  if (!nextTitle) {
+    renameWorkspaceVisible.value = false
+    return
+  }
+  renamingWorkspace.value = true
+  try {
+    const updatedWorkspace = await desktopApi.workspaces.update(actingWorkspaceItem.value.workspaceId, {
+      name: nextTitle,
+    })
+    updateWorkspaceCaches(updatedWorkspace)
+    message.success('工作区名称已更新')
+    resetWorkspaceDialogState()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '更新工作区名称失败')
+  } finally {
+    renamingWorkspace.value = false
+  }
+}
+
+async function confirmDeleteWorkspace() {
+  if (!actingWorkspaceItem.value) return
+  deletingWorkspace.value = true
+  try {
+    const deletingWorkspaceId = actingWorkspaceItem.value.workspaceId
+    await desktopApi.workspaces.delete(deletingWorkspaceId)
+    removeWorkspaceCaches(deletingWorkspaceId)
+    message.success('工作区已移除')
+    resetWorkspaceDialogState()
+    if (props.currentWorkspaceId === deletingWorkspaceId) {
+      await router.push('/desktop/workspaces')
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移除工作区失败')
+  } finally {
+    deletingWorkspace.value = false
+  }
+}
+
+function openRenameSessionModal(workspace: DesktopWorkspace, session: TreeSessionEntry) {
+  actingWorkspace.value = workspace
+  actingSession.value = session
+  renameSessionTitle.value = getSessionDisplayTitle(session)
+  renameSessionVisible.value = true
+}
+
+function openDeleteSessionModal(workspace: DesktopWorkspace, session: TreeSessionEntry) {
+  actingWorkspace.value = workspace
+  actingSession.value = session
+  deleteSessionVisible.value = true
+}
+
+function resetSessionDialogState() {
+  renameSessionVisible.value = false
+  deleteSessionVisible.value = false
+  renameSessionTitle.value = ''
+  actingSession.value = null
+  actingWorkspace.value = null
+}
+
+async function submitRenameSession() {
+  if (!actingWorkspace.value?.remoteInstanceId || !actingSession.value) return
+  const nextTitle = renameSessionTitle.value.trim()
+  if (!nextTitle) {
+    renameSessionVisible.value = false
+    return
+  }
+  renaming.value = true
+  try {
+    await desktopApi.cloud.renameChatSession(
+      actingWorkspace.value.remoteInstanceId,
+      actingSession.value.sessionKey,
+      nextTitle,
+    )
+    message.success('任务标题已更新')
+    renameSessionVisible.value = false
+    cachedRemoteWorkspaceSessions.delete(actingWorkspace.value.workspaceId)
+    await loadCurrentWorkspaceSessions({ force: true })
+    resetSessionDialogState()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '更新任务标题失败')
+  } finally {
+    renaming.value = false
+  }
+}
+
+async function confirmDeleteSession() {
+  if (!actingWorkspace.value?.remoteInstanceId || !actingSession.value) return
+  deleting.value = true
+  try {
+    const instanceId = actingWorkspace.value.remoteInstanceId
+    const deletedSession = actingSession.value
+    const targetWorkspace = actingWorkspace.value
+    await desktopApi.cloud.deleteChatSession(
+      instanceId,
+      deletedSession.sessionKey,
+    )
+    message.success('任务已删除')
+    deleteSessionVisible.value = false
+    cachedRemoteWorkspaceSessions.delete(targetWorkspace.workspaceId)
+    await loadCurrentWorkspaceSessions({ force: true })
+    if (
+      targetWorkspace.workspaceId === props.currentWorkspaceId
+      && deletedSession.localSessionId
+      && deletedSession.localSessionId === props.currentSessionId
+    ) {
+      await startNewSession(targetWorkspace)
+    }
+    resetSessionDialogState()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '删除任务失败')
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function syncMissingCurrentWorkspaceSession(sessionId: string) {
+  const workspace = currentWorkspace.value
+  if (!workspace) return
+  const known = currentWorkspaceSessions.value.some((item) => item.localSessionId === sessionId)
+  if (known) return
+  const localSessions = (await desktopApi.sessions.list(workspace.workspaceId)).filter(
+    (item) => item.backendSessionKey,
+  )
+  const matched = localSessions.find((item) => item.sessionId === sessionId)
+  if (!matched?.backendSessionKey) return
+  const nextSessions = [
+    toTreeSessionEntryFromLocalSession(matched),
+    ...currentWorkspaceSessions.value.filter((item) => item.sessionKey !== matched.backendSessionKey),
+  ]
+  cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
+  currentWorkspaceSessions.value = cloneTreeSessions(nextSessions)
+}
+
+watch(
+  () => props.currentWorkspaceId,
+  () => {
+    void loadCurrentWorkspaceSessions()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.currentSessionId,
+  (sessionId) => {
+    if (!sessionId) return
+    void syncMissingCurrentWorkspaceSession(sessionId)
+  },
+)
+
+onMounted(() => {
+  void loadWorkspaces().then(() => {
+    void loadCurrentWorkspaceSessions()
+  })
+})
+
+onBeforeUnmount(() => {
+})
+</script>
+
+<template>
+  <aside
+    class="desktop-remote-workspace-tree flex h-full min-h-0 shrink-0 flex-col"
+    :class="props.collapsed ? 'w-[130px]' : 'w-[320px]'"
+  >
+    <div class="px-3 py-3">
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="desktop-tree-toolbar-button inline-flex h-9 w-9 items-center justify-center rounded-[10px]"
+          :aria-label="props.collapsed ? '展开工作区侧栏' : '收起工作区侧栏'"
+          @click="emit('toggle-collapse')"
+        >
+          <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
+        </button>
+        <input
+          v-if="!props.collapsed"
+          v-model="treeSearch"
+          type="text"
+          class="desktop-tree-search min-w-0 flex-1"
+          placeholder="搜索"
+        >
+        <button
+          v-if="!props.collapsed && currentWorkspace"
+          type="button"
+          class="desktop-tree-toolbar-button inline-flex h-9 w-9 items-center justify-center rounded-[10px]"
+          :disabled="refreshing"
+          aria-label="刷新工作区树"
+          @click="refreshTree"
+        >
+          <DesktopIcon name="refresh" :size="16" />
+        </button>
+        <button
+          v-if="!props.collapsed && currentWorkspace"
+          type="button"
+          class="desktop-tree-toolbar-button inline-flex h-9 w-9 items-center justify-center rounded-[10px]"
+          aria-label="新建任务"
+          @click="startNewSession(currentWorkspace)"
+        >
+          <DesktopIcon name="plus" :size="16" />
+        </button>
+      </div>
+    </div>
+
+    <div class="desktop-scrollbar desktop-tree-scroll flex-1 overflow-y-auto px-3 py-3">
+      <div v-if="loading" class="flex h-full items-center justify-center">
+        <NSpin size="small" />
+      </div>
+
+      <template v-else>
+        <div
+          v-for="workspace in filteredWorkspaces"
+          :key="workspace.workspaceId"
+          class="desktop-tree-group mb-2"
+        >
+          <button
+            type="button"
+            class="desktop-tree-workspace group flex w-full items-center rounded-[10px] px-2 py-1.5 text-left transition"
+            :class="[
+              props.collapsed ? 'gap-0 justify-start' : 'gap-2',
+              workspace.workspaceId === props.currentWorkspaceId
+                ? 'desktop-tree-workspace--active'
+                : 'desktop-tree-workspace--idle',
+            ]"
+            @click="openWorkspace(workspace)"
+          >
+            <span
+              v-if="!props.collapsed"
+              class="desktop-tree-workspace__icon inline-flex h-5 w-5 shrink-0 items-center justify-center"
+            >
+              <DesktopIcon name="workspaces" :size="16" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span
+                class="desktop-tree-workspace__title block truncate text-[13px] font-medium leading-6"
+                @dblclick.stop.prevent="openRenameWorkspaceModal(workspace)"
+              >
+                {{ workspace.name }}
+              </span>
+            </span>
+            <span v-if="!props.collapsed" class="desktop-tree-workspace__meta shrink-0">
+              <span class="desktop-tree-workspace__actions">
+                <button
+                  type="button"
+                  class="desktop-tree-session-action inline-flex h-6 w-6 items-center justify-center rounded-[8px]"
+                  aria-label="移除工作区"
+                  @click.stop="openDeleteWorkspaceModal(workspace)"
+                >
+                  <DesktopIcon name="trash" :size="12" />
+                </button>
+              </span>
+            </span>
+          </button>
+
+          <div
+            v-if="!props.collapsed && workspace.workspaceId === props.currentWorkspaceId"
+            class="desktop-tree-session-list ml-5 mt-1 pl-4"
+          >
+            <div v-if="loadingSessions" class="flex items-center gap-2 px-3 py-3 text-[12px] text-[var(--desktop-soft)]">
+              <NSpin size="small" />
+              正在加载会话
+            </div>
+            <div
+              v-else-if="!filteredCurrentWorkspaceSessions.length"
+              class="px-3 py-3 text-[12px] text-[var(--desktop-soft)]"
+            >
+              {{ normalizedTreeSearch ? '没有匹配的会话' : '暂无远程会话' }}
+            </div>
+            <button
+              v-for="session in filteredCurrentWorkspaceSessions"
+              :key="session.sessionKey"
+              type="button"
+              class="desktop-tree-session group flex w-full items-center gap-2 rounded-[12px] px-3 py-2 text-left transition"
+              :class="session.localSessionId && session.localSessionId === props.currentSessionId
+                ? 'desktop-tree-session--active'
+                : 'desktop-tree-session--idle'"
+              @click="requestSessionOpen(workspace, session)"
+            >
+              <span class="min-w-0 flex-1">
+                <span
+                  class="desktop-tree-session__title block truncate text-[13px] font-medium leading-6"
+                  @dblclick.stop.prevent="openRenameSessionModal(workspace, session)"
+                >
+                  {{ getSessionDisplayTitle(session) }}
+                </span>
+              </span>
+              <span class="desktop-tree-session__meta shrink-0">
+                <span class="desktop-tree-session__time text-[12px] text-[var(--desktop-soft)]">
+                  {{ formatSessionTime(session.lastMessageAt) }}
+                </span>
+                <span class="desktop-tree-session__actions">
+                  <button
+                    type="button"
+                    class="desktop-tree-session-action inline-flex h-6 w-6 items-center justify-center rounded-[8px]"
+                    aria-label="删除任务"
+                    @click.stop="openDeleteSessionModal(workspace, session)"
+                  >
+                    <DesktopIcon name="trash" :size="12" />
+                  </button>
+                </span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <NModal
+      v-model:show="renameWorkspaceVisible"
+      preset="card"
+      title="重命名工作区"
+      class="max-w-md"
+      :mask-closable="false"
+    >
+      <NInput
+        v-model:value="renameWorkspaceTitle"
+        maxlength="120"
+        show-count
+        placeholder="输入工作区名称"
+        @keydown.enter.prevent="submitRenameWorkspace"
+      />
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="desktop-tree-dialog-button" @click="resetWorkspaceDialogState">取消</button>
+          <button
+            type="button"
+            class="desktop-tree-dialog-button desktop-tree-dialog-button--primary"
+            :disabled="renamingWorkspace"
+            @click="submitRenameWorkspace"
+          >
+            {{ renamingWorkspace ? '保存中' : '保存' }}
+          </button>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="deleteWorkspaceVisible"
+      preset="card"
+      title="移除工作区"
+      class="max-w-md"
+      :mask-closable="false"
+    >
+      <div class="text-sm leading-7 text-[var(--desktop-muted)]">
+        移除后会从桌面端列表中删除这个工作区入口，但不会删除原始文件目录。
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="desktop-tree-dialog-button" @click="resetWorkspaceDialogState">取消</button>
+          <button
+            type="button"
+            class="desktop-tree-dialog-button desktop-tree-dialog-button--danger"
+            :disabled="deletingWorkspace"
+            @click="confirmDeleteWorkspace"
+          >
+            {{ deletingWorkspace ? '移除中' : '移除' }}
+          </button>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="renameSessionVisible"
+      preset="card"
+      title="重命名任务"
+      class="max-w-md"
+      :mask-closable="false"
+    >
+      <NInput
+        v-model:value="renameSessionTitle"
+        maxlength="120"
+        show-count
+        placeholder="输入任务标题"
+        @keydown.enter.prevent="submitRenameSession"
+      />
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="desktop-tree-dialog-button" @click="resetSessionDialogState">取消</button>
+          <button
+            type="button"
+            class="desktop-tree-dialog-button desktop-tree-dialog-button--primary"
+            :disabled="renaming"
+            @click="submitRenameSession"
+          >
+            {{ renaming ? '保存中' : '保存' }}
+          </button>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="deleteSessionVisible"
+      preset="card"
+      title="删除任务"
+      class="max-w-md"
+      :mask-closable="false"
+    >
+      <div class="text-sm leading-7 text-[var(--desktop-muted)]">
+        删除后无法恢复，会同时移除该远程任务在当前工作区中的会话入口。
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="desktop-tree-dialog-button" @click="resetSessionDialogState">取消</button>
+          <button
+            type="button"
+            class="desktop-tree-dialog-button desktop-tree-dialog-button--danger"
+            :disabled="deleting"
+            @click="confirmDeleteSession"
+          >
+            {{ deleting ? '删除中' : '删除' }}
+          </button>
+        </div>
+      </template>
+    </NModal>
+  </aside>
+</template>
+
+<style scoped>
+.desktop-remote-workspace-tree {
+  background: color-mix(in srgb, var(--desktop-sidebar-bg) 93%, white 7%);
+}
+
+.desktop-tree-toolbar-button {
+  background: transparent;
+  color: var(--desktop-muted);
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
+}
+
+.desktop-tree-toolbar-button:hover {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 76%, white 24%);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-search {
+  height: 32px;
+  border: none;
+  border-radius: 10px;
+  padding: 0 10px;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 68%, white 32%);
+  color: var(--desktop-text);
+  font-size: 13px;
+  outline: none;
+}
+
+.desktop-tree-search::placeholder {
+  color: var(--desktop-soft);
+}
+
+.desktop-tree-search:focus {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 80%, white 20%);
+}
+
+.desktop-tree-scroll {
+  scrollbar-color: rgba(148, 163, 184, 0.38) transparent;
+}
+
+.desktop-tree-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.38);
+}
+
+.desktop-tree-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.52);
+}
+
+.desktop-tree-group {
+  margin-bottom: 2px;
+}
+
+.desktop-tree-workspace {
+  border: 0;
+}
+
+.desktop-tree-workspace--active {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 68%, white 32%);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-workspace--idle {
+  color: var(--desktop-sidebar-text);
+}
+
+.desktop-tree-workspace--idle:hover,
+.desktop-tree-workspace--active:hover {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 75%, white 25%);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-workspace__icon {
+  color: var(--desktop-soft);
+}
+
+.desktop-tree-workspace__title {
+  cursor: default;
+}
+
+.desktop-tree-workspace__meta {
+  position: relative;
+  display: inline-flex;
+  width: 28px;
+  min-width: 28px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.desktop-tree-workspace__actions {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.desktop-tree-workspace:hover .desktop-tree-workspace__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.desktop-tree-session-list {
+  position: relative;
+}
+
+.desktop-tree-session {
+  position: relative;
+  margin-bottom: 2px;
+  border: 0;
+}
+
+.desktop-tree-session__meta {
+  position: relative;
+  display: inline-flex;
+  width: 48px;
+  min-width: 48px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.desktop-tree-session__time {
+  display: inline-flex;
+  width: 100%;
+  justify-content: flex-end;
+  white-space: nowrap;
+  opacity: 1;
+  transition: opacity 0.16s ease;
+}
+
+.desktop-tree-session__title {
+  cursor: default;
+}
+
+.desktop-tree-session__actions {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.desktop-tree-session--active {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 62%, white 38%);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-session--idle {
+  color: var(--desktop-sidebar-text);
+}
+
+.desktop-tree-session--idle:hover {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 76%, white 24%);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-session:hover .desktop-tree-session__time {
+  opacity: 0;
+}
+
+.desktop-tree-session:hover .desktop-tree-session__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.desktop-tree-session-action {
+  color: var(--desktop-soft);
+}
+
+.desktop-tree-session-action:hover {
+  background: var(--desktop-highlight);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-dialog-button {
+  display: inline-flex;
+  min-width: 72px;
+  justify-content: center;
+  border: 1px solid var(--desktop-border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--desktop-panel);
+  color: var(--desktop-text);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.desktop-tree-dialog-button:hover {
+  border-color: var(--desktop-border-strong);
+  background: var(--desktop-highlight);
+}
+
+.desktop-tree-dialog-button:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.desktop-tree-dialog-button--primary {
+  border-color: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 68%, white 32%);
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-tree-dialog-button--danger {
+  color: #b42318;
+}
+</style>
