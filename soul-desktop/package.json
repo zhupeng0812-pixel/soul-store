@@ -20,13 +20,12 @@
     "desktop:pack:mac": "node ./scripts/package-mac.mjs",
     "desktop:pack:mac:x64": "node ./scripts/package-mac.mjs x64",
     "desktop:pack:mac:universal": "node ./scripts/package-mac.mjs universal",
-    "desktop:pack:raw": "electron-builder --config ./electron-builder.config.cjs",
+    "desktop:pack:raw": "electron-builder",
     "desktop:pack": "node ./scripts/package-windows.mjs",
     "desktop:pack:unsigned": "cross-env SOUL_ALLOW_UNSIGNED=1 node ./scripts/package-windows.mjs"
   },
   "dependencies": {
     "codemirror-editor-vue3": "^2.8.0",
-    "electron-updater": "^6.8.3",
     "highlight.js": "^11.11.1",
     "marked": "^17.0.3",
     "naive-ui": "^2.43.2",
@@ -61,7 +60,10 @@
       "!.build-assets{,/**/*}",
       "!.logs{,/**/*}",
       "!release{,/**/*}",
-      "!runtime-python/.venv{,/**/*}"
+      "!**/.venv",
+      "!**/.venv/**/*",
+      "!runtime-python/.venv",
+      "!runtime-python/.venv/**/*"
     ],
     "mac": {
       "icon": ".build-assets/mac/icon.icns",

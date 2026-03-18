@@ -787,6 +787,11 @@ export interface DesktopUpdateCheck {
   downloadedBytes?: number | null
   totalBytes?: number | null
   canInstall?: boolean
+  upgradeNotes?: string | null
+  downloadUrl?: string | null
+  downloadPageUrl?: string | null
+  downloadedFileName?: string | null
+  downloadedFilePath?: string | null
 }
 
 export interface DesktopLaunchState {

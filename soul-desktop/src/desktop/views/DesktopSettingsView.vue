@@ -109,6 +109,9 @@ const providers = computed(() => settings.value?.modelProviders || [])
 const models = computed(() => settings.value?.models || [])
 const canInstallUpdate = computed(() => Boolean(updateInfo.value?.canInstall))
 const latestVersionLabel = computed(() => updateInfo.value?.latestVersion || '未检查')
+const installUpdateActionLabel = computed(() =>
+  desktopApi.bridge().env.platform === 'darwin' ? '打开安装包' : '安装更新',
+)
 const updateProgressLabel = computed(() => {
   if (updateInfo.value?.status !== 'downloading') {
     return null
@@ -1032,7 +1035,7 @@ onBeforeUnmount(() => {
               <div class="mt-auto flex flex-wrap gap-2">
                 <NButton size="small" tertiary :loading="checkingUpdates" @click="checkUpdates">检查更新</NButton>
                 <NButton v-if="canInstallUpdate" size="small" type="primary" strong secondary @click="installUpdate">
-                  重启安装更新
+                  {{ installUpdateActionLabel }}
                 </NButton>
                 <NButton size="small" tertiary @click="revealStateFile">定位状态文件</NButton>
               </div>
@@ -1103,7 +1106,7 @@ onBeforeUnmount(() => {
             <div class="flex flex-wrap gap-2">
               <NButton size="small" tertiary :loading="checkingUpdates" @click="checkUpdates">检查更新</NButton>
               <NButton v-if="canInstallUpdate" size="small" type="primary" strong secondary @click="installUpdate">
-                重启安装更新
+                {{ installUpdateActionLabel }}
               </NButton>
               <NButton size="small" tertiary @click="openDesktopHome">打开目录</NButton>
               <NButton size="small" tertiary @click="revealStateFile">定位状态文件</NButton>

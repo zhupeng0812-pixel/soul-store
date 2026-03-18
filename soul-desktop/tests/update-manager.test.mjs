@@ -2,16 +2,46 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import {
+  DESKTOP_UPDATE_DEFAULT_CHANNEL,
+  buildClientUpdateCheckUrl,
   createDesktopUpdateState,
   formatDownloadProgressDetail,
-  normalizeUpdateBaseUrl,
+  normalizeServerOrigin,
+  parseContentDispositionFilename,
+  resolveAbsoluteUrl,
+  resolveClientUpdateChannel,
+  resolveClientUpdatePlatform,
 } from '../electron/update-shared.mjs'
 
-test('update helpers normalize generic feed URLs', () => {
-  assert.equal(normalizeUpdateBaseUrl(' https://downloads.example.com/desktop/ '), 'https://downloads.example.com/desktop')
-  assert.equal(normalizeUpdateBaseUrl('http://downloads.example.com/desktop///'), 'http://downloads.example.com/desktop')
-  assert.equal(normalizeUpdateBaseUrl('ftp://downloads.example.com/desktop'), null)
-  assert.equal(normalizeUpdateBaseUrl(''), null)
+test('update helpers normalize server URLs and desktop target platforms', () => {
+  assert.equal(normalizeServerOrigin(' https://soulstore.ciqtek.com/ '), 'https://soulstore.ciqtek.com')
+  assert.equal(normalizeServerOrigin('https://soulstore.ciqtek.com/app///'), 'https://soulstore.ciqtek.com/app')
+  assert.equal(normalizeServerOrigin('ftp://soulstore.ciqtek.com'), null)
+  assert.equal(normalizeServerOrigin(''), null)
+  assert.equal(resolveClientUpdatePlatform('win32'), 'windows')
+  assert.equal(resolveClientUpdatePlatform('darwin'), 'macos')
+  assert.equal(resolveClientUpdatePlatform('linux'), null)
+  assert.equal(resolveClientUpdateChannel(''), DESKTOP_UPDATE_DEFAULT_CHANNEL)
+  assert.equal(resolveClientUpdateChannel('beta'), 'beta')
+  assert.equal(resolveClientUpdateChannel('BETA'), 'beta')
+  assert.equal(resolveClientUpdateChannel('preview'), DESKTOP_UPDATE_DEFAULT_CHANNEL)
+})
+
+test('update helpers build soulstore update check URL and resolve download links', () => {
+  assert.equal(
+    buildClientUpdateCheckUrl('https://soulstore.ciqtek.com', {
+      product: 'desktop',
+      platform: 'windows',
+      channel: 'stable',
+      current_version: '0.1.3',
+    }),
+    'https://soulstore.ciqtek.com/api/v1/public/client-updates/check?product=desktop&platform=windows&channel=stable&current_version=0.1.3',
+  )
+  assert.equal(
+    resolveAbsoluteUrl('https://soulstore.ciqtek.com', '/api/v1/public/client-release-assets/asset/download'),
+    'https://soulstore.ciqtek.com/api/v1/public/client-release-assets/asset/download',
+  )
+  assert.equal(parseContentDispositionFilename('attachment; filename=\"SoulSetup.1.1.exe\"'), 'SoulSetup.1.1.exe')
 })
 
 test('update helpers format download progress with percent and byte sizes', () => {
@@ -28,12 +58,17 @@ test('update helpers create a not-configured desktop update snapshot', () => {
     currentVersion: '0.1.3',
     latestVersion: null,
     status: 'not_configured',
-    detail: '当前版本未接入自动更新发布通道，请使用安装包手动升级。',
+    detail: '当前未配置可用的服务端地址，无法检查更新。',
     releaseDate: null,
     downloadPercent: null,
     downloadedBytes: null,
     totalBytes: null,
     canInstall: false,
+    upgradeNotes: null,
+    downloadUrl: null,
+    downloadPageUrl: null,
+    downloadedFileName: null,
+    downloadedFilePath: null,
   })
 })
 
@@ -70,20 +105,30 @@ test('settings view loads current update state separately from active checks', a
   assert.match(settingsSource, /desktopApi\.app\.getUpdateState\(\)/)
   assert.match(settingsSource, /disposeUpdateListener = desktopApi\.app\.onUpdate\(\(nextUpdateInfo\) =>/)
   assert.match(settingsSource, /desktopApi\.app\.installUpdate\(\)/)
+  assert.match(settingsSource, /desktopApi\.bridge\(\)\.env\.platform === 'darwin'/)
   assert.match(settingsSource, /最新版本/)
   assert.match(settingsSource, /下载进度/)
-  assert.match(settingsSource, /重启安装更新/)
+  assert.match(settingsSource, /打开安装包/)
 })
 
-test('electron-builder config enables generic update metadata for windows and mac packaging', async () => {
+test('desktop update manager uses soulstore public update APIs instead of generic feed metadata', async () => {
   const packageSource = await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')
-  const configSource = await fs.readFile(new URL('../electron-builder.config.cjs', import.meta.url), 'utf8')
+  const readmeSource = await fs.readFile(new URL('../README.md', import.meta.url), 'utf8')
+  const managerSource = await fs.readFile(new URL('../electron/update-manager.mjs', import.meta.url), 'utf8')
+  const startWindowsSource = await fs.readFile(new URL('../scripts/start-windows-electron.ps1', import.meta.url), 'utf8')
 
-  assert.match(packageSource, /"electron-updater": "\^6\.8\.3"/)
-  assert.match(packageSource, /"desktop:pack:raw": "electron-builder --config \.\/electron-builder\.config\.cjs"/)
+  assert.doesNotMatch(packageSource, /electron-updater/)
+  assert.match(packageSource, /"desktop:pack:raw": "electron-builder"/)
   assert.match(packageSource, /"dmg"/)
   assert.match(packageSource, /"zip"/)
-  assert.match(configSource, /SOUL_DESKTOP_UPDATE_BASE_URL/)
-  assert.match(configSource, /generateUpdatesFilesForAllChannels = true/)
-  assert.match(configSource, /provider: 'generic'/)
+  assert.match(readmeSource, /\/api\/v1\/public\/client-updates\/check/)
+  assert.match(managerSource, /buildClientUpdateCheckUrl/)
+  assert.match(managerSource, /product: 'desktop'/)
+  assert.match(managerSource, /resolveClientUpdateChannel\(process\.env\.SOUL_DESKTOP_UPDATE_CHANNEL\)/)
+  assert.match(managerSource, /channel: updateChannel/)
+  assert.match(managerSource, /download_url/)
+  assert.match(managerSource, /open', \[filePath\]/)
+  assert.match(managerSource, /msiexec\.exe/)
+  assert.match(startWindowsSource, /ValidateSet\('stable', 'beta', 'internal'\)/)
+  assert.match(startWindowsSource, /\$env:SOUL_DESKTOP_UPDATE_CHANNEL = \$UpdateChannel/)
 })

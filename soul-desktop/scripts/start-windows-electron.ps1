@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-  [switch]$OpenDevTools
+  [switch]$OpenDevTools,
+  [ValidateSet('stable', 'beta', 'internal')]
+  [string]$UpdateChannel = ''
 )
 
 Set-StrictMode -Version Latest
@@ -196,6 +198,7 @@ function Start-ElectronApp {
 
   $previousDevServerUrl = $env:VITE_DEV_SERVER_URL
   $previousOpenDevTools = $env:SOUL_DESKTOP_OPEN_DEVTOOLS
+  $previousUpdateChannel = $env:SOUL_DESKTOP_UPDATE_CHANNEL
 
   try {
     $env:VITE_DEV_SERVER_URL = $devServerUrl
@@ -203,6 +206,11 @@ function Start-ElectronApp {
       $env:SOUL_DESKTOP_OPEN_DEVTOOLS = '1'
     } else {
       Remove-Item Env:SOUL_DESKTOP_OPEN_DEVTOOLS -ErrorAction SilentlyContinue
+    }
+    if ($UpdateChannel) {
+      $env:SOUL_DESKTOP_UPDATE_CHANNEL = $UpdateChannel
+    } else {
+      Remove-Item Env:SOUL_DESKTOP_UPDATE_CHANNEL -ErrorAction SilentlyContinue
     }
 
     $process = Start-Process -FilePath $electronExe -ArgumentList @('.') -WorkingDirectory $projectRoot -WindowStyle Normal -PassThru -RedirectStandardOutput $electronLog -RedirectStandardError $electronErrorLog
@@ -217,6 +225,12 @@ function Start-ElectronApp {
       Remove-Item Env:SOUL_DESKTOP_OPEN_DEVTOOLS -ErrorAction SilentlyContinue
     } else {
       $env:SOUL_DESKTOP_OPEN_DEVTOOLS = $previousOpenDevTools
+    }
+
+    if ($null -eq $previousUpdateChannel) {
+      Remove-Item Env:SOUL_DESKTOP_UPDATE_CHANNEL -ErrorAction SilentlyContinue
+    } else {
+      $env:SOUL_DESKTOP_UPDATE_CHANNEL = $previousUpdateChannel
     }
   }
   Write-Step "Started Electron ($($process.Id))"
