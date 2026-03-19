@@ -3,14 +3,25 @@ import hljs from 'highlight.js'
 
 const marked = new Marked()
 
+function replaceAllCompat(value: string, search: string, replacement: string) {
+  return value.split(search).join(replacement)
+}
+
 function decodeHtmlEntities(value: string) {
   if (typeof document === 'undefined') {
-    return value
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&amp;', '&')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'")
+    return replaceAllCompat(
+      replaceAllCompat(
+        replaceAllCompat(
+          replaceAllCompat(replaceAllCompat(value, '&lt;', '<'), '&gt;', '>'),
+          '&amp;',
+          '&',
+        ),
+        '&quot;',
+        '"',
+      ),
+      '&#39;',
+      "'",
+    )
   }
   const textarea = document.createElement('textarea')
   textarea.innerHTML = value

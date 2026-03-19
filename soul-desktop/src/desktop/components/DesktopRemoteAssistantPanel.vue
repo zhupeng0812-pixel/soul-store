@@ -3971,6 +3971,8 @@ defineExpose({
 
             <NInput
               v-model:value="composer"
+              type="textarea"
+              :autosize="{ minRows: 1, maxRows: 6 }"
               placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
               @keydown="handleComposerKeydown"
               @keyup="handleComposerCursorChange"
