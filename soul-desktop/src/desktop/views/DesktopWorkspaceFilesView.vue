@@ -35,6 +35,7 @@ const fileTreeRef = ref<{
 } | null>(null)
 const previewPaneRef = ref<{
   refresh: () => Promise<void>
+  save: () => Promise<void>
 } | null>(null)
 const officeSyncStateByPath = ref<Record<string, {
   phase: string
@@ -96,6 +97,10 @@ async function refreshWorkspaceFilesArea() {
     fileTreeRef.value?.refresh() ?? Promise.resolve(),
     previewPaneRef.value?.refresh() ?? Promise.resolve(),
   ])
+}
+
+async function saveWorkspaceFilesArea() {
+  await previewPaneRef.value?.save?.()
 }
 
 function refreshRemoteFiles() {
@@ -174,6 +179,18 @@ onMounted(() => {
       when: ({ routeName, isTextInput }) => routeName === 'DesktopWorkspaceFiles' && !isTextInput,
       run: async () => {
         await refreshWorkspaceFilesArea()
+      },
+    },
+    {
+      id: 'workspace.save-file',
+      title: '保存文件',
+      description: '保存当前文件区的编辑内容',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+S',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceFiles' && Boolean(previewPaneRef.value?.save),
+      run: async () => {
+        await saveWorkspaceFilesArea()
       },
     },
     {

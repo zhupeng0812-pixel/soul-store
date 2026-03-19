@@ -120,7 +120,8 @@ let detachScrollListener: (() => void) | null = null
 const editorTheme = EditorView.theme({
   '&': {
     height: '100%',
-    minHeight: '420px',
+    minHeight: '0',
+    maxHeight: '100%',
     fontSize: '13px',
     lineHeight: '1.7',
     borderRadius: '1rem',
@@ -128,11 +129,15 @@ const editorTheme = EditorView.theme({
     overflow: 'hidden',
   },
   '.cm-scroller': {
+    height: '100%',
+    minHeight: '0',
     overflow: 'auto',
+    overscrollBehavior: 'contain',
     fontFamily: 'inherit',
   },
   '.cm-content': {
     minHeight: '100%',
+    boxSizing: 'border-box',
     padding: '8px 0',
     caretColor: '#111827',
   },
@@ -296,26 +301,40 @@ onBeforeUnmount(() => {
 <style scoped>
 :deep(.desktop-code-editor) {
   height: 420px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 :deep(.desktop-code-editor--fill) {
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 :deep(.desktop-code-editor__root) {
+  display: flex;
   height: 100%;
   min-height: inherit;
+  min-width: 0;
+  overflow: hidden;
   border: none !important;
   box-shadow: none !important;
 }
 
 :deep(.desktop-code-editor .cm-editor) {
+  width: 100%;
   height: 100%;
-  min-height: 420px;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 
 :deep(.desktop-code-editor--fill .cm-editor) {
+  min-height: 0;
+}
+
+:deep(.desktop-code-editor .cm-scroller) {
+  height: 100%;
   min-height: 0;
 }
 

@@ -9,6 +9,7 @@ import {
   renderMarkdownPreviewWithBlocks,
   type MarkdownPreviewRenderResult,
 } from '../utils/markdown-preview'
+import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 import {
   closeEditorTab,
@@ -59,9 +60,16 @@ const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
 const activeTab = computed<DesktopEditorTab | null>(
   () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
 )
+const effectiveKind = computed(() =>
+  resolveStructuredTextKind(
+    current.value?.kind || activeTab.value?.kind,
+    activeTab.value?.filePath || '',
+    props.entry?.previewKind || null,
+  ),
+)
 
 const isTextLike = computed(() => {
-  const kind = current.value?.kind
+  const kind = effectiveKind.value
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
@@ -69,10 +77,10 @@ const isEditorOnlyTextDocument = computed(() =>
   /\.(txt|txet)$/i.test(String(activeTab.value?.filePath || '')),
 )
 
-const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
-const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?.kind || ''))
-const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
-const isMarkdownPreview = computed(() => current.value?.kind === 'markdown')
+const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
+const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
+const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
+const isMarkdownPreview = computed(() => effectiveKind.value === 'markdown')
 const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : 'Editor'))
 
 const markdownPreview = computed(() => {
@@ -278,6 +286,7 @@ defineExpose({
     if (!activeTab.value) return
     await loadFile(activeTab.value.filePath)
   },
+  save: saveFile,
 })
 </script>
 
@@ -288,7 +297,7 @@ defineExpose({
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
         <span class="truncate text-[11px] font-medium text-[var(--desktop-text)]">{{ activeTab?.title || '' }}</span>
-        <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
+        <NTag v-if="current" size="small" :bordered="false">{{ effectiveKind }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
@@ -319,7 +328,7 @@ defineExpose({
     <div class="desktop-file-preview-content flex-1 min-h-0 overflow-auto p-2">
       <NSpin :show="loading" class="h-full min-h-0">
         <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
-        <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
+        <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">
           <DesktopImageViewer :src="current.dataUrl" :alt="activeTab?.title || '图片预览'" />
         </div>
         <div v-else-if="current?.kind === 'pdf' && current.dataUrl" class="desktop-file-preview-pdf h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]">
@@ -333,7 +342,7 @@ defineExpose({
             :file-name="activeTab?.title || ''"
             :file-path="activeTab?.filePath || ''"
             source-label="本地文件"
-            :show-fullscreen-button="current?.kind === 'video' && Boolean(current?.dataUrl)"
+            :show-fullscreen-button="effectiveKind === 'video' && Boolean(current?.dataUrl)"
             @retry="retryCurrentFile"
           />
         </div>
@@ -343,7 +352,7 @@ defineExpose({
               fill-height
               :model-value="activeTab?.draft || ''"
               :file-path="activeTab?.filePath || ''"
-              :kind="current?.kind || 'text'"
+              :kind="effectiveKind"
               @ready="markdownPreviewSync.handleEditorReady"
               @scroll="markdownPreviewSync.handleEditorScroll"
               @update:model-value="handleDraftChange"
@@ -355,7 +364,7 @@ defineExpose({
                 fill-height
                 :model-value="activeTab?.draft || ''"
                 :file-path="activeTab?.filePath || ''"
-                :kind="current?.kind || 'text'"
+                :kind="effectiveKind"
                 @ready="markdownPreviewSync.handleEditorReady"
                 @scroll="markdownPreviewSync.handleEditorScroll"
                 @update:model-value="handleDraftChange"
@@ -369,7 +378,7 @@ defineExpose({
               @wheel="markdownPreviewSync.handlePreviewWheel"
             >
               <div
-                v-if="current?.kind === 'markdown'"
+                v-if="isMarkdownPreview"
                 class="desktop-markdown-preview"
                 v-html="markdownPreview.html"
               />

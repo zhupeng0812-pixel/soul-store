@@ -62,6 +62,7 @@ const fileTreeRef = ref<{
 } | null>(null)
 const previewPaneRef = ref<{
   refresh: () => Promise<void>
+  save: () => Promise<void>
 } | null>(null)
 const workbenchRootRef = ref<HTMLElement | null>(null)
 const filePaneRootRef = ref<HTMLElement | null>(null)
@@ -303,6 +304,10 @@ async function refreshWorkspaceFilesArea() {
   ])
 }
 
+async function saveWorkspaceFileArea() {
+  await previewPaneRef.value?.save?.()
+}
+
 function refreshRemoteFiles() {
   refreshWorkspaceFilesArea().catch(() => {})
 }
@@ -529,6 +534,20 @@ onMounted(() => {
         && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
       run: async () => {
         await refreshWorkspaceFilesArea()
+      },
+    },
+    {
+      id: 'workspace.save-file',
+      title: '保存文件',
+      description: '保存当前文件区的编辑内容',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+S',
+      when: (executionContext) =>
+        showFilePane.value
+        && Boolean(previewPaneRef.value?.save)
+        && (activeMode.value === 'file' || isFilePaneContext(executionContext.event?.target)),
+      run: async () => {
+        await saveWorkspaceFileArea()
       },
     },
     {
