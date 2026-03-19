@@ -90,7 +90,16 @@ export async function updateChatSessionTitle(instanceId, sessionKey, title) {
 
 // SSE 聊天流
 export function createChatStream(instanceId, sessionKey, callbacks) {
-  const { onConnected, onToken, onMessage, onError, onReconnecting } = callbacks;
+  const {
+    onConnected,
+    onToken,
+    onMessage,
+    onError,
+    onReconnecting,
+    onStatus,
+    onTool,
+    onReasoning,
+  } = callbacks;
   
   let aborted = false;
   let request = null;
@@ -138,6 +147,15 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
         } else if (currentEvent === 'chat.token') {
           const parsed = JSON.parse(rawData);
           onToken?.(parsed.delta ?? parsed.content ?? rawData);
+        } else if (currentEvent === 'chat.status') {
+          const parsed = JSON.parse(rawData);
+          onStatus?.(parsed);
+        } else if (currentEvent === 'chat.tool') {
+          const parsed = JSON.parse(rawData);
+          onTool?.(parsed);
+        } else if (currentEvent === 'chat.reasoning') {
+          const parsed = JSON.parse(rawData);
+          onReasoning?.(parsed);
         } else if (currentEvent === 'chat.message') {
           const parsed = JSON.parse(rawData);
           onMessage?.(parsed);
@@ -148,6 +166,12 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
       } catch (e) {
         if (currentEvent === 'chat.token') {
           onToken?.(rawData);
+        } else if (currentEvent === 'chat.status') {
+          onStatus?.({ message: rawData });
+        } else if (currentEvent === 'chat.tool') {
+          onTool?.({ resultSummary: rawData });
+        } else if (currentEvent === 'chat.reasoning') {
+          onReasoning?.({ text: rawData, delta: rawData });
         } else if (currentEvent === 'chat.error') {
           onError?.(rawData, { type: 'chat' });
         }

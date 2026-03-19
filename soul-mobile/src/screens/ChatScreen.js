@@ -39,6 +39,20 @@ import {
 import { getFileDownloadUrl, uploadShellFile } from '../api/files';
 import { getOpenClawInstance, getShell } from '../api/shells';
 import { appendSessionsByKey } from '../utils/chatSessions';
+import {
+  buildRuntimeTraceMarkdown,
+  buildRuntimeTraceMessageId,
+  createRuntimeTraceSnapshot,
+  formatRuntimeStatusPhase,
+  formatRuntimeToolPhase,
+  getRuntimeTraceDetail,
+  getRuntimeTraceScope,
+  getRuntimeTraceTimestamp,
+  getRuntimeTraceTitle,
+  isRuntimeTraceMessage,
+  mergeMessagesWithRuntimeTraces,
+  normalizeRuntimeTraceText,
+} from '../utils/chatRuntimeTrace';
 import dayjs from 'dayjs';
 
 const FILE_ICONS = {
@@ -61,6 +75,8 @@ const MAX_FILE_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 const SESSION_PAGE_SIZE = 20;
 const COMPOSER_MIN_INPUT_HEIGHT = 36;
 const COMPOSER_MAX_INPUT_HEIGHT = 160;
+const DEFAULT_CHAT_REASONING_LEVEL = 'stream';
+const DEFAULT_CHAT_VERBOSE_LEVEL = 'full';
 
 function getFileIcon(filename, isDir) {
   if (isDir) return FILE_ICONS.folder;
@@ -397,39 +413,100 @@ function ChatAttachmentCard({ attachment, shellId, onPress, theme }) {
   );
 }
 
-function MessageBubble({ message, isUser, theme, shellId, onOpenAttachment }) {
+function MessageBubble({
+  message,
+  isUser,
+  isTraceExpanded,
+  theme,
+  shellId,
+  onOpenAttachment,
+  onToggleTrace,
+}) {
   const styles = createBubbleStyles(theme);
-  const senderLabel = isUser ? '你' : 'Soul';
-  const avatarLabel = isUser ? '你' : 'AI';
-  const shouldRenderMarkdown = !isUser && hasMarkdownSyntax(message.content || '');
-  const isPending = !isUser && message.status === 'pending' && !message.content;
-  const attachments = message.attachments || [];
-  
+  const isTraceMessage = isRuntimeTraceMessage(message);
+  const senderLabel = isUser ? '你' : isTraceMessage ? '运行过程' : 'Soul';
+  const avatarLabel = isUser ? '你' : isTraceMessage ? '程' : 'AI';
+  const shouldRenderMarkdown = isTraceMessage || (!isUser && hasMarkdownSyntax(message.content || ''));
+  const isPending = !isUser && !isTraceMessage && message.status === 'pending' && !message.content;
+  const isCollapsedTrace = isTraceMessage && !isTraceExpanded;
+  const traceDetail = isTraceMessage ? getRuntimeTraceDetail(message) : '';
+  const attachments = isTraceMessage ? [] : (message.attachments || []);
+
   return (
     <View style={styles.container}>
-      <View style={[styles.avatar, isUser ? styles.userAvatar : styles.assistantAvatar]}>
-        <Text style={[styles.avatarText, isUser && styles.userAvatarText]}>
+      <View
+        style={[
+          styles.avatar,
+          isUser ? styles.userAvatar : isTraceMessage ? styles.systemAvatar : styles.assistantAvatar,
+        ]}
+      >
+        <Text
+          style={[
+            styles.avatarText,
+            isUser ? styles.userAvatarText : null,
+            isTraceMessage ? styles.systemAvatarText : null,
+          ]}
+        >
           {avatarLabel}
         </Text>
       </View>
       <View style={styles.messageMain}>
         <View style={styles.metaRow}>
-          <Text style={[styles.author, isUser && styles.userAuthor]}>{senderLabel}</Text>
+          <Text
+            style={[
+              styles.author,
+              isUser ? styles.userAuthor : null,
+              isTraceMessage ? styles.systemAuthor : null,
+            ]}
+          >
+            {senderLabel}
+          </Text>
           <Text style={styles.time}>
             {dayjs(message.created_at).format('HH:mm')}
           </Text>
         </View>
-        <View style={[styles.card, isUser ? styles.userCard : styles.assistantCard]}>
+        <View
+          style={[
+            styles.card,
+            isUser ? styles.userCard : isTraceMessage ? styles.systemCard : styles.assistantCard,
+          ]}
+        >
           {isPending ? (
             <TypingIndicator styles={styles} />
+          ) : isCollapsedTrace ? (
+            <TouchableOpacity
+              style={styles.traceToggle}
+              activeOpacity={0.78}
+              onPress={onToggleTrace}
+            >
+              <View style={styles.traceSummaryBody}>
+                <Text style={styles.traceSummaryTitle} numberOfLines={1}>
+                  {getRuntimeTraceTitle(message)}
+                </Text>
+                {traceDetail ? (
+                  <Text style={styles.traceSummaryDetail} numberOfLines={2}>
+                    {traceDetail}
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={styles.traceToggleText}>展开</Text>
+            </TouchableOpacity>
           ) : isUser || !shouldRenderMarkdown ? (
             <Text style={styles.messageText}>{message.content}</Text>
           ) : (
-            <Markdown
-              style={markdownStyles(theme)}
-            >
-              {message.content || ''}
-            </Markdown>
+            <>
+              {isTraceMessage && onToggleTrace ? (
+                <View style={styles.traceExpandedHeader}>
+                  <Text style={styles.traceExpandedHint}>运行过程</Text>
+                  <TouchableOpacity onPress={onToggleTrace} hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}>
+                    <Text style={styles.traceToggleText}>收起</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+              <Markdown style={markdownStyles(theme)}>
+                {message.content || ''}
+              </Markdown>
+            </>
           )}
           {!isPending && attachments.length > 0 ? (
             <View style={styles.attachmentList}>
@@ -482,11 +559,14 @@ export default function ChatScreen() {
   const [composerInputHeight, setComposerInputHeight] = useState(COMPOSER_MIN_INPUT_HEIGHT);
   const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
   const [isMessageListLoading, setIsMessageListLoading] = useState(true);
-  
+  const [expandedTraceMessageIds, setExpandedTraceMessageIds] = useState([]);
+
   const flatListRef = useRef(null);
   const streamCleanupRef = useRef(null);
   const streamingMessageRef = useRef('');
   const pendingReplyRecoveryTimerRef = useRef(null);
+  const runtimeTraceSnapshotsRef = useRef(new Map());
+  const runtimeReasoningBuffersRef = useRef(new Map());
   const messagesRef = useRef([]);
   const sessionsRef = useRef([]);
   const sessionKeyRef = useRef(null);
@@ -516,6 +596,20 @@ export default function ChatScreen() {
     }
   }, []);
 
+  const clearRuntimeTraceState = useCallback(() => {
+    runtimeTraceSnapshotsRef.current.clear();
+    runtimeReasoningBuffersRef.current.clear();
+    setExpandedTraceMessageIds([]);
+  }, []);
+
+  const toggleTraceMessage = useCallback((messageId) => {
+    setExpandedTraceMessageIds((prev) => (
+      prev.includes(messageId)
+        ? prev.filter((item) => item !== messageId)
+        : [...prev, messageId]
+    ));
+  }, []);
+
   const updateLastAssistantMessage = useCallback((updater) => {
     setMessages((prev) => {
       if (prev.length === 0) {
@@ -539,6 +633,122 @@ export default function ChatScreen() {
     });
   }, []);
 
+  const upsertRuntimeTraceMessage = useCallback((params) => {
+    setMessages((prev) => {
+      const existingIndex = prev.findIndex((message) => String(message.id) === params.messageId);
+      const existing = existingIndex >= 0 ? prev[existingIndex] : null;
+
+      if (existing && existing.content === params.content) {
+        return prev;
+      }
+
+      const nextMessage = {
+        id: params.messageId,
+        content: params.content,
+        role: 'system',
+        created_at: existing?.created_at || params.updatedAt || new Date().toISOString(),
+        updated_at: params.updatedAt || new Date().toISOString(),
+      };
+
+      if (existingIndex >= 0) {
+        return prev.map((message, index) => (index === existingIndex ? nextMessage : message));
+      }
+
+      const lastMessage = prev[prev.length - 1];
+      if (hasActiveAssistantTail(lastMessage)) {
+        return [...prev.slice(0, -1), nextMessage, lastMessage];
+      }
+
+      return [...prev, nextMessage];
+    });
+  }, []);
+
+  const syncRuntimeTraceSnapshot = useCallback((snapshot, updatedAt) => {
+    upsertRuntimeTraceMessage({
+      messageId: snapshot.messageId,
+      content: buildRuntimeTraceMarkdown({
+        statusLabel: snapshot.statusLabel,
+        statusDetail: snapshot.statusDetail,
+        reasoning: snapshot.reasoning,
+        tools: [...snapshot.tools.values()],
+      }),
+      updatedAt,
+    });
+  }, [upsertRuntimeTraceMessage]);
+
+  const ensureRuntimeTraceSnapshot = useCallback((payload, fallbackSessionKey) => {
+    const resolvedSessionKey = payload?.sessionKey || fallbackSessionKey || sessionKeyRef.current || 'session';
+    const scope = getRuntimeTraceScope(payload);
+    const messageId = buildRuntimeTraceMessageId(resolvedSessionKey, scope);
+    const existing = runtimeTraceSnapshotsRef.current.get(messageId);
+    if (existing) {
+      return existing;
+    }
+
+    const snapshot = createRuntimeTraceSnapshot(resolvedSessionKey, scope);
+    runtimeTraceSnapshotsRef.current.set(snapshot.messageId, snapshot);
+    return snapshot;
+  }, []);
+
+  const handleRuntimeStatusTrace = useCallback((payload, fallbackSessionKey) => {
+    const phase = normalizeRuntimeTraceText(payload?.phase);
+    if (phase === 'tool') {
+      return;
+    }
+
+    const snapshot = ensureRuntimeTraceSnapshot(payload, fallbackSessionKey);
+    snapshot.statusLabel = formatRuntimeStatusPhase(phase);
+    snapshot.statusDetail = normalizeRuntimeTraceText(payload?.message);
+    syncRuntimeTraceSnapshot(snapshot, getRuntimeTraceTimestamp(payload));
+  }, [ensureRuntimeTraceSnapshot, syncRuntimeTraceSnapshot]);
+
+  const handleRuntimeToolTrace = useCallback((payload, fallbackSessionKey) => {
+    const snapshot = ensureRuntimeTraceSnapshot(payload, fallbackSessionKey);
+    const toolName = normalizeRuntimeTraceText(payload?.toolName) || 'tool';
+    const toolCallId = normalizeRuntimeTraceText(payload?.toolCallId) || toolName;
+    const phase = normalizeRuntimeTraceText(payload?.phase);
+    const argsSummary = normalizeRuntimeTraceText(payload?.argsSummary);
+    const resultSummary = normalizeRuntimeTraceText(payload?.resultSummary);
+    const isError = Boolean(payload?.isError);
+    const previous = snapshot.tools.get(toolCallId);
+
+    snapshot.tools.set(toolCallId, {
+      key: toolCallId,
+      toolName,
+      phase,
+      phaseLabel: isError && phase !== 'error'
+        ? `${formatRuntimeToolPhase(phase)}（异常）`
+        : formatRuntimeToolPhase(phase),
+      argsSummary: argsSummary || previous?.argsSummary || '',
+      resultSummary: resultSummary || previous?.resultSummary || '',
+      isError: isError || previous?.isError || false,
+    });
+
+    syncRuntimeTraceSnapshot(snapshot, getRuntimeTraceTimestamp(payload));
+  }, [ensureRuntimeTraceSnapshot, syncRuntimeTraceSnapshot]);
+
+  const handleRuntimeReasoningTrace = useCallback((payload, fallbackSessionKey) => {
+    const snapshot = ensureRuntimeTraceSnapshot(payload, fallbackSessionKey);
+    const messageId = snapshot.messageId;
+    const phase = normalizeRuntimeTraceText(payload?.phase);
+    const delta = normalizeRuntimeTraceText(payload?.delta);
+    const text = normalizeRuntimeTraceText(payload?.text);
+    const previous = runtimeReasoningBuffersRef.current.get(messageId) || '';
+    let next = previous;
+
+    if (delta) {
+      next = `${previous}${delta}`;
+    } else if (text && (phase === 'final' || phase === 'end' || !previous)) {
+      next = text;
+    } else if (text && text.length > previous.length) {
+      next = text;
+    }
+
+    runtimeReasoningBuffersRef.current.set(messageId, next);
+    snapshot.reasoning = next;
+    syncRuntimeTraceSnapshot(snapshot, getRuntimeTraceTimestamp(payload));
+  }, [ensureRuntimeTraceSnapshot, syncRuntimeTraceSnapshot]);
+
   const syncSessionMessages = useCallback(async (
     targetSessionKey = sessionKeyRef.current,
     options = {},
@@ -558,21 +768,23 @@ export default function ChatScreen() {
 
       const nextMessages = messagesData.map(normalizeChatMessage);
       setMessages((prev) => {
+        const mergedMessages = mergeMessagesWithRuntimeTraces(nextMessages, prev);
+
         if (!preservePendingTail) {
-          return nextMessages;
+          return mergedMessages;
         }
 
         const lastLocalMessage = prev[prev.length - 1];
         const lastServerMessage = nextMessages[nextMessages.length - 1];
         if (!hasActiveAssistantTail(lastLocalMessage)) {
-          return nextMessages;
+          return mergedMessages;
         }
 
         if (lastServerMessage?.role === 'assistant') {
-          return nextMessages;
+          return mergedMessages;
         }
 
-        return [...nextMessages, lastLocalMessage];
+        return [...mergedMessages, lastLocalMessage];
       });
       return nextMessages;
     } catch (error) {
@@ -740,6 +952,18 @@ export default function ChatScreen() {
           onConnected: () => {
             settle(true);
           },
+          onStatus: (payload) => {
+            schedulePendingReplyRecovery(targetSessionKey);
+            handleRuntimeStatusTrace(payload, targetSessionKey);
+          },
+          onTool: (payload) => {
+            schedulePendingReplyRecovery(targetSessionKey);
+            handleRuntimeToolTrace(payload, targetSessionKey);
+          },
+          onReasoning: (payload) => {
+            schedulePendingReplyRecovery(targetSessionKey);
+            handleRuntimeReasoningTrace(payload, targetSessionKey);
+          },
           onToken: (delta) => {
             schedulePendingReplyRecovery(targetSessionKey);
 
@@ -838,6 +1062,9 @@ export default function ChatScreen() {
   }, [
     cleanupStream,
     clearPendingReplyRecovery,
+    handleRuntimeReasoningTrace,
+    handleRuntimeStatusTrace,
+    handleRuntimeToolTrace,
     schedulePendingReplyRecovery,
     shellId,
     syncSessionMessages,
@@ -849,6 +1076,7 @@ export default function ChatScreen() {
 
     cleanupStream();
     clearPendingReplyRecovery();
+    clearRuntimeTraceState();
     resetChatViewport();
     streamingMessageRef.current = '';
     sessionKeyRef.current = null;
@@ -866,6 +1094,7 @@ export default function ChatScreen() {
   }, [
     cleanupStream,
     clearPendingReplyRecovery,
+    clearRuntimeTraceState,
     closeSessionDrawer,
     resetChatViewport,
   ]);
@@ -880,6 +1109,7 @@ export default function ChatScreen() {
 
     cleanupStream();
     clearPendingReplyRecovery();
+    clearRuntimeTraceState();
     resetChatViewport();
     streamingMessageRef.current = '';
     setIsStreaming(false);
@@ -918,6 +1148,7 @@ export default function ChatScreen() {
   }, [
     cleanupStream,
     clearPendingReplyRecovery,
+    clearRuntimeTraceState,
     closeSessionDrawer,
     openChatStream,
     resetChatViewport,
@@ -1420,6 +1651,8 @@ export default function ChatScreen() {
         instance_id: shellId,
         message: outboundContent,
         session_key: activeSessionKey,
+        reasoning_level: DEFAULT_CHAT_REASONING_LEVEL,
+        verbose_level: DEFAULT_CHAT_VERBOSE_LEVEL,
         attachments: attachmentPayload,
       });
 
@@ -2040,9 +2273,11 @@ export default function ChatScreen() {
           <MessageBubble
             message={item}
             isUser={item.role === 'user'}
+            isTraceExpanded={expandedTraceMessageIds.includes(String(item.id))}
             theme={theme}
             shellId={shellId}
             onOpenAttachment={handleOpenAttachment}
+            onToggleTrace={isRuntimeTraceMessage(item) ? () => toggleTraceMessage(String(item.id)) : undefined}
           />
         )}
         style={styles.messagesList}
@@ -2721,6 +2956,9 @@ const createBubbleStyles = (theme) => StyleSheet.create({
   assistantAvatar: {
     backgroundColor: theme.colors.surfaceVariant,
   },
+  systemAvatar: {
+    backgroundColor: theme.colors.primarySoft,
+  },
   userAvatar: {
     backgroundColor: theme.colors.primary,
   },
@@ -2731,6 +2969,9 @@ const createBubbleStyles = (theme) => StyleSheet.create({
   },
   userAvatarText: {
     color: '#fff',
+  },
+  systemAvatarText: {
+    color: theme.colors.primaryDark,
   },
   messageMain: {
     flex: 1,
@@ -2749,6 +2990,9 @@ const createBubbleStyles = (theme) => StyleSheet.create({
   userAuthor: {
     color: theme.colors.primaryDark,
   },
+  systemAuthor: {
+    color: theme.colors.info,
+  },
   time: {
     ...theme.typography.caption,
     color: theme.colors.textTertiary,
@@ -2763,6 +3007,12 @@ const createBubbleStyles = (theme) => StyleSheet.create({
   },
   assistantCard: {
     backgroundColor: theme.colors.surface,
+  },
+  systemCard: {
+    backgroundColor: theme.colors.background,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.lg,
   },
   userCard: {
     backgroundColor: `${theme.colors.primary}14`,
@@ -2818,6 +3068,42 @@ const createBubbleStyles = (theme) => StyleSheet.create({
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
     marginTop: 2,
+  },
+  traceToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  traceSummaryBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  traceSummaryTitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  traceSummaryDetail: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 18,
+  },
+  traceExpandedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: theme.spacing.xs,
+  },
+  traceExpandedHint: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
+  },
+  traceToggleText: {
+    ...theme.typography.caption,
+    color: theme.colors.info,
+    fontWeight: '700',
   },
   typingIndicator: {
     flexDirection: 'row',

@@ -24,6 +24,7 @@ import {
   listChatMessages,
   listChatSessions,
   updateChatSessionTitle,
+  createChatStream,
 } from '../api/chat';
 
 import {
@@ -239,9 +240,124 @@ describe('Chat API', () => {
       instance_id: 'shell-1',
       message: 'Hello',
       session_key: 'session-1',
+      reasoning_level: 'stream',
+      verbose_level: 'full',
     });
 
     expect(result).toEqual(mockResponse);
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/chat/send'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          instance_id: 'shell-1',
+          message: 'Hello',
+          session_key: 'session-1',
+          reasoning_level: 'stream',
+          verbose_level: 'full',
+        }),
+      })
+    );
+  });
+
+  test('createChatStream should dispatch status, reasoning, and tool events', async () => {
+    const SecureStore = require('expo-secure-store');
+    SecureStore.getItemAsync.mockResolvedValue('test-token');
+
+    const originalXmlHttpRequest = global.XMLHttpRequest;
+    const events = [];
+    let xhrInstance = null;
+
+    class MockXMLHttpRequest {
+      static HEADERS_RECEIVED = 2;
+      static DONE = 4;
+
+      constructor() {
+        this.readyState = 0;
+        this.status = 200;
+        this.responseText = '';
+        this.onreadystatechange = null;
+        this.onprogress = null;
+        this.onerror = null;
+        this.ontimeout = null;
+        this.onabort = null;
+        xhrInstance = this;
+      }
+
+      open() {}
+
+      setRequestHeader() {}
+
+      send() {
+        setTimeout(() => {
+          this.responseText = [
+            'event: connected',
+            'data: {}',
+            '',
+            'event: chat.status',
+            'data: {"phase":"start","message":"开始分析"}',
+            '',
+            'event: chat.reasoning',
+            'data: {"phase":"delta","delta":"先看上下文"}',
+            '',
+            'event: chat.tool',
+            'data: {"phase":"result","toolName":"read","resultSummary":"done"}',
+            '',
+            'event: chat.token',
+            'data: {"delta":"hello"}',
+            '',
+            'event: chat.message',
+            'data: {"id":"assistant-1","content":"hello"}',
+            '',
+          ].join('\n');
+
+          if (this.onprogress) {
+            this.onprogress();
+          }
+
+          this.readyState = MockXMLHttpRequest.DONE;
+          if (this.onreadystatechange) {
+            this.onreadystatechange();
+          }
+        }, 0);
+      }
+
+      abort() {
+        if (this.onabort) {
+          this.onabort();
+        }
+      }
+    }
+
+    global.XMLHttpRequest = MockXMLHttpRequest;
+
+    try {
+      const cleanup = createChatStream('shell-1', 'session-1', {
+        onConnected: () => events.push(['connected']),
+        onStatus: (payload) => events.push(['status', payload]),
+        onReasoning: (payload) => events.push(['reasoning', payload]),
+        onTool: (payload) => events.push(['tool', payload]),
+        onToken: (delta) => events.push(['token', delta]),
+        onMessage: (payload) => events.push(['message', payload]),
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      cleanup();
+
+      expect(xhrInstance).toBeTruthy();
+      expect(events).toEqual(
+        expect.arrayContaining([
+          ['connected'],
+          ['status', expect.objectContaining({ phase: 'start', message: '开始分析' })],
+          ['reasoning', expect.objectContaining({ phase: 'delta', delta: '先看上下文' })],
+          ['tool', expect.objectContaining({ toolName: 'read', resultSummary: 'done' })],
+          ['token', 'hello'],
+          ['message', expect.objectContaining({ id: 'assistant-1', content: 'hello' })],
+        ])
+      );
+    } finally {
+      global.XMLHttpRequest = originalXmlHttpRequest;
+    }
   });
 
   test('listChatMessages should return messages', async () => {
