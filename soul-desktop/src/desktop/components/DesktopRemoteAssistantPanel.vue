@@ -244,6 +244,7 @@ const remoteTraceSnapshots = new Map<string, RemoteTraceSnapshot>()
 const pendingRemoteTraceEvents: RemoteCloudEvent[] = []
 let suppressNextComposerSuggestionRefresh = false
 const awaitingRemoteReply = ref(false)
+const stoppingRemoteReply = ref(false)
 const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
 const pendingReplySessionKey = ref<string | null>(null)
@@ -2176,6 +2177,7 @@ function hasReplyAfterPending(messages = chatMessages.value) {
 function finishReplyWait() {
   clearReplyTimers()
   awaitingRemoteReply.value = false
+  stoppingRemoteReply.value = false
   slowRemoteReply.value = false
   pendingReplyMessageId.value = null
   pendingReplySessionKey.value = null
@@ -2734,6 +2736,44 @@ async function sendMessage(options?: {
   } finally {
     sending.value = false
   }
+}
+
+async function requestStopCurrentReply() {
+  if (!props.workspace.remoteInstanceId || !currentSessionKey.value || !awaitingRemoteReply.value) return
+  if (stoppingRemoteReply.value) return
+  const stoppingSessionKey = currentSessionKey.value
+  stoppingRemoteReply.value = true
+  try {
+    await desktopApi.cloud.sendChatMessage({
+      instanceId: props.workspace.remoteInstanceId,
+      sessionKey: stoppingSessionKey,
+      message: '/stop',
+      model: null,
+      attachments: [],
+    })
+    if (
+      currentSessionKey.value === stoppingSessionKey
+      && pendingReplySessionKey.value === stoppingSessionKey
+      && awaitingRemoteReply.value
+    ) {
+      completeRemoteReplyPerf('reply.completed', { source: 'stop' })
+      finishReplyWait()
+    }
+    void loadRemoteMessages().catch(() => {})
+    void loadRemoteSessions().catch(() => {})
+    message.info('已向当前远程任务发送停止指令')
+  } catch (error) {
+    stoppingRemoteReply.value = false
+    message.error(error instanceof Error ? error.message : '停止失败')
+  }
+}
+
+async function handleComposerPrimaryAction() {
+  if (awaitingRemoteReply.value) {
+    await requestStopCurrentReply()
+    return
+  }
+  await sendMessage()
 }
 
 function startNewSession() {
@@ -4078,15 +4118,16 @@ defineExpose({
             <NButton
               type="primary"
               strong
-              :loading="sending"
+              :loading="sending || stoppingRemoteReply"
               :disabled="
                 !cloudSession?.loggedIn ||
-                awaitingRemoteReply ||
-                (!composer.trim() && pendingAttachments.length === 0)
+                (awaitingRemoteReply
+                  ? stoppingRemoteReply
+                  : (!composer.trim() && pendingAttachments.length === 0))
               "
-              @click="void sendMessage()"
+              @click="void handleComposerPrimaryAction()"
             >
-              {{ awaitingRemoteReply ? '等待回复' : '发送' }}
+              {{ awaitingRemoteReply ? (stoppingRemoteReply ? '停止中' : '停止') : '发送' }}
             </NButton>
           </div>
         </div>

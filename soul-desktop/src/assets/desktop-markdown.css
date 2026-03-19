@@ -6,11 +6,17 @@
   word-break: break-word;
 }
 
-.desktop-markdown-preview > :first-child {
+.desktop-markdown-block {
+  display: flow-root;
+}
+
+.desktop-markdown-preview > :first-child,
+.desktop-markdown-preview > :first-child > :first-child {
   margin-top: 0;
 }
 
-.desktop-markdown-preview > :last-child {
+.desktop-markdown-preview > :last-child,
+.desktop-markdown-preview > :last-child > :last-child {
   margin-bottom: 0;
 }
 

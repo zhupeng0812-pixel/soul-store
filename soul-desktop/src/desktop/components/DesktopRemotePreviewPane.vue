@@ -8,7 +8,11 @@ import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 import type { DesktopFileContent, DesktopFileEntry } from '../types'
-import { renderMarkdownPreview } from '../utils/markdown-preview'
+import {
+  renderMarkdownPreviewWithBlocks,
+  type MarkdownPreviewRenderResult,
+} from '../utils/markdown-preview'
+import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 
 const props = defineProps<{
   instanceId: string
@@ -43,6 +47,11 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
+const previewSurfaceRef = ref<HTMLElement | null>(null)
+const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
+  html: '',
+  blocks: [],
+}
 const isTextLike = computed(() => {
   const kind = current.value?.kind
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
@@ -55,13 +64,20 @@ const isEditorOnlyTextDocument = computed(() =>
 const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?.kind || ''))
 const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
+const isMarkdownPreview = computed(() => current.value?.kind === 'markdown')
 const isOfficeDocumentSelected = computed(() =>
   /\.(doc|docx)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
 
-const markdownHtml = computed(() => {
-  if (current.value?.kind !== 'markdown') return ''
-  return renderMarkdownPreview(draft.value)
+const markdownPreview = computed(() => {
+  if (!isMarkdownPreview.value) return EMPTY_MARKDOWN_PREVIEW
+  return renderMarkdownPreviewWithBlocks(draft.value)
+})
+
+const markdownPreviewSync = useMarkdownPreviewSync({
+  enabled: isMarkdownPreview,
+  previewBlocks: computed(() => markdownPreview.value.blocks),
+  previewContainer: previewSurfaceRef,
 })
 
 function handleDraftUpdate(value: string) {
@@ -317,6 +333,8 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
               :model-value="draft"
               :file-path="entry?.relativePath || ''"
               :kind="current?.kind || 'text'"
+              @ready="markdownPreviewSync.handleEditorReady"
+              @scroll="markdownPreviewSync.handleEditorScroll"
               @update:model-value="handleDraftUpdate"
             />
           </div>
@@ -327,14 +345,23 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
                 :model-value="draft"
                 :file-path="entry?.relativePath || ''"
                 :kind="current?.kind || 'text'"
+                @ready="markdownPreviewSync.handleEditorReady"
+                @scroll="markdownPreviewSync.handleEditorScroll"
                 @update:model-value="handleDraftUpdate"
               />
             </div>
             <div
+              ref="previewSurfaceRef"
               class="desktop-panel-muted desktop-scrollbar desktop-remote-preview-surface h-full min-h-0 p-2.5"
+              :class="{ 'desktop-remote-preview-surface--markdown': isMarkdownPreview }"
               @click="handleMarkdownPreviewClick"
+              @wheel="markdownPreviewSync.handlePreviewWheel"
             >
-              <div v-if="current?.kind === 'markdown'" class="desktop-markdown-preview" v-html="markdownHtml" />
+              <div
+                v-if="current?.kind === 'markdown'"
+                class="desktop-markdown-preview"
+                v-html="markdownPreview.html"
+              />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
             </div>
           </div>
@@ -413,6 +440,15 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+.desktop-remote-preview-surface--markdown {
+  scrollbar-width: none;
+}
+
+.desktop-remote-preview-surface--markdown::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .desktop-pdf-frame {

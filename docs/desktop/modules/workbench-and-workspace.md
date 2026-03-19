@@ -6,7 +6,8 @@
 | --- | --- | --- |
 | `desktop-003` Workbench 体验升级 | `delivered` | [Plan](../../plans/desktop/desktop-003-workbench-experience-upgrade-plan-v1.md) / [Phase B](../../plans/desktop/desktop-003-phase-b-efficiency-enhancement-worklist-v1.md) / [Phase C](../../plans/desktop/desktop-003-phase-c-polish-and-doc-closure-worklist-v1.md) / [Checklist](../../tests/desktop/desktop-003-desktop-experience-checklist-v1.md) |
 | `desktop-008` 多工作区快捷切换 MVP | `design-only` | [Design](../../plans/desktop/desktop-008-workspace-switcher-keyboard-navigation-design-v1.md) |
-| `desktop-012` 远程工作区顶部导航与会话树重构 | `in-progress` | [Plan](../../plans/desktop/desktop-012-remote-workspace-top-nav-and-session-tree-plan-v1.md) |
+| `desktop-012` 远程工作区顶部导航与会话树重构 | `in-progress` | [Plan](../../plans/desktop/desktop-012-remote-workspace-top-nav-and-session-tree-plan-v1.md) / [Summary](../../summary/desktop-012-remote-workspace-chat-stop-mvp-summary-20260319.md) |
+| `desktop-013` Markdown 单滚动条预览与块级同步 | `delivered` | [Plan](../../plans/desktop/desktop-013-markdown-single-scroll-preview-plan-v1.md) / [Summary](../../summary/desktop-013-markdown-single-scroll-preview-summary-20260319.md) |
 
 ## 支撑材料
 

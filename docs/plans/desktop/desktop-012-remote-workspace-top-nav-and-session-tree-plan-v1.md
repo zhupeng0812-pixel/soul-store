@@ -6,11 +6,12 @@ status: in-progress
 track: desktop
 owner: codex
 created: 2026-03-18
-updated: 2026-03-18
+updated: 2026-03-19
 related_docs:
   - docs/desktop/work-items.md
   - docs/desktop/mainline.md
   - docs/desktop/modules/workbench-and-workspace.md
+  - docs/summary/desktop-012-remote-workspace-chat-stop-mvp-summary-20260319.md
 module: workbench-and-workspace
 mainline_stage: efficiency
 source_tasks: []

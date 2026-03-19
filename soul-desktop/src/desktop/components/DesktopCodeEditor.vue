@@ -18,6 +18,7 @@ import 'codemirror/mode/rust/rust.js'
 import 'codemirror/mode/toml/toml.js'
 import 'codemirror/mode/properties/properties.js'
 import { computed } from 'vue'
+import type { Editor } from 'codemirror'
 
 const props = defineProps<{
   modelValue: string
@@ -29,6 +30,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
+  (e: 'ready', editor: Editor): void
+  (e: 'scroll', editor: Editor): void
 }>()
 
 function modeForFile(filePath: string, kind: string) {
@@ -87,6 +90,8 @@ const editorHeight = computed(() => (props.fillHeight ? '100%' : 420))
     :height="editorHeight"
     placeholder="Start editing..."
     @change="(value: string) => emit('update:modelValue', value)"
+    @ready="(editor: Editor) => emit('ready', editor)"
+    @scroll="(editor: Editor) => emit('scroll', editor)"
   />
 </template>
 

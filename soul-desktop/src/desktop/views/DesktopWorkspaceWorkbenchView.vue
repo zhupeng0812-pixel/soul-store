@@ -31,7 +31,8 @@ const MIN_SPLIT_FILE_WIDTH = 560
 const MIN_SPLIT_TOTAL_WIDTH =
   MIN_SPLIT_ASSISTANT_WIDTH + MIN_SPLIT_FILE_WIDTH + SPLIT_DIVIDER_WIDTH
 const COMPACT_SPLIT_BUFFER = 80
-const DEFAULT_SPLIT_RATIO = 0.42
+const LEGACY_DEFAULT_SPLIT_RATIO = 0.42
+const DEFAULT_SPLIT_RATIO = 1 / 3
 
 const context = useDesktopWorkspaceContext()
 const route = useRoute()
@@ -160,8 +161,14 @@ function clampSplitRatio(nextRatio: number) {
 }
 
 function syncSplitRatio(rawRatio: number | null | undefined) {
+  const normalizedRatio =
+    typeof rawRatio === 'number' && Math.abs(rawRatio - LEGACY_DEFAULT_SPLIT_RATIO) < 0.001
+      ? DEFAULT_SPLIT_RATIO
+      : rawRatio
   splitRatio.value = clampSplitRatio(
-    typeof rawRatio === 'number' && Number.isFinite(rawRatio) ? rawRatio : DEFAULT_SPLIT_RATIO,
+    typeof normalizedRatio === 'number' && Number.isFinite(normalizedRatio)
+      ? normalizedRatio
+      : DEFAULT_SPLIT_RATIO,
   )
 }
 

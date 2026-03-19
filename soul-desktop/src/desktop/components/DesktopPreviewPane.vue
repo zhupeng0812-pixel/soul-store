@@ -5,7 +5,11 @@ import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { desktopApi } from '../api/desktop'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopEditorTab, DesktopFileContent, DesktopFileEntry, DesktopWorkspaceViewState } from '../types'
-import { renderMarkdownPreview } from '../utils/markdown-preview'
+import {
+  renderMarkdownPreviewWithBlocks,
+  type MarkdownPreviewRenderResult,
+} from '../utils/markdown-preview'
+import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 import {
   closeEditorTab,
   createEditorTabsState,
@@ -45,8 +49,13 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
+const previewSurfaceRef = ref<HTMLElement | null>(null)
 const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
+const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
+  html: '',
+  blocks: [],
+}
 
 const activeTab = computed<DesktopEditorTab | null>(
   () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
@@ -64,11 +73,18 @@ const isEditorOnlyTextDocument = computed(() =>
 const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?.kind || ''))
 const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
+const isMarkdownPreview = computed(() => current.value?.kind === 'markdown')
 const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : 'Editor'))
 
-const markdownHtml = computed(() => {
-  if (current.value?.kind !== 'markdown') return ''
-  return renderMarkdownPreview(activeTab.value?.draft || '')
+const markdownPreview = computed(() => {
+  if (!isMarkdownPreview.value) return EMPTY_MARKDOWN_PREVIEW
+  return renderMarkdownPreviewWithBlocks(activeTab.value?.draft || '')
+})
+
+const markdownPreviewSync = useMarkdownPreviewSync({
+  enabled: isMarkdownPreview,
+  previewBlocks: computed(() => markdownPreview.value.blocks),
+  previewContainer: previewSurfaceRef,
 })
 
 function emitState() {
@@ -322,6 +338,8 @@ watch(
               :model-value="activeTab?.draft || ''"
               :file-path="activeTab?.filePath || ''"
               :kind="current?.kind || 'text'"
+              @ready="markdownPreviewSync.handleEditorReady"
+              @scroll="markdownPreviewSync.handleEditorScroll"
               @update:model-value="handleDraftChange"
             />
           </div>
@@ -332,14 +350,23 @@ watch(
                 :model-value="activeTab?.draft || ''"
                 :file-path="activeTab?.filePath || ''"
                 :kind="current?.kind || 'text'"
+                @ready="markdownPreviewSync.handleEditorReady"
+                @scroll="markdownPreviewSync.handleEditorScroll"
                 @update:model-value="handleDraftChange"
               />
             </div>
             <div
+              ref="previewSurfaceRef"
               class="desktop-file-preview-surface desktop-panel-muted desktop-scrollbar h-full min-h-0 p-2.5"
+              :class="{ 'desktop-file-preview-surface--markdown': isMarkdownPreview }"
               @click="handleMarkdownPreviewClick"
+              @wheel="markdownPreviewSync.handlePreviewWheel"
             >
-              <div v-if="current?.kind === 'markdown'" class="desktop-markdown-preview" v-html="markdownHtml" />
+              <div
+                v-if="current?.kind === 'markdown'"
+                class="desktop-markdown-preview"
+                v-html="markdownPreview.html"
+              />
               <pre v-else class="whitespace-pre-wrap break-all text-sm text-[var(--desktop-muted)]">{{ activeTab?.draft }}</pre>
             </div>
           </div>
@@ -421,6 +448,15 @@ watch(
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+.desktop-file-preview-surface--markdown {
+  scrollbar-width: none;
+}
+
+.desktop-file-preview-surface--markdown::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .desktop-file-preview-pdf,
