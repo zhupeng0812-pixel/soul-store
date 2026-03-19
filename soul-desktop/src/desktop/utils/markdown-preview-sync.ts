@@ -1,5 +1,5 @@
 import { nextTick, onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
-import type { Editor } from 'codemirror'
+import type { DesktopCodeEditorController } from '../editor/code-editor-controller'
 
 const codeLineClass = 'code-line'
 
@@ -112,16 +112,6 @@ function getElementsForSourceLine(
   return { previous, next: undefined }
 }
 
-function resolveEditorSourceLine(editor: Editor) {
-  const scrollInfo = editor.getScrollInfo()
-  const topLine = editor.lineAtHeight(scrollInfo.top, 'local')
-  const topLineStart = editor.heightAtLine(topLine, 'local', true)
-  const nextLineStart = editor.heightAtLine(topLine + 1, 'local', true)
-  const lineHeight = Math.max(nextLineStart - topLineStart, editor.defaultTextHeight(), 1)
-  const progress = clamp((scrollInfo.top - topLineStart) / lineHeight, 0, 1)
-  return topLine + progress
-}
-
 function resolvePreviewScrollTop(
   sourceLine: number,
   previewContainer: HTMLElement,
@@ -167,7 +157,7 @@ export function useMarkdownPreviewSync(options: {
   previewHtml: Ref<string>
   previewContainer: Ref<HTMLElement | null>
 }) {
-  const editorRef = shallowRef<Editor | null>(null)
+  const editorRef = shallowRef<DesktopCodeEditorController | null>(null)
   const codeLineElementsRef = shallowRef<CodeLineElement[]>([])
   let frameId = 0
   let previewResizeObserver: ResizeObserver | null = null
@@ -193,7 +183,7 @@ export function useMarkdownPreviewSync(options: {
     }
 
     previewContainer.scrollTop = resolvePreviewScrollTop(
-      resolveEditorSourceLine(editor),
+      editor.getSourceLine(),
       previewContainer,
       codeLineElementsRef.value,
     )
@@ -223,12 +213,12 @@ export function useMarkdownPreviewSync(options: {
     }
   }
 
-  function handleEditorReady(editor: Editor) {
+  function handleEditorReady(editor: DesktopCodeEditorController) {
     editorRef.value = editor
     scheduleSync()
   }
 
-  function handleEditorScroll(editor?: Editor) {
+  function handleEditorScroll(editor?: DesktopCodeEditorController) {
     if (editor) {
       editorRef.value = editor
     }
@@ -238,8 +228,7 @@ export function useMarkdownPreviewSync(options: {
   function handlePreviewWheel(event: WheelEvent) {
     if (!options.enabled.value || !editorRef.value) return
     event.preventDefault()
-    const scrollInfo = editorRef.value.getScrollInfo()
-    editorRef.value.scrollTo(null, scrollInfo.top + event.deltaY)
+    editorRef.value.scrollBy(event.deltaY)
     scheduleSync()
   }
 
