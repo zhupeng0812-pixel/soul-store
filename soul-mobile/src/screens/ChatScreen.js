@@ -37,8 +37,18 @@ import {
   updateChatSessionTitle,
 } from '../api/chat';
 import { getFileDownloadUrl, uploadShellFile } from '../api/files';
+import { listInstanceModels } from '../api/models';
 import { getOpenClawInstance, getShell } from '../api/shells';
 import { appendSessionsByKey } from '../utils/chatSessions';
+import {
+  findChatModelBinding,
+  formatChatModelLabel,
+  getChatModelDisplayName,
+  modelSupportsImageInput,
+  resolveChatModelBadge,
+  resolveDefaultChatModelBinding,
+  sortChatModelBindings,
+} from '../utils/chatModels';
 import {
   buildRuntimeTraceMarkdown,
   buildRuntimeTraceMessageId,
@@ -553,6 +563,11 @@ export default function ChatScreen() {
   const [isRenamingSession, setIsRenamingSession] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState([]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [isModelPickerVisible, setIsModelPickerVisible] = useState(false);
+  const [remoteInstanceModels, setRemoteInstanceModels] = useState([]);
+  const [isModelListLoading, setIsModelListLoading] = useState(false);
+  const [modelListError, setModelListError] = useState('');
+  const [currentModelFullName, setCurrentModelFullName] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [isAttachmentMenuVisible, setIsAttachmentMenuVisible] = useState(false);
   const [composerHeight, setComposerHeight] = useState(88);
@@ -882,6 +897,83 @@ export default function ChatScreen() {
     setRenameSessionTitle(targetSession?.title || getSessionTitle(targetSession));
   }, []);
 
+  const closeModelPicker = useCallback(() => {
+    setIsModelPickerVisible(false);
+  }, []);
+
+  const loadRemoteInstanceModels = useCallback(async (options = {}) => {
+    const { force = false } = options;
+
+    if (!shellId || (shellType && shellType !== 'openclaw')) {
+      setRemoteInstanceModels([]);
+      setModelListError('');
+      return [];
+    }
+
+    if (isModelListLoading) {
+      return remoteInstanceModels;
+    }
+
+    if (!force && remoteInstanceModels.length > 0) {
+      return remoteInstanceModels;
+    }
+
+    setIsModelListLoading(true);
+    setModelListError('');
+
+    try {
+      const bindings = await listInstanceModels(shellId);
+      const nextModels = bindings.filter((item) => item.fullName);
+      const fallbackModel = resolveDefaultChatModelBinding(nextModels)?.fullName || shell?.model_name || null;
+
+      setRemoteInstanceModels(nextModels);
+      setCurrentModelFullName((previous) => {
+        if (previous && nextModels.some((item) => item.fullName === previous)) {
+          return previous;
+        }
+        if (shell?.model_name && nextModels.some((item) => item.fullName === shell.model_name)) {
+          return shell.model_name;
+        }
+        return fallbackModel;
+      });
+      return nextModels;
+    } catch (error) {
+      setRemoteInstanceModels([]);
+      setModelListError(error.message || '加载模型失败');
+      return [];
+    } finally {
+      setIsModelListLoading(false);
+    }
+  }, [
+    isModelListLoading,
+    remoteInstanceModels,
+    shell?.model_name,
+    shellId,
+    shellType,
+  ]);
+
+  const handleOpenModelPicker = useCallback(() => {
+    setIsAttachmentMenuVisible(false);
+    setIsModelPickerVisible(true);
+    void loadRemoteInstanceModels({ force: Boolean(modelListError) });
+  }, [loadRemoteInstanceModels, modelListError]);
+
+  const handleSelectModel = useCallback((modelFullName) => {
+    const normalizedModelFullName = String(modelFullName || '').trim();
+    if (!normalizedModelFullName) {
+      return;
+    }
+
+    const selectedModel = findChatModelBinding(remoteInstanceModels, normalizedModelFullName);
+    setCurrentModelFullName(normalizedModelFullName);
+    setIsModelPickerVisible(false);
+    Toast.show({
+      type: 'success',
+      text1: '模型已切换',
+      text2: selectedModel ? getChatModelDisplayName(selectedModel) : normalizedModelFullName,
+    });
+  }, [remoteInstanceModels]);
+
   const openFileBrowser = useCallback(() => {
     const params = {
       shellId,
@@ -905,6 +997,14 @@ export default function ChatScreen() {
     navigation.navigate('Main');
   }, [navigation]);
 
+  useEffect(() => {
+    setIsModelPickerVisible(false);
+    setRemoteInstanceModels([]);
+    setModelListError('');
+    setCurrentModelFullName(null);
+    setIsModelListLoading(false);
+  }, [shellId]);
+
   // 加载 Shell 详情
   useEffect(() => {
     async function loadShell() {
@@ -913,6 +1013,7 @@ export default function ChatScreen() {
           ? await getOpenClawInstance(shellId)
           : await getShell(shellId);
         setShell(data);
+        setCurrentModelFullName((previous) => previous || data?.model_name || null);
       } catch (error) {
         console.log('Load shell error:', error);
       }
@@ -1600,6 +1701,15 @@ export default function ChatScreen() {
       });
       return;
     }
+
+    if (pendingAttachments.some(isImageAttachment) && !currentModelSupportsImages) {
+      Toast.show({
+        type: 'error',
+        text1: '当前模型不支持图片',
+        text2: `${currentModelLabel} 仅支持文本输入，请移除图片或切换模型`,
+      });
+      return;
+    }
     
     const userMessage = inputText.trim();
     const attachments = [...pendingAttachments];
@@ -1651,6 +1761,7 @@ export default function ChatScreen() {
         instance_id: shellId,
         message: outboundContent,
         session_key: activeSessionKey,
+        model: currentModelFullName || undefined,
         reasoning_level: DEFAULT_CHAT_REASONING_LEVEL,
         verbose_level: DEFAULT_CHAT_VERBOSE_LEVEL,
         attachments: attachmentPayload,
@@ -1684,8 +1795,11 @@ export default function ChatScreen() {
     inputText,
     isStreaming,
     isUploadingAttachment,
+    currentModelLabel,
+    currentModelSupportsImages,
     openChatStream,
     pendingAttachments,
+    currentModelFullName,
     schedulePendingReplyRecovery,
     shellId,
     shellType,
@@ -1773,6 +1887,17 @@ export default function ChatScreen() {
   const currentSession = sessions.find((session) => session.session_key === sessionKey) || null;
   const currentSessionTitle = getSessionTitle(currentSession);
   const filteredSessions = sessions.filter((session) => matchesSessionQuery(session, sessionSearchQuery));
+  const currentModelBinding = findChatModelBinding(remoteInstanceModels, currentModelFullName)
+    || resolveDefaultChatModelBinding(remoteInstanceModels);
+  const sortedRemoteInstanceModels = sortChatModelBindings(remoteInstanceModels, currentModelFullName);
+  const currentModelSupportsImages = modelSupportsImageInput(currentModelBinding);
+  const currentModelLabel = currentModelBinding
+    ? getChatModelDisplayName(currentModelBinding)
+    : currentModelFullName
+      ? String(currentModelFullName).split('/').pop()
+      : modelListError
+        ? '服务端默认'
+        : '服务端默认';
   const androidKeyboardOffset = Platform.OS === 'android'
     ? androidKeyboardHeight
     : 0;
@@ -1948,7 +2073,7 @@ export default function ChatScreen() {
             icon="🖼️"
             label="图片"
             onPress={() => { handlePickImages(); setIsAttachmentMenuVisible(false); }}
-            disabled={isUploadingAttachment || isStreaming}
+            disabled={isUploadingAttachment || isStreaming || !currentModelSupportsImages}
             theme={theme}
             size="sm"
           />
@@ -1960,12 +2085,32 @@ export default function ChatScreen() {
             theme={theme}
             size="sm"
           />
+          <PillButton
+            icon="🤖"
+            label="模型"
+            onPress={handleOpenModelPicker}
+            disabled={isStreaming}
+            theme={theme}
+            size="sm"
+          />
           {isUploadingAttachment ? (
             <View style={styles.toolStatus}>
               <ActivityIndicator size="small" color={theme.colors.primary} />
               <Text style={styles.toolStatusText}>上传中...</Text>
             </View>
-          ) : null}
+          ) : !currentModelSupportsImages ? (
+            <View style={styles.toolStatus}>
+              <Text style={[styles.toolStatusText, styles.toolStatusTextStandalone]} numberOfLines={1}>
+                {`${currentModelLabel} 不支持图片`}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.toolStatus}>
+              <Text style={[styles.toolStatusText, styles.toolStatusTextStandalone]} numberOfLines={1}>
+                {`当前模型：${currentModelLabel}`}
+              </Text>
+            </View>
+          )}
         </View>
       ) : null}
       {pendingAttachments.length > 0 ? (
@@ -2181,6 +2326,97 @@ export default function ChatScreen() {
     </Modal>
   );
 
+  const renderModelPickerModal = () => (
+    <Modal
+      transparent
+      visible={isModelPickerVisible}
+      animationType="fade"
+      onRequestClose={closeModelPicker}
+    >
+      <View style={styles.modelModal}>
+        <Pressable style={styles.modelModalOverlay} onPress={closeModelPicker} />
+        <View style={styles.modelPanel}>
+          <View style={styles.modelPanelHeader}>
+            <View style={styles.modelPanelHeaderCopy}>
+              <Text style={styles.modelPanelTitle}>切换模型</Text>
+              <Text style={styles.modelPanelSubtitle} numberOfLines={2}>
+                当前实例可用模型会在发送下一条消息时生效
+              </Text>
+            </View>
+            <TouchableOpacity style={styles.modelPanelClose} onPress={closeModelPicker}>
+              <Text style={styles.modelPanelCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          {isModelListLoading ? (
+            <View style={styles.modelPanelState}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <Text style={styles.modelPanelStateText}>加载模型列表中...</Text>
+            </View>
+          ) : modelListError ? (
+            <View style={styles.modelPanelState}>
+              <Text style={styles.modelPanelErrorText}>{modelListError}</Text>
+              <PillButton
+                label="重试"
+                onPress={() => void loadRemoteInstanceModels({ force: true })}
+                theme={theme}
+                variant="primary"
+                size="sm"
+              />
+            </View>
+          ) : !sortedRemoteInstanceModels.length ? (
+            <View style={styles.modelPanelState}>
+              <Text style={styles.modelPanelStateText}>
+                当前实例还没有绑定模型，将回退到服务端默认模型。
+              </Text>
+            </View>
+          ) : (
+            <ScrollView
+              style={styles.modelList}
+              contentContainerStyle={styles.modelListContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {sortedRemoteInstanceModels.map((model) => {
+                const badge = resolveChatModelBadge(model, currentModelFullName);
+                const isCurrent = Boolean(badge?.includes('当前'));
+
+                return (
+                  <TouchableOpacity
+                    key={model.id}
+                    style={[styles.modelOption, isCurrent && styles.modelOptionActive]}
+                    onPress={() => handleSelectModel(model.fullName)}
+                    activeOpacity={0.78}
+                  >
+                    <View style={styles.modelOptionCopy}>
+                      <Text style={styles.modelOptionTitle} numberOfLines={1}>
+                        {getChatModelDisplayName(model)}
+                      </Text>
+                      <Text style={styles.modelOptionSubtitle} numberOfLines={2}>
+                        {formatChatModelLabel(model)}
+                      </Text>
+                    </View>
+                    <View style={styles.modelOptionMeta}>
+                      {!modelSupportsImageInput(model) ? (
+                        <Text style={styles.modelOptionCapability}>文本</Text>
+                      ) : null}
+                      {badge ? (
+                        <View style={[styles.modelOptionBadge, isCurrent && styles.modelOptionBadgeActive]}>
+                          <Text style={[styles.modelOptionBadgeText, isCurrent && styles.modelOptionBadgeTextActive]}>
+                            {badge}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+
   const renderImagePreview = () => (
     <Modal
       transparent
@@ -2335,6 +2571,7 @@ export default function ChatScreen() {
 
       {renderSessionDrawer()}
       {renderRenameSessionModal()}
+      {renderModelPickerModal()}
       {renderImagePreview()}
     </KeyboardAvoidingView>
   );
@@ -2472,6 +2709,9 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.caption,
     color: theme.colors.textSecondary,
     marginLeft: 6,
+  },
+  toolStatusTextStandalone: {
+    marginLeft: 0,
   },
   pendingAttachmentsRow: {
     paddingBottom: theme.spacing.sm,
@@ -2844,6 +3084,136 @@ const createStyles = (theme) => StyleSheet.create({
     ...theme.typography.bodySmall,
     color: '#fff',
     fontWeight: '700',
+  },
+  modelModal: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modelModalOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+  },
+  modelPanel: {
+    backgroundColor: theme.colors.surface,
+    borderTopLeftRadius: theme.borderRadius.xl,
+    borderTopRightRadius: theme.borderRadius.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.lg,
+    paddingBottom: theme.spacing.lg + 4,
+    maxHeight: '72%',
+  },
+  modelPanelHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: theme.spacing.md,
+  },
+  modelPanelHeaderCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: theme.spacing.md,
+  },
+  modelPanelTitle: {
+    ...theme.typography.h3,
+    color: theme.colors.text,
+  },
+  modelPanelSubtitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    marginTop: theme.spacing.xs,
+  },
+  modelPanelClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  modelPanelCloseText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
+  },
+  modelPanelState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: theme.spacing.xl,
+    gap: theme.spacing.sm,
+  },
+  modelPanelStateText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.textSecondary,
+    textAlign: 'center',
+  },
+  modelPanelErrorText: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.error,
+    textAlign: 'center',
+  },
+  modelList: {
+    flexGrow: 0,
+  },
+  modelListContent: {
+    paddingBottom: theme.spacing.sm,
+    gap: theme.spacing.sm,
+  },
+  modelOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.background,
+    gap: theme.spacing.sm,
+  },
+  modelOptionActive: {
+    borderColor: `${theme.colors.primary}55`,
+    backgroundColor: `${theme.colors.primary}12`,
+  },
+  modelOptionCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  modelOptionTitle: {
+    ...theme.typography.bodySmall,
+    color: theme.colors.text,
+    fontWeight: '700',
+  },
+  modelOptionSubtitle: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  modelOptionMeta: {
+    alignItems: 'flex-end',
+    gap: theme.spacing.xs,
+    maxWidth: 112,
+  },
+  modelOptionCapability: {
+    ...theme.typography.caption,
+    color: theme.colors.warning,
+  },
+  modelOptionBadge: {
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceVariant,
+  },
+  modelOptionBadgeActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  modelOptionBadgeText: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+    fontWeight: '700',
+  },
+  modelOptionBadgeTextActive: {
+    color: '#fff',
   },
   drawerFileItem: {
     flexDirection: 'row',

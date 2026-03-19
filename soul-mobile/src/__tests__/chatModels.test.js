@@ -1,0 +1,59 @@
+import {
+  findChatModelBinding,
+  formatChatModelLabel,
+  getChatModelDisplayName,
+  modelSupportsImageInput,
+  resolveChatModelBadge,
+  resolveDefaultChatModelBinding,
+  sortChatModelBindings,
+} from '../utils/chatModels';
+
+describe('chatModels', () => {
+  const models = [
+    {
+      id: 'model-2',
+      providerDisplayName: 'OpenAI',
+      modelName: 'gpt-4.1-mini',
+      displayName: 'GPT 4.1 Mini',
+      fullName: 'openai/gpt-4.1-mini',
+      inputModalities: ['text'],
+      isDefault: false,
+      sortOrder: 2,
+    },
+    {
+      id: 'model-1',
+      providerDisplayName: 'Anthropic',
+      modelName: 'claude-sonnet-4',
+      displayName: 'Claude Sonnet 4',
+      fullName: 'anthropic/claude-sonnet-4',
+      inputModalities: ['text', 'image'],
+      isDefault: true,
+      sortOrder: 1,
+    },
+  ];
+
+  test('resolves current and default model bindings', () => {
+    expect(findChatModelBinding(models, 'openai/gpt-4.1-mini')?.id).toBe('model-2');
+    expect(resolveDefaultChatModelBinding(models)?.id).toBe('model-1');
+  });
+
+  test('formats labels and display names', () => {
+    expect(getChatModelDisplayName(models[0])).toBe('GPT 4.1 Mini');
+    expect(formatChatModelLabel(models[0])).toBe('GPT 4.1 Mini · OpenAI');
+  });
+
+  test('reports model badges and sorts current model first', () => {
+    expect(resolveChatModelBadge(models[0], 'openai/gpt-4.1-mini')).toBe('当前');
+    expect(resolveChatModelBadge(models[1], 'openai/gpt-4.1-mini')).toBe('默认');
+    expect(sortChatModelBindings(models, 'openai/gpt-4.1-mini').map((item) => item.id)).toEqual([
+      'model-2',
+      'model-1',
+    ]);
+  });
+
+  test('detects image input capability', () => {
+    expect(modelSupportsImageInput(models[0])).toBe(false);
+    expect(modelSupportsImageInput(models[1])).toBe(true);
+    expect(modelSupportsImageInput(null)).toBe(true);
+  });
+});

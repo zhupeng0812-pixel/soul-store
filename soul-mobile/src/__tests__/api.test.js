@@ -18,6 +18,7 @@ import {
   listShells,
   getShell,
 } from '../api/shells';
+import { listInstanceModels } from '../api/models';
 
 import {
   sendChatMessage,
@@ -218,6 +219,48 @@ describe('Shells API', () => {
 
     expect(apiClient.get).toHaveBeenCalledWith('/shells/shell-1');
     expect(result).toEqual(mockShell);
+  });
+
+  test('listInstanceModels should map instance model bindings', async () => {
+    const mockBindings = [
+      {
+        id: 'binding-1',
+        is_default: true,
+        sort_order: 1,
+        model: {
+          id: 'model-1',
+          provider_id: 'provider-1',
+          provider: {
+            name: 'anthropic',
+            display_name: 'Anthropic',
+          },
+          model_id: 'claude-sonnet-4',
+          display_name: 'Claude Sonnet 4',
+          full_name: 'anthropic/claude-sonnet-4',
+          input_modalities: ['text', 'image'],
+        },
+      },
+    ];
+    apiClient.get = jest.fn().mockResolvedValue({ data: mockBindings });
+
+    const result = await listInstanceModels('shell-1');
+
+    expect(apiClient.get).toHaveBeenCalledWith('/models/instances/shell-1/models');
+    expect(result).toEqual([
+      {
+        id: 'binding-1',
+        modelId: 'model-1',
+        providerId: 'provider-1',
+        providerName: 'anthropic',
+        providerDisplayName: 'Anthropic',
+        modelName: 'claude-sonnet-4',
+        displayName: 'Claude Sonnet 4',
+        fullName: 'anthropic/claude-sonnet-4',
+        inputModalities: ['text', 'image'],
+        isDefault: true,
+        sortOrder: 1,
+      },
+    ]);
   });
 });
 
