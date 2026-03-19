@@ -5,6 +5,7 @@ import path from 'node:path'
 import {
   defaultState,
   getLaunchStateSnapshot,
+  listRemoteWorkspaceIdsToClearOnServerChange,
   markLaunchExitedClean,
   markLaunchStarted,
   mergeState,
@@ -431,6 +432,7 @@ export async function getSettings() {
 
 export async function updateSettings(patch) {
   return mutateState((state) => {
+    const previousServerUrl = state.settings.account?.serverUrl || ''
     state.settings = {
       ...state.settings,
       ...patch,
@@ -448,6 +450,21 @@ export async function updateSettings(patch) {
       models: Array.isArray(patch?.models)
         ? patch.models
         : state.settings.models,
+    }
+    const nextServerUrl = state.settings.account?.serverUrl || ''
+    const staleRemoteWorkspaceIds = listRemoteWorkspaceIdsToClearOnServerChange(
+      state,
+      previousServerUrl,
+      nextServerUrl,
+    )
+    for (const workspaceId of staleRemoteWorkspaceIds) {
+      deleteWorkspaceCascade(state, workspaceId)
+    }
+    if (
+      staleRemoteWorkspaceIds.length > 0 &&
+      !state.workspaces.some((item) => item.workspaceId === state.meta.lastOpenedWorkspaceId)
+    ) {
+      state.meta.lastOpenedWorkspaceId = state.workspaces[0]?.workspaceId || null
     }
     return state.settings
   })

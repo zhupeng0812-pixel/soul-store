@@ -7,6 +7,7 @@ import DesktopIcon from './DesktopIcon.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
+import DesktopRemoteOfficeEditor from './DesktopRemoteOfficeEditor.vue'
 import type { DesktopFileContent, DesktopFileEntry } from '../types'
 import {
   renderMarkdownPreviewWithBlocks,
@@ -168,6 +169,10 @@ async function handleMarkdownPreviewClick(event: MouseEvent) {
 }
 
 watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
+
+defineExpose({
+  refresh: loadFile,
+})
 </script>
 
 <template>
@@ -263,7 +268,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
           tertiary
           @click="onOpenOfficeDocument?.()"
         >
-          ONLYOFFICE
+          桌面版
         </NButton>
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
@@ -277,32 +282,14 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
         <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
         <div
           v-else-if="isOfficeDocumentSelected"
-          class="desktop-panel-muted flex h-full flex-col justify-center gap-2.5 border-dashed px-4"
+          class="h-full min-h-0"
         >
-          <div>
-            <div class="text-base font-semibold text-[var(--desktop-text)]">
-              已在 ONLYOFFICE 中打开
-            </div>
-            <div class="mt-2 text-sm leading-7 text-[var(--desktop-muted)]">
-              当前文档使用本地副本编辑，保存后会自动回传到远程工作区。
-            </div>
-          </div>
-          <div class="rounded-[12px] border border-[var(--desktop-border)] bg-[var(--desktop-panel)] px-3 py-2 text-xs leading-5 text-[var(--desktop-muted)]">
-            <div>状态：{{ props.officeSyncState?.phase || 'opening' }}</div>
-            <div v-if="props.officeSyncState?.syncedAt">
-              最近同步：{{ props.officeSyncState?.syncedAt }}
-            </div>
-            <div v-if="props.officeSyncState?.localPath" class="break-all">
-              本地副本：{{ props.officeSyncState?.localPath }}
-            </div>
-            <div v-if="props.officeSyncState?.error" class="text-rose-600">
-              同步失败：{{ props.officeSyncState?.error }}
-            </div>
-          </div>
-          <div class="flex gap-2">
-            <NButton type="primary" @click="onOpenOfficeDocument?.()">重新打开</NButton>
-            <NButton secondary @click="() => downloadFile()">下载副本</NButton>
-          </div>
+          <DesktopRemoteOfficeEditor
+            :instance-id="instanceId"
+            :entry="entry"
+            :office-sync-state="officeSyncState"
+            :on-open-desktop-document="onOpenOfficeDocument"
+          />
         </div>
         <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
           <DesktopImageViewer :src="current.dataUrl" :alt="entry?.name || '图片预览'" />

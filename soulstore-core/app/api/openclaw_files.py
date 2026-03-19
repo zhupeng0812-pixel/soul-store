@@ -1,12 +1,17 @@
 """File relay API: proxy HTTP requests to soul-agent sidecar containers via SSH direct-tcpip."""
+import hashlib
 import json
 import posixpath
 import shlex
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
+from jose import JWTError, jwt
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +19,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth.access import org_scope, owner_scope
 from app.auth.deps import get_current_user
+from app.config import settings
 from app.db.database import get_db
 from app.models.skill import InstanceSkill, Skill
 from app.models.user import User
@@ -48,10 +54,256 @@ DEFAULT_OPENCLAW_HOME_CANDIDATES = (
     "/root/.openclaw",
 )
 OPENCLAW_CONFIG_MISSING_SENTINEL = "__SOULSTORE_OPENCLAW_CONFIG_MISSING__"
+ONLYOFFICE_CALLBACK_SAVE_STATUSES = {2, 6}
+OFFICE_ACCESS_TOKEN_TYPE = "openclaw_office_access"
+OFFICE_ACCESS_TOKEN_TTL_SECONDS = 30 * 60
 
 
 class RenameRequest(BaseModel):
     new_path: str
+
+
+def _normalize_office_relative_path(value: str) -> str:
+    normalized = posixpath.normpath(f"/{str(value or '').replace('\\', '/')}").lstrip("/")
+    if not normalized or normalized == "." or normalized.startswith("../"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid office document path",
+        )
+    return normalized
+
+
+def _is_online_word_document_path(value: str | None) -> bool:
+    return posixpath.splitext(str(value or ""))[1].lower() in {".doc", ".docx"}
+
+
+def _normalize_external_base_url(value: str | None) -> str:
+    return str(value or "").strip().rstrip("/")
+
+
+def _resolve_public_base_url(request: Request) -> str:
+    configured = _normalize_external_base_url(settings.server_public_base_url)
+    if configured:
+        return configured
+    return str(request.base_url).rstrip("/")
+
+
+def _build_office_access_token(
+    *,
+    instance_id: uuid.UUID,
+    relative_path: str,
+    scope: str,
+) -> str:
+    payload = {
+        "type": OFFICE_ACCESS_TOKEN_TYPE,
+        "instance_id": str(instance_id),
+        "path": relative_path,
+        "scope": scope,
+        "exp": datetime.now(timezone.utc) + timedelta(seconds=OFFICE_ACCESS_TOKEN_TTL_SECONDS),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def _verify_office_access_token(
+    token: str,
+    *,
+    instance_id: uuid.UUID,
+    relative_path: str,
+    scope: str,
+) -> None:
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    except JWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid office access token",
+        ) from exc
+
+    if payload.get("type") != OFFICE_ACCESS_TOKEN_TYPE:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid office access token")
+    if str(payload.get("instance_id") or "") != str(instance_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Office access token instance mismatch")
+    if str(payload.get("path") or "") != relative_path:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Office access token path mismatch")
+    if str(payload.get("scope") or "") != scope:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Office access token scope mismatch")
+
+
+def _build_office_public_url(
+    request: Request,
+    *,
+    instance_id: uuid.UUID,
+    relative_path: str,
+    kind: str,
+    access_token: str,
+) -> str:
+    encoded_path = quote(relative_path, safe="/")
+    base_url = _resolve_public_base_url(request)
+    return (
+        f"{base_url}/api/v1/openclaw/{instance_id}/office/{kind}/{encoded_path}"
+        f"?access_token={quote(access_token, safe='')}"
+    )
+
+
+def _build_onlyoffice_document_key(
+    *,
+    instance_id: uuid.UUID,
+    relative_path: str,
+    version_hint: str | None = None,
+) -> str:
+    normalized_version_hint = str(version_hint or "").strip() or "stable"
+    raw = f"{instance_id}:{relative_path}:{normalized_version_hint}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:64]
+
+
+def _format_onlyoffice_document_version_hint(payload: dict[str, Any] | None) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    parts: list[str] = []
+    size = payload.get("size")
+    mtime = payload.get("mtime")
+    if isinstance(size, (int, float)) and not isinstance(size, bool):
+        parts.append(f"size={int(size)}")
+    if isinstance(mtime, (int, float)) and not isinstance(mtime, bool):
+        parts.append(f"mtime={float(mtime):.6f}")
+    return ";".join(parts) or None
+
+
+async def _resolve_onlyoffice_document_version_hint(
+    db: AsyncSession,
+    *,
+    instance,
+    host_port: int,
+    container_name: str,
+    relative_path: str,
+) -> str | None:
+    try:
+        status_code, _content_type, body = await ssh_service.proxy_file_request(
+            db,
+            ecs_id=instance.ecs_id,
+            container_name="127.0.0.1",
+            container_port=host_port,
+            method="GET",
+            path=f"/files/{relative_path}?stat=true",
+            display_name=container_name,
+        )
+    except Exception:
+        return None
+    if status_code >= 400:
+        return None
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return _format_onlyoffice_document_version_hint(payload)
+
+
+def _build_onlyoffice_editor_payload(
+    *,
+    request: Request,
+    instance_id: uuid.UUID,
+    relative_path: str,
+    current_user: User,
+    document_version_hint: str | None = None,
+) -> dict[str, Any]:
+    extension = posixpath.splitext(relative_path)[1].lstrip(".").lower()
+    file_token = _build_office_access_token(
+        instance_id=instance_id,
+        relative_path=relative_path,
+        scope="file",
+    )
+    callback_token = _build_office_access_token(
+        instance_id=instance_id,
+        relative_path=relative_path,
+        scope="callback",
+    )
+    payload: dict[str, Any] = {
+        "documentType": "word",
+        "type": "desktop",
+        "document": {
+            "title": posixpath.basename(relative_path),
+            "url": _build_office_public_url(
+                request,
+                instance_id=instance_id,
+                relative_path=relative_path,
+                kind="file",
+                access_token=file_token,
+            ),
+            "fileType": extension or "docx",
+            "key": _build_onlyoffice_document_key(
+                instance_id=instance_id,
+                relative_path=relative_path,
+                version_hint=document_version_hint,
+            ),
+            "permissions": {
+                "edit": True,
+                "download": True,
+                "print": True,
+                "copy": True,
+            },
+        },
+        "editorConfig": {
+            "mode": "edit",
+            "lang": "zh-CN",
+            "callbackUrl": _build_office_public_url(
+                request,
+                instance_id=instance_id,
+                relative_path=relative_path,
+                kind="callback",
+                access_token=callback_token,
+            ),
+            "user": {
+                "id": str(current_user.id),
+                "name": current_user.display_name or current_user.username,
+            },
+            "customization": {
+                "autosave": True,
+                "forcesave": True,
+            },
+        },
+    }
+    onlyoffice_secret = str(settings.onlyoffice_docs_jwt_secret or "").strip()
+    if onlyoffice_secret:
+        payload["token"] = jwt.encode(payload, onlyoffice_secret, algorithm="HS256")
+    return payload
+
+
+async def _download_onlyoffice_callback_document(download_url: str) -> bytes:
+    try:
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+            response = await client.get(download_url)
+            response.raise_for_status()
+            return response.content
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to fetch ONLYOFFICE callback document",
+        ) from exc
+
+
+async def _write_remote_instance_file(
+    db: AsyncSession,
+    *,
+    instance,
+    host_port: int,
+    container_name: str,
+    relative_path: str,
+    body: bytes,
+    content_type: str,
+) -> None:
+    status_code, _resp_content_type, resp_body = await ssh_service.proxy_file_request(
+        db,
+        ecs_id=instance.ecs_id,
+        container_name="127.0.0.1",
+        container_port=host_port,
+        method="PUT",
+        path=f"/files/{relative_path}",
+        body=body,
+        extra_headers={"Content-Type": content_type},
+        display_name=container_name,
+    )
+    if status_code >= 400:
+        raise HTTPException(status_code=status_code, detail=resp_body.decode(errors="replace"))
 
 
 def _get_openclaw_container_name(instance_id: uuid.UUID) -> str:
@@ -791,6 +1043,142 @@ async def update_instance_runtime_skill(
             else None
         ),
     )
+
+
+@router.get("/{instance_id}/office/config/{path:path}")
+async def get_instance_office_editor_config(
+    instance_id: uuid.UUID,
+    path: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    normalized_path = _normalize_office_relative_path(path)
+    if not _is_online_word_document_path(normalized_path):
+        return {
+            "mode": "fallback",
+            "docsBaseUrl": None,
+            "config": None,
+            "fallbackReason": "当前在线编辑仅支持 doc/docx 文档。",
+        }
+
+    docs_base_url = _normalize_external_base_url(settings.onlyoffice_docs_base_url)
+    if not docs_base_url:
+        return {
+            "mode": "fallback",
+            "docsBaseUrl": None,
+            "config": None,
+            "fallbackReason": "ONLYOFFICE Docs 未配置，已回退到桌面版打开。",
+        }
+
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
+    document_version_hint = await _resolve_onlyoffice_document_version_hint(
+        db,
+        instance=instance,
+        host_port=host_port,
+        container_name=container_name,
+        relative_path=normalized_path,
+    )
+
+    return {
+        "mode": "online",
+        "docsBaseUrl": docs_base_url,
+        "config": _build_onlyoffice_editor_payload(
+            request=request,
+            instance_id=instance_id,
+            relative_path=normalized_path,
+            current_user=current_user,
+            document_version_hint=document_version_hint,
+        ),
+        "fallbackReason": None,
+    }
+
+
+@router.get("/{instance_id}/office/file/{path:path}")
+async def get_instance_office_editor_file(
+    instance_id: uuid.UUID,
+    path: str,
+    access_token: str,
+    db: AsyncSession = Depends(get_db),
+):
+    normalized_path = _normalize_office_relative_path(path)
+    _verify_office_access_token(
+        access_token,
+        instance_id=instance_id,
+        relative_path=normalized_path,
+        scope="file",
+    )
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        None,
+        None,
+    )
+    status_code, content_type, body = await ssh_service.proxy_file_request(
+        db,
+        ecs_id=instance.ecs_id,
+        container_name="127.0.0.1",
+        container_port=host_port,
+        method="GET",
+        path=f"/files/{normalized_path}",
+        display_name=container_name,
+    )
+    if status_code >= 400:
+        raise HTTPException(status_code=status_code, detail=body.decode(errors="replace"))
+    return Response(content=body, media_type=content_type, status_code=status_code)
+
+
+@router.post("/{instance_id}/office/callback/{path:path}")
+async def callback_instance_office_editor(
+    instance_id: uuid.UUID,
+    path: str,
+    request: Request,
+    access_token: str,
+    db: AsyncSession = Depends(get_db),
+):
+    normalized_path = _normalize_office_relative_path(path)
+    _verify_office_access_token(
+        access_token,
+        instance_id=instance_id,
+        relative_path=normalized_path,
+        scope="callback",
+    )
+
+    payload = await request.json()
+    callback_status = int(payload.get("status") or 0)
+    download_url = str(payload.get("url") or "").strip()
+    if callback_status not in ONLYOFFICE_CALLBACK_SAVE_STATUSES or not download_url:
+        return {"error": 0}
+
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        None,
+        None,
+    )
+
+    try:
+        body = await _download_onlyoffice_callback_document(download_url)
+        await _write_remote_instance_file(
+            db,
+            instance=instance,
+            host_port=host_port,
+            container_name=container_name,
+            relative_path=normalized_path,
+            body=body,
+            content_type="application/octet-stream",
+        )
+    except HTTPException:
+        return JSONResponse({"error": 1}, status_code=status.HTTP_200_OK)
+
+    return {"error": 0}
 
 
 @router.put("/{instance_id}/files/{path:path}")

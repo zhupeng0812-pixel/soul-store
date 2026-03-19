@@ -66,6 +66,7 @@ import {
   getRemoteInstanceRequest,
   getRemoteChannelSettings,
   getRemoteOpenClawConfig,
+  getRemoteOfficeConfig,
   getRemoteLogSummary,
   listRemoteAppSkills,
   listRemoteEnvironmentRecipes,
@@ -776,6 +777,9 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:upload-files', (_event, instanceId, localPaths, targetDir) => uploadRemoteFiles(instanceId, localPaths, targetDir))
   ipcMain.handle('desktop:cloud:download-file', (_event, instanceId, relativePath, targetDir) => downloadRemoteFile(instanceId, relativePath, targetDir))
+  ipcMain.handle('desktop:cloud:get-office-config', (_event, instanceId, relativePath) =>
+    getRemoteOfficeConfig(instanceId, relativePath),
+  )
   ipcMain.handle('desktop:cloud:open-office-document', (_event, instanceId, relativePath) =>
     openRemoteOfficeDocument(instanceId, relativePath),
   )

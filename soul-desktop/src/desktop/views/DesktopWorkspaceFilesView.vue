@@ -33,6 +33,9 @@ const fileTreeRef = ref<{
   deleteSelected?: () => void
   triggerUpload?: () => Promise<void>
 } | null>(null)
+const previewPaneRef = ref<{
+  refresh: () => Promise<void>
+} | null>(null)
 const officeSyncStateByPath = ref<Record<string, {
   phase: string
   localPath?: string
@@ -40,10 +43,6 @@ const officeSyncStateByPath = ref<Record<string, {
   error?: string
 }>>({})
 let unregisterCommands: (() => void) | null = null
-
-function isOfficeDocumentPath(targetPath: string | null | undefined) {
-  return /\.(doc|docx)$/i.test(String(targetPath || ''))
-}
 
 const selectedOfficeSyncState = computed(() => {
   const relativePath = context.selectedEntry.value?.relativePath || ''
@@ -80,30 +79,6 @@ useDesktopTitlebarActions(() => {
 
 async function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
   context.updateSelectedEntry(entry)
-  if (
-    !context.isRemoteWorkspace.value ||
-    !workspace.value?.remoteInstanceId ||
-    !entry ||
-    entry.isDir ||
-    !isOfficeDocumentPath(entry.relativePath)
-  ) {
-    return
-  }
-  try {
-    const session = await desktopApi.cloud.openOfficeDocument(
-      workspace.value.remoteInstanceId,
-      entry.relativePath,
-    )
-    officeSyncStateByPath.value = {
-      ...officeSyncStateByPath.value,
-      [entry.relativePath]: {
-        phase: 'opened',
-        localPath: session.localPath,
-      },
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '打开 ONLYOFFICE 失败')
-  }
 }
 
 function handlePreviewSaved() {
@@ -116,8 +91,15 @@ function handlePreviewSaved() {
   }
 }
 
+async function refreshWorkspaceFilesArea() {
+  await Promise.allSettled([
+    fileTreeRef.value?.refresh() ?? Promise.resolve(),
+    previewPaneRef.value?.refresh() ?? Promise.resolve(),
+  ])
+}
+
 function refreshRemoteFiles() {
-  fileTreeRef.value?.refresh().catch(() => {})
+  refreshWorkspaceFilesArea().catch(() => {})
 }
 
 function focusFileTree() {
@@ -191,7 +173,7 @@ onMounted(() => {
       defaultShortcut: 'F5',
       when: ({ routeName, isTextInput }) => routeName === 'DesktopWorkspaceFiles' && !isTextInput,
       run: async () => {
-        await fileTreeRef.value?.refresh()
+        await refreshWorkspaceFilesArea()
       },
     },
     {
@@ -281,6 +263,7 @@ onBeforeUnmount(() => {
         @selected="handleSelected"
       />
       <DesktopRemotePreviewPane
+        ref="previewPaneRef"
         :instance-id="workspace.remoteInstanceId || ''"
         :entry="context.selectedEntry.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
@@ -313,6 +296,7 @@ onBeforeUnmount(() => {
         @expanded-change="context.updateExpandedKeys"
       />
       <DesktopPreviewPane
+        ref="previewPaneRef"
         :adapter="adapter"
         :entry="context.selectedEntry.value"
         :workspace-state="context.workspaceState.value"

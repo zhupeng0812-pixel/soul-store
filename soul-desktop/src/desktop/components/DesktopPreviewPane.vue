@@ -272,6 +272,13 @@ watch(
     loadFile(relativePath).catch(() => {})
   },
 )
+
+defineExpose({
+  refresh: async () => {
+    if (!activeTab.value) return
+    await loadFile(activeTab.value.filePath)
+  },
+})
 </script>
 
 <template>
