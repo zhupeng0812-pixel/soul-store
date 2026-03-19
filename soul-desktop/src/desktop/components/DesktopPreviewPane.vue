@@ -54,7 +54,6 @@ const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
 const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
   html: '',
-  blocks: [],
 }
 
 const activeTab = computed<DesktopEditorTab | null>(
@@ -83,7 +82,7 @@ const markdownPreview = computed(() => {
 
 const markdownPreviewSync = useMarkdownPreviewSync({
   enabled: isMarkdownPreview,
-  previewBlocks: computed(() => markdownPreview.value.blocks),
+  previewHtml: computed(() => markdownPreview.value.html),
   previewContainer: previewSurfaceRef,
 })
 

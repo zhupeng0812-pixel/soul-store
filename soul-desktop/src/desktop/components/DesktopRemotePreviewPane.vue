@@ -50,7 +50,6 @@ const mediaPlayerRef = ref<{
 const previewSurfaceRef = ref<HTMLElement | null>(null)
 const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
   html: '',
-  blocks: [],
 }
 const isTextLike = computed(() => {
   const kind = current.value?.kind
@@ -76,7 +75,7 @@ const markdownPreview = computed(() => {
 
 const markdownPreviewSync = useMarkdownPreviewSync({
   enabled: isMarkdownPreview,
-  previewBlocks: computed(() => markdownPreview.value.blocks),
+  previewHtml: computed(() => markdownPreview.value.html),
   previewContainer: previewSurfaceRef,
 })
 
