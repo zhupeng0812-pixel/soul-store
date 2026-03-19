@@ -66,7 +66,7 @@ const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?
 const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
 const isMarkdownPreview = computed(() => current.value?.kind === 'markdown')
 const isOfficeDocumentSelected = computed(() =>
-  /\.(doc|docx)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
+  /\.(doc|docx|xls|xlsx|csv)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
 
 const markdownPreview = computed(() => {

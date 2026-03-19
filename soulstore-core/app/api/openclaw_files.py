@@ -57,6 +57,13 @@ OPENCLAW_CONFIG_MISSING_SENTINEL = "__SOULSTORE_OPENCLAW_CONFIG_MISSING__"
 ONLYOFFICE_CALLBACK_SAVE_STATUSES = {2, 6}
 OFFICE_ACCESS_TOKEN_TYPE = "openclaw_office_access"
 OFFICE_ACCESS_TOKEN_TTL_SECONDS = 30 * 60
+ONLYOFFICE_DOCUMENT_TYPE_BY_EXTENSION = {
+    ".doc": "word",
+    ".docx": "word",
+    ".xls": "cell",
+    ".xlsx": "cell",
+    ".csv": "cell",
+}
 
 
 class RenameRequest(BaseModel):
@@ -73,8 +80,9 @@ def _normalize_office_relative_path(value: str) -> str:
     return normalized
 
 
-def _is_online_word_document_path(value: str | None) -> bool:
-    return posixpath.splitext(str(value or ""))[1].lower() in {".doc", ".docx"}
+def _resolve_onlyoffice_document_type(value: str | None) -> str | None:
+    extension = posixpath.splitext(str(value or ""))[1].lower()
+    return ONLYOFFICE_DOCUMENT_TYPE_BY_EXTENSION.get(extension)
 
 
 def _normalize_external_base_url(value: str | None) -> str:
@@ -207,6 +215,7 @@ def _build_onlyoffice_editor_payload(
     document_version_hint: str | None = None,
 ) -> dict[str, Any]:
     extension = posixpath.splitext(relative_path)[1].lstrip(".").lower()
+    document_type = _resolve_onlyoffice_document_type(relative_path) or "word"
     file_token = _build_office_access_token(
         instance_id=instance_id,
         relative_path=relative_path,
@@ -218,7 +227,7 @@ def _build_onlyoffice_editor_payload(
         scope="callback",
     )
     payload: dict[str, Any] = {
-        "documentType": "word",
+        "documentType": document_type,
         "type": "desktop",
         "document": {
             "title": posixpath.basename(relative_path),
@@ -1054,12 +1063,12 @@ async def get_instance_office_editor_config(
     current_user: User = Depends(get_current_user),
 ):
     normalized_path = _normalize_office_relative_path(path)
-    if not _is_online_word_document_path(normalized_path):
+    if not _resolve_onlyoffice_document_type(normalized_path):
         return {
             "mode": "fallback",
             "docsBaseUrl": None,
             "config": None,
-            "fallbackReason": "当前在线编辑仅支持 doc/docx 文档。",
+            "fallbackReason": "当前在线编辑仅支持 doc/docx/xls/xlsx/csv 文档。",
         }
 
     docs_base_url = _normalize_external_base_url(settings.onlyoffice_docs_base_url)

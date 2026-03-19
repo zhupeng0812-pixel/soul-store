@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { downloadRemoteFile, uploadRemoteFiles } from './cloud-manager.mjs'
 
-const OFFICE_DOCUMENT_PATTERN = /\.(doc|docx)$/i
+const OFFICE_DOCUMENT_PATTERN = /\.(doc|docx|xls|xlsx|csv)$/i
 const OFFICE_SYNC_INTERVAL_MS = 2500
 const officeSyncSessions = new Map()
 

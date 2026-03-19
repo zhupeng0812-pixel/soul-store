@@ -336,24 +336,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="desktop-panel-muted flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="flex items-center justify-between gap-3 border-b border-[var(--desktop-border)] px-3 py-2">
-      <div class="min-w-0">
-        <div class="truncate text-sm font-semibold text-[var(--desktop-text)]">
-          ONLYOFFICE 在线编辑
-        </div>
-        <div class="truncate text-xs text-[var(--desktop-muted)]">
-          {{ entry?.relativePath || '选择一个文档开始编辑' }}
-        </div>
-      </div>
-    <div class="flex shrink-0 items-center gap-2">
-        <NTag size="small" :bordered="false" type="info">
-          {{ editorModeTag }}
-        </NTag>
-        <NButton size="small" tertiary :disabled="!hasSelectedFile" @click="onOpenDesktopDocument?.()">
-          桌面版
-        </NButton>
-      </div>
-    </div>
+ 
 
     <NSpin :show="loading" class="h-full min-h-0">
       <div v-if="editorSurfaceVisible" class="flex h-full min-h-0 flex-1 flex-col">

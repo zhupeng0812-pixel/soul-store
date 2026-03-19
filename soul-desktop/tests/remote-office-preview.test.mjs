@@ -9,6 +9,7 @@ test('remote preview pane mounts ONLYOFFICE inline editor for office documents',
   )
 
   assert.match(source, /import DesktopRemoteOfficeEditor from '\.\/DesktopRemoteOfficeEditor\.vue'/)
+  assert.match(source, /\/\\\.\(doc\|docx\|xls\|xlsx\|csv\)\$\/i/)
   assert.match(source, /<DesktopRemoteOfficeEditor[\s\S]*:instance-id="instanceId"/)
   assert.match(source, /<NButton[\s\S]*v-if="isOfficeDocumentSelected"[\s\S]*>[\s\S]*桌面版[\s\S]*<\/NButton>/)
 })
@@ -62,4 +63,13 @@ test('workspace file views no longer auto-launch desktop ONLYOFFICE on selection
   assert.doesNotMatch(filesView, /const session = await desktopApi\.cloud\.openOfficeDocument\(/)
   assert.match(workbenchView, /async function handleSelected\(entry:[\s\S]*context\.updateSelectedEntry\(entry\)[\s\S]*\}/)
   assert.doesNotMatch(workbenchView, /const session = await desktopApi\.cloud\.openOfficeDocument\(/)
+})
+
+test('desktop office sync manager supports spreadsheets and csv', async () => {
+  const source = await fs.readFile(
+    new URL('../electron/office-sync-manager.mjs', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /const OFFICE_DOCUMENT_PATTERN = \/\\\.\(doc\|docx\|xls\|xlsx\|csv\)\$\/i/)
 })
