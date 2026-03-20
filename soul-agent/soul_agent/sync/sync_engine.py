@@ -3,8 +3,52 @@ import uuid
 from pathlib import Path
 
 from soul_agent.adapter import get_adapter
+from soul_agent.adapter.base import SYNC_FIELDS
 from soul_agent.client.api_client import CoreClient
 from soul_agent.cache.local_cache import LocalCache
+
+
+def _text_value(data: dict | None, field_name: str) -> str:
+    if not isinstance(data, dict):
+        return ""
+    value = data.get(field_name)
+    return value if isinstance(value, str) else ""
+
+
+def _fields_to_refresh(adapter, target_path: Path, cached: dict | None, remote_soul: dict) -> list[str]:
+    local_soul = adapter.import_soul(target_path)
+    fields_to_write: list[str] = []
+
+    for field_name in SYNC_FIELDS:
+        remote_value = _text_value(remote_soul, field_name)
+        local_value = _text_value(local_soul, field_name)
+        file_exists = adapter.file_path_for_field(field_name, target_path).exists()
+
+        if not cached:
+            if not file_exists and remote_value:
+                fields_to_write.append(field_name)
+            continue
+
+        cached_value = _text_value(cached, field_name)
+        remote_changed = remote_value != cached_value
+        local_changed = local_value != cached_value or (not file_exists and cached_value != "")
+
+        if not remote_changed:
+            if not file_exists and remote_value:
+                fields_to_write.append(field_name)
+            continue
+
+        if not file_exists:
+            if remote_value or cached_value:
+                fields_to_write.append(field_name)
+            continue
+
+        if local_changed:
+            continue
+
+        fields_to_write.append(field_name)
+
+    return fields_to_write
 
 
 def pull_soul(
@@ -14,9 +58,10 @@ def pull_soul(
     adapter_name: str,
     target_path: Path,
 ) -> dict:
-    """Fetch soul from Core (full GET or sync/pull), export to target_path, update cache."""
+    """Fetch soul from Core and merge it into target_path without clobbering local edits."""
     adapter = get_adapter(adapter_name)
     target_path = target_path.expanduser().resolve()
+    target_path.mkdir(parents=True, exist_ok=True)
     cached = cache.get_soul(soul_id)
     local_version = cached["version"] if cached else 0
     st = client.sync_status(soul_id, local_version)
@@ -40,7 +85,9 @@ def pull_soul(
     sid = soul["id"]
     if isinstance(sid, uuid.UUID):
         sid = str(sid)
-    adapter.export_soul(soul, target_path)
+    fields_to_write = _fields_to_refresh(adapter, target_path, cached, soul)
+    if fields_to_write:
+        adapter.export_soul_fields(soul, target_path, fields_to_write)
     cache.set_soul(
         uuid.UUID(sid) if isinstance(sid, str) else soul_id,
         soul["version"],

@@ -1,7 +1,7 @@
 """OpenClaw: SOUL.md, IDENTITY.md, USER.md, etc."""
 from pathlib import Path
 
-from soul_agent.adapter.base import AgentAdapter, SoulDict, SoulDiff
+from soul_agent.adapter.base import AgentAdapter, SYNC_FIELDS, SoulDict, SoulDiff
 
 OPENCLAW_FILES = [
     "SOUL.md",
@@ -40,9 +40,19 @@ class OpenClawAdapter(AgentAdapter):
         return False
 
     def export_soul(self, soul: SoulDict, target_path: Path) -> None:
+        self.export_soul_fields(soul, target_path)
+
+    def export_soul_fields(
+        self,
+        soul: SoulDict,
+        target_path: Path,
+        fields: tuple[str, ...] | list[str] | None = None,
+    ) -> None:
         target_path = target_path.expanduser().resolve()
         target_path.mkdir(parents=True, exist_ok=True)
-        for field_name, filename in FIELD_TO_FILE.items():
+        field_names = tuple(fields or SYNC_FIELDS)
+        for field_name in field_names:
+            filename = FIELD_TO_FILE[field_name]
             content = soul.get(field_name) or ""
             (target_path / filename).write_text(content, encoding="utf-8")
 
@@ -87,3 +97,7 @@ class OpenClawAdapter(AgentAdapter):
                 setattr(diff, field_name, local_val)
         # OpenClaw has no name file; do not set diff.name from local
         return diff
+
+    def file_path_for_field(self, field_name: str, base_path: Path) -> Path:
+        base_path = base_path.expanduser().resolve()
+        return base_path / FIELD_TO_FILE[field_name]

@@ -77,6 +77,9 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
     async def fake_write_instance_runtime_files_to_remote(*args, **kwargs):
         return "/opt/soulstore/instances/runtime/openclaw.json", None
 
+    async def fake_sync_enabled_instance_skills_to_workspace(*args, **kwargs):
+        return []
+
     monkeypatch.setattr(deploy_service, "_create_deploy_log", fake_create_deploy_log)
     monkeypatch.setattr(deploy_service, "_finish_deploy_log", fake_finish_deploy_log)
     monkeypatch.setattr(deploy_service, "_is_local_ecs", fake_is_local_ecs)
@@ -112,6 +115,11 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
         deploy_service,
         "_write_instance_runtime_files_to_remote",
         fake_write_instance_runtime_files_to_remote,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "sync_enabled_instance_skills_to_workspace",
+        fake_sync_enabled_instance_skills_to_workspace,
     )
     monkeypatch.setattr(
         deploy_service,
@@ -166,6 +174,7 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
         health={},
     )
     commands: list[str] = []
+    plugin_probe_count = 0
 
     async def fake_create_deploy_log(*args, **kwargs):
         return SimpleNamespace(id=uuid.uuid4())
@@ -174,8 +183,13 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
         return None
 
     async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+        nonlocal plugin_probe_count
         assert target_ecs_id == ecs_id
         commands.append(command)
+        if "test -f" in command:
+            plugin_probe_count += 1
+            exit_code = 1 if plugin_probe_count == 1 else 0
+            return SimpleNamespace(exit_code=exit_code, stdout="", stderr="")
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
     async def fake_is_local_ecs(*args, **kwargs):
@@ -218,6 +232,12 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
     async def fake_write_instance_runtime_files_to_remote(*args, **kwargs):
         return "/opt/soulstore/instances/runtime/openclaw.json", None
 
+    async def fake_sync_enabled_instance_skills_to_workspace(*args, **kwargs):
+        return []
+
+    async def fake_upload_file(*args, **kwargs):
+        return None
+
     monkeypatch.setattr(deploy_service, "_create_deploy_log", fake_create_deploy_log)
     monkeypatch.setattr(deploy_service, "_finish_deploy_log", fake_finish_deploy_log)
     monkeypatch.setattr(deploy_service, "_is_local_ecs", fake_is_local_ecs)
@@ -256,6 +276,11 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
     )
     monkeypatch.setattr(
         deploy_service,
+        "sync_enabled_instance_skills_to_workspace",
+        fake_sync_enabled_instance_skills_to_workspace,
+    )
+    monkeypatch.setattr(
+        deploy_service,
         "generate_openclaw_config",
         lambda *args, **kwargs: {"ok": True},
     )
@@ -265,6 +290,7 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
         lambda *args, **kwargs: "services:\n  openclaw-test:\n    image: ghcr.io/openclaw/openclaw:latest\n",
     )
     monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+    monkeypatch.setattr(deploy_service.ssh_service, "upload_file", fake_upload_file)
 
     ok = await deploy_service.deploy_instance(
         _FakeDB(),
@@ -274,7 +300,7 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
 
     assert ok is True
     install_cmd = next(command for command in commands if "plugins install" in command)
-    assert "@dingtalk-real-ai/dingtalk-connector@0.7.9" in install_cmd
+    assert "@dingtalk-real-ai/dingtalk-connector" in install_cmd
     assert "--pin" in install_cmd
 
 

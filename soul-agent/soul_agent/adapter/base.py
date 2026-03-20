@@ -6,6 +6,7 @@ from typing import Any
 
 # Soul as returned by Core API (subset we care about for sync)
 SoulDict = dict[str, Any]  # id, name, version, soul, identity, user, agents, bootstrap, tools, heartbeat, memory
+SYNC_FIELDS = ("soul", "identity", "user", "agents", "bootstrap", "tools", "heartbeat", "memory")
 
 
 @dataclass
@@ -69,6 +70,15 @@ class AgentAdapter(ABC):
         """Write soul fields to target_path (e.g. SOUL.md, IDENTITY.md)."""
 
     @abstractmethod
+    def export_soul_fields(
+        self,
+        soul: SoulDict,
+        target_path: Path,
+        fields: tuple[str, ...] | list[str] | None = None,
+    ) -> None:
+        """Write selected soul fields to target_path."""
+
+    @abstractmethod
     def import_soul(self, source_path: Path) -> SoulDict:
         """Read agent files under source_path and return soul dict (id/name/version can be placeholders)."""
 
@@ -79,3 +89,7 @@ class AgentAdapter(ABC):
     @abstractmethod
     def diff(self, soul: SoulDict, base_path: Path) -> SoulDiff:
         """Compare current soul with local files; return fields that differ (for push)."""
+
+    @abstractmethod
+    def file_path_for_field(self, field_name: str, base_path: Path) -> Path:
+        """Return the absolute backing file path for a given soul field."""

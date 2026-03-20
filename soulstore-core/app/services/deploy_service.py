@@ -2075,11 +2075,15 @@ async def _inject_soul_to_workspace(
     db: AsyncSession,
     instance: OpenClawInstance,
     base_dir: str,
+    *,
+    overwrite_existing: bool = True,
 ) -> None:
     """Write Soul content as .md files into the instance workspace directory.
 
     All files are written in a single SSH connection via base64-encoded content
-    to avoid heredoc escaping issues and minimize round-trips.
+    to avoid heredoc escaping issues and minimize round-trips. When
+    ``overwrite_existing`` is false, existing workspace files are preserved and
+    only missing files are seeded from Core.
     """
     if not instance.soul_id:
         return
@@ -2091,14 +2095,20 @@ async def _inject_soul_to_workspace(
     import base64
 
     workspace = f"{base_dir}/{instance.id}/workspace"
+    quoted_workspace = shlex.quote(workspace)
     # Build a single shell script that writes all non-empty fields at once
-    parts: list[str] = [f"mkdir -p {workspace}"]
+    parts: list[str] = [f"mkdir -p {quoted_workspace}"]
     for field, filename in SOUL_FIELD_FILE_MAP.items():
         content = getattr(soul, field, "") or ""
         if not content.strip():
             continue
         b64 = base64.b64encode(content.encode("utf-8")).decode()
-        parts.append(f"echo '{b64}' | base64 -d > {workspace}/{filename}")
+        target_path = shlex.quote(f"{workspace}/{filename}")
+        write_cmd = f"echo '{b64}' | base64 -d > {target_path}"
+        if overwrite_existing:
+            parts.append(write_cmd)
+        else:
+            parts.append(f"test -e {target_path} || ({write_cmd})")
 
     if len(parts) == 1:
         return  # no non-empty fields
@@ -2287,8 +2297,8 @@ async def deploy_instance(
             await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts + [f"=== ensure-channel-plugins ===\n{e}"]))
             return False
 
-        # 2. Inject Soul content into workspace
-        await _inject_soul_to_workspace(db, instance, base_dir)
+        # 2. Seed missing Soul files without clobbering runtime edits already in workspace.
+        await _inject_soul_to_workspace(db, instance, base_dir, overwrite_existing=False)
         try:
             synced_skill_paths = await sync_enabled_instance_skills_to_workspace(db, instance)
             if synced_skill_paths:
