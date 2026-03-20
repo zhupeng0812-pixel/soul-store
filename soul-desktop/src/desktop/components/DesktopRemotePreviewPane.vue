@@ -66,8 +66,11 @@ const isTextLike = computed(() => {
 })
 
 const isEditorOnlyTextDocument = computed(() =>
-  /\.(txt|txet)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
+  effectiveKind.value === 'markdown'
+  || /\.(txt|txet)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
+
+const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote Preview'))
 
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
@@ -188,7 +191,7 @@ defineExpose({
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
     <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Preview</span>
+        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
         <span class="truncate text-[11px] font-medium text-[var(--desktop-text)]">{{ entry?.name || '' }}</span>
         <NTag v-if="current" size="small" :bordered="false">{{ effectiveKind }}</NTag>
       </div>

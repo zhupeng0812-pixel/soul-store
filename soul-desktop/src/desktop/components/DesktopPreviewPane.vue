@@ -74,7 +74,8 @@ const isTextLike = computed(() => {
 })
 
 const isEditorOnlyTextDocument = computed(() =>
-  /\.(txt|txet)$/i.test(String(activeTab.value?.filePath || '')),
+  effectiveKind.value === 'markdown'
+  || /\.(txt|txet)$/i.test(String(activeTab.value?.filePath || '')),
 )
 
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
@@ -325,7 +326,7 @@ defineExpose({
         />
       </NTabs>
     </div>
-    <div class="desktop-file-preview-content flex-1 min-h-0 overflow-auto p-2">
+    <div class="desktop-file-preview-content flex-1 min-h-0 overflow-hidden p-2">
       <NSpin :show="loading" class="h-full min-h-0">
         <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
         <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">

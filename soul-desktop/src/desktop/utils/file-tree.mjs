@@ -57,6 +57,88 @@ export function normalizeExpandedKeys(keys = [], hiddenRootKey = null) {
   return normalized.filter((key) => key !== hiddenRootKey)
 }
 
+const DEFAULT_HIDDEN_TOP_LEVEL_DIR_NAMES = new Set(['.openclaw', 'memory', 'skills', 'scripts'])
+const DEFAULT_HIDDEN_TOP_LEVEL_FILE_NAMES = new Set([
+  'agents.md',
+  'bootstrap.md',
+  'heartbeat.md',
+  'identity.md',
+  'memory.md',
+  'soul.md',
+  'tools.md',
+  'user.md',
+])
+
+/**
+ * @param {string} [path='']
+ * @param {string | null | undefined} [hiddenRootKey=null]
+ * @returns {string}
+ */
+function stripHiddenWorkspaceRoot(path = '', hiddenRootKey = null) {
+  const normalizedPath = String(path || '').trim().replace(/^\/+/, '')
+  if (!normalizedPath || !hiddenRootKey) {
+    return normalizedPath
+  }
+
+  const normalizedHiddenRoot = String(hiddenRootKey || '').trim().replace(/^\/+/, '').replace(/\/+$/, '')
+  if (!normalizedHiddenRoot) {
+    return normalizedPath
+  }
+  if (normalizedPath === normalizedHiddenRoot) {
+    return ''
+  }
+  if (normalizedPath.startsWith(`${normalizedHiddenRoot}/`)) {
+    return normalizedPath.slice(normalizedHiddenRoot.length + 1)
+  }
+  return normalizedPath
+}
+
+/**
+ * @param {{ key?: string, relativePath?: string, name?: string, label?: string, isDir?: boolean } | null | undefined} entry
+ * @param {string | null | undefined} [hiddenRootKey=null]
+ * @returns {boolean}
+ */
+export function isDefaultHiddenWorkspaceEntry(entry, hiddenRootKey = null) {
+  if (!entry) {
+    return false
+  }
+
+  const relativePath = stripHiddenWorkspaceRoot(entry.relativePath || entry.key || '', hiddenRootKey)
+  if (!relativePath) {
+    return false
+  }
+
+  const segments = relativePath.split('/').filter(Boolean)
+  if (segments.length !== 1) {
+    return false
+  }
+
+  const name = String(entry.name || entry.label || segments[0] || '').trim().toLowerCase()
+  if (!name) {
+    return false
+  }
+
+  if (entry.isDir) {
+    return DEFAULT_HIDDEN_TOP_LEVEL_DIR_NAMES.has(name)
+  }
+
+  return DEFAULT_HIDDEN_TOP_LEVEL_FILE_NAMES.has(name)
+}
+
+/**
+ * @template T extends { key?: string, relativePath?: string, name?: string, label?: string, isDir?: boolean }
+ * @param {T[]} [nodes=[]]
+ * @param {{ showAll?: boolean, hiddenRootKey?: string | null }} [options={}]
+ * @returns {T[]}
+ */
+export function filterDefaultWorkspaceEntries(nodes = [], options = {}) {
+  const { showAll = false, hiddenRootKey = null } = options
+  if (showAll) {
+    return nodes
+  }
+  return (nodes || []).filter((node) => !isDefaultHiddenWorkspaceEntry(node, hiddenRootKey))
+}
+
 
 /**
  * @template T extends { key?: string, relativePath?: string, label?: string, name?: string, isDir?: boolean, children?: T[] }

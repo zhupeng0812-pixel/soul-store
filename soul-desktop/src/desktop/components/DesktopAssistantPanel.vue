@@ -809,24 +809,38 @@ defineExpose({
 .desktop-local-chat-bubble-user {
   background: color-mix(in srgb, var(--desktop-brand) 92%, black 8%);
   color: #fff;
+  --desktop-chat-selection-bg: rgba(255, 255, 255, 0.34);
+  --desktop-chat-selection-color: #fff;
 }
 
 .desktop-local-chat-bubble-assistant {
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel-muted-bg);
   color: var(--desktop-text);
+  --desktop-chat-selection-bg: color-mix(in srgb, var(--desktop-brand) 42%, white 10%);
+  --desktop-chat-selection-color: var(--desktop-text);
 }
 
 .desktop-local-chat-bubble-system {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 14%, var(--desktop-border));
   background: color-mix(in srgb, var(--desktop-brand-soft) 72%, var(--desktop-panel));
   color: var(--desktop-muted);
+  --desktop-chat-selection-bg: color-mix(in srgb, var(--desktop-brand) 38%, white 12%);
+  --desktop-chat-selection-color: var(--desktop-text);
 }
 
 .desktop-local-chat-bubble-stream {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
   background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
   color: var(--desktop-text);
+  --desktop-chat-selection-bg: color-mix(in srgb, var(--desktop-brand) 38%, white 12%);
+  --desktop-chat-selection-color: var(--desktop-text);
+}
+
+.desktop-local-chat-bubble::selection,
+.desktop-local-chat-bubble *::selection {
+  color: var(--desktop-chat-selection-color, #fff);
+  background: var(--desktop-chat-selection-bg, var(--desktop-selection-bg));
 }
 
 .desktop-local-chat-bubble-attachments {

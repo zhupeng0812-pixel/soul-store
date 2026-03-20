@@ -65,6 +65,7 @@ import {
   toActualRemoteWorkspacePath,
   toDisplayRemoteWorkspacePath,
 } from '../utils/remote-files.mjs'
+import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const props = withDefaults(defineProps<{
   workspace: DesktopWorkspace
@@ -201,6 +202,7 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
+const workspaceContext = useDesktopWorkspaceContext()
 const message = useMessage()
 const marked = new Marked()
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
@@ -483,6 +485,15 @@ const currentModelTriggerLabel = computed(() => {
     return cloudSession.value?.loggedIn ? '服务端默认' : '登录后选择'
   }
   return rawIndicatorLabel.split('·')[0]?.trim() || rawIndicatorLabel
+})
+
+const shouldRefreshRemoteConnectionState = computed(() => {
+  return (
+    streamStatus.value === 'error'
+    || workspaceContext.remoteBridgeOffline.value
+    || Boolean(workspaceContext.remoteWarning.value)
+    || Boolean(workspaceContext.remoteFatalError.value)
+  )
 })
 
 async function selectRemoteModel(modelFullName: string) {
@@ -2571,6 +2582,20 @@ async function refresh() {
   try {
     cloudSession.value = await desktopApi.cloud.getSession()
     if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
+      const shouldSyncConnectionState = shouldRefreshRemoteConnectionState.value
+      if (shouldSyncConnectionState) {
+        await workspaceContext.refreshRemoteWorkspace()
+        const connectionRecovered =
+          !workspaceContext.remoteFatalError.value
+          && !workspaceContext.remoteWarning.value
+          && workspaceContext.remoteWorkspaceSummary.value?.bridgeConnected !== false
+        if (connectionRecovered && streamStatus.value === 'error') {
+          streamStatus.value = 'idle'
+          activeStreamSessionKey.value = ''
+          liveRemoteReply.value = ''
+          finishReplyWait()
+        }
+      }
       await Promise.all([
         loadRemoteSessions(),
         loadRemoteInstanceModels(),
@@ -4328,18 +4353,24 @@ defineExpose({
 .desktop-remote-chat-bubble-user {
   background: color-mix(in srgb, var(--desktop-brand) 92%, black 8%);
   color: #fff;
+  --desktop-chat-selection-bg: rgba(255, 255, 255, 0.34);
+  --desktop-chat-selection-color: #fff;
 }
 
 .desktop-remote-chat-bubble-assistant {
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel-muted-bg);
   color: var(--desktop-text);
+  --desktop-chat-selection-bg: color-mix(in srgb, var(--desktop-brand) 42%, white 10%);
+  --desktop-chat-selection-color: var(--desktop-text);
 }
 
 .desktop-remote-chat-bubble-system {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
   background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
   color: var(--desktop-text);
+  --desktop-chat-selection-bg: color-mix(in srgb, var(--desktop-brand) 38%, white 12%);
+  --desktop-chat-selection-color: var(--desktop-text);
 }
 
 .desktop-remote-chat-trace-toggle {
@@ -4360,11 +4391,21 @@ defineExpose({
   border: 1px solid rgba(244, 63, 94, 0.24);
   background: rgba(244, 63, 94, 0.08);
   color: rgb(190, 24, 93);
+  --desktop-chat-selection-bg: rgba(244, 63, 94, 0.22);
+  --desktop-chat-selection-color: rgb(136, 19, 55);
 }
 
 .desktop-remote-chat-bubble-stream {
   border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
   background: color-mix(in srgb, var(--desktop-brand-soft) 70%, var(--desktop-panel));
+  --desktop-chat-selection-bg: color-mix(in srgb, var(--desktop-brand) 38%, white 12%);
+  --desktop-chat-selection-color: var(--desktop-text);
+}
+
+:deep(.desktop-remote-chat-bubble::selection),
+:deep(.desktop-remote-chat-bubble *::selection) {
+  color: var(--desktop-chat-selection-color, #fff);
+  background: var(--desktop-chat-selection-bg, var(--desktop-selection-bg));
 }
 
 .desktop-remote-chat-composer {

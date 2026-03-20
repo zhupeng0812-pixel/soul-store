@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 
 import {
   deriveInitialExpandedKeys,
+  filterDefaultWorkspaceEntries,
   filterTreeNodes,
   getHiddenWorkspaceRootKey,
+  isDefaultHiddenWorkspaceEntry,
   normalizeExpandedKeys,
 } from '../src/desktop/utils/file-tree.mjs'
 
@@ -87,6 +89,108 @@ test('normalizeExpandedKeys strips the hidden workspace root key and de-duplicat
   )
 
   assert.deepEqual(normalizeExpandedKeys(['workspace/src', 'workspace/src']), ['workspace/src'])
+})
+
+test('isDefaultHiddenWorkspaceEntry hides top-level workspace memory files and utility folders only', () => {
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/AGENTS.md',
+      relativePath: 'workspace/AGENTS.md',
+      name: 'AGENTS.md',
+      isDir: false,
+    }, 'workspace'),
+    true,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/SOUL.md',
+      relativePath: 'workspace/SOUL.md',
+      name: 'SOUL.md',
+      isDir: false,
+    }, 'workspace'),
+    true,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/MEMORY.md',
+      relativePath: 'workspace/MEMORY.md',
+      name: 'MEMORY.md',
+      isDir: false,
+    }, 'workspace'),
+    true,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/.openclaw',
+      relativePath: 'workspace/.openclaw',
+      name: '.openclaw',
+      isDir: true,
+    }, 'workspace'),
+    true,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/skills',
+      relativePath: 'workspace/skills',
+      name: 'skills',
+      isDir: true,
+    }, 'workspace'),
+    true,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/scripts',
+      relativePath: 'workspace/scripts',
+      name: 'scripts',
+      isDir: true,
+    }, 'workspace'),
+    true,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/src/scripts',
+      relativePath: 'workspace/src/scripts',
+      name: 'scripts',
+      isDir: true,
+    }, 'workspace'),
+    false,
+  )
+
+  assert.equal(
+    isDefaultHiddenWorkspaceEntry({
+      key: 'workspace/README.md',
+      relativePath: 'workspace/README.md',
+      name: 'README.md',
+      isDir: false,
+    }, 'workspace'),
+    false,
+  )
+})
+
+test('filterDefaultWorkspaceEntries keeps regular files visible until show all is requested', () => {
+  const entries = [
+    { key: 'workspace/AGENTS.md', relativePath: 'workspace/AGENTS.md', name: 'AGENTS.md', isDir: false },
+    { key: 'workspace/MEMORY.md', relativePath: 'workspace/MEMORY.md', name: 'MEMORY.md', isDir: false },
+    { key: 'workspace/.openclaw', relativePath: 'workspace/.openclaw', name: '.openclaw', isDir: true },
+    { key: 'workspace/skills', relativePath: 'workspace/skills', name: 'skills', isDir: true },
+    { key: 'workspace/project', relativePath: 'workspace/project', name: 'project', isDir: true },
+  ]
+
+  assert.deepEqual(
+    filterDefaultWorkspaceEntries(entries, { hiddenRootKey: 'workspace' }).map((entry) => entry.name),
+    ['project'],
+  )
+
+  assert.deepEqual(
+    filterDefaultWorkspaceEntries(entries, { hiddenRootKey: 'workspace', showAll: true }).map((entry) => entry.name),
+    ['AGENTS.md', 'MEMORY.md', '.openclaw', 'skills', 'project'],
+  )
 })
 
 
