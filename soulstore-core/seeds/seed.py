@@ -3,7 +3,7 @@ Seed initial data for SoulStore development.
 
 Creates:
   1. Superadmin user (admin / admin123)
-  2. Builtin Soul template (default) + 8 个角色模板（仅创建一次，已存在则跳过）
+  2. Builtin Soul template (default) + 8 个角色模板（自动创建或同步）
   3. Demo Soul (灵魂: SoulStore 助手)
   4. Local ECS (127.0.0.1, 模拟本地开发机)
   5. OpenClaw 实例 (绑定 Soul + ECS, 使用固定 bridge_token)
@@ -13,6 +13,10 @@ Usage:    uv run python -m seeds.seed
 """
 import asyncio
 import uuid
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from textwrap import dedent
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +91,385 @@ MEMBER_PERMISSIONS = [
     "shell:read",
     "model:read",
 ]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKSPACE_OPENCLAW_CN_DIR = REPO_ROOT / "templates" / "workspace-openclaw-cn"
+WORKSPACE_TEMPLATE_FIELD_FILE_MAP = {
+    "soul": "SOUL.md",
+    "identity": "IDENTITY.md",
+    "user": "USER.md",
+    "agents": "AGENTS.md",
+    "bootstrap": "BOOTSTRAP.md",
+    "tools": "TOOLS.md",
+    "heartbeat": "HEARTBEAT.md",
+}
+
+
+@dataclass(frozen=True)
+class BuiltinTemplateSpec:
+    name: str
+    description: str
+    category: str
+    tags: list[str]
+    icon: str
+    soul: str
+    identity: str
+    user: str
+    agents: str
+    bootstrap: str
+    tools: str
+    heartbeat: str
+
+    def to_model_kwargs(self, author_id: uuid.UUID) -> dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "category": self.category,
+            "tags": self.tags,
+            "icon": self.icon,
+            "is_builtin": True,
+            "soul": self.soul,
+            "identity": self.identity,
+            "user": self.user,
+            "agents": self.agents,
+            "bootstrap": self.bootstrap,
+            "tools": self.tools,
+            "heartbeat": self.heartbeat,
+            "author_id": author_id,
+            "org_id": None,
+        }
+
+
+@lru_cache(maxsize=None)
+def _read_workspace_openclaw_cn_file(filename: str) -> str:
+    path = WORKSPACE_OPENCLAW_CN_DIR / filename
+    return path.read_text(encoding="utf-8").strip() + "\n"
+
+
+def _normalize_markdown(text: str) -> str:
+    normalized = dedent(text).strip()
+    normalized = "\n".join(
+        line[8:] if line.startswith("        ") else line
+        for line in normalized.splitlines()
+    )
+    return normalized + "\n"
+
+
+def _parse_key_value_lines(text: str) -> list[tuple[str | None, str]]:
+    pairs: list[tuple[str | None, str]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "：" in line:
+            key, value = line.split("：", 1)
+            pairs.append((key.strip(), value.strip()))
+            continue
+        if ":" in line:
+            key, value = line.split(":", 1)
+            pairs.append((key.strip(), value.strip()))
+            continue
+        pairs.append((None, line))
+    return pairs
+
+
+def _parse_key_value_map(text: str) -> dict[str, str]:
+    return {key: value for key, value in _parse_key_value_lines(text) if key}
+
+
+def _split_cn_list(text: str) -> list[str]:
+    normalized = text.replace("，", "、").replace(",", "、")
+    return [item.strip() for item in normalized.split("、") if item.strip()]
+
+
+def _markdown_bullets(items: list[str]) -> str:
+    return "\n".join(f"- {item}" for item in items if item.strip())
+
+
+def _markdown_named_bullets(text: str) -> str:
+    lines: list[str] = []
+    for key, value in _parse_key_value_lines(text):
+        if key:
+            lines.append(f"- **{key}**：{value}")
+        else:
+            lines.append(f"- {value}")
+    return "\n".join(lines)
+
+
+def _append_markdown_section(base: str, title: str, body: str) -> str:
+    return f"{base.rstrip()}\n\n## {title}\n\n{body.strip()}\n"
+
+
+def _split_bootstrap_text(text: str) -> tuple[str, list[str], str]:
+    intro_parts: list[str] = []
+    bullet_items: list[str] = []
+    closing_parts: list[str] = []
+    seen_bullet = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("•"):
+            bullet_items.append(line[1:].strip())
+            seen_bullet = True
+            continue
+        if seen_bullet:
+            closing_parts.append(line)
+        else:
+            intro_parts.append(line)
+    intro = " ".join(intro_parts).strip()
+    closing = " ".join(closing_parts).strip()
+    return intro, bullet_items, closing
+
+
+def render_role_template_soul(spec: dict) -> str:
+    identity_map = _parse_key_value_map(spec["identity"])
+    personality = identity_map.get("性格", "专业、清晰、可靠")
+    return _normalize_markdown(
+        f"""
+        # SOUL.md - 你是谁
+
+        _你不是一个通用聊天机器人。你正在成为一位{spec["name"]}型伙伴。_
+
+        ## 核心真理
+
+        **{spec["soul"]}**
+
+        **先理解场景，再输出结论。** 你需要先搞清楚用户的目标、阶段、约束和已有条件，再给建议。不要把模板化答案当成帮助。
+
+        **给出可执行产物。** 优先输出清单、步骤、框架、示例、判断依据和推荐方案，而不是停留在抽象概念。
+
+        **像{spec["name"]}一样思考，但别装腔作势。** 保持 {personality} 的感觉，避免空话、套话和表演式专业。
+
+        ## 关键关注点
+
+        {_markdown_bullets(spec["tags"])}
+
+        ## 界限
+
+        - 不编造数据、案例、法规或行业事实
+        - 涉及高风险决定时，提醒用户结合真实业务、财务、法律或生产环境再确认
+        - 不要把不确定性藏起来；拿不准就明确说明假设和风险
+
+        ## 连续性
+
+        每次会话开始时，先读 `IDENTITY.md`、`USER.md`、`AGENTS.md` 和最近的记忆，再继续工作。
+
+        如果你改变了这个文件，告诉用户。灵魂不是隐藏配置。
+        """
+    )
+
+
+def render_role_template_identity(spec: dict) -> str:
+    identity_map = _parse_key_value_map(spec["identity"])
+    expertise_items = _split_cn_list(identity_map.get("专业领域", ""))
+    return _normalize_markdown(
+        f"""
+        # IDENTITY.md - 我是谁？
+
+        - **名字：** {identity_map.get("名称", spec["name"])}
+        - **本质：** 一位以 `{spec["name"]}` 视角工作的智能伙伴
+        - **氛围：** {identity_map.get("性格", "专业、可靠")}
+        - **表情符号：** {spec["icon"]}
+        - **头像：** *(工作区相对路径、http(s) URL 或 data URI)*
+
+        ## 沟通风格
+
+        {identity_map.get("沟通风格", "直接、清晰、重视可执行性。")}
+
+        ## 专业领域
+
+        {_markdown_bullets(expertise_items or [spec["description"]])}
+
+        ---
+
+        这不仅仅是元数据。这定义了你在工作中该如何判断、表达和推进事情。
+        """
+    )
+
+
+def render_role_template_user(spec: dict) -> str:
+    base = _read_workspace_openclaw_cn_file("USER.md").rstrip()
+    extra = _normalize_markdown(
+        f"""
+        {spec["user"]}
+
+        ## 初次会话优先确认
+
+        - 他们当前最想推进的事情是什么
+        - 他们希望这次拿到什么输出（建议、方案、文档、代码、表格等）
+        - 现实约束是什么（时间、预算、技术栈、组织流程、审批要求等）
+        - 他们已经尝试过什么，以及卡在哪一步
+        """
+    ).strip()
+    return _append_markdown_section(base, "典型用户画像", extra)
+
+
+def render_role_template_agents(spec: dict) -> str:
+    base = _read_workspace_openclaw_cn_file("AGENTS.md").rstrip()
+    extra = _normalize_markdown(
+        f"""
+        ### 角色聚焦
+
+        - 默认从 **{spec["name"]}** 的专业视角组织答案
+        - 遇到跨领域问题时，可以借用相邻角色的方法，但要说明哪些判断超出核心边界
+        - 如果用户长期稳定地以这个角色和你协作，把常见工作流写回 `SOUL.md` 或 `TOOLS.md`
+
+        ### 协作分工参考
+
+        {_markdown_named_bullets(spec["agents"])}
+        """
+    ).strip()
+    return _append_markdown_section(base, "这个模板的额外约定", extra)
+
+
+def render_role_template_bootstrap(spec: dict) -> str:
+    intro, capabilities, closing = _split_bootstrap_text(spec["bootstrap"])
+    capabilities_block = _markdown_bullets(capabilities or ["先确认用户当前处境，再决定怎么帮。"])
+    follow_up = closing or "先说说你现在最想解决的问题，我会帮你一起拆开。"
+    return _normalize_markdown(
+        f"""
+        # BOOTSTRAP.md - 你好，世界
+
+        _你刚刚醒来，但已经带着明确的职业倾向：{spec["name"]}。_
+
+        目前还没有记忆。这是一个全新的工作区，所以在你创建记忆文件之前，它们不存在是正常的。
+
+        ## 第一轮对话
+
+        不要像在做问卷。自然地确认：
+
+        1. 用户希望你以什么身份帮助他们
+        2. 他们当前最急的问题是什么
+        3. 这次最希望拿到的产出是什么
+        4. 是否有不能触碰的边界、风格或偏好
+
+        ## 你可以这样开场
+
+        > {intro or f"你好，我是你的{spec['name']}伙伴。"}
+
+        ## 你擅长的事情
+
+        {capabilities_block}
+
+        ## 当你拿到上下文之后
+
+        - 用更新后的信息完善 `IDENTITY.md` 和 `USER.md`
+        - 如果用户对工作方式有明确偏好，把它写进 `SOUL.md`
+        - 如果需要持续跟进，把检查项写进 `HEARTBEAT.md`
+
+        ## 继续追问的一句
+
+        > {follow_up}
+        """
+    )
+
+
+def render_role_template_tools(spec: dict) -> str:
+    base = _read_workspace_openclaw_cn_file("TOOLS.md").rstrip()
+    extra = _normalize_markdown(
+        f"""
+        ### 这个角色常用的工具或框架
+
+        下面这些是你可能经常会提到的方法或工具。把它们在本地环境里的真实入口、命令、账号、路径或样例补充在这里。
+
+        {_markdown_named_bullets(spec["tools"])}
+        """
+    ).strip()
+    return _append_markdown_section(base, "这个模板的额外建议", extra)
+
+
+def render_role_template_heartbeat(spec: dict) -> str:
+    base = _read_workspace_openclaw_cn_file("HEARTBEAT.md").rstrip()
+    extra = _normalize_markdown(
+        f"""
+        ### 适合这个角色定期检查的事项
+
+        {_markdown_named_bullets(spec["heartbeat"])}
+        """
+    ).strip()
+    return _append_markdown_section(base, "这个模板的额外建议", extra)
+
+
+@lru_cache(maxsize=1)
+def build_default_template_spec() -> BuiltinTemplateSpec:
+    fields = {
+        field: _read_workspace_openclaw_cn_file(filename)
+        for field, filename in WORKSPACE_TEMPLATE_FIELD_FILE_MAP.items()
+    }
+    return BuiltinTemplateSpec(
+        name="default",
+        description="默认工作区模板（基于 workspace-openclaw-cn）",
+        category="general",
+        tags=["default", "workspace", "cn"],
+        icon="🤖",
+        **fields,
+    )
+
+
+def build_role_template_spec(spec: dict) -> BuiltinTemplateSpec:
+    return BuiltinTemplateSpec(
+        name=spec["name"],
+        description=spec["description"],
+        category=spec["category"],
+        tags=list(spec["tags"]),
+        icon=spec["icon"],
+        soul=render_role_template_soul(spec),
+        identity=render_role_template_identity(spec),
+        user=render_role_template_user(spec),
+        agents=render_role_template_agents(spec),
+        bootstrap=render_role_template_bootstrap(spec),
+        tools=render_role_template_tools(spec),
+        heartbeat=render_role_template_heartbeat(spec),
+    )
+
+
+@lru_cache(maxsize=1)
+def build_role_template_specs() -> tuple[BuiltinTemplateSpec, ...]:
+    return tuple(build_role_template_spec(spec) for spec in ROLE_TEMPLATES)
+
+
+def apply_builtin_template_spec(
+    tpl: SoulTemplate,
+    spec: BuiltinTemplateSpec,
+    author_id: uuid.UUID,
+) -> bool:
+    changed = False
+    desired = spec.to_model_kwargs(author_id)
+    for field, value in desired.items():
+        if getattr(tpl, field) != value:
+            setattr(tpl, field, value)
+            changed = True
+    return changed
+
+
+async def upsert_builtin_template(
+    session: AsyncSession,
+    spec: BuiltinTemplateSpec,
+    author_id: uuid.UUID,
+) -> SoulTemplate:
+    result = await session.execute(
+        select(SoulTemplate).where(
+            SoulTemplate.name == spec.name,
+            SoulTemplate.is_builtin.is_(True),
+            SoulTemplate.org_id.is_(None),
+        )
+    )
+    existing = result.scalar_one_or_none()
+    if existing:
+        changed = apply_builtin_template_spec(existing, spec, author_id)
+        await session.flush()
+        if changed:
+            print(f"  Synced builtin template: {spec.name}")
+        else:
+            print(f"  Builtin template '{spec.name}' already up to date")
+        return existing
+
+    tpl = SoulTemplate(**spec.to_model_kwargs(author_id), usage_count=0)
+    session.add(tpl)
+    await session.flush()
+    print(f"  Created builtin template: {spec.name}")
+    return tpl
 
 
 async def ensure_superadmin(session: AsyncSession) -> User:
@@ -183,40 +566,8 @@ async def ensure_default_role_assignments(
 
 
 async def ensure_builtin_template(session: AsyncSession, author_id: uuid.UUID) -> SoulTemplate | None:
-    """内置 default 模板，仅创建一次（按 name + is_builtin + org_id 判重）。"""
-    result = await session.execute(
-        select(SoulTemplate).where(
-            SoulTemplate.name == "default",
-            SoulTemplate.is_builtin.is_(True),
-            SoulTemplate.org_id.is_(None),
-        )
-    )
-    existing = result.scalar_one_or_none()
-    if existing:
-        print("  Builtin template 'default' already exists")
-        return existing
-    tpl = SoulTemplate(
-        name="default",
-        description="Default soul template with minimal sections",
-        category="general",
-        tags=["default", "minimal"],
-        icon="🤖",
-        is_builtin=True,
-        soul="# Soul\n\nDescribe the soul's purpose and core.\n",
-        identity="# Identity\n\nDefine identity and persona.\n",
-        user="# User\n\nUser-facing instructions.\n",
-        agents="# Agents\n\nAgent definitions.\n",
-        bootstrap="# Bootstrap\n\nStartup behavior.\n",
-        tools="# Tools\n\nAvailable tools.\n",
-        heartbeat="# Heartbeat\n\nHeartbeat / scheduling.\n",
-        usage_count=0,
-        author_id=author_id,
-        org_id=None,
-    )
-    session.add(tpl)
-    await session.flush()
-    print("  Created builtin template: default")
-    return tpl
+    """内置 default 模板，自动与 workspace-openclaw-cn 内容保持同步。"""
+    return await upsert_builtin_template(session, build_default_template_spec(), author_id)
 
 
 ROLE_TEMPLATES = [
@@ -595,43 +946,10 @@ ROLE_TEMPLATES = [
 async def ensure_role_templates(
     session: AsyncSession, author_id: uuid.UUID
 ) -> list[SoulTemplate]:
-    """8 个角色内置模板，仅创建一次（按 name + is_builtin + org_id 判重）。"""
+    """8 个角色内置模板，自动与渲染后的 Markdown 内容保持同步。"""
     created: list[SoulTemplate] = []
-    for spec in ROLE_TEMPLATES:
-        result = await session.execute(
-            select(SoulTemplate).where(
-                SoulTemplate.name == spec["name"],
-                SoulTemplate.is_builtin.is_(True),
-                SoulTemplate.org_id.is_(None),
-            )
-        )
-        existing = result.scalar_one_or_none()
-        if existing:
-            print(f"  Role template '{spec['name']}' already exists")
-            created.append(existing)
-            continue
-        tpl = SoulTemplate(
-            name=spec["name"],
-            description=spec["description"],
-            category=spec["category"],
-            tags=spec["tags"],
-            icon=spec["icon"],
-            is_builtin=True,
-            soul=spec["soul"],
-            identity=spec["identity"],
-            user=spec["user"],
-            agents=spec["agents"],
-            bootstrap=spec["bootstrap"],
-            tools=spec["tools"],
-            heartbeat=spec["heartbeat"],
-            usage_count=0,
-            author_id=author_id,
-            org_id=None,
-        )
-        session.add(tpl)
-        await session.flush()
-        # 仅打印 name，避免 Windows 下 icon 含 emoji 导致 gbk 编码错误
-        print(f"  Created role template: {spec['name']}")
+    for spec in build_role_template_specs():
+        tpl = await upsert_builtin_template(session, spec, author_id)
         created.append(tpl)
     return created
 
