@@ -13,6 +13,8 @@ import {
   renderMarkdownPreviewWithBlocks,
   type MarkdownPreviewRenderResult,
 } from '../utils/markdown-preview'
+import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
+import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 
 const props = defineProps<{
@@ -36,6 +38,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'saved'): void
+  (e: 'open-file', relativePath: string): void
 }>()
 
 const message = useMessage()
@@ -52,19 +55,29 @@ const previewSurfaceRef = ref<HTMLElement | null>(null)
 const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
   html: '',
 }
+const effectiveKind = computed(() =>
+  resolveStructuredTextKind(
+    current.value?.kind,
+    props.entry?.relativePath || props.entry?.name || '',
+    props.entry?.previewKind || null,
+  ),
+)
 const isTextLike = computed(() => {
-  const kind = current.value?.kind
+  const kind = effectiveKind.value
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
 const isEditorOnlyTextDocument = computed(() =>
-  /\.(txt|txet)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
+  effectiveKind.value === 'markdown'
+  || /\.(txt|txet)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
 
-const isPdfPreview = computed(() => current.value?.kind === 'pdf' && Boolean(current.value?.dataUrl))
-const isMediaPreview = computed(() => ['audio', 'video'].includes(current.value?.kind || ''))
-const isVideoPreview = computed(() => current.value?.kind === 'video' && Boolean(current.value?.dataUrl))
-const isMarkdownPreview = computed(() => current.value?.kind === 'markdown')
+const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote Preview'))
+
+const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
+const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
+const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
+const isMarkdownPreview = computed(() => effectiveKind.value === 'markdown')
 const isOfficeDocumentSelected = computed(() =>
   /\.(doc|docx|xls|xlsx|csv)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
@@ -82,6 +95,12 @@ const markdownPreviewSync = useMarkdownPreviewSync({
 
 function handleDraftUpdate(value: string) {
   draft.value = value
+}
+
+function handleEditorOpenLink(target: string) {
+  const relativePath = resolveMarkdownWorkspacePath(props.entry?.relativePath || props.entry?.name || '', target)
+  if (!relativePath) return
+  emit('open-file', relativePath)
 }
 
 async function loadFile() {
@@ -172,6 +191,7 @@ watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, 
 
 defineExpose({
   refresh: loadFile,
+  save: saveFile,
 })
 </script>
 
@@ -179,9 +199,9 @@ defineExpose({
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
     <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Preview</span>
+        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
         <span class="truncate text-[11px] font-medium text-[var(--desktop-text)]">{{ entry?.name || '' }}</span>
-        <NTag v-if="current" size="small" :bordered="false">{{ current.kind }}</NTag>
+        <NTag v-if="current" size="small" :bordered="false">{{ effectiveKind }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
         <NTooltip trigger="hover">
@@ -262,14 +282,6 @@ defineExpose({
           </template>
           确认删除“{{ entry?.name || '当前项' }}”？
         </NPopconfirm>
-        <NButton
-          v-if="isOfficeDocumentSelected"
-          size="small"
-          tertiary
-          @click="onOpenOfficeDocument?.()"
-        >
-          桌面版
-        </NButton>
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
@@ -291,7 +303,7 @@ defineExpose({
             :on-open-desktop-document="onOpenOfficeDocument"
           />
         </div>
-        <div v-else-if="current?.kind === 'image' && current.dataUrl" class="h-full min-h-0">
+        <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">
           <DesktopImageViewer :src="current.dataUrl" :alt="entry?.name || '图片预览'" />
         </div>
         <div
@@ -308,7 +320,7 @@ defineExpose({
             :file-name="entry?.name || ''"
             :file-path="entry?.relativePath || ''"
             source-label="远程文件"
-            :show-fullscreen-button="current?.kind === 'video' && Boolean(current?.dataUrl)"
+            :show-fullscreen-button="effectiveKind === 'video' && Boolean(current?.dataUrl)"
             @retry="retryLoadFile"
           />
         </div>
@@ -318,10 +330,10 @@ defineExpose({
               fill-height
               :model-value="draft"
               :file-path="entry?.relativePath || ''"
-              :kind="current?.kind || 'text'"
-              @save="saveFile"
+              :kind="effectiveKind"
               @ready="markdownPreviewSync.handleEditorReady"
               @scroll="markdownPreviewSync.handleEditorScroll"
+              @open-link="handleEditorOpenLink"
               @update:model-value="handleDraftUpdate"
             />
           </div>
@@ -331,10 +343,10 @@ defineExpose({
                 fill-height
                 :model-value="draft"
                 :file-path="entry?.relativePath || ''"
-                :kind="current?.kind || 'text'"
-                @save="saveFile"
+                :kind="effectiveKind"
                 @ready="markdownPreviewSync.handleEditorReady"
                 @scroll="markdownPreviewSync.handleEditorScroll"
+                @open-link="handleEditorOpenLink"
                 @update:model-value="handleDraftUpdate"
               />
             </div>
@@ -346,7 +358,7 @@ defineExpose({
               @wheel="markdownPreviewSync.handlePreviewWheel"
             >
               <div
-                v-if="current?.kind === 'markdown'"
+                v-if="isMarkdownPreview"
                 class="desktop-markdown-preview"
                 v-html="markdownPreview.html"
               />
@@ -398,8 +410,9 @@ defineExpose({
 <style scoped>
 :deep(.n-spin-container) {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
 }
@@ -418,6 +431,7 @@ defineExpose({
 }
 
 .desktop-remote-preview-editor {
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
 }

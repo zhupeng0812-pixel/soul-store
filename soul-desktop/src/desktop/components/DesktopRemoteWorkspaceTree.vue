@@ -23,7 +23,10 @@ import {
 import { buildWorkspaceSwitchRouteTarget } from '../workspace/use-workspace-switcher'
 
 let cachedRemoteWorkspaces: DesktopWorkspace[] | null = null
+let cachedRemoteWorkspaceTotal = 0
+let cachedRemoteWorkspaceCount = 0
 const cachedRemoteWorkspaceSessions = new Map<string, TreeSessionEntry[]>()
+const REMOTE_WORKSPACE_PAGE_SIZE = 20
 
 interface TreeSessionEntry {
   sessionKey: string
@@ -54,8 +57,11 @@ const workspaceContext = inject<DesktopWorkspaceContextValue | null>(DesktopWork
 
 const loading = ref(true)
 const refreshing = ref(false)
+const loadingMoreWorkspaces = ref(false)
 const treeSearch = ref('')
 const workspaces = ref<DesktopWorkspace[]>([])
+const remoteWorkspaceTotal = ref(0)
+const loadedRemoteWorkspaceCount = ref(0)
 const currentWorkspaceSessions = ref<TreeSessionEntry[]>([])
 const loadingSessions = ref(false)
 const collapsedExpandedWorkspaceIds = ref<string[]>([])
@@ -97,6 +103,9 @@ const filteredWorkspaces = computed(() => {
     return getFilteredSessionsForWorkspace(workspace).length > 0
   })
 })
+const canLoadMoreWorkspaces = computed(
+  () => loadedRemoteWorkspaceCount.value < remoteWorkspaceTotal.value,
+)
 
 function sortRemoteWorkspaces(items: DesktopWorkspace[]) {
   return items.slice().sort((left, right) => {
@@ -149,9 +158,39 @@ function cloneTreeSessions(items: TreeSessionEntry[]) {
   return items.map((item) => ({ ...item }))
 }
 
-function syncWorkspaceCaches(nextWorkspaces: DesktopWorkspace[]) {
+function mergeRemoteWorkspaces(items: DesktopWorkspace[]) {
+  const workspaceById = new Map<string, DesktopWorkspace>()
+  for (const item of items) {
+    workspaceById.set(item.workspaceId, { ...item })
+  }
+  return sortRemoteWorkspaces(Array.from(workspaceById.values()))
+}
+
+async function ensureCurrentWorkspaceVisible(items: DesktopWorkspace[]) {
+  if (items.some((item) => item.workspaceId === props.currentWorkspaceId)) {
+    return items
+  }
+  const current = await desktopApi.workspaces.get(props.currentWorkspaceId).catch(() => null)
+  if (!current || current.workspaceType !== 'remote_shell' || !current.remoteInstanceId) {
+    return items
+  }
+  return mergeRemoteWorkspaces([current, ...items])
+}
+
+function syncWorkspaceCaches(
+  nextWorkspaces: DesktopWorkspace[],
+  options: { total?: number; loadedCount?: number } = {},
+) {
   cachedRemoteWorkspaces = cloneWorkspaces(nextWorkspaces)
+  if (typeof options.total === 'number') {
+    cachedRemoteWorkspaceTotal = options.total
+  }
+  if (typeof options.loadedCount === 'number') {
+    cachedRemoteWorkspaceCount = options.loadedCount
+  }
   workspaces.value = cloneWorkspaces(nextWorkspaces)
+  remoteWorkspaceTotal.value = cachedRemoteWorkspaceTotal
+  loadedRemoteWorkspaceCount.value = cachedRemoteWorkspaceCount
 }
 
 function updateWorkspaceCaches(updatedWorkspace: DesktopWorkspace) {
@@ -248,28 +287,89 @@ function toTreeSessionEntryFromLocalSession(session: DesktopSession): TreeSessio
   }
 }
 
-async function loadWorkspaces(options: { force?: boolean } = {}) {
+async function loadWorkspaces(options: { force?: boolean; targetCount?: number } = {}) {
+  const targetCount = Math.max(options.targetCount || REMOTE_WORKSPACE_PAGE_SIZE, REMOTE_WORKSPACE_PAGE_SIZE)
   const shouldUseCache =
     !options.force
     && cachedRemoteWorkspaces
-    && cachedRemoteWorkspaces.some((item) => item.workspaceId === props.currentWorkspaceId)
+    && cachedRemoteWorkspaceCount >= targetCount
   if (shouldUseCache) {
-    workspaces.value = cloneWorkspaces(cachedRemoteWorkspaces || [])
+    const ensuredCached = await ensureCurrentWorkspaceVisible(cachedRemoteWorkspaces || [])
+    syncWorkspaceCaches(ensuredCached, {
+      total: cachedRemoteWorkspaceTotal,
+      loadedCount: cachedRemoteWorkspaceCount,
+    })
     loading.value = false
     return
   }
   loading.value = true
   try {
+    let offset = 0
+    let total = 0
+    const nextWorkspaces: DesktopWorkspace[] = []
+
+    do {
+      const page = await desktopApi.cloud.listRemoteWorkspacesPage({
+        limit: Math.min(REMOTE_WORKSPACE_PAGE_SIZE, targetCount - offset),
+        offset,
+      })
+      total = page.total
+      nextWorkspaces.push(
+        ...page.items
+          .map((item) => item.workspace)
+          .filter((item) => item.workspaceType === 'remote_shell' && Boolean(item.remoteInstanceId)),
+      )
+      if (!page.items.length) {
+        break
+      }
+      offset += page.items.length
+    } while (offset < targetCount && offset < total)
+
+    const ensured = await ensureCurrentWorkspaceVisible(mergeRemoteWorkspaces(nextWorkspaces))
+    syncWorkspaceCaches(ensured, {
+      total,
+      loadedCount: offset || total,
+    })
+  } catch {
     const items = await desktopApi.workspaces.list()
     const sorted = sortRemoteWorkspaces(
       items.filter(
         (item) => item.workspaceType === 'remote_shell' && Boolean(item.remoteInstanceId),
       ),
     )
-    cachedRemoteWorkspaces = cloneWorkspaces(sorted)
-    workspaces.value = cloneWorkspaces(sorted)
+    const ensured = await ensureCurrentWorkspaceVisible(sorted.slice(0, targetCount))
+    syncWorkspaceCaches(ensured, {
+      total: sorted.length,
+      loadedCount: Math.min(sorted.length, targetCount),
+    })
   } finally {
     loading.value = false
+  }
+}
+
+async function loadMoreWorkspaces() {
+  if (loading.value || loadingMoreWorkspaces.value || !canLoadMoreWorkspaces.value) return
+  loadingMoreWorkspaces.value = true
+  try {
+    const page = await desktopApi.cloud.listRemoteWorkspacesPage({
+      limit: REMOTE_WORKSPACE_PAGE_SIZE,
+      offset: loadedRemoteWorkspaceCount.value,
+    })
+    const nextPageWorkspaces = page.items
+      .map((item) => item.workspace)
+      .filter((item) => item.workspaceType === 'remote_shell' && Boolean(item.remoteInstanceId))
+    const merged = mergeRemoteWorkspaces([...workspaces.value, ...nextPageWorkspaces])
+    const ensured = await ensureCurrentWorkspaceVisible(merged)
+    syncWorkspaceCaches(ensured, {
+      total: page.total,
+      loadedCount: page.items.length
+        ? loadedRemoteWorkspaceCount.value + page.items.length
+        : page.total,
+    })
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '加载更多工作区失败')
+  } finally {
+    loadingMoreWorkspaces.value = false
   }
 }
 
@@ -363,7 +463,10 @@ async function loadCollapsedWorkspaceSessions(workspace: DesktopWorkspace, optio
 async function refreshTree() {
   refreshing.value = true
   try {
-    await loadWorkspaces({ force: true })
+    await loadWorkspaces({
+      force: true,
+      targetCount: Math.max(loadedRemoteWorkspaceCount.value, REMOTE_WORKSPACE_PAGE_SIZE),
+    })
     await loadCurrentWorkspaceSessions({ force: true })
     if (collapsedExpandedWorkspaceIds.value.length) {
       const expandedWorkspaces = workspaces.value.filter((workspace) =>
@@ -651,13 +754,22 @@ onBeforeUnmount(() => {
         >
           <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
         </button>
-        <input
-          v-model="treeSearch"
-          type="text"
-          class="desktop-tree-search min-w-0"
-          :class="props.collapsed ? 'desktop-tree-search--compact w-[64px]' : 'flex-1'"
-          :placeholder="props.collapsed ? '搜' : '搜索'"
+        <div
+          class="desktop-tree-search-shell min-w-0"
+          :class="props.collapsed ? 'desktop-tree-search-shell--compact w-[64px]' : 'flex-1'"
         >
+          <span class="desktop-tree-search__icon">
+            <DesktopIcon name="search" :size="14" />
+          </span>
+          <input
+            v-model="treeSearch"
+            type="text"
+            class="desktop-tree-search min-w-0"
+            :class="props.collapsed ? 'desktop-tree-search--compact' : ''"
+            placeholder=""
+            aria-label="搜索工作区和会话"
+          >
+        </div>
         <button
           v-if="!props.collapsed && currentWorkspace"
           type="button"
@@ -786,6 +898,19 @@ onBeforeUnmount(() => {
               </span>
             </button>
           </div>
+        </div>
+        <div
+          v-if="canLoadMoreWorkspaces"
+          class="px-1 pb-1 pt-0.5"
+        >
+          <button
+            type="button"
+            class="desktop-tree-load-more w-full rounded-[10px] px-3 py-2 text-left text-[12px] font-medium transition"
+            :disabled="loadingMoreWorkspaces"
+            @click="loadMoreWorkspaces"
+          >
+            {{ loadingMoreWorkspaces ? '加载中…' : (props.collapsed ? '更多' : '显示更多') }}
+          </button>
         </div>
       </template>
     </div>
@@ -927,11 +1052,33 @@ onBeforeUnmount(() => {
   color: var(--desktop-text);
 }
 
+.desktop-tree-search-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.desktop-tree-search__icon {
+  position: absolute;
+  left: 10px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--desktop-soft);
+  pointer-events: none;
+}
+
+.desktop-tree-search-shell--compact .desktop-tree-search__icon {
+  left: 8px;
+}
+
 .desktop-tree-search {
   height: 32px;
+  width: 100%;
   border: none;
   border-radius: 10px;
-  padding: 0 10px;
+  padding: 0 10px 0 32px;
   background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 68%, white 32%);
   color: var(--desktop-text);
   font-size: 13px;
@@ -939,16 +1086,28 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-search--compact {
-  padding: 0 8px;
+  padding: 0 8px 0 28px;
   font-size: 12px;
-}
-
-.desktop-tree-search::placeholder {
-  color: var(--desktop-soft);
 }
 
 .desktop-tree-search:focus {
   background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 80%, white 20%);
+}
+
+.desktop-tree-load-more {
+  border: 0;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
+  color: var(--desktop-soft);
+}
+
+.desktop-tree-load-more:hover {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  color: var(--desktop-text);
+}
+
+.desktop-tree-load-more:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
 }
 
 .desktop-tree-scroll {

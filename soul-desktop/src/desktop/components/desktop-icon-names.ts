@@ -3,6 +3,8 @@ export type DesktopIconName =
   | 'command'
   | 'feedback'
   | 'home'
+  | 'search'
+  | 'eye'
   | 'keyboard'
   | 'workspaces'
   | 'primary'

@@ -5,6 +5,7 @@ import {
   NButton,
   NEmpty,
   NInput,
+  NModal,
   NSpin,
   NTree,
   NTooltip,
@@ -12,9 +13,11 @@ import {
   type TreeOption,
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import DesktopIcon from './DesktopIcon.vue'
 import type { DesktopFileEntry } from '../types'
 import {
   deriveInitialExpandedKeys,
+  filterDefaultWorkspaceEntries,
   filterTreeNodes,
   getHiddenWorkspaceRootKey,
   normalizeExpandedKeys as normalizeFileTreeExpandedKeys,
@@ -52,6 +55,7 @@ const loadedKeys = ref(new Set<string>())
 const hiddenRootKey = ref<string | null>(null)
 const treeFullyLoaded = ref(false)
 const searchQuery = ref('')
+const showAllEntries = ref(false)
 const renamingKey = ref<string | null>(null)
 const renameValue = ref('')
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
@@ -62,18 +66,34 @@ const contextMenuVisible = ref(false)
 const contextMenuX = ref(0)
 const contextMenuY = ref(0)
 const contextMenuNode = ref<FileTreeNode | null>(null)
-const contextMenuLabel = ref('/')
+const contextMenuLabel = ref('')
 const treeShellRef = ref<HTMLElement | null>(null)
 const contextMenuRef = ref<HTMLElement | null>(null)
 
 const normalizedSearchQuery = computed(() => searchQuery.value.trim())
-const searchResult = computed(() => filterTreeNodes(treeData.value, normalizedSearchQuery.value))
+const visibleTreeData = computed(() =>
+  filterDefaultWorkspaceEntries(treeData.value, {
+    showAll: showAllEntries.value,
+    hiddenRootKey: hiddenRootKey.value,
+  }),
+)
+const searchResult = computed(() => filterTreeNodes(visibleTreeData.value, normalizedSearchQuery.value))
 const displayTreeData = computed(() =>
-  normalizedSearchQuery.value ? searchResult.value.nodes : treeData.value,
+  normalizedSearchQuery.value ? searchResult.value.nodes : visibleTreeData.value,
 )
 const displayExpandedKeys = computed(() =>
   normalizedSearchQuery.value ? searchResult.value.expandedKeys : expandedKeys.value,
 )
+const createEntryTitle = computed(() =>
+  creatingEntryMode.value === 'directory' ? '新建目录' : '新建文件',
+)
+const createEntryActionLabel = computed(() =>
+  creatingEntryMode.value === 'directory' ? '创建目录' : '创建文件',
+)
+const createEntryPlaceholder = computed(() =>
+  creatingEntryMode.value === 'directory' ? '输入目录名称' : '输入文件名称',
+)
+const createEntryTargetLabel = computed(() => creatingEntryIn.value || '工作区根目录')
 
 function entriesToNodes(entries: DesktopFileEntry[]): FileTreeNode[] {
   return entries.map((entry) => ({
@@ -316,15 +336,25 @@ async function onSelect(keys: Array<string | number>) {
   await selectNode(node)
 }
 
+function resolveNodeProps({ option }: { option: TreeOption }) {
+  const node = option as FileTreeNode
+  return {
+    onContextmenu: (event: MouseEvent) => {
+      void openNodeContextMenu(event, node)
+    },
+  }
+}
+
 function closeContextMenu() {
   contextMenuVisible.value = false
   contextMenuNode.value = null
-  contextMenuLabel.value = '/'
+  contextMenuLabel.value = ''
 }
 
 function showContextMenu(clientX: number, clientY: number, node: FileTreeNode | null) {
   contextMenuNode.value = node
-  contextMenuLabel.value = resolveTargetDirectory(node) || '/'
+  const targetDirectory = resolveTargetDirectory(node)
+  contextMenuLabel.value = node ? targetDirectory || '工作区根目录' : ''
   contextMenuX.value = Math.min(clientX, window.innerWidth - 220)
   contextMenuY.value = Math.min(clientY, window.innerHeight - 260)
   contextMenuVisible.value = true
@@ -428,10 +458,10 @@ function deleteSelected() {
 
 async function commitCreateEntry() {
   const nextMode = creatingEntryMode.value
+  if (!nextMode) return
   const name = newEntryName.value.trim()
   if (!name) {
-    creatingEntryMode.value = null
-    creatingEntryIn.value = null
+    message.warning(nextMode === 'directory' ? '请输入目录名称' : '请输入文件名称')
     return
   }
   const targetDir = creatingEntryIn.value || ''
@@ -610,9 +640,6 @@ function renderLabel({ option }: { option: TreeOption }) {
     'div',
     {
       class: 'flex w-full items-center gap-2',
-      onContextmenu: (event: MouseEvent) => {
-        void openNodeContextMenu(event, node)
-      },
     },
     [
       h(
@@ -654,6 +681,7 @@ watch(
     hiddenRootKey.value = null
     treeFullyLoaded.value = false
     searchQuery.value = ''
+    showAllEntries.value = false
     renamingKey.value = null
     creatingEntryMode.value = null
     creatingEntryIn.value = null
@@ -728,27 +756,29 @@ defineExpose({
       <div class="flex items-center justify-between gap-2">
         <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Files</span>
       </div>
-      <NInput
-        v-model:value="searchQuery"
-        size="small"
-        clearable
-        class="desktop-remote-file-tree-search mt-1.5"
-        placeholder="搜索文件或路径"
-      />
-      <div v-if="creatingEntryMode !== null" class="mt-1.5 flex items-center gap-2">
+      <div class="mt-1.5 flex items-center gap-2">
         <NInput
-          v-model:value="newEntryName"
+          v-model:value="searchQuery"
           size="small"
-          :placeholder="creatingEntryMode === 'directory' ? '目录名称' : '文件名称'"
-          @keyup.enter="commitCreateEntry"
-          @keyup.escape="cancelCreateEntry"
+          clearable
+          class="desktop-remote-file-tree-search flex-1"
+          placeholder="搜索文件或路径"
         />
-        <NButton size="small" type="primary" @click="commitCreateEntry">
-          {{ creatingEntryMode === 'directory' ? '创建目录' : '创建文件' }}
-        </NButton>
-        <NButton size="small" @click="cancelCreateEntry">
-          取消
-        </NButton>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="tiny"
+              quaternary
+              circle
+              class="desktop-remote-file-tree-toggle"
+              :class="{ 'desktop-remote-file-tree-toggle-active': showAllEntries }"
+              @click="showAllEntries = !showAllEntries"
+            >
+              <DesktopIcon name="eye" :size="14" />
+            </NButton>
+          </template>
+          {{ showAllEntries ? '恢复默认隐藏项' : '显示更多文件' }}
+        </NTooltip>
       </div>
     </div>
     <div class="desktop-remote-file-tree-body flex-1 overflow-auto px-1.5 py-1.5">
@@ -768,6 +798,7 @@ defineExpose({
           block-line
           selectable
           :data="displayTreeData"
+          :node-props="resolveNodeProps"
           :expanded-keys="displayExpandedKeys"
           :selected-keys="selectedKeys"
           :render-label="renderLabel"
@@ -777,51 +808,83 @@ defineExpose({
       </NSpin>
     </div>
 
-    <div
-      v-if="contextMenuVisible"
-      ref="contextMenuRef"
-      class="remote-files-context-menu"
-      :style="{ left: `${contextMenuX}px`, top: `${contextMenuY}px` }"
-      @contextmenu.prevent
+    <Teleport to="body">
+      <div
+        v-if="contextMenuVisible"
+        ref="contextMenuRef"
+        class="remote-files-context-menu"
+        :style="{ left: `${contextMenuX}px`, top: `${contextMenuY}px` }"
+        @contextmenu.prevent
+      >
+        <div class="remote-files-context-kicker">Remote Files</div>
+        <div v-if="contextMenuLabel" class="remote-files-context-path">{{ contextMenuLabel }}</div>
+
+        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-file')">
+          新建文件
+        </button>
+        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-folder')">
+          新建目录
+        </button>
+        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('upload')">
+          上传文件
+        </button>
+        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('refresh')">
+          刷新
+        </button>
+
+        <template v-if="contextMenuNode">
+          <div class="remote-files-context-divider" />
+          <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('rename')">
+            重命名
+          </button>
+          <button
+            v-if="!contextMenuNode.isDir"
+            type="button"
+            class="remote-files-context-item"
+            @click="handleContextMenuAction('download')"
+          >
+            下载
+          </button>
+          <button
+            type="button"
+            class="remote-files-context-item remote-files-context-item-danger"
+            @click="handleContextMenuAction('delete')"
+          >
+            删除
+          </button>
+        </template>
+      </div>
+    </Teleport>
+
+    <NModal
+      :show="creatingEntryMode !== null"
+      preset="card"
+      :style="{ width: '420px', maxWidth: 'calc(100vw - 32px)' }"
+      :title="createEntryTitle"
+      @update:show="(show) => { if (!show) cancelCreateEntry() }"
     >
-      <div class="remote-files-context-kicker">Remote Files</div>
-      <div class="remote-files-context-path">{{ contextMenuLabel }}</div>
-
-      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-file')">
-        新建文件
-      </button>
-      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-folder')">
-        新建目录
-      </button>
-      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('upload')">
-        上传文件
-      </button>
-      <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('refresh')">
-        刷新
-      </button>
-
-      <template v-if="contextMenuNode">
-        <div class="remote-files-context-divider" />
-        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('rename')">
-          重命名
-        </button>
-        <button
-          v-if="!contextMenuNode.isDir"
-          type="button"
-          class="remote-files-context-item"
-          @click="handleContextMenuAction('download')"
-        >
-          下载
-        </button>
-        <button
-          type="button"
-          class="remote-files-context-item remote-files-context-item-danger"
-          @click="handleContextMenuAction('delete')"
-        >
-          删除
-        </button>
+      <div class="desktop-panel-muted px-3 py-2.5 text-[12px] text-[var(--desktop-muted)]">
+        创建位置：{{ createEntryTargetLabel }}
+      </div>
+      <div class="mt-3">
+        <NInput
+          v-model:value="newEntryName"
+          size="large"
+          autofocus
+          :placeholder="createEntryPlaceholder"
+          @keyup.enter="commitCreateEntry"
+          @keyup.escape="cancelCreateEntry"
+        />
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="cancelCreateEntry">取消</NButton>
+          <NButton type="primary" strong @click="commitCreateEntry">
+            {{ createEntryActionLabel }}
+          </NButton>
+        </div>
       </template>
-    </div>
+    </NModal>
   </div>
 </template>
 
@@ -840,9 +903,18 @@ defineExpose({
   --n-box-shadow-focus: 0 0 0 3px color-mix(in srgb, var(--desktop-brand) 10%, transparent);
 }
 
+.desktop-remote-file-tree-toggle {
+  color: var(--desktop-soft);
+}
+
+.desktop-remote-file-tree-toggle-active {
+  color: var(--desktop-brand);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, transparent);
+}
+
 .remote-files-context-menu {
   position: fixed;
-  z-index: 80;
+  z-index: 400;
   min-width: 220px;
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel-strong);

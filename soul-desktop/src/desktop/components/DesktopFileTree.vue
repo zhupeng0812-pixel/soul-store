@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch } from 'vue'
-import { NAlert, NEmpty, NInput, NSpin, NTooltip, NTree, type TreeOption } from 'naive-ui'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NAlert, NButton, NEmpty, NInput, NModal, NSpin, NTooltip, NTree, useMessage, type TreeOption } from 'naive-ui'
+import DesktopIcon from './DesktopIcon.vue'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopFileEntry } from '../types'
 import {
   deriveInitialExpandedKeys,
+  filterDefaultWorkspaceEntries,
   filterTreeNodes,
   getHiddenWorkspaceRootKey,
   normalizeExpandedKeys as normalizeFileTreeExpandedKeys,
@@ -30,6 +32,7 @@ const emit = defineEmits<{
   (e: 'expanded-change', keys: string[]): void
 }>()
 
+const message = useMessage()
 const loading = ref(false)
 const searchHydrating = ref(false)
 const errorMessage = ref('')
@@ -40,16 +43,44 @@ const loadedKeys = ref(new Set<string>())
 const hiddenRootKey = ref<string | null>(null)
 const treeFullyLoaded = ref(false)
 const searchQuery = ref('')
+const showAllEntries = ref(false)
+const renamingKey = ref<string | null>(null)
+const renameValue = ref('')
+const creatingEntryMode = ref<'file' | 'directory' | null>(null)
+const creatingEntryIn = ref<string | null>(null)
+const newEntryName = ref('')
+const contextMenuVisible = ref(false)
+const contextMenuX = ref(0)
+const contextMenuY = ref(0)
+const contextMenuNode = ref<FileTreeNode | null>(null)
+const contextMenuLabel = ref('')
 const treeShellRef = ref<HTMLElement | null>(null)
+const contextMenuRef = ref<HTMLElement | null>(null)
 
 const normalizedSearchQuery = computed(() => searchQuery.value.trim())
-const searchResult = computed(() => filterTreeNodes(treeData.value, normalizedSearchQuery.value))
+const visibleTreeData = computed(() =>
+  filterDefaultWorkspaceEntries(treeData.value, {
+    showAll: showAllEntries.value,
+    hiddenRootKey: hiddenRootKey.value,
+  }),
+)
+const searchResult = computed(() => filterTreeNodes(visibleTreeData.value, normalizedSearchQuery.value))
 const displayTreeData = computed(() =>
-  normalizedSearchQuery.value ? searchResult.value.nodes : treeData.value,
+  normalizedSearchQuery.value ? searchResult.value.nodes : visibleTreeData.value,
 )
 const displayExpandedKeys = computed(() =>
   normalizedSearchQuery.value ? searchResult.value.expandedKeys : expandedKeys.value,
 )
+const createEntryTitle = computed(() =>
+  creatingEntryMode.value === 'directory' ? '新建目录' : '新建文件',
+)
+const createEntryActionLabel = computed(() =>
+  creatingEntryMode.value === 'directory' ? '创建目录' : '创建文件',
+)
+const createEntryPlaceholder = computed(() =>
+  creatingEntryMode.value === 'directory' ? '输入目录名称' : '输入文件名称',
+)
+const createEntryTargetLabel = computed(() => creatingEntryIn.value || '工作区根目录')
 
 function entriesToNodes(entries: DesktopFileEntry[]): FileTreeNode[] {
   return entries.map((entry) => ({
@@ -76,6 +107,46 @@ function findNode(nodes: FileTreeNode[], key: string): FileTreeNode | null {
 
 function normalizeExpandedState(keys: string[]) {
   return normalizeFileTreeExpandedKeys(keys, hiddenRootKey.value)
+}
+
+function getParentPath(path: string) {
+  if (!path.includes('/')) return ''
+  return path.slice(0, path.lastIndexOf('/'))
+}
+
+function getCurrentNode() {
+  const currentKey = selectedKeys.value[0]
+  return currentKey ? findNode(treeData.value, currentKey) : null
+}
+
+function getActiveSelectionPath() {
+  return selectedKeys.value[0] || props.selectedPath || null
+}
+
+function resolveTargetDirectory(node: FileTreeNode | null) {
+  if (!node) return ''
+  return node.isDir ? node.relativePath : getParentPath(node.relativePath)
+}
+
+async function selectNode(node: FileTreeNode | null) {
+  if (!node) {
+    selectedKeys.value = []
+    emit('selected', null)
+    return
+  }
+  selectedKeys.value = [node.key]
+  if (node.isDir) {
+    await loadChildren(node)
+  }
+  emit('selected', {
+    key: node.key,
+    name: String(node.label),
+    relativePath: node.relativePath,
+    isDir: node.isDir,
+    size: 0,
+    updatedAt: '',
+    previewKind: node.previewKind,
+  })
 }
 
 async function loadChildren(node: FileTreeNode) {
@@ -189,6 +260,14 @@ async function loadRoot() {
   }
 }
 
+async function refreshDirectory(
+  _dirPath = '',
+  selectionPath: string | null = getActiveSelectionPath(),
+) {
+  loadedKeys.value = new Set()
+  await loadRoot(selectionPath)
+}
+
 function focusTree() {
   treeShellRef.value?.focus()
 }
@@ -205,8 +284,97 @@ function onExpand(keys: Array<string | number>) {
   }
 }
 
+function resolveNodeProps({ option }: { option: TreeOption }) {
+  const node = option as FileTreeNode
+  return {
+    onContextmenu: (event: MouseEvent) => {
+      void openNodeContextMenu(event, node)
+    },
+  }
+}
+
+function closeContextMenu() {
+  contextMenuVisible.value = false
+  contextMenuNode.value = null
+  contextMenuLabel.value = ''
+}
+
+function showContextMenu(clientX: number, clientY: number, node: FileTreeNode | null) {
+  contextMenuNode.value = node
+  const targetDirectory = resolveTargetDirectory(node)
+  contextMenuLabel.value = node ? targetDirectory || '工作区根目录' : ''
+  contextMenuX.value = Math.min(clientX, window.innerWidth - 220)
+  contextMenuY.value = Math.min(clientY, window.innerHeight - 260)
+  contextMenuVisible.value = true
+}
+
+function openBlankContextMenu(event: MouseEvent) {
+  const targetElement = event.target as HTMLElement | null
+  if (targetElement?.closest('input, textarea, button')) return
+  if (targetElement?.closest('.n-tree-node')) return
+  event.preventDefault()
+  event.stopPropagation()
+  showContextMenu(event.clientX, event.clientY, null)
+}
+
+async function openNodeContextMenu(event: MouseEvent, node: FileTreeNode) {
+  event.preventDefault()
+  event.stopPropagation()
+  await selectNode(node)
+  showContextMenu(event.clientX, event.clientY, node)
+}
+
 function renderLabel({ option }: { option: TreeOption }) {
   const node = option as FileTreeNode
+
+  if (renamingKey.value === node.key) {
+    return h('div', { class: 'flex w-full items-center gap-1' }, [
+      h(NInput, {
+        value: renameValue.value,
+        size: 'tiny',
+        style: 'width: 140px',
+        autofocus: true,
+        onUpdateValue: (value: string) => {
+          renameValue.value = value
+        },
+        onKeydown: (event: KeyboardEvent) => {
+          if (event.key === 'Enter') {
+            event.stopPropagation()
+            commitRename(node)
+          }
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            renamingKey.value = null
+          }
+        },
+        onClick: (event: MouseEvent) => event.stopPropagation(),
+      }),
+      h(
+        NButton,
+        {
+          size: 'tiny',
+          type: 'primary',
+          onClick: (event: MouseEvent) => {
+            event.stopPropagation()
+            commitRename(node)
+          },
+        },
+        { default: () => '✓' },
+      ),
+      h(
+        NButton,
+        {
+          size: 'tiny',
+          onClick: (event: MouseEvent) => {
+            event.stopPropagation()
+            renamingKey.value = null
+          },
+        },
+        { default: () => '✕' },
+      ),
+    ])
+  }
+
   return h(
     NTooltip,
     { trigger: 'hover' },
@@ -216,6 +384,11 @@ function renderLabel({ option }: { option: TreeOption }) {
           'span',
           {
             class: 'block truncate',
+            onDblclick: (event: MouseEvent) => {
+              event.preventDefault()
+              event.stopPropagation()
+              startRename(node)
+            },
           },
           String(node.label || ''),
         ),
@@ -250,6 +423,168 @@ async function onSelect(keys: Array<string | number>) {
   })
 }
 
+function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
+  closeContextMenu()
+  renamingKey.value = null
+  creatingEntryMode.value = 'file'
+  creatingEntryIn.value = resolveTargetDirectory(node)
+  newEntryName.value = ''
+}
+
+function startCreateDir(node: FileTreeNode | null = getCurrentNode()) {
+  closeContextMenu()
+  renamingKey.value = null
+  creatingEntryMode.value = 'directory'
+  creatingEntryIn.value = resolveTargetDirectory(node)
+  newEntryName.value = ''
+}
+
+function cancelCreateEntry() {
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
+  newEntryName.value = ''
+}
+
+function startRename(node: FileTreeNode) {
+  closeContextMenu()
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
+  renamingKey.value = node.key
+  renameValue.value = String(node.label || '')
+}
+
+function startRenameSelected() {
+  const node = getCurrentNode()
+  if (!node) return
+  startRename(node)
+}
+
+async function commitRename(node: FileTreeNode) {
+  const nextName = renameValue.value.trim()
+  if (!nextName || nextName === node.label) {
+    renamingKey.value = null
+    return
+  }
+  const parentPath = getParentPath(node.relativePath)
+  const newPath = parentPath ? `${parentPath}/${nextName}` : nextName
+  try {
+    await props.adapter.rename(node.relativePath, newPath)
+    renamingKey.value = null
+    renameValue.value = ''
+    await refreshDirectory(parentPath, newPath)
+    message.success('文件已重命名')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '重命名失败')
+  }
+}
+
+async function handleDelete(node: FileTreeNode) {
+  closeContextMenu()
+  const parentPath = getParentPath(node.relativePath)
+  const nextSelectionPath = selectedKeys.value[0] === node.key ? null : getActiveSelectionPath()
+  try {
+    await props.adapter.delete(node.relativePath)
+    await refreshDirectory(parentPath, nextSelectionPath)
+    message.success('文件已删除')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '删除失败')
+  }
+}
+
+function deleteSelected() {
+  const node = getCurrentNode()
+  if (!node) return
+  void handleDelete(node)
+}
+
+async function commitCreateEntry() {
+  const nextMode = creatingEntryMode.value
+  if (!nextMode) return
+  const name = newEntryName.value.trim()
+  if (!name) {
+    message.warning(nextMode === 'directory' ? '请输入目录名称' : '请输入文件名称')
+    return
+  }
+  const targetDir = creatingEntryIn.value || ''
+  const fullPath = targetDir ? `${targetDir}/${name}` : name
+  try {
+    if (nextMode === 'directory') {
+      await props.adapter.mkdir(fullPath)
+    } else {
+      await props.adapter.write(fullPath, '')
+    }
+    creatingEntryMode.value = null
+    creatingEntryIn.value = null
+    newEntryName.value = ''
+    if (targetDir && !expandedKeys.value.includes(targetDir)) {
+      expandedKeys.value = normalizeExpandedState([...expandedKeys.value, targetDir])
+      emit('expanded-change', expandedKeys.value)
+    }
+    await refreshDirectory(targetDir, fullPath)
+    message.success(nextMode === 'directory' ? '已创建目录' : '已创建文件')
+  } catch (error) {
+    message.error(
+      error instanceof Error
+        ? error.message
+        : nextMode === 'directory'
+          ? '创建目录失败'
+          : '创建文件失败',
+    )
+  }
+}
+
+async function refreshContextTarget() {
+  const targetNode = contextMenuNode.value
+  closeContextMenu()
+  await refreshDirectory(resolveTargetDirectory(targetNode))
+}
+
+async function requestDeleteFromMenu() {
+  const node = contextMenuNode.value
+  if (!node) return
+  const confirmed = window.confirm(`确认删除“${node.label}”？`)
+  if (!confirmed) {
+    closeContextMenu()
+    return
+  }
+  await handleDelete(node)
+}
+
+async function handleContextMenuAction(action: string) {
+  switch (action) {
+    case 'new-file':
+      startCreateFile(contextMenuNode.value)
+      return
+    case 'new-folder':
+      startCreateDir(contextMenuNode.value)
+      return
+    case 'refresh':
+      await refreshContextTarget()
+      return
+    case 'rename':
+      if (contextMenuNode.value) startRename(contextMenuNode.value)
+      return
+    case 'delete':
+      await requestDeleteFromMenu()
+      return
+    default:
+      closeContextMenu()
+  }
+}
+
+function handleWindowPointerDown(event: PointerEvent) {
+  if (!contextMenuVisible.value) return
+  const target = event.target as Node | null
+  if (contextMenuRef.value?.contains(target)) return
+  closeContextMenu()
+}
+
+function handleWindowKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeContextMenu()
+  }
+}
+
 watch(normalizedSearchQuery, () => {
   ensureSearchTreeReady().catch(() => {})
 })
@@ -265,6 +600,11 @@ watch(
     hiddenRootKey.value = null
     treeFullyLoaded.value = false
     searchQuery.value = ''
+    showAllEntries.value = false
+    renamingKey.value = null
+    creatingEntryMode.value = null
+    creatingEntryIn.value = null
+    closeContextMenu()
     if (!preservedSelection.length) {
       emit('selected', null)
     }
@@ -280,25 +620,61 @@ watch(
 )
 
 onMounted(() => {
+  window.addEventListener('pointerdown', handleWindowPointerDown, true)
+  window.addEventListener('keydown', handleWindowKeydown)
   loadRoot().catch(() => {})
 })
 
-defineExpose({ refresh: loadRoot, focusTree })
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', handleWindowPointerDown, true)
+  window.removeEventListener('keydown', handleWindowKeydown)
+})
+
+defineExpose({
+  refresh: loadRoot,
+  focusTree,
+  startCreateFile,
+  startCreateDir,
+  startRenameSelected,
+  deleteSelected,
+})
 </script>
 
 <template>
-  <div ref="treeShellRef" class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden" tabindex="0">
+  <div
+    ref="treeShellRef"
+    class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden"
+    tabindex="0"
+    @contextmenu="openBlankContextMenu($event)"
+  >
     <div class="desktop-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center justify-between gap-2">
         <div class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Files</div>
       </div>
-      <NInput
-        v-model:value="searchQuery"
-        size="small"
-        clearable
-        class="desktop-file-tree-search mt-1.5"
-        placeholder="搜索文件或路径"
-      />
+      <div class="mt-1.5 flex items-center gap-2">
+        <NInput
+          v-model:value="searchQuery"
+          size="small"
+          clearable
+          class="desktop-file-tree-search flex-1"
+          placeholder="搜索文件或路径"
+        />
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="tiny"
+              quaternary
+              circle
+              class="desktop-file-tree-toggle"
+              :class="{ 'desktop-file-tree-toggle-active': showAllEntries }"
+              @click="showAllEntries = !showAllEntries"
+            >
+              <DesktopIcon name="eye" :size="14" />
+            </NButton>
+          </template>
+          {{ showAllEntries ? '恢复默认隐藏项' : '显示更多文件' }}
+        </NTooltip>
+      </div>
     </div>
     <div class="desktop-file-tree-body flex-1 overflow-auto px-1.5 py-1.5">
       <NSpin :show="loading || (searchHydrating && Boolean(normalizedSearchQuery))">
@@ -312,6 +688,7 @@ defineExpose({ refresh: loadRoot, focusTree })
           block-line
           selectable
           :data="displayTreeData"
+          :node-props="resolveNodeProps"
           :expanded-keys="displayExpandedKeys"
           :selected-keys="selectedKeys"
           :render-label="renderLabel"
@@ -320,6 +697,71 @@ defineExpose({ refresh: loadRoot, focusTree })
         />
       </NSpin>
     </div>
+
+    <div
+      v-if="contextMenuVisible"
+      ref="contextMenuRef"
+      class="file-tree-context-menu"
+      :style="{ left: `${contextMenuX}px`, top: `${contextMenuY}px` }"
+      @contextmenu.prevent
+    >
+      <div class="file-tree-context-kicker">Files</div>
+      <div v-if="contextMenuLabel" class="file-tree-context-path">{{ contextMenuLabel }}</div>
+
+      <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('new-file')">
+        新建文件
+      </button>
+      <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('new-folder')">
+        新建目录
+      </button>
+      <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('refresh')">
+        刷新
+      </button>
+
+      <template v-if="contextMenuNode">
+        <div class="file-tree-context-divider" />
+        <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('rename')">
+          重命名
+        </button>
+        <button
+          type="button"
+          class="file-tree-context-item file-tree-context-item-danger"
+          @click="handleContextMenuAction('delete')"
+        >
+          删除
+        </button>
+      </template>
+    </div>
+
+    <NModal
+      :show="creatingEntryMode !== null"
+      preset="card"
+      :style="{ width: '420px', maxWidth: 'calc(100vw - 32px)' }"
+      :title="createEntryTitle"
+      @update:show="(show) => { if (!show) cancelCreateEntry() }"
+    >
+      <div class="desktop-panel-muted px-3 py-2.5 text-[12px] text-[var(--desktop-muted)]">
+        创建位置：{{ createEntryTargetLabel }}
+      </div>
+      <div class="mt-3">
+        <NInput
+          v-model:value="newEntryName"
+          size="large"
+          autofocus
+          :placeholder="createEntryPlaceholder"
+          @keyup.enter="commitCreateEntry"
+          @keyup.escape="cancelCreateEntry"
+        />
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="cancelCreateEntry">取消</NButton>
+          <NButton type="primary" strong @click="commitCreateEntry">
+            {{ createEntryActionLabel }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -336,6 +778,68 @@ defineExpose({ refresh: loadRoot, focusTree })
   --n-border-hover: color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
   --n-border-focus: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border));
   --n-box-shadow-focus: 0 0 0 3px color-mix(in srgb, var(--desktop-brand) 10%, transparent);
+}
+
+.desktop-file-tree-toggle {
+  color: var(--desktop-soft);
+}
+
+.desktop-file-tree-toggle-active {
+  color: var(--desktop-brand);
+  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, transparent);
+}
+
+.file-tree-context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 220px;
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel-strong);
+  border-radius: 12px;
+  padding: 8px;
+  box-shadow: var(--desktop-shadow-strong);
+}
+
+.file-tree-context-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--desktop-soft);
+}
+
+.file-tree-context-path {
+  margin-top: 4px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--desktop-text);
+  word-break: break-all;
+}
+
+.file-tree-context-divider {
+  margin: 8px 0;
+  border-top: 1px solid var(--desktop-border);
+}
+
+.file-tree-context-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--desktop-text);
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.file-tree-context-item:hover {
+  background: var(--desktop-highlight);
+}
+
+.file-tree-context-item-danger {
+  color: var(--desktop-danger, #cf223a);
 }
 
 :deep(.n-tree-node-content) {

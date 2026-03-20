@@ -11,6 +11,7 @@ import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopTitlebarActions } from '../titlebar'
+import type { DesktopFileEntry } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import { buildRemoteWorkspaceToolActions } from '../workspace/titlebar-actions'
 
@@ -35,6 +36,7 @@ const fileTreeRef = ref<{
 } | null>(null)
 const previewPaneRef = ref<{
   refresh: () => Promise<void>
+  save: () => Promise<void>
 } | null>(null)
 const officeSyncStateByPath = ref<Record<string, {
   phase: string
@@ -81,6 +83,35 @@ async function handleSelected(entry: Parameters<typeof context.updateSelectedEnt
   context.updateSelectedEntry(entry)
 }
 
+function inferPreviewKind(name: string) {
+  const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
+  if (lower.endsWith('.pdf')) return 'pdf'
+  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
+  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
+    return 'text'
+  }
+  return 'binary'
+}
+
+function openRelativePathFromPreview(relativePath: string) {
+  const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
+  if (!normalizedPath) return
+  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
+  const nextEntry: DesktopFileEntry = {
+    key: normalizedPath,
+    name,
+    relativePath: normalizedPath,
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: inferPreviewKind(name),
+  }
+  context.updateSelectedEntry(nextEntry)
+}
+
 function handlePreviewSaved() {
   fileTreeRef.value?.refresh().catch(() => {})
   if (context.selectedEntry.value) {
@@ -96,6 +127,10 @@ async function refreshWorkspaceFilesArea() {
     fileTreeRef.value?.refresh() ?? Promise.resolve(),
     previewPaneRef.value?.refresh() ?? Promise.resolve(),
   ])
+}
+
+async function saveWorkspaceFilesArea() {
+  await previewPaneRef.value?.save?.()
 }
 
 function refreshRemoteFiles() {
@@ -174,6 +209,18 @@ onMounted(() => {
       when: ({ routeName, isTextInput }) => routeName === 'DesktopWorkspaceFiles' && !isTextInput,
       run: async () => {
         await refreshWorkspaceFilesArea()
+      },
+    },
+    {
+      id: 'workspace.save-file',
+      title: '保存文件',
+      description: '保存当前文件区的编辑内容',
+      scope: 'workspace',
+      defaultShortcut: 'Mod+S',
+      when: ({ routeName }) =>
+        routeName === 'DesktopWorkspaceFiles' && Boolean(previewPaneRef.value?.save),
+      run: async () => {
+        await saveWorkspaceFilesArea()
       },
     },
     {
@@ -279,6 +326,7 @@ onBeforeUnmount(() => {
         :on-refresh-files="refreshRemoteFiles"
         :on-create-directory="createRemoteDirectory"
         :on-upload-files="uploadRemoteFiles"
+        @open-file="openRelativePathFromPreview"
         @saved="handlePreviewSaved"
       />
     </div>
