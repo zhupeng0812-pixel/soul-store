@@ -9,6 +9,8 @@ from app.models.openclaw_instance import OpenClawInstance
 from app.utils.crypto import decrypt_credential
 
 OPENCLAW_SETTINGS_KEY = "openclaw_settings"
+INTERNAL_SETTINGS_KEY = "_internal"
+FORCE_SOUL_FILE_OVERWRITE_KEY = "overwrite_soul_files_on_redeploy"
 MANUAL_SECRET_ENV_KEY = "manual_secret_env"
 OPENCLAW_CHANNEL_KEYS = ("feishu", "dingtalk", "discord")
 
@@ -38,6 +40,47 @@ def _ensure_settings(instance: OpenClawInstance) -> tuple[dict[str, Any], dict[s
     return provision, settings
 
 
+def _save_settings(
+    instance: OpenClawInstance,
+    provision: dict[str, Any],
+    settings: dict[str, Any],
+) -> None:
+    if settings:
+        provision[OPENCLAW_SETTINGS_KEY] = settings
+    else:
+        provision.pop(OPENCLAW_SETTINGS_KEY, None)
+    instance.provision = provision
+
+
+def _internal_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    return _copy_mapping(settings.get(INTERNAL_SETTINGS_KEY))
+
+
+def should_force_workspace_soul_overwrite(instance: OpenClawInstance) -> bool:
+    _, settings = _ensure_settings(instance)
+    internal = _internal_settings(settings)
+    return bool(internal.get(FORCE_SOUL_FILE_OVERWRITE_KEY))
+
+
+def mark_workspace_soul_rebind_pending(instance: OpenClawInstance) -> None:
+    provision, settings = _ensure_settings(instance)
+    internal = _internal_settings(settings)
+    internal[FORCE_SOUL_FILE_OVERWRITE_KEY] = True
+    settings[INTERNAL_SETTINGS_KEY] = internal
+    _save_settings(instance, provision, settings)
+
+
+def clear_workspace_soul_rebind_pending(instance: OpenClawInstance) -> None:
+    provision, settings = _ensure_settings(instance)
+    internal = _internal_settings(settings)
+    internal.pop(FORCE_SOUL_FILE_OVERWRITE_KEY, None)
+    if internal:
+        settings[INTERNAL_SETTINGS_KEY] = internal
+    else:
+        settings.pop(INTERNAL_SETTINGS_KEY, None)
+    _save_settings(instance, provision, settings)
+
+
 def get_channel_settings(instance: OpenClawInstance) -> dict[str, dict[str, Any]]:
     _, settings = _ensure_settings(instance)
     channels = _copy_mapping(settings.get("channels"))
@@ -55,8 +98,7 @@ def save_channel_settings(instance: OpenClawInstance, channels: dict[str, dict[s
         "dingtalk": _copy_mapping(channels.get("dingtalk")),
         "discord": _copy_mapping(channels.get("discord")),
     }
-    provision[OPENCLAW_SETTINGS_KEY] = settings
-    instance.provision = provision
+    _save_settings(instance, provision, settings)
 
 
 def get_config_mode(instance: OpenClawInstance) -> str:
@@ -87,8 +129,7 @@ def save_manual_config(
         settings["config_mode"] = "generated"
         settings.pop("manual_config", None)
         settings.pop(MANUAL_SECRET_ENV_KEY, None)
-    provision[OPENCLAW_SETTINGS_KEY] = settings
-    instance.provision = provision
+    _save_settings(instance, provision, settings)
 
 
 def get_manual_secret_env(instance: OpenClawInstance) -> dict[str, str]:
@@ -122,8 +163,7 @@ def save_manual_secret_env(
         settings[MANUAL_SECRET_ENV_KEY] = cleaned
     else:
         settings.pop(MANUAL_SECRET_ENV_KEY, None)
-    provision[OPENCLAW_SETTINGS_KEY] = settings
-    instance.provision = provision
+    _save_settings(instance, provision, settings)
 
 
 def _ensure_plugin_runtime(

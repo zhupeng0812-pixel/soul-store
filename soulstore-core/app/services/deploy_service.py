@@ -2112,47 +2112,55 @@ async def _inject_soul_to_workspace(
     base_dir: str,
     *,
     overwrite_existing: bool = True,
-) -> None:
+) -> bool:
     """Write Soul content as .md files into the instance workspace directory.
 
     All files are written in a single SSH connection via base64-encoded content
     to avoid heredoc escaping issues and minimize round-trips. When
     ``overwrite_existing`` is false, existing workspace files are preserved and
-    only missing files are seeded from Core.
+    only missing files are seeded from Core. When ``overwrite_existing`` is
+    true, empty soul fields truncate the corresponding workspace files so stale
+    content from the previously bound soul is removed.
     """
     if not instance.soul_id:
-        return
+        return True
     soul = await soul_service.get_soul(db, instance.soul_id)
     if not soul:
         logger.warning(f"[deploy] soul {instance.soul_id} not found for instance {instance.id}")
-        return
+        return False
 
     import base64
 
     workspace = f"{base_dir}/{instance.id}/workspace"
     quoted_workspace = shlex.quote(workspace)
-    # Build a single shell script that writes all non-empty fields at once
+    # Build a single shell script that writes all managed Soul files at once.
     parts: list[str] = [f"mkdir -p {quoted_workspace}"]
     for field, filename in SOUL_FIELD_FILE_MAP.items():
         content = getattr(soul, field, "") or ""
-        if not content.strip():
-            continue
-        b64 = base64.b64encode(content.encode("utf-8")).decode()
         target_path = shlex.quote(f"{workspace}/{filename}")
-        write_cmd = f"echo '{b64}' | base64 -d > {target_path}"
         if overwrite_existing:
-            parts.append(write_cmd)
+            if content.strip():
+                b64 = base64.b64encode(content.encode("utf-8")).decode()
+                parts.append(f"echo '{b64}' | base64 -d > {target_path}")
+            else:
+                parts.append(f": > {target_path}")
         else:
+            if not content.strip():
+                continue
+            b64 = base64.b64encode(content.encode("utf-8")).decode()
+            write_cmd = f"echo '{b64}' | base64 -d > {target_path}"
             parts.append(f"test -e {target_path} || ({write_cmd})")
 
     if len(parts) == 1:
-        return  # no non-empty fields
+        return True
     full_cmd = f"{SSH_PATH_PREFIX} && " + " && ".join(parts)
     result = await ssh_service.execute_command(db, instance.ecs_id, full_cmd, timeout=30)
     if result.exit_code != 0:
         logger.warning(f"[deploy] inject soul failed: {result.stderr[:200]}")
+        return False
     else:
         logger.info(f"[deploy] injected soul {soul.name} into workspace for instance {instance.id}")
+        return True
 
 
 async def sync_soul_to_instances(db: AsyncSession, soul_id: uuid.UUID) -> int:
@@ -2333,8 +2341,18 @@ async def deploy_instance(
             await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts + [f"=== ensure-channel-plugins ===\n{e}"]))
             return False
 
-        # 2. Seed missing Soul files without clobbering runtime edits already in workspace.
-        await _inject_soul_to_workspace(db, instance, base_dir, overwrite_existing=False)
+        # Preserve runtime edits by default, but after a Soul rebind we need one
+        # forced overwrite so the workspace matches the newly bound Soul.
+        overwrite_soul_files = config_svc.should_force_workspace_soul_overwrite(instance)
+        injected = await _inject_soul_to_workspace(
+            db,
+            instance,
+            base_dir,
+            overwrite_existing=overwrite_soul_files,
+        )
+        if overwrite_soul_files and injected:
+            config_svc.clear_workspace_soul_rebind_pending(instance)
+            await db.flush()
         try:
             synced_skill_paths = await sync_enabled_instance_skills_to_workspace(db, instance)
             if synced_skill_paths:

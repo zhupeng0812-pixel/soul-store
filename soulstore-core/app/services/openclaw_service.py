@@ -17,6 +17,25 @@ from app.services import openclaw_image_service as image_svc
 from app.utils.crypto import encrypt_credential
 
 
+def _apply_soul_binding_update(
+    instance: OpenClawInstance,
+    soul_id: uuid.UUID | None,
+) -> None:
+    previous_soul_id = instance.soul_id
+    instance.soul_id = soul_id
+    if previous_soul_id != soul_id:
+        if soul_id is None:
+            # 解绑 Soul：清除 soul-agent 凭证，下次部署不再生成 sidecar。
+            instance.soul_agent_token = None
+            config_svc.clear_workspace_soul_rebind_pending(instance)
+        else:
+            config_svc.mark_workspace_soul_rebind_pending(instance)
+    elif soul_id is None:
+        instance.soul_agent_token = None
+        config_svc.clear_workspace_soul_rebind_pending(instance)
+    instance.deploy_status = "needs_redeploy"
+
+
 async def create_openclaw_instance(
     db: AsyncSession,
     data: OpenClawInstanceCreate,
@@ -163,10 +182,11 @@ async def update_openclaw_instance(
     data: OpenClawInstanceUpdate,
     owner_id: uuid.UUID | None = None,
 ) -> OpenClawInstance:
+    fields_set = data.model_fields_set
     if data.name is not None:
         instance.name = data.name
-    if data.soul_id is not None:
-        instance.soul_id = data.soul_id
+    if "soul_id" in fields_set:
+        _apply_soul_binding_update(instance, data.soul_id)
     if data.image_id is not None:
         instance.image_id = data.image_id
         instance.deploy_status = "needs_redeploy"
@@ -208,11 +228,7 @@ async def patch_openclaw_instance(
     if "name" in fields_set and data.name is not None:
         instance.name = data.name
     if "soul_id" in fields_set:
-        instance.soul_id = data.soul_id
-        if data.soul_id is None:
-            # 解绑 Soul：清除 soul-agent 凭证，下次部署不再生成 sidecar
-            instance.soul_agent_token = None
-        instance.deploy_status = "needs_redeploy"
+        _apply_soul_binding_update(instance, data.soul_id)
     if "image_id" in fields_set:
         instance.image_id = data.image_id
         instance.deploy_status = "needs_redeploy"

@@ -59,5 +59,7 @@ async def test_inject_soul_to_workspace_overwrites_by_default(monkeypatch: pytes
     assert commands
     command = commands[0]
     assert "test -e" not in command
+    assert ": >" in command
+    assert "SOUL.md" in command
     assert "IDENTITY.md" in command
     assert "MEMORY.md" in command

@@ -85,6 +85,8 @@ const soulOptions = computed(() =>
     ...soulList.value.map((s) => ({ label: s.name, value: s.id })),
   ]
 )
+const managedSoulFilesLabel = 'SOUL.md / IDENTITY.md / USER.md / AGENTS.md / BOOTSTRAP.md / TOOLS.md / HEARTBEAT.md / MEMORY.md'
+const soulRebindRedeployNotice = `灵魂绑定已更新；下一次重新部署会用新灵魂覆盖当前实例本地的 ${managedSoulFilesLabel}。`
 
 // Image editing
 const editingImage = ref(false)
@@ -644,21 +646,46 @@ function cancelEditSoul() {
 }
 
 async function saveSoul() {
-  soulSaveLoading.value = true
-  try {
-    const prevSoulId = instance.value?.soul_id
-    const soulId = editSoulValue.value && editSoulValue.value !== '' ? editSoulValue.value : null
-    const updated = await patchOpenClawInstance(instanceId, { soul_id: soulId })
-    const soulChanged = prevSoulId !== updated.soul_id
-    instance.value = updated
+  if (!instance.value) return
+
+  const prevSoulId = instance.value.soul_id
+  const soulId = editSoulValue.value && editSoulValue.value !== '' ? editSoulValue.value : null
+  if (prevSoulId === soulId) {
     editingSoul.value = false
-    message.success('灵魂绑定已更新')
-    if (soulChanged) redeployNotice.value = '灵魂绑定已更新，实例需重新部署才能生效。'
-  } catch {
-    message.error('保存失败')
-  } finally {
-    soulSaveLoading.value = false
+    return
   }
+
+  const persistSoulBinding = async () => {
+    soulSaveLoading.value = true
+    try {
+      const updated = await patchOpenClawInstance(instanceId, { soul_id: soulId })
+      const soulChanged = prevSoulId !== updated.soul_id
+      instance.value = updated
+      editingSoul.value = false
+      message.success('灵魂绑定已更新')
+      if (soulChanged) {
+        redeployNotice.value = updated.soul_id ? soulRebindRedeployNotice : '灵魂绑定已更新，实例需重新部署才能生效。'
+      }
+    } catch {
+      message.error('保存失败')
+    } finally {
+      soulSaveLoading.value = false
+    }
+  }
+
+  if (soulId) {
+    dialog.warning({
+      title: '确认切换灵魂',
+      content: `保存后，下一次重新部署会用新灵魂覆盖当前实例本地的 ${managedSoulFilesLabel}。这些同名文件里的本地改动会被替换，确定继续吗？`,
+      positiveText: '继续保存',
+      negativeText: '取消',
+      style: { maxWidth: '640px' },
+      onPositiveClick: persistSoulBinding,
+    })
+    return
+  }
+
+  await persistSoulBinding()
 }
 
 function startEditImage() {
