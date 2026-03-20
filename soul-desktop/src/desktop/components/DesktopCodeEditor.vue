@@ -32,6 +32,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
   (e: 'ready', editor: Editor): void
   (e: 'scroll', editor: Editor): void
+  (e: 'save'): void
 }>()
 
 function modeForFile(filePath: string, kind: string) {
@@ -75,6 +76,8 @@ const options = computed(() => ({
   styleActiveLine: true,
   extraKeys: {
     Tab: 'insertSoftTab',
+    'Ctrl-S': () => emit('save'),
+    'Cmd-S': () => emit('save'),
   },
 }))
 
