@@ -1077,11 +1077,7 @@ async def get_instance_office_editor_config(
             "mode": "fallback",
             "docsBaseUrl": None,
             "config": None,
-            "fallbackReason": (
-                "ONLYOFFICE Docs 未配置。请在 soulstore-core 环境中设置 "
-                "SOULSTORE_ONLYOFFICE_DOCS_BASE_URL（例如 https://services.ciqtek.com/office）；"
-                "未配置时将回退到桌面版打开。"
-            ),
+            "fallbackReason": "ONLYOFFICE Docs 未配置，已回退到桌面版打开。",
         }
 
     scoped_org_id = org_scope(current_user)

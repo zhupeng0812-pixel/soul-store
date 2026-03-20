@@ -66,7 +66,6 @@ async def test_get_office_editor_config_returns_fallback_without_docs_server(
     assert payload["mode"] == "fallback"
     assert payload["config"] is None
     assert "ONLYOFFICE Docs" in payload["fallbackReason"]
-    assert "SOULSTORE_ONLYOFFICE_DOCS_BASE_URL" in payload["fallbackReason"]
 
 
 @pytest.mark.asyncio

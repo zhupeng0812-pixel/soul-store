@@ -20,16 +20,6 @@ API server for SoulStore - AI Soul management platform.
 
 默认超级管理员：`admin` / `admin123`。接口文档：http://127.0.0.1:8000/docs
 
-如果需要让 `soul-desktop` 内嵌 ONLYOFFICE 在线编辑远程 `doc/docx/xls/xlsx/csv`，还需要在根目录 `.env` 中补齐：
-
-```bash
-SOULSTORE_ONLYOFFICE_DOCS_BASE_URL=https://services.ciqtek.com/office
-SOULSTORE_ONLYOFFICE_DOCS_JWT_SECRET=<onlyoffice-jwt-secret>
-SOULSTORE_SERVER_PUBLIC_BASE_URL=https://<your-core-public-host>
-```
-
-缺少 `SOULSTORE_ONLYOFFICE_DOCS_BASE_URL` 时，桌面端会显示“ONLYOFFICE Docs 未配置”并自动回退到桌面版打开。
-
 ## 运行测试
 
 测试会覆盖全部 API 端点，需在**已迁移且已执行 seed** 的环境下运行：
