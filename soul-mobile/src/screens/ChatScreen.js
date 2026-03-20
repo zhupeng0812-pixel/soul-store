@@ -41,10 +41,12 @@ import { listInstanceModels } from '../api/models';
 import { getOpenClawInstance, getShell } from '../api/shells';
 import { appendSessionsByKey } from '../utils/chatSessions';
 import {
+  buildChatModelSwitchCommand,
   findChatModelBinding,
   formatChatModelLabel,
   getChatModelDisplayName,
   modelSupportsImageInput,
+  normalizeChatModelName,
   resolveChatModelBadge,
   resolveDefaultChatModelBinding,
   sortChatModelBindings,
@@ -566,8 +568,10 @@ export default function ChatScreen() {
   const [isModelPickerVisible, setIsModelPickerVisible] = useState(false);
   const [remoteInstanceModels, setRemoteInstanceModels] = useState([]);
   const [isModelListLoading, setIsModelListLoading] = useState(false);
+  const [isModelSwitching, setIsModelSwitching] = useState(false);
   const [modelListError, setModelListError] = useState('');
   const [currentModelFullName, setCurrentModelFullName] = useState(null);
+  const [sessionModelFullNames, setSessionModelFullNames] = useState({});
   const [imagePreview, setImagePreview] = useState(null);
   const [isAttachmentMenuVisible, setIsAttachmentMenuVisible] = useState(false);
   const [composerHeight, setComposerHeight] = useState(88);
@@ -901,6 +905,50 @@ export default function ChatScreen() {
     setIsModelPickerVisible(false);
   }, []);
 
+  const rememberSessionModel = useCallback((targetSessionKey, modelFullName) => {
+    const normalizedSessionKey = String(targetSessionKey || '').trim();
+    if (!normalizedSessionKey) {
+      return;
+    }
+
+    const normalizedModelFullName = normalizeChatModelName(modelFullName);
+    setSessionModelFullNames((prev) => {
+      const next = { ...prev };
+      if (normalizedModelFullName) {
+        next[normalizedSessionKey] = normalizedModelFullName;
+      } else {
+        delete next[normalizedSessionKey];
+      }
+      return next;
+    });
+  }, []);
+
+  const forgetSessionModel = useCallback((targetSessionKey) => {
+    const normalizedSessionKey = String(targetSessionKey || '').trim();
+    if (!normalizedSessionKey) {
+      return;
+    }
+
+    setSessionModelFullNames((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, normalizedSessionKey)) {
+        return prev;
+      }
+
+      const next = { ...prev };
+      delete next[normalizedSessionKey];
+      return next;
+    });
+  }, []);
+
+  const getRememberedSessionModel = useCallback((targetSessionKey) => {
+    const normalizedSessionKey = String(targetSessionKey || '').trim();
+    if (!normalizedSessionKey) {
+      return null;
+    }
+
+    return normalizeChatModelName(sessionModelFullNames[normalizedSessionKey]);
+  }, [sessionModelFullNames]);
+
   const loadRemoteInstanceModels = useCallback(async (options = {}) => {
     const { force = false } = options;
 
@@ -925,9 +973,13 @@ export default function ChatScreen() {
       const bindings = await listInstanceModels(shellId);
       const nextModels = bindings.filter((item) => item.fullName);
       const fallbackModel = resolveDefaultChatModelBinding(nextModels)?.fullName || shell?.model_name || null;
+      const rememberedModel = getRememberedSessionModel(sessionKeyRef.current);
 
       setRemoteInstanceModels(nextModels);
       setCurrentModelFullName((previous) => {
+        if (rememberedModel && nextModels.some((item) => item.fullName === rememberedModel)) {
+          return rememberedModel;
+        }
         if (previous && nextModels.some((item) => item.fullName === previous)) {
           return previous;
         }
@@ -947,6 +999,7 @@ export default function ChatScreen() {
   }, [
     isModelListLoading,
     remoteInstanceModels,
+    getRememberedSessionModel,
     shell?.model_name,
     shellId,
     shellType,
@@ -957,22 +1010,6 @@ export default function ChatScreen() {
     setIsModelPickerVisible(true);
     void loadRemoteInstanceModels({ force: Boolean(modelListError) });
   }, [loadRemoteInstanceModels, modelListError]);
-
-  const handleSelectModel = useCallback((modelFullName) => {
-    const normalizedModelFullName = String(modelFullName || '').trim();
-    if (!normalizedModelFullName) {
-      return;
-    }
-
-    const selectedModel = findChatModelBinding(remoteInstanceModels, normalizedModelFullName);
-    setCurrentModelFullName(normalizedModelFullName);
-    setIsModelPickerVisible(false);
-    Toast.show({
-      type: 'success',
-      text1: '模型已切换',
-      text2: selectedModel ? getChatModelDisplayName(selectedModel) : normalizedModelFullName,
-    });
-  }, [remoteInstanceModels]);
 
   const openFileBrowser = useCallback(() => {
     const params = {
@@ -1003,6 +1040,8 @@ export default function ChatScreen() {
     setModelListError('');
     setCurrentModelFullName(null);
     setIsModelListLoading(false);
+    setIsModelSwitching(false);
+    setSessionModelFullNames({});
   }, [shellId]);
 
   // 加载 Shell 详情
@@ -1182,6 +1221,7 @@ export default function ChatScreen() {
     streamingMessageRef.current = '';
     sessionKeyRef.current = null;
     setSessionKey(null);
+    setCurrentModelFullName(null);
     setMessages([]);
     setInputText('');
     setPendingAttachments([]);
@@ -1217,6 +1257,7 @@ export default function ChatScreen() {
     setIsLoading(false);
     sessionKeyRef.current = targetSessionKey;
     setSessionKey(targetSessionKey);
+    setCurrentModelFullName(getRememberedSessionModel(targetSessionKey));
     setMessages([]);
     setInputText('');
     setPendingAttachments([]);
@@ -1255,6 +1296,7 @@ export default function ChatScreen() {
     resetChatViewport,
     shellId,
     startNewSession,
+    getRememberedSessionModel,
   ]);
 
   const refreshSessions = useCallback(async (options = {}) => {
@@ -1355,6 +1397,95 @@ export default function ChatScreen() {
     sessionOffset,
   ]);
 
+  const handleSelectModel = useCallback(async (modelFullName) => {
+    const normalizedModelFullName = normalizeChatModelName(modelFullName);
+    if (!normalizedModelFullName || isModelSwitching) {
+      return;
+    }
+
+    const selectedModel = findChatModelBinding(remoteInstanceModels, normalizedModelFullName);
+    const previousSessionKey = sessionKeyRef.current;
+    const previousModelFullName = currentModelFullName;
+    const switchCommand = buildChatModelSwitchCommand(normalizedModelFullName);
+    if (!switchCommand) {
+      return;
+    }
+
+    setIsModelPickerVisible(false);
+
+    if (previousModelFullName === normalizedModelFullName) {
+      Toast.show({
+        type: 'success',
+        text1: '模型已切换',
+        text2: selectedModel ? getChatModelDisplayName(selectedModel) : normalizedModelFullName,
+      });
+      return;
+    }
+
+    const activeSessionKey = previousSessionKey || createClientSessionKey();
+    if (!previousSessionKey) {
+      sessionKeyRef.current = activeSessionKey;
+      setSessionKey(activeSessionKey);
+    }
+
+    setIsModelSwitching(true);
+
+    try {
+      await openChatStream(activeSessionKey);
+
+      const sendResult = await sendChatMessage({
+        instance_id: shellId,
+        message: switchCommand,
+        session_key: activeSessionKey,
+        attachments: [],
+      });
+
+      const resolvedSessionKey = sendResult.session_key || activeSessionKey;
+      if (resolvedSessionKey !== activeSessionKey) {
+        sessionKeyRef.current = resolvedSessionKey;
+        setSessionKey(resolvedSessionKey);
+        await openChatStream(resolvedSessionKey);
+      }
+
+      rememberSessionModel(resolvedSessionKey, normalizedModelFullName);
+      setCurrentModelFullName(normalizedModelFullName);
+      await syncSessionMessages(resolvedSessionKey);
+      void refreshSessions({ showLoading: false });
+
+      Toast.show({
+        type: 'success',
+        text1: '模型已切换',
+        text2: selectedModel ? getChatModelDisplayName(selectedModel) : normalizedModelFullName,
+      });
+    } catch (error) {
+      if (!previousSessionKey) {
+        sessionKeyRef.current = null;
+        setSessionKey(null);
+      } else {
+        sessionKeyRef.current = previousSessionKey;
+        setSessionKey(previousSessionKey);
+      }
+
+      setCurrentModelFullName(previousModelFullName || null);
+      Toast.show({
+        type: 'error',
+        text1: '切换模型失败',
+        text2: error.message || '请稍后重试',
+      });
+    } finally {
+      setIsModelSwitching(false);
+    }
+  }, [
+    currentModelFullName,
+    isModelSwitching,
+    openChatStream,
+    refreshSessions,
+    remoteInstanceModels,
+    rememberSessionModel,
+    shellId,
+    syncSessionMessages,
+  ]);
+
   const upsertSessionPreview = useCallback((targetSessionKey, contentPreview) => {
     setSessions((prev) => {
       const existing = prev.find((session) => session.session_key === targetSessionKey);
@@ -1385,6 +1516,7 @@ export default function ChatScreen() {
             try {
               await deleteChatSession(shellId, targetSession.session_key);
               setSessions((prev) => prev.filter((session) => session.session_key !== targetSession.session_key));
+              forgetSessionModel(targetSession.session_key);
 
               if (sessionKey === targetSession.session_key) {
                 const nextSessions = await refreshSessions({ showLoading: false });
@@ -1408,7 +1540,7 @@ export default function ChatScreen() {
         },
       ]
     );
-  }, [refreshSessions, sessionKey, shellId, startNewSession]);
+  }, [forgetSessionModel, refreshSessions, sessionKey, shellId, startNewSession]);
 
   const handleRenameSession = useCallback(async () => {
     const nextTitle = renameSessionTitle.trim();
@@ -1770,6 +1902,7 @@ export default function ChatScreen() {
       const resolvedSessionKey = sendResult.session_key || activeSessionKey;
       sessionKeyRef.current = resolvedSessionKey;
       setSessionKey(resolvedSessionKey);
+      rememberSessionModel(resolvedSessionKey, currentModelFullName);
       upsertSessionPreview(resolvedSessionKey, outboundContent);
       setIsLoading(false);
       schedulePendingReplyRecovery(resolvedSessionKey);
@@ -1797,6 +1930,7 @@ export default function ChatScreen() {
     isUploadingAttachment,
     currentModelLabel,
     currentModelSupportsImages,
+    rememberSessionModel,
     openChatStream,
     pendingAttachments,
     currentModelFullName,
@@ -2089,7 +2223,7 @@ export default function ChatScreen() {
             icon="🤖"
             label="模型"
             onPress={handleOpenModelPicker}
-            disabled={isStreaming}
+            disabled={isStreaming || isModelSwitching}
             theme={theme}
             size="sm"
           />
@@ -2340,7 +2474,7 @@ export default function ChatScreen() {
             <View style={styles.modelPanelHeaderCopy}>
               <Text style={styles.modelPanelTitle}>切换模型</Text>
               <Text style={styles.modelPanelSubtitle} numberOfLines={2}>
-                当前实例可用模型会在发送下一条消息时生效
+                选择后会立即向当前会话发送切换指令
               </Text>
             </View>
             <TouchableOpacity style={styles.modelPanelClose} onPress={closeModelPicker}>
@@ -2348,10 +2482,12 @@ export default function ChatScreen() {
             </TouchableOpacity>
           </View>
 
-          {isModelListLoading ? (
+          {isModelListLoading || isModelSwitching ? (
             <View style={styles.modelPanelState}>
               <ActivityIndicator size="small" color={theme.colors.primary} />
-              <Text style={styles.modelPanelStateText}>加载模型列表中...</Text>
+              <Text style={styles.modelPanelStateText}>
+                {isModelSwitching ? '切换模型中...' : '加载模型列表中...'}
+              </Text>
             </View>
           ) : modelListError ? (
             <View style={styles.modelPanelState}>
@@ -2385,6 +2521,7 @@ export default function ChatScreen() {
                     key={model.id}
                     style={[styles.modelOption, isCurrent && styles.modelOptionActive]}
                     onPress={() => handleSelectModel(model.fullName)}
+                    disabled={isModelSwitching}
                     activeOpacity={0.78}
                   >
                     <View style={styles.modelOptionCopy}>

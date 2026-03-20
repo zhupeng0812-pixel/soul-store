@@ -1,8 +1,10 @@
 import {
+  buildChatModelSwitchCommand,
   findChatModelBinding,
   formatChatModelLabel,
   getChatModelDisplayName,
   modelSupportsImageInput,
+  normalizeChatModelName,
   resolveChatModelBadge,
   resolveDefaultChatModelBinding,
   sortChatModelBindings,
@@ -40,6 +42,12 @@ describe('chatModels', () => {
   test('formats labels and display names', () => {
     expect(getChatModelDisplayName(models[0])).toBe('GPT 4.1 Mini');
     expect(formatChatModelLabel(models[0])).toBe('GPT 4.1 Mini · OpenAI');
+  });
+
+  test('normalizes model names and builds switch commands', () => {
+    expect(normalizeChatModelName('  openai/gpt-4.1-mini  ')).toBe('openai/gpt-4.1-mini');
+    expect(buildChatModelSwitchCommand(' openai/gpt-4.1-mini ')).toBe('/model openai/gpt-4.1-mini');
+    expect(buildChatModelSwitchCommand('')).toBe('');
   });
 
   test('reports model badges and sorts current model first', () => {

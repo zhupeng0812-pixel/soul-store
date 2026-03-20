@@ -2,6 +2,10 @@ function normalizeModelName(value) {
   return String(value || '').trim();
 }
 
+export function normalizeChatModelName(value) {
+  return normalizeModelName(value);
+}
+
 export function findChatModelBinding(models = [], currentModelFullName) {
   const normalizedCurrentModel = normalizeModelName(currentModelFullName);
   if (!normalizedCurrentModel || !Array.isArray(models)) {
@@ -84,4 +88,13 @@ export function modelSupportsImageInput(model) {
   }
 
   return inputModalities.some((modality) => String(modality).trim().toLowerCase() === 'image');
+}
+
+export function buildChatModelSwitchCommand(modelFullName) {
+  const normalizedModelFullName = normalizeModelName(modelFullName);
+  if (!normalizedModelFullName) {
+    return '';
+  }
+
+  return `/model ${normalizedModelFullName}`;
 }
