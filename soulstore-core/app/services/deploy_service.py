@@ -794,6 +794,41 @@ def _decode_soul_agent_token(encrypted: str) -> tuple[uuid.UUID | None, str]:
         return None, raw
 
 
+async def _resolve_soul_agent_owner_id(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    ecs_owner_id: uuid.UUID | None = None,
+) -> uuid.UUID | None:
+    """Resolve the user identity the sidecar should authenticate as."""
+    if instance.owner_id is not None:
+        return instance.owner_id
+
+    if instance.soul_id is not None:
+        from app.models.soul import Soul
+
+        soul = await db.get(Soul, instance.soul_id)
+        if soul and soul.owner_id is not None:
+            instance.owner_id = soul.owner_id
+            await db.flush()
+            return soul.owner_id
+
+    return ecs_owner_id
+
+
+async def _delete_soul_agent_apikey_if_present(
+    db: AsyncSession,
+    encrypted_token: str | None,
+) -> None:
+    if not encrypted_token:
+        return
+    old_key_id, _ = _decode_soul_agent_token(encrypted_token)
+    if not old_key_id:
+        return
+    old_ak = await apikey_service.get_apikey(db, old_key_id)
+    if old_ak:
+        await apikey_service.delete_apikey(db, old_ak)
+
+
 def _derive_core_url(bridge_ws_url: str) -> str:
     """Derive the HTTP Core URL from the bridge WS URL.
 
@@ -2204,15 +2239,14 @@ async def deploy_instance(
             # Always (re)create a real API key so the sidecar can authenticate via
             # Bearer token against the standard apikey endpoint.
             ecs = await ecs_svc.get_ecs(db, instance.ecs_id)
-            owner_id = ecs.owner_id if ecs else None
+            owner_id = await _resolve_soul_agent_owner_id(
+                db,
+                instance,
+                ecs_owner_id=ecs.owner_id if ecs else None,
+            )
 
             # Delete the old API key on redeploy to avoid accumulation
-            if instance.soul_agent_token and owner_id:
-                old_key_id, _ = _decode_soul_agent_token(instance.soul_agent_token)
-                if old_key_id:
-                    old_ak = await apikey_service.get_apikey(db, old_key_id, user_id=owner_id)
-                    if old_ak:
-                        await apikey_service.delete_apikey(db, old_ak)
+            await _delete_soul_agent_apikey_if_present(db, instance.soul_agent_token)
 
             if owner_id:
                 ak_name = f"soul-agent-{_inst_short_id(instance.id)}"
@@ -2224,7 +2258,9 @@ async def deploy_instance(
                 soul_agent_tokens[instance.id] = raw_key
             else:
                 # Fallback: no owner found (shouldn't happen), skip sidecar
-                logger.warning(f"[deploy] cannot create soul-agent apikey: ECS {instance.ecs_id} has no owner")
+                logger.warning(
+                    f"[deploy] cannot create soul-agent apikey: instance {instance.id} has no resolvable owner"
+                )
 
             container_name = f"soul-agent-{_inst_short_id(instance.id)}"
             instance.soul_agent_container_name = container_name
