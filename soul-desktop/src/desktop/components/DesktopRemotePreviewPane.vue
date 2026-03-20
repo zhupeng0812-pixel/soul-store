@@ -13,6 +13,7 @@ import {
   renderMarkdownPreviewWithBlocks,
   type MarkdownPreviewRenderResult,
 } from '../utils/markdown-preview'
+import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 
@@ -37,6 +38,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'saved'): void
+  (e: 'open-file', relativePath: string): void
 }>()
 
 const message = useMessage()
@@ -93,6 +95,12 @@ const markdownPreviewSync = useMarkdownPreviewSync({
 
 function handleDraftUpdate(value: string) {
   draft.value = value
+}
+
+function handleEditorOpenLink(target: string) {
+  const relativePath = resolveMarkdownWorkspacePath(props.entry?.relativePath || props.entry?.name || '', target)
+  if (!relativePath) return
+  emit('open-file', relativePath)
 }
 
 async function loadFile() {
@@ -274,14 +282,6 @@ defineExpose({
           </template>
           确认删除“{{ entry?.name || '当前项' }}”？
         </NPopconfirm>
-        <NButton
-          v-if="isOfficeDocumentSelected"
-          size="small"
-          tertiary
-          @click="onOpenOfficeDocument?.()"
-        >
-          桌面版
-        </NButton>
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
@@ -333,6 +333,7 @@ defineExpose({
               :kind="effectiveKind"
               @ready="markdownPreviewSync.handleEditorReady"
               @scroll="markdownPreviewSync.handleEditorScroll"
+              @open-link="handleEditorOpenLink"
               @update:model-value="handleDraftUpdate"
             />
           </div>
@@ -345,6 +346,7 @@ defineExpose({
                 :kind="effectiveKind"
                 @ready="markdownPreviewSync.handleEditorReady"
                 @scroll="markdownPreviewSync.handleEditorScroll"
+                @open-link="handleEditorOpenLink"
                 @update:model-value="handleDraftUpdate"
               />
             </div>
@@ -408,8 +410,9 @@ defineExpose({
 <style scoped>
 :deep(.n-spin-container) {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
 }
@@ -428,6 +431,7 @@ defineExpose({
 }
 
 .desktop-remote-preview-editor {
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
 }

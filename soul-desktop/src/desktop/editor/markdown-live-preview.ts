@@ -11,10 +11,14 @@ import {
   analyzeMarkdownStructureFromLines,
   countQuoteDepth,
   countTableColumns,
+  splitMarkdownTableCells,
   leadingIndentDepth,
   normalizeCodeLanguage,
   parseFenceStart,
   isFenceEnd,
+  collectReferenceDefinitions,
+  parseCalloutLine,
+  resolveMarkdownLinkAtOffset,
 } from './markdown-live-preview-helpers.mjs'
 
 const headingLineClassByLevel = new Map<number, string>([
@@ -35,6 +39,26 @@ export type MarkdownCodeBlockMeta = {
 
 export type MarkdownLineMeta = {
   codeBlock?: MarkdownCodeBlockMeta
+  paragraph?: {
+    first: boolean
+    last: boolean
+  }
+  listBlock?: {
+    first: boolean
+    last: boolean
+  }
+  quoteBlock?: {
+    first: boolean
+    last: boolean
+  }
+  calloutBlock?: {
+    first: boolean
+    last: boolean
+    header: boolean
+    type: string
+    title: string
+    depth: number
+  }
   frontmatter?: {
     kind: 'start' | 'body' | 'end'
     format: 'yaml' | 'toml'
@@ -46,6 +70,9 @@ export type MarkdownLineMeta = {
   table?: {
     kind: 'header' | 'separator' | 'body'
     columns: number
+    alignments?: Array<'left' | 'center' | 'right'>
+    bodyIndex?: number
+    lastBody?: boolean
   }
   horizontalRule?: boolean
   referenceDefinition?: {
@@ -74,16 +101,32 @@ function markRange(decorations: Range<Decoration>[], from: number, to: number, c
   decorations.push(Decoration.mark({ class: className }).range(from, to))
 }
 
+function markRangeWithAttributes(
+  decorations: Range<Decoration>[],
+  from: number,
+  to: number,
+  className: string,
+  attributes: Record<string, string>,
+) {
+  if (to <= from) return
+  decorations.push(Decoration.mark({ class: className, attributes }).range(from, to))
+}
+
 class PrefixWidget extends WidgetType {
   constructor(
     private readonly className: string,
     private readonly text: string,
+    private readonly attributes: Record<string, string> | null = null,
   ) {
     super()
   }
 
   eq(other: PrefixWidget) {
-    return other.className === this.className && other.text === this.text
+    return (
+      other.className === this.className
+      && other.text === this.text
+      && JSON.stringify(other.attributes) === JSON.stringify(this.attributes)
+    )
   }
 
   toDOM() {
@@ -91,19 +134,53 @@ class PrefixWidget extends WidgetType {
     span.className = this.className
     span.textContent = this.text
     span.setAttribute('aria-hidden', 'true')
+    if (this.attributes) {
+      for (const [key, value] of Object.entries(this.attributes)) {
+        span.setAttribute(key, value)
+      }
+    }
     return span
   }
 }
 
-class TableDividerWidget extends WidgetType {
-  eq() {
-    return true
+class TableRowWidget extends WidgetType {
+  constructor(
+    private readonly cells: string[],
+    private readonly columns: number,
+    private readonly header: boolean,
+    private readonly alignments: Array<'left' | 'center' | 'right'> = [],
+  ) {
+    super()
+  }
+
+  eq(other: TableRowWidget) {
+    return (
+      other.columns === this.columns
+      && other.header === this.header
+      && JSON.stringify(other.alignments) === JSON.stringify(this.alignments)
+      && JSON.stringify(other.cells) === JSON.stringify(this.cells)
+    )
   }
 
   toDOM() {
     const span = document.createElement('span')
-    span.className = 'cm-md-live-table-divider'
+    span.className = 'cm-md-live-table-row-content'
     span.setAttribute('aria-hidden', 'true')
+    span.style.gridTemplateColumns = `repeat(${Math.max(this.columns, 1)}, minmax(0, 1fr))`
+    const values = [...this.cells]
+    while (values.length < this.columns) {
+      values.push('')
+    }
+    for (const cell of values.slice(0, this.columns)) {
+      const cellIndex = span.childElementCount
+      const node = document.createElement('span')
+      node.className = this.header
+        ? 'cm-md-live-table-cell cm-md-live-table-cell--header'
+        : 'cm-md-live-table-cell'
+      node.style.textAlign = this.alignments[cellIndex] || 'left'
+      node.textContent = cell
+      span.appendChild(node)
+    }
     return span
   }
 }
@@ -113,19 +190,27 @@ function addPrefixWidget(
   position: number,
   className: string,
   text: string,
+  attributes: Record<string, string> | null = null,
 ) {
   decorations.push(
     Decoration.widget({
-      widget: new PrefixWidget(className, text),
+      widget: new PrefixWidget(className, text, attributes),
       side: -1,
     }).range(position),
   )
 }
 
-function addTableDividerWidget(decorations: Range<Decoration>[], position: number) {
+function addTableRowWidget(
+  decorations: Range<Decoration>[],
+  position: number,
+  cells: string[],
+  columns: number,
+  header: boolean,
+  alignments: Array<'left' | 'center' | 'right'> = [],
+) {
   decorations.push(
     Decoration.widget({
-      widget: new TableDividerWidget(),
+      widget: new TableRowWidget(cells, columns, header, alignments),
       side: -1,
     }).range(position),
   )
@@ -314,6 +399,12 @@ function decorateMarkdownLine(
       tableLineClasses.push('cm-md-live-table-line--header')
     } else if (lineMeta.table.kind === 'body') {
       tableLineClasses.push('cm-md-live-table-line--body')
+      if ((lineMeta.table.bodyIndex || 0) % 2 === 1) {
+        tableLineClasses.push('cm-md-live-table-line--body-alt')
+      }
+      if (lineMeta.table.lastBody) {
+        tableLineClasses.push('cm-md-live-table-line--body-last')
+      }
     } else {
       tableLineClasses.push('cm-md-live-table-line--separator')
     }
@@ -330,40 +421,60 @@ function decorateMarkdownLine(
       hideRange(decorations, lineFrom, lineTo)
       return
     }
-
-    const pipeMatches = [...lineText.matchAll(/\|/g)]
-    for (const match of pipeMatches) {
-      const position = lineFrom + (match.index || 0)
-      const isBoundary = (match.index || 0) === 0 || (match.index || 0) === lineText.length - 1
-      let left = position
-      let right = position + 1
-      while (left > lineFrom && lineText[left - lineFrom - 1] === ' ') {
-        left -= 1
-      }
-      while (right < lineTo && lineText[right - lineFrom] === ' ') {
-        right += 1
-      }
-      hideRange(decorations, left, right)
-      if (!isBoundary) {
-        addTableDividerWidget(decorations, left)
-      }
-    }
+    hideRange(decorations, lineFrom, lineTo)
+    addTableRowWidget(
+      decorations,
+      lineFrom,
+      splitMarkdownTableCells(lineText),
+      lineMeta.table.columns,
+      lineMeta.table.kind === 'header',
+      lineMeta.table.alignments || [],
+    )
+    return
   }
 
-  const headingMatch = lineText.match(/^(#{1,6})(\s+)/)
+  if (lineMeta?.paragraph) {
+    const paragraphClasses = ['cm-md-live-paragraph-line']
+    if (lineMeta.paragraph.first) paragraphClasses.push('cm-md-live-paragraph-line--first')
+    if (lineMeta.paragraph.last) paragraphClasses.push('cm-md-live-paragraph-line--last')
+    decorations.push(Decoration.line({ class: paragraphClasses.join(' ') }).range(lineFrom))
+  }
+
+  const headingMatch = lineText.match(/^(\s{0,3})(#{1,6})(\s+)/)
   if (lineMeta?.setextHeading) {
     const className = headingLineClassByLevel.get(lineMeta.setextHeading.level)
     if (className) {
-      decorations.push(Decoration.line({ class: className }).range(lineFrom))
+      decorations.push(
+        Decoration.line({ class: className }).range(lineFrom),
+      )
+      const leadingWhitespace = lineText.match(/^\s{0,3}/)?.[0].length || 0
+      markRange(
+        decorations,
+        lineFrom + leadingWhitespace,
+        lineTo,
+        `cm-md-live-heading-${lineMeta.setextHeading.level}`,
+      )
     }
   }
   if (headingMatch) {
-    const level = Math.min(headingMatch[1].length, 6)
+    const level = Math.min(headingMatch[2].length, 6)
     const className = headingLineClassByLevel.get(level)
     if (className) {
-      decorations.push(Decoration.line({ class: className }).range(lineFrom))
+      decorations.push(
+        Decoration.line({ class: className }).range(lineFrom),
+      )
+      markRange(
+        decorations,
+        lineFrom + headingMatch[0].length,
+        lineTo,
+        `cm-md-live-heading-${level}`,
+      )
     }
-    hideRange(decorations, lineFrom, lineFrom + headingMatch[0].length)
+    hideRange(
+      decorations,
+      lineFrom + headingMatch[1].length,
+      lineFrom + headingMatch[0].length,
+    )
   }
 
   const boldPattern = /\*\*([^*\n]+)\*\*/g
@@ -441,6 +552,7 @@ function decorateMarkdownLine(
         ? 'cm-md-live-prefix cm-md-live-embed-widget'
         : 'cm-md-live-prefix cm-md-live-wikilink-widget',
       match[1] ? `embed ${displayLabel}` : displayLabel,
+      { 'data-md-link-target': target },
     )
   }
 
@@ -465,7 +577,13 @@ function decorateMarkdownLine(
     const url = match[2] || ''
     const start = lineFrom + (match.index || 0)
     hideRange(decorations, start, start + 1)
-    markRange(decorations, start + 1, start + 1 + label.length, 'cm-md-live-link')
+    markRangeWithAttributes(
+      decorations,
+      start + 1,
+      start + 1 + label.length,
+      'cm-md-live-link',
+      { 'data-md-link-target': url.trim() },
+    )
     hideRange(
       decorations,
       start + 1 + label.length,
@@ -478,7 +596,13 @@ function decorateMarkdownLine(
     const url = match[1] || ''
     const start = lineFrom + (match.index || 0)
     hideRange(decorations, start, start + 1)
-    markRange(decorations, start + 1, start + 1 + url.length, 'cm-md-live-link')
+    markRangeWithAttributes(
+      decorations,
+      start + 1,
+      start + 1 + url.length,
+      'cm-md-live-link',
+      { 'data-md-link-target': url },
+    )
     hideRange(decorations, start + 1 + url.length, start + 2 + url.length)
   }
 
@@ -507,16 +631,19 @@ function decorateMarkdownLine(
     hideRange(decorations, start, start + (match[0]?.length || 0))
   }
 
-  const quoteMatch = lineText.match(/^(>\s?)/)
-  const calloutMatch = lineText.match(/^((?:>\s*)+)\[!([A-Za-z0-9_-]+)\](?:\s*(.*))?$/)
+  const quoteMatch = lineText.match(/^(\s{0,3}(?:>\s*)+)/)
+  const calloutMatch = parseCalloutLine(lineText)
   if (calloutMatch) {
-    hideRange(decorations, lineFrom, lineFrom + calloutMatch[0].length)
+    hideRange(decorations, lineFrom, lineTo)
+    const calloutClasses = ['cm-md-live-callout-line', 'cm-md-live-callout-line--header']
+    if (lineMeta?.calloutBlock?.first) calloutClasses.push('cm-md-live-callout-line--first')
+    if (lineMeta?.calloutBlock?.last) calloutClasses.push('cm-md-live-callout-line--last')
     decorations.push(
       Decoration.line({
-        class: 'cm-md-live-callout-line',
+        class: calloutClasses.join(' '),
         attributes: {
-          'data-callout-type': calloutMatch[2].toLowerCase(),
-          style: `--md-quote-depth:${countQuoteDepth(calloutMatch[1])};`,
+          'data-callout-type': calloutMatch.type,
+          style: `--md-quote-depth:${calloutMatch.depth};`,
         },
       }).range(lineFrom),
     )
@@ -524,16 +651,39 @@ function decorateMarkdownLine(
       decorations,
       lineFrom,
       'cm-md-live-prefix cm-md-live-callout-prefix',
-      calloutMatch[3]?.trim() || calloutMatch[2].toLowerCase(),
+      calloutMatch.title,
+    )
+    return
+  }
+
+  if (lineMeta?.calloutBlock && !lineMeta.calloutBlock.header) {
+    const calloutPrefixPattern = new RegExp(`^(\\s{0,3}(?:>\\s*){${lineMeta.calloutBlock.depth}})`)
+    const calloutPrefixMatch = lineText.match(calloutPrefixPattern)
+    if (calloutPrefixMatch) {
+      hideRange(decorations, lineFrom, lineFrom + calloutPrefixMatch[0].length)
+    }
+    const calloutBodyClasses = ['cm-md-live-callout-line', 'cm-md-live-callout-line--body']
+    if (lineMeta.calloutBlock.last) calloutBodyClasses.push('cm-md-live-callout-line--last')
+    decorations.push(
+      Decoration.line({
+        class: calloutBodyClasses.join(' '),
+        attributes: {
+          'data-callout-type': lineMeta.calloutBlock.type,
+          style: `--md-quote-depth:${lineMeta.calloutBlock.depth};`,
+        },
+      }).range(lineFrom),
     )
     return
   }
 
   if (quoteMatch) {
     hideRange(decorations, lineFrom, lineFrom + quoteMatch[0].length)
+    const quoteClasses = ['cm-md-live-quote-line']
+    if (lineMeta?.quoteBlock?.first) quoteClasses.push('cm-md-live-quote-line--first')
+    if (lineMeta?.quoteBlock?.last) quoteClasses.push('cm-md-live-quote-line--last')
     decorations.push(
       Decoration.line({
-        class: 'cm-md-live-quote-line',
+        class: quoteClasses.join(' '),
         attributes: {
           style: `--md-quote-depth:${countQuoteDepth(quoteMatch[0])};`,
         },
@@ -546,11 +696,13 @@ function decorateMarkdownLine(
   if (taskListMatch) {
     const start = lineFrom + (taskListMatch[1]?.length || 0)
     hideRange(decorations, start, start + (taskListMatch[2]?.length || 0))
+    const taskClasses = ['cm-md-live-task-line']
+    if (taskListMatch[3]?.toLowerCase() === 'x') taskClasses.push('cm-md-live-task-line--checked')
+    if (lineMeta?.listBlock?.first) taskClasses.push('cm-md-live-task-line--first')
+    if (lineMeta?.listBlock?.last) taskClasses.push('cm-md-live-task-line--last')
     decorations.push(
       Decoration.line({
-        class: `cm-md-live-task-line${
-          taskListMatch[3]?.toLowerCase() === 'x' ? ' cm-md-live-task-line--checked' : ''
-        }`,
+        class: taskClasses.join(' '),
         attributes: {
           style: `--md-list-depth:${leadingIndentDepth(lineText)};`,
         },
@@ -573,9 +725,12 @@ function decorateMarkdownLine(
   if (orderedListMatch) {
     const start = lineFrom + (orderedListMatch[1]?.length || 0)
     hideRange(decorations, start, start + (orderedListMatch[2]?.length || 0))
+    const orderedClasses = ['cm-md-live-list-line']
+    if (lineMeta?.listBlock?.first) orderedClasses.push('cm-md-live-list-line--first')
+    if (lineMeta?.listBlock?.last) orderedClasses.push('cm-md-live-list-line--last')
     decorations.push(
       Decoration.line({
-        class: 'cm-md-live-list-line',
+        class: orderedClasses.join(' '),
         attributes: {
           style: `--md-list-depth:${leadingIndentDepth(lineText)};`,
         },
@@ -594,9 +749,12 @@ function decorateMarkdownLine(
   if (listMatch) {
     const start = lineFrom + (listMatch[1]?.length || 0)
     hideRange(decorations, start, start + (listMatch[2]?.length || 0))
+    const listClasses = ['cm-md-live-list-line']
+    if (lineMeta?.listBlock?.first) listClasses.push('cm-md-live-list-line--first')
+    if (lineMeta?.listBlock?.last) listClasses.push('cm-md-live-list-line--last')
     decorations.push(
       Decoration.line({
-        class: 'cm-md-live-list-line',
+        class: listClasses.join(' '),
         attributes: {
           style: `--md-list-depth:${leadingIndentDepth(lineText)};`,
         },
@@ -648,4 +806,14 @@ export function markdownLivePreviewExtension(): Extension {
   return ViewPlugin.fromClass(MarkdownLivePreviewPlugin, {
     decorations: (value) => value.decorations,
   })
+}
+
+export function resolveMarkdownLinkAtPosition(view: EditorView, position: number) {
+  const line = view.state.doc.lineAt(position)
+  const lines: string[] = []
+  for (let lineNumber = 1; lineNumber <= view.state.doc.lines; lineNumber += 1) {
+    lines.push(view.state.doc.line(lineNumber).text)
+  }
+  const referenceDefinitions = collectReferenceDefinitions(lines)
+  return resolveMarkdownLinkAtOffset(line.text, position - line.from, referenceDefinitions)
 }

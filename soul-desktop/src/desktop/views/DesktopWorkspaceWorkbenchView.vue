@@ -720,6 +720,7 @@ onBeforeUnmount(() => {
               :on-create-directory="createRemoteDirectory"
               :on-upload-files="uploadRemoteFiles"
               :on-delete-selected="deleteSelectedEntry"
+              @open-file="openFileFromCollaborate"
               @saved="handlePreviewSaved"
             />
           </div>

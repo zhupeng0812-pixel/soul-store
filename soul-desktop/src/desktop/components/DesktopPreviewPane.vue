@@ -9,6 +9,7 @@ import {
   renderMarkdownPreviewWithBlocks,
   type MarkdownPreviewRenderResult,
 } from '../utils/markdown-preview'
+import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 import {
@@ -220,6 +221,14 @@ function handleDraftChange(value: string) {
   emitState()
 }
 
+function handleEditorOpenLink(target: string) {
+  if (!activeTab.value) return
+  const filePath = resolveMarkdownWorkspacePath(activeTab.value.filePath, target)
+  if (!filePath) return
+  ensureEditorTab(editorState, filePath)
+  void activateTab(filePath)
+}
+
 function requestCloseTab(filePath: string) {
   const target = editorState.tabs.find((tab) => tab.filePath === filePath)
   if (!target) return
@@ -356,6 +365,7 @@ defineExpose({
               :kind="effectiveKind"
               @ready="markdownPreviewSync.handleEditorReady"
               @scroll="markdownPreviewSync.handleEditorScroll"
+              @open-link="handleEditorOpenLink"
               @update:model-value="handleDraftChange"
             />
           </div>
@@ -368,6 +378,7 @@ defineExpose({
                 :kind="effectiveKind"
                 @ready="markdownPreviewSync.handleEditorReady"
                 @scroll="markdownPreviewSync.handleEditorScroll"
+                @open-link="handleEditorOpenLink"
                 @update:model-value="handleDraftChange"
               />
             </div>
@@ -433,6 +444,24 @@ defineExpose({
 </template>
 
 <style scoped>
+:deep(.n-spin-container) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+:deep(.n-spin-content) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+
 :deep(.n-tabs-tab) {
   border-radius: 10px 10px 0 0;
 }
