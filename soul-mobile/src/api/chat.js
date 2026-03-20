@@ -1,91 +1,88 @@
 import { API_BASE_URL } from '../constants/config';
-import { getAccessToken } from './client';
+import { getAccessToken, refreshAccessToken } from './client';
 
-// 发送消息
-export async function sendChatMessage(body) {
-  const token = await getAccessToken();
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/send`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
+async function requestWithToken(url, token, options = {}) {
+  const headers = {
+    ...(options.headers || {}),
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  return await fetch(url, {
+    ...options,
+    headers,
   });
-  
+}
+
+async function authorizedFetch(url, options = {}) {
+  let token = await getAccessToken();
+  let response = await requestWithToken(url, token, options);
+
+  if (response.status === 401) {
+    try {
+      token = await refreshAccessToken();
+      response = await requestWithToken(url, token, options);
+    } catch {
+      throw new Error('HTTP 401');
+    }
+  }
+
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
-  
+
+  return response;
+}
+
+// 发送消息
+export async function sendChatMessage(body) {
+  const response = await authorizedFetch(`${API_BASE_URL}/api/v1/chat/send`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
   return await response.json();
 }
 
 // 获取消息列表
 export async function listChatMessages(params) {
-  const token = await getAccessToken();
   const queryString = new URLSearchParams(params).toString();
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/messages?${queryString}`, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
-  });
-  
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  
+  const response = await authorizedFetch(`${API_BASE_URL}/api/v1/chat/messages?${queryString}`);
+
   return await response.json();
 }
 
 // 获取会话列表
 export async function listChatSessions(params) {
-  const token = await getAccessToken();
   const queryString = new URLSearchParams(params).toString();
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions?${queryString}`, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
-  });
-  
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  
+  const response = await authorizedFetch(`${API_BASE_URL}/api/v1/chat/sessions?${queryString}`);
+
   return await response.json();
 }
 
 // 删除会话
 export async function deleteChatSession(instanceId, sessionKey) {
-  const token = await getAccessToken();
   const encodedSessionKey = encodeURIComponent(sessionKey);
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`, {
+  await authorizedFetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`, {
     method: 'DELETE',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
   });
-  
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
 }
 
 // 更新会话标题
 export async function updateChatSessionTitle(instanceId, sessionKey, title) {
-  const token = await getAccessToken();
   const encodedSessionKey = encodeURIComponent(sessionKey);
-  const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`, {
+  await authorizedFetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
     },
     body: JSON.stringify({ title }),
   });
-  
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
 }
 
 // SSE 聊天流
@@ -183,12 +180,11 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
   
   async function connect() {
     if (aborted) return;
-    
-    try {
-      const token = await getAccessToken();
-      const params = new URLSearchParams({ 
-        instance_id: instanceId, 
-        session_key: sessionKey 
+
+    async function openStreamWithToken(token) {
+      const params = new URLSearchParams({
+        instance_id: instanceId,
+        session_key: sessionKey,
       });
       const url = `${API_BASE_URL}/api/v1/chat/stream?${params.toString()}`;
       buffer = '';
@@ -250,6 +246,21 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
 
         xhr.send();
       });
+    }
+
+    try {
+      let token = await getAccessToken();
+
+      try {
+        await openStreamWithToken(token);
+      } catch (error) {
+        if (error?.message === 'HTTP 401') {
+          token = await refreshAccessToken();
+          await openStreamWithToken(token);
+        } else {
+          throw error;
+        }
+      }
 
       if (!aborted) {
         scheduleReconnect();

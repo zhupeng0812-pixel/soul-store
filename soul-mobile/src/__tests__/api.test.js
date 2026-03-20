@@ -403,6 +403,114 @@ describe('Chat API', () => {
     }
   });
 
+  test('createChatStream should refresh token and retry stream connection on 401', async () => {
+    const SecureStore = require('expo-secure-store');
+    const axios = require('axios');
+    const originalXmlHttpRequest = global.XMLHttpRequest;
+    const events = [];
+    const requestHeaders = [];
+    let requestCount = 0;
+
+    SecureStore.getItemAsync.mockImplementation(async (key) => {
+      if (key === 'soul_access_token') return 'expired-token';
+      if (key === 'soul_refresh_token') return 'refresh-token';
+      return null;
+    });
+    axios.post.mockResolvedValue({
+      data: {
+        access_token: 'fresh-token',
+        refresh_token: 'fresh-refresh-token',
+      },
+    });
+
+    class MockXMLHttpRequest {
+      static HEADERS_RECEIVED = 2;
+      static DONE = 4;
+
+      constructor() {
+        this.readyState = 0;
+        this.status = 0;
+        this.responseText = '';
+        this.onreadystatechange = null;
+        this.onprogress = null;
+        this.onerror = null;
+        this.ontimeout = null;
+        this.onabort = null;
+        this.headers = {};
+        this.requestIndex = requestCount++;
+        requestHeaders[this.requestIndex] = this.headers;
+      }
+
+      open() {}
+
+      setRequestHeader(name, value) {
+        this.headers[name] = value;
+      }
+
+      send() {
+        if (this.requestIndex === 0) {
+          setTimeout(() => {
+            this.status = 401;
+            this.readyState = MockXMLHttpRequest.HEADERS_RECEIVED;
+            this.onreadystatechange?.();
+            this.readyState = MockXMLHttpRequest.DONE;
+            this.onreadystatechange?.();
+          }, 0);
+          return;
+        }
+
+        setTimeout(() => {
+          this.status = 200;
+          this.responseText = [
+            'event: connected',
+            'data: {}',
+            '',
+            'event: chat.message',
+            'data: {"id":"assistant-1","content":"hello after refresh"}',
+            '',
+          ].join('\n');
+
+          this.onprogress?.();
+          this.readyState = MockXMLHttpRequest.DONE;
+          this.onreadystatechange?.();
+        }, 0);
+      }
+
+      abort() {
+        this.onabort?.();
+      }
+    }
+
+    global.XMLHttpRequest = MockXMLHttpRequest;
+
+    try {
+      const cleanup = createChatStream('shell-1', 'session-1', {
+        onConnected: () => events.push(['connected']),
+        onMessage: (payload) => events.push(['message', payload]),
+        onError: (message) => events.push(['error', message]),
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      cleanup();
+
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/auth/refresh'),
+        expect.objectContaining({ refresh_token: 'refresh-token' })
+      );
+      expect(requestHeaders[0].Authorization).toBe('Bearer expired-token');
+      expect(requestHeaders[1].Authorization).toBe('Bearer fresh-token');
+      expect(events).toEqual(
+        expect.arrayContaining([
+          ['connected'],
+          ['message', expect.objectContaining({ id: 'assistant-1', content: 'hello after refresh' })],
+        ])
+      );
+      expect(events).not.toEqual(expect.arrayContaining([['error', expect.anything()]]));
+    } finally {
+      global.XMLHttpRequest = originalXmlHttpRequest;
+    }
+  });
+
   test('listChatMessages should return messages', async () => {
     const mockMessages = [
       { id: 'msg-1', role: 'user', content: 'Hello' },
@@ -418,6 +526,50 @@ describe('Chat API', () => {
       session_key: 'session-1',
     });
 
+    expect(result).toEqual(mockMessages);
+  });
+
+  test('listChatMessages should refresh token and retry once on 401', async () => {
+    const SecureStore = require('expo-secure-store');
+    const axios = require('axios');
+    const mockMessages = [
+      { id: 'msg-1', role: 'assistant', content: 'hello after refresh' },
+    ];
+
+    SecureStore.getItemAsync.mockImplementation(async (key) => {
+      if (key === 'soul_access_token') return 'expired-token';
+      if (key === 'soul_refresh_token') return 'refresh-token';
+      return null;
+    });
+    axios.post.mockResolvedValue({
+      data: {
+        access_token: 'fresh-token',
+        refresh_token: 'fresh-refresh-token',
+      },
+    });
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue(mockMessages),
+      });
+
+    const result = await listChatMessages({
+      instance_id: 'shell-1',
+      session_key: 'session-1',
+    });
+
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/auth/refresh'),
+      expect.objectContaining({ refresh_token: 'refresh-token' })
+    );
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer expired-token');
+    expect(global.fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh-token');
     expect(result).toEqual(mockMessages);
   });
 
