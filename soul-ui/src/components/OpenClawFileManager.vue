@@ -111,6 +111,10 @@ function setCache(path: string, content: string) {
   previewCache.set(path, content)
 }
 
+function clearPreviewCache() {
+  previewCache.clear()
+}
+
 // ── JSON 格式化 Web Worker ─────────────────────────────────
 let jsonWorker: Worker | null = null
 const formattingJson = ref(false)
@@ -394,9 +398,13 @@ async function refresh() {
   // 记录当前状态
   const prevExpandedKeys = [...expandedKeys.value]
   const prevSelectedKey = selectedKeys.value[0] ?? null
+  const shouldForceSelectedFileReload = Boolean(
+    prevSelectedKey && selectedNode.value && !selectedNode.value.isDir && largeFileConfirmed.value,
+  )
 
-  // 清空已加载缓存，强制重新拉取
+  // 清空目录和预览缓存，确保显式刷新后内容与容器内文件一致。
   loadedKeys.value = new Set()
+  clearPreviewCache()
 
   try {
     const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
@@ -423,7 +431,7 @@ async function refresh() {
         selectedKeys.value = [prevSelectedKey]
         selectedNode.value = node
         if (!node.isDir) {
-          await loadFileContent(node)
+          await loadFileContent(node, shouldForceSelectedFileReload)
         }
       } else {
         selectedKeys.value = []
@@ -813,10 +821,10 @@ onUnmounted(() => {
   revokeBlobUrl()
   jsonWorker?.terminate()
   jsonWorker = null
-  previewCache.clear()
+  clearPreviewCache()
 })
 watch(() => props.instanceId, () => {
-  previewCache.clear()
+  clearPreviewCache()
   loadRoots()
 })
 
