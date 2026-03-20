@@ -588,6 +588,7 @@ export default function ChatScreen() {
   const runtimeReasoningBuffersRef = useRef(new Map());
   const messagesRef = useRef([]);
   const sessionsRef = useRef([]);
+  const sessionModelFullNamesRef = useRef({});
   const sessionKeyRef = useRef(null);
   const hasInitialScrollRef = useRef(false);
   const messageCountRef = useRef(0);
@@ -599,6 +600,7 @@ export default function ChatScreen() {
   messageCountRef.current = messages.length;
   messagesRef.current = messages;
   sessionsRef.current = sessions;
+  sessionModelFullNamesRef.current = sessionModelFullNames;
   sessionKeyRef.current = sessionKey;
 
   const cleanupStream = useCallback(() => {
@@ -946,8 +948,8 @@ export default function ChatScreen() {
       return null;
     }
 
-    return normalizeChatModelName(sessionModelFullNames[normalizedSessionKey]);
-  }, [sessionModelFullNames]);
+    return normalizeChatModelName(sessionModelFullNamesRef.current[normalizedSessionKey]);
+  }, []);
 
   const loadRemoteInstanceModels = useCallback(async (options = {}) => {
     const { force = false } = options;
