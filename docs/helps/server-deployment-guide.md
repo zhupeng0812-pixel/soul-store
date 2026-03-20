@@ -95,6 +95,10 @@ output/deploy/
 1. `postgres.env`：定义数据库容器、端口、用户名、密码、volume
 2. `soulstore-core.env`：定义 API 绑定地址、JWT 密钥、数据库 URL 等
 3. `soul-ui.env`：定义 UI 绑定地址和 `VITE_API_BASE_URL`
+4. 若需要 `soul-desktop` 的 ONLYOFFICE 在线编辑，`soulstore-core.env` 还必须配置：
+   - `SOULSTORE_ONLYOFFICE_DOCS_BASE_URL`
+   - `SOULSTORE_ONLYOFFICE_DOCS_JWT_SECRET`
+   - `SOULSTORE_SERVER_PUBLIC_BASE_URL`
 
 说明：
 
