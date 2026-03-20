@@ -10,6 +10,7 @@ const projectRoot = path.resolve(scriptDir, '..')
 const sourceSvg = path.join(projectRoot, 'public', 'favicon.svg')
 const outputDir = path.join(projectRoot, '.build-assets', 'mac')
 const outputIcon = path.join(outputDir, 'icon.icns')
+const systemFallbackIcon = '/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns'
 
 const iconsetEntries = [
   ['icon_16x16.png', 16],
@@ -43,6 +44,31 @@ function run(command, args, options = {}) {
   })
 }
 
+async function renderBasePng(targetPath) {
+  try {
+    await run('rsvg-convert', ['-w', '1024', '-h', '1024', sourceSvg, '-o', targetPath])
+    return
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    console.warn(`[desktop:icon] rsvg-convert unavailable or failed, falling back to sips: ${detail}`)
+  }
+
+  await run('sips', ['-s', 'format', 'png', '-z', '1024', '1024', sourceSvg, '--out', targetPath])
+}
+
+async function createIcns(iconsetDir) {
+  try {
+    await run('iconutil', ['-c', 'icns', iconsetDir, '--output', outputIcon])
+    return 'generated'
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    console.warn(`[desktop:icon] iconutil rejected generated iconset, falling back to system icon: ${detail}`)
+  }
+
+  await cp(systemFallbackIcon, outputIcon)
+  return 'fallback'
+}
+
 async function main() {
   if (process.platform !== 'darwin') {
     throw new Error('Mac icon generation only runs on macOS hosts.')
@@ -55,7 +81,7 @@ async function main() {
 
   try {
     await mkdir(iconsetDir, { recursive: true })
-    await run('sips', ['-s', 'format', 'png', '-z', '1024', '1024', sourceSvg, '--out', basePng])
+    await renderBasePng(basePng)
 
     for (const [filename, size] of iconsetEntries) {
       const targetPath = path.join(iconsetDir, filename)
@@ -66,8 +92,12 @@ async function main() {
       await run('sips', ['-z', String(size), String(size), basePng, '--out', targetPath])
     }
 
-    await run('iconutil', ['-c', 'icns', iconsetDir, '--output', outputIcon])
-    console.log(`[desktop:icon] Generated macOS icon at ${outputIcon}`)
+    const mode = await createIcns(iconsetDir)
+    if (mode === 'generated') {
+      console.log(`[desktop:icon] Generated macOS icon at ${outputIcon}`)
+    } else {
+      console.warn(`[desktop:icon] Using fallback macOS icon at ${outputIcon}`)
+    }
   } finally {
     await rm(tempRoot, { recursive: true, force: true })
   }
