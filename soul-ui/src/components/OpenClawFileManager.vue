@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, h, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, h, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import {
   NButton, NInput, NTree, NSpin, NTag, NAlert, NEmpty,
   NPopconfirm, NTooltip, NProgress,
@@ -36,6 +36,10 @@ interface FileTreeOption extends TreeOption {
 const props = defineProps<{ instanceId: string; showToolbar?: boolean }>()
 const showToolbar = computed(() => props.showToolbar !== false)
 const message = useMessage()
+const BlockSuiteMarkdownEditor = defineAsyncComponent({
+  loader: () => import('./BlockSuiteMarkdownEditor.vue'),
+  suspensible: false,
+})
 
 const agentOnline = ref<boolean | null>(null)
 const agentError = ref('')
@@ -70,6 +74,7 @@ const TEXT_EXTS = new Set([
 ])
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'])
 const PDF_EXTS = new Set(['pdf'])
+const MARKDOWN_EXTS = new Set(['md', 'mdx', 'markdown'])
 
 /** 大文本自动加载上限：2 MB；超过此值需用户确认 */
 const TEXT_AUTO_LOAD_LIMIT = 2 * 1024 * 1024
@@ -91,9 +96,23 @@ const loadingFullContent = ref(false)
 const wordWrap = ref(false)
 
 // ── CodeMirror Editor ref ──────────────────────────────────
-const cmEditorRef = ref<InstanceType<typeof CodeMirrorEditor> | null>(null)
+interface TextEditorHandle {
+  getContent: () => string | Promise<string>
+  setContent: (content: string) => void | Promise<void>
+}
+
+const cmEditorRef = ref<TextEditorHandle | null>(null)
+const markdownEditorRef = ref<TextEditorHandle | null>(null)
 /** 每次文本内容加载完成后递增，触发 CM6 组件 remount */
 const contentLoadKey = ref(0)
+
+const isMarkdownFile = computed(() =>
+  MARKDOWN_EXTS.has((String(selectedNode.value?.label ?? '').split('.').pop() ?? '').toLowerCase()),
+)
+
+const usesBlockSuiteEditor = computed(() =>
+  fileViewType.value === 'text' && isMarkdownFile.value && !fileContentTruncated.value,
+)
 
 // ── 预览缓存（同一 instanceId 内复用，切换 instance 时清空） ──
 const CACHE_MAX_ENTRIES = 30
@@ -134,7 +153,7 @@ function getJsonWorker(): Worker {
 }
 
 async function formatJson() {
-  const content = cmEditorRef.value?.getContent() ?? fileContent.value
+  const content = await Promise.resolve(cmEditorRef.value?.getContent() ?? fileContent.value)
   if (!content) return
   formattingJson.value = true
   try {
@@ -164,7 +183,11 @@ async function formatJson() {
 async function copySelectedText() {
   const text = fileContentTruncated.value
     ? fileFullContent.value
-    : (cmEditorRef.value?.getContent() ?? fileContent.value)
+    : await Promise.resolve(
+      usesBlockSuiteEditor.value
+        ? (markdownEditorRef.value?.getContent() ?? fileContent.value)
+        : (cmEditorRef.value?.getContent() ?? fileContent.value),
+    )
   try {
     await window.navigator.clipboard.writeText(text)
     message.success('已复制到剪贴板')
@@ -570,26 +593,32 @@ async function loadFullContent() {
     const full = fileFullContent.value
     fileContent.value = full
     fileContentOriginal.value = full
-    // 通知 CM6 替换文档内容（无需 remount）
-    cmEditorRef.value?.setContent(full)
-    await nextTick()
     fileContentTruncated.value = false
+    contentLoadKey.value++
+    await nextTick()
   } finally {
     loadingFullContent.value = false
   }
 }
 
-function cancelEdit() {
+async function cancelEdit() {
   fileContent.value = fileContentOriginal.value
-  cmEditorRef.value?.setContent(fileContentOriginal.value)
+  if (usesBlockSuiteEditor.value) {
+    await markdownEditorRef.value?.setContent(fileContentOriginal.value)
+  } else {
+    cmEditorRef.value?.setContent(fileContentOriginal.value)
+  }
   editingContent.value = false
 }
 
 async function saveFile() {
   const node = selectedNode.value
   if (!node || node.isDir) return
-  // 优先从 CM6 读取最新编辑内容
-  const contentToSave = cmEditorRef.value?.getContent() ?? fileContent.value
+  const contentToSave = await Promise.resolve(
+    usesBlockSuiteEditor.value
+      ? (markdownEditorRef.value?.getContent() ?? fileContent.value)
+      : (cmEditorRef.value?.getContent() ?? fileContent.value),
+  )
   saving.value = true
   try {
     await putOpenClawFile(props.instanceId, node.path, contentToSave)
@@ -858,6 +887,9 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
       type="file"
       multiple
       class="hidden"
+      style="display: none"
+      tabindex="-1"
+      aria-hidden="true"
       @change="handleUploadChange"
     />
 
@@ -951,7 +983,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                 </span>
 
                 <!-- 自动换行切换 -->
-                <NTooltip trigger="hover">
+                <NTooltip v-if="!usesBlockSuiteEditor" trigger="hover">
                   <template #trigger>
                     <NButton
                       size="small"
@@ -1125,9 +1157,19 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
             <template v-else>
               <!-- min-w-0 overflow-hidden：阻止 CM6 内容撑破外层 flex 容器 -->
               <NSpin :show="loadingContent || loadingFullContent" class="flex-1 min-h-0 min-w-0 overflow-hidden">
+                <BlockSuiteMarkdownEditor
+                  v-if="usesBlockSuiteEditor && (fileContent || !loadingContent)"
+                  :key="String(selectedNode?.path) + '-blocksuite-' + contentLoadKey"
+                  ref="markdownEditorRef"
+                  :content="fileContent"
+                  :filename="String(selectedNode?.label ?? '')"
+                  :readonly="!editingContent"
+                  class="flex-1 min-h-0 min-w-0"
+                  style="height: 100%"
+                />
                 <CodeMirrorEditor
-                  v-if="fileContent || !loadingContent"
-                  :key="String(selectedNode?.path) + '-' + contentLoadKey"
+                  v-else-if="fileContent || !loadingContent"
+                  :key="String(selectedNode?.path) + '-cm-' + contentLoadKey"
                   ref="cmEditorRef"
                   :content="fileContent"
                   :filename="String(selectedNode?.label ?? '')"

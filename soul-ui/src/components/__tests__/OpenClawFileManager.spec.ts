@@ -50,6 +50,29 @@ const CodeMirrorEditorStub = defineComponent({
   },
 })
 
+const BlockSuiteMarkdownEditorStub = defineComponent({
+  name: 'BlockSuiteMarkdownEditor',
+  props: {
+    content: {
+      type: String,
+      default: '',
+    },
+  },
+  setup(props, { expose }) {
+    const currentContent = ref(props.content)
+    watch(() => props.content, (value) => {
+      currentContent.value = value
+    })
+    expose({
+      getContent: async () => currentContent.value,
+      setContent: async (value: string) => {
+        currentContent.value = value
+      },
+    })
+    return () => h('div', { class: 'blocksuite-stub' }, currentContent.value)
+  },
+})
+
 const TestShell = defineComponent({
   components: {
     NMessageProvider,
@@ -102,12 +125,17 @@ describe('OpenClawFileManager', () => {
       global: {
         stubs: {
           CodeMirrorEditor: CodeMirrorEditorStub,
+          BlockSuiteMarkdownEditor: BlockSuiteMarkdownEditorStub,
         },
       },
     })
 
     await flushPromises()
     await flushPromises()
+
+    const uploadInput = wrapper.get('input[type="file"]')
+    expect(uploadInput.attributes('style')).toContain('display: none')
+    expect(uploadInput.attributes('aria-hidden')).toBe('true')
 
     const fileManager = wrapper.findComponent(OpenClawFileManager)
     const onSelect = (fileManager.vm as unknown as {

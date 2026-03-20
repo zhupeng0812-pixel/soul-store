@@ -1716,6 +1716,9 @@ watch(currentSessionKey, (key, prevKey) => {
               type="file"
               multiple
               class="hidden"
+              style="display: none"
+              tabindex="-1"
+              aria-hidden="true"
               @change="handleFileInputChange"
             />
             <NButton

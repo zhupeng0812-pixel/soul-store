@@ -12,6 +12,10 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@blocksuite/blocks": "^0.19.5",
+    "@blocksuite/icons": "2.1.75",
+    "@blocksuite/presets": "^0.19.5",
+    "@blocksuite/store": "^0.19.5",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-html": "^6.4.11",
     "@codemirror/lang-javascript": "^6.2.5",
@@ -29,6 +33,7 @@
     "axios": "^1.13.6",
     "codemirror": "^6.0.2",
     "highlight.js": "^11.11.1",
+    "lit": "^3.3.2",
     "marked": "^17.0.3",
     "marked-highlight": "^2.2.3",
     "naive-ui": "^2.43.2",
