@@ -6,10 +6,6 @@
   word-break: break-word;
 }
 
-.desktop-markdown-block {
-  display: flow-root;
-}
-
 .desktop-markdown-preview > :first-child,
 .desktop-markdown-preview > :first-child > :first-child {
   margin-top: 0;

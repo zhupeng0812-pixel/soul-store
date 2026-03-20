@@ -27,6 +27,7 @@
   "dependencies": {
     "codemirror-editor-vue3": "^2.8.0",
     "highlight.js": "^11.11.1",
+    "markdown-it": "^14.1.1",
     "marked": "^17.0.3",
     "naive-ui": "^2.43.2",
     "vue": "^3.5.25",
@@ -35,6 +36,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.2.1",
     "@types/codemirror": "^5.60.17",
+    "@types/markdown-it": "^14.1.2",
     "@types/node": "^24.11.0",
     "@vitejs/plugin-vue": "^6.0.4",
     "@vue/tsconfig": "^0.8.1",

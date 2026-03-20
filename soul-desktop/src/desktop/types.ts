@@ -763,6 +763,13 @@ export interface DesktopRemoteOfficeSyncSession {
   reused: boolean
 }
 
+export interface DesktopRemoteOfficeEditorConfig {
+  mode: 'online' | 'fallback'
+  docsBaseUrl: string | null
+  config: Record<string, unknown> | null
+  fallbackReason: string | null
+}
+
 export interface DesktopHandoffExportResult {
   outputDir: string
   summaryPath: string
@@ -1015,6 +1022,7 @@ export interface DesktopBridge {
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
     uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
     downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
+    getRemoteOfficeConfig(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeEditorConfig>
     openOfficeDocument(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeSyncSession>
     listRemoteInstanceModels(instanceId: string): Promise<DesktopRemoteInstanceModelBinding[]>
     listChatSessions(instanceId: string): Promise<Array<{

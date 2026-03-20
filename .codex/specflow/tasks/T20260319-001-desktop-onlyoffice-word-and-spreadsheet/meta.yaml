@@ -1,0 +1,10 @@
+id: T20260319-001
+title: Soul Desktop ONLYOFFICE 在线 Word 与表格编辑能力设计与实现
+slug: desktop-onlyoffice-word-and-spreadsheet
+status: in_progress
+project_root: /mnt/d/code/soul-store
+created_at: 2026-03-19 14:54:00
+updated_at: 2026-03-19 15:56:00
+current_step: 2
+next_action: 使用 Windows Desktop 指向腾讯云测试环境，完成真实 doc/docx 在线编辑与回写联调
+archive_reason:

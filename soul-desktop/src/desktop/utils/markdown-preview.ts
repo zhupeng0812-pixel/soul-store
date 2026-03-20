@@ -1,114 +1,97 @@
-import { Marked, type Token, type TokensList } from 'marked'
+import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
-
-const marked = new Marked()
-
-export interface MarkdownPreviewBlock {
-  id: string
-  startLine: number
-  endLine: number
-}
 
 export interface MarkdownPreviewRenderResult {
   html: string
-  blocks: MarkdownPreviewBlock[]
 }
 
-function replaceAllCompat(value: string, search: string, replacement: string) {
-  return value.split(search).join(replacement)
-}
-
-function decodeHtmlEntities(value: string) {
-  if (typeof document === 'undefined') {
-    return replaceAllCompat(
-      replaceAllCompat(
-        replaceAllCompat(
-          replaceAllCompat(replaceAllCompat(value, '&lt;', '<'), '&gt;', '>'),
-          '&amp;',
-          '&',
-        ),
-        '&quot;',
-        '"',
-      ),
-      '&#39;',
-      "'",
-    )
+function normalizeHighlightLang(language: string | undefined) {
+  switch (language?.trim().toLowerCase()) {
+    case 'shell':
+      return 'sh'
+    case 'py3':
+      return 'python'
+    case 'tsx':
+    case 'typescriptreact':
+      return 'jsx'
+    case 'json5':
+    case 'jsonc':
+      return 'json'
+    case 'c#':
+    case 'csharp':
+      return 'cs'
+    default:
+      return language?.trim()
   }
-  const textarea = document.createElement('textarea')
-  textarea.innerHTML = value
-  return textarea.value
 }
 
-function highlightMarkdownCodeBlock(attrs: string, encodedCode: string) {
-  const languageMatch =
-    attrs.match(/language-([a-z0-9_+-]+)/i)
-    || attrs.match(/class="[^"]*language-([a-z0-9_+-]+)/i)
-  const detectedLanguage = languageMatch?.[1]?.toLowerCase() || ''
-  const rawCode = decodeHtmlEntities(encodedCode)
-  const highlighted = detectedLanguage && hljs.getLanguage(detectedLanguage)
-    ? hljs.highlight(rawCode, { language: detectedLanguage }).value
-    : hljs.highlightAuto(rawCode).value
-  const codeClass = detectedLanguage ? `hljs language-${detectedLanguage}` : 'hljs'
-  return `<pre class="desktop-markdown-code-block"><code class="${codeClass}">${highlighted}</code></pre>`
-}
+const pluginSourceMap: MarkdownIt.PluginSimple = (md) => {
+  md.core.ruler.push('source_map_data_attribute', (state) => {
+    for (const token of state.tokens) {
+      if (token.map && token.type !== 'inline') {
+        token.attrSet('data-line', String(token.map[0]))
+        token.attrJoin('class', 'code-line')
+        token.attrJoin('dir', 'auto')
+      }
+    }
+  })
 
-function applyCodeBlockHighlighting(html: string) {
-  return html.replace(
-    /<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g,
-    (_match, attrs, code) => highlightMarkdownCodeBlock(attrs, code),
+  const originalHtmlBlockRenderer = md.renderer.rules.html_block
+  md.renderer.rules.html_block = (tokens, idx, options, env, self) => (
+    `<div ${self.renderAttrs(tokens[idx])}></div>\n`
+    + (originalHtmlBlockRenderer
+      ? originalHtmlBlockRenderer(tokens, idx, options, env, self)
+      : tokens[idx].content)
   )
+
+  const originalFenceRenderer = md.renderer.rules.fence
+  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]
+    if (token.map?.length) {
+      token.attrJoin('class', 'hljs')
+    }
+    return originalFenceRenderer
+      ? originalFenceRenderer(tokens, idx, options, env, self)
+      : self.renderToken(tokens, idx, options)
+  }
 }
 
-function countTokenLines(raw: string) {
-  if (!raw) return 1
-  return raw.split(/\r\n|\r|\n/).length
-}
+const markdown = new MarkdownIt({
+  html: true,
+  linkify: true,
+  typographer: false,
+  highlight: (code, language) => {
+    const normalizedLanguage = normalizeHighlightLang(language)
+    if (normalizedLanguage && hljs.getLanguage(normalizedLanguage)) {
+      try {
+        return hljs.highlight(code, {
+          language: normalizedLanguage,
+          ignoreIllegals: true,
+        }).value
+      } catch {
+        // Fallback to escaped text below.
+      }
+    }
+    return markdown.utils.escapeHtml(code)
+  },
+})
 
-function createSingleTokenList(token: Token, links: TokensList['links']): TokensList {
-  const tokenList = [token] as TokensList
-  tokenList.links = links
-  return tokenList
-}
+markdown.use(pluginSourceMap)
 
-export function renderMarkdownPreviewWithBlocks(content: string): MarkdownPreviewRenderResult {
+export function renderMarkdownPreview(content: string): MarkdownPreviewRenderResult {
   const source = String(content || '')
 
   try {
-    const tokens = marked.lexer(source)
-    const blocks: MarkdownPreviewBlock[] = []
-    const htmlParts: string[] = []
-    let currentLine = 1
-
-    for (const token of tokens) {
-      const raw = typeof token.raw === 'string' ? token.raw : ''
-      const startLine = currentLine
-      const endLine = startLine + Math.max(countTokenLines(raw) - 1, 0)
-      currentLine = endLine + 1
-
-      const rendered = marked.parser(createSingleTokenList(token, tokens.links)) as string
-      if (!rendered.trim()) {
-        continue
-      }
-
-      const blockId = `md-block-${blocks.length}`
-      blocks.push({ id: blockId, startLine, endLine })
-      htmlParts.push(
-        `<div class="desktop-markdown-block" data-block-id="${blockId}" data-source-line-start="${startLine}" data-source-line-end="${endLine}">${rendered}</div>`,
-      )
-    }
-
     return {
-      html: applyCodeBlockHighlighting(htmlParts.join('')),
-      blocks,
+      html: markdown.render(source),
     }
   } catch {
     return {
-      html: String(content || ''),
-      blocks: [],
+      html: source,
     }
   }
 }
 
-export function renderMarkdownPreview(content: string) {
-  return renderMarkdownPreviewWithBlocks(content).html
+export function renderMarkdownPreviewWithBlocks(content: string): MarkdownPreviewRenderResult {
+  return renderMarkdownPreview(content)
 }

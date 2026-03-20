@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     client_release_oss_upload_part_size_mb: int = 16
     client_release_oss_upload_concurrency: int = 4
 
+    # ONLYOFFICE Docs online editor
+    onlyoffice_docs_base_url: str = ""
+    onlyoffice_docs_jwt_secret: str = ""
+    server_public_base_url: str = ""
+
     # OpenClaw diagnostics / OTel 导出
     openclaw_diagnostics_enabled: bool = False
     openclaw_diagnostics_otlp_endpoint: str = ""

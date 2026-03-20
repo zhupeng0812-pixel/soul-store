@@ -5,6 +5,7 @@ import { DEFAULT_CLOUD_SERVER_URL } from '../src/shared/cloud-config.mjs'
 import {
   defaultState,
   getLaunchStateSnapshot,
+  listRemoteWorkspaceIdsToClearOnServerChange,
   markLaunchExitedClean,
   markLaunchStarted,
   mergeState,
@@ -175,4 +176,78 @@ test('mergeState normalizes invalid theme values to safe defaults', () => {
 
   assert.equal(merged.settings.theme, 'system')
   assert.equal(merged.settings.themePreset, 'default')
+})
+
+test('listRemoteWorkspaceIdsToClearOnServerChange removes only remote workspaces from previous server', () => {
+  const merged = mergeState({
+    workspaces: [
+      {
+        workspaceId: 'remote-old-a',
+        name: 'Old A',
+        workspaceType: 'remote_shell',
+        remoteInstanceId: 'instance-a',
+        serverOrigin: 'https://old.example.com/',
+      },
+      {
+        workspaceId: 'remote-old-b',
+        name: 'Old B',
+        workspaceType: 'remote_shell',
+        remoteInstanceId: 'instance-b',
+        serverOrigin: 'https://old.example.com',
+      },
+      {
+        workspaceId: 'remote-new',
+        name: 'New',
+        workspaceType: 'remote_shell',
+        remoteInstanceId: 'instance-c',
+        serverOrigin: 'https://new.example.com',
+      },
+      {
+        workspaceId: 'local-temp',
+        name: 'Local',
+        workspaceType: 'local_temp',
+        localRootPath: '/tmp/local',
+      },
+    ],
+  })
+
+  assert.deepEqual(
+    listRemoteWorkspaceIdsToClearOnServerChange(
+      merged,
+      'https://old.example.com',
+      'https://new.example.com/',
+    ),
+    ['remote-old-a', 'remote-old-b'],
+  )
+})
+
+test('listRemoteWorkspaceIdsToClearOnServerChange ignores equivalent urls and empty previous server', () => {
+  const merged = mergeState({
+    workspaces: [
+      {
+        workspaceId: 'remote-old',
+        name: 'Old',
+        workspaceType: 'remote_shell',
+        remoteInstanceId: 'instance-a',
+        serverOrigin: 'https://same.example.com/',
+      },
+    ],
+  })
+
+  assert.deepEqual(
+    listRemoteWorkspaceIdsToClearOnServerChange(
+      merged,
+      'https://same.example.com/',
+      'https://same.example.com',
+    ),
+    [],
+  )
+  assert.deepEqual(
+    listRemoteWorkspaceIdsToClearOnServerChange(
+      merged,
+      '',
+      'https://other.example.com',
+    ),
+    [],
+  )
 })

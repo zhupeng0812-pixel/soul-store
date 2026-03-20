@@ -15,6 +15,10 @@ function asOptionalNumber(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+function normalizeServerOrigin(value) {
+  return String(value || '').trim().replace(/\/+$/, '')
+}
+
 function normalizeThemeMode(value) {
   return value === 'light' || value === 'dark' || value === 'system' ? value : 'system'
 }
@@ -231,6 +235,22 @@ export function updateWorkspaceViewStateInMemory(state, workspaceId, patch = {})
 
 export function removeWorkspaceViewState(state, workspaceId) {
   state.workspaceStates = state.workspaceStates.filter((item) => item.workspaceId !== workspaceId)
+}
+
+export function listRemoteWorkspaceIdsToClearOnServerChange(state, previousServerUrl, nextServerUrl) {
+  const previous = normalizeServerOrigin(previousServerUrl)
+  const next = normalizeServerOrigin(nextServerUrl)
+  if (!previous || previous === next) {
+    return []
+  }
+  return asArray(state?.workspaces)
+    .filter(
+      (item) =>
+        item?.workspaceType === 'remote_shell' &&
+        normalizeServerOrigin(item.serverOrigin) === previous,
+    )
+    .map((item) => item.workspaceId)
+    .filter(Boolean)
 }
 
 export function getLaunchStateSnapshot(state) {

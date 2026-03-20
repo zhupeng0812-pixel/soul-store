@@ -46,7 +46,7 @@ source_tasks: []
 1. 不重做文本、JSON、CSV 的预览交互。
 2. 不把 Markdown 改成单栏模式。
 3. 不实现逐字符级别的精准映射。
-4. 不引入新的编辑器库或 Markdown 渲染库。
+4. 不更换编辑器库，但允许将 Markdown 渲染切到更适合源码映射的实现。
 
 ## 交互方案
 
@@ -59,40 +59,33 @@ source_tasks: []
 ### 2. 编辑区作为唯一主滚动源
 
 1. 编辑器滚动时，读取当前顶部可视区域所处的源码行号。
-2. 根据源码行号找到预览区对应的 Markdown 块。
-3. 将预览区滚动到对应块附近，并在块内部做细粒度插值。
+2. 预览区不再靠顶层 block 猜范围，而是直接根据渲染后的 `data-line` DOM 锚点定位。
+3. 当源码行落在两个锚点之间时，按两者之间的真实页面距离插值。
 
-### 3. 同步粒度
+### 3. 参考实现
 
-不采用简单的“整体滚动百分比同步”，而采用“块级锚点 + 块内插值”：
+本轮不再自定义“块级估算”协议，而是参考 VS Code 内置 `Markdown Language Features`：
 
-1. 将 Markdown 顶层块作为同步锚点。
-2. 每个块记录 `startLine` 和 `endLine`。
-3. 预览渲染时，为每个块输出 `data-source-line-start`、`data-source-line-end` 和稳定的 `data-block-id`。
-4. 当编辑器滚到某一行时，优先定位包含该行的块，再按该行在块内的相对位置估算预览区偏移。
+1. 使用 `markdown-it` 生成带 `token.map` 的 token 流。
+2. 为非 inline token 注入 `data-line`、`code-line` 和 `dir="auto"`。
+3. 预览同步层直接查询这些 DOM 锚点，而不是维护额外的 block 元数据。
 
 ## 数据与渲染设计
 
 ### 1. Markdown 渲染结果
 
-Markdown 渲染不再只返回 HTML 字符串，而是返回：
+Markdown 渲染结果仍然只返回 `html`，但 HTML 本身会带行号锚点：
 
-1. `html`
-2. `blocks`
-
-其中 `blocks` 至少包含：
-
-1. `id`
-2. `startLine`
-3. `endLine`
-
-渲染器仍然使用现有 `marked + highlight.js`，只是在渲染顶层 token 时额外包一层 block 容器。
+1. 所有可映射源码位置的块级元素带 `data-line`。
+2. 同步使用的公共类名为 `code-line`。
+3. `html_block` 需要额外插入 marker，避免 renderer 丢掉 attrs。
+4. fenced code block 仍走默认 `markdown-it` renderer，只让 `highlight.js` 返回 code 内部 HTML，避免绕过 `data-line`。
 
 ### 2. 行号来源
 
-1. 通过 `marked` 的顶层 token 顺序遍历 Markdown 原文。
-2. 基于 token 的 `raw` 内容累计换行数，得到每个块覆盖的源码行范围。
-3. 空白 token 只推进行号，不输出 block 容器。
+1. 行号直接来自 `markdown-it token.map`。
+2. 行号为 0-based，与编辑器顶部可视行保持同一坐标系。
+3. 不再基于原文 `raw` 内容自己累计换行数。
 
 ### 3. 编辑器同步输入
 
@@ -118,19 +111,17 @@ Markdown 渲染不再只返回 HTML 字符串，而是返回：
 
 ### 2. `markdown-preview.ts`
 
-新增渲染出口：
+渲染器切换到 `markdown-it + highlight.js + source-map plugin`。
 
-1. `renderMarkdownPreviewWithBlocks(content)`
-
-保留原有 `renderMarkdownPreview(content)` 作为兼容入口，供不需要同步元数据的场景继续使用。
+保留 `renderMarkdownPreviewWithBlocks(content)` 兼容出口，但内部不再生成自定义 block 列表。
 
 ### 3. 预览同步逻辑
 
 新增一个共用同步模块，负责：
 
 1. 绑定编辑器实例。
-2. 读取 Markdown block 元数据。
-3. 根据编辑器滚动位置计算预览滚动位置。
+2. 扫描并缓存预览区内的 `code-line[data-line]` DOM 锚点。
+3. 根据编辑器滚动位置计算目标源码行，再映射到预览区真实 DOM 位置。
 4. 接管预览区滚轮，将滚动输入回灌给编辑器。
 5. 在内容变化、窗口 resize、tab 切换后重新对齐。
 
@@ -155,11 +146,11 @@ Markdown 场景下：
 
 步骤如下：
 
-1. 读取编辑器顶部可视行 `topLine`。
-2. 在 block 列表中找到包含 `topLine` 的块。
-3. 计算 `topLine` 在该块内的相对进度。
-4. 获取预览区中该块对应 DOM 节点。
-5. 将预览区滚到 `块顶部 + 相对进度 * 块高度`。
+1. 读取编辑器顶部可视行 `topLine` 和行内进度。
+2. 得到 0-based 浮点源码行号。
+3. 在 `code-line[data-line]` 列表中找到前后两个锚点。
+4. 读取这两个锚点在预览容器中的真实 DOM 位置。
+5. 按源码行在两个锚点之间的比例，插值得到目标滚动位置。
 
 ### 2. 预览区滚轮输入处理
 
@@ -189,14 +180,14 @@ Markdown 场景下：
 
 ## 风险
 
-1. 顶层 block 映射无法做到逐行完全一致，但会明显优于简单百分比同步。
-2. 复杂嵌套列表和超长代码块仍可能存在轻微偏差。
+1. `markdown-it` 默认不等同于原先 `marked` 的所有扩展行为，需要确认现有常见 Markdown 语法没有明显回退。
+2. 复杂 HTML block、极长代码块和图片加载后的重排仍需人工 smoke。
 3. 预览区拦截滚轮后，需要确保不会影响链接点击和文本选择。
 
 ## 实施顺序
 
 1. 先补文档并接入 Desktop docs hub。
-2. 扩展 Markdown 渲染器，输出 block 元数据。
+2. 扩展 Markdown 渲染器，输出 `data-line/code-line` 锚点。
 3. 扩展 `DesktopCodeEditor`，提供 `ready/scroll` 事件。
 4. 实现共用的 Markdown 单滚动条同步模块。
 5. 接入本地与远程预览面板。
@@ -207,5 +198,5 @@ Markdown 场景下：
 1. Markdown 双栏场景中，只有编辑区显示纵向滚动条。
 2. 预览区不显示滚动条，但会随编辑区滚动更新。
 3. 在预览区滚轮滚动时，整体仍然跟随编辑区滚动，不会出现独立滚动失同步。
-4. 标题、列表、代码块较多的 Markdown 文件中，编辑区与预览区的对应关系明显优于简单百分比同步。
+4. 标题、列表、代码块较多的 Markdown 文件中，编辑区与预览区的对应关系接近 VS Code `Markdown Language Features` 的滚动联动。
 5. 本地文件预览和远程文件预览行为一致。

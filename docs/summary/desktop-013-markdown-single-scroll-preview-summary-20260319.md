@@ -25,20 +25,20 @@ source_tasks: []
 1. 文件模块中的 Markdown 双栏预览改成“编辑区为唯一主滚动源”的交互。
 2. 预览区继续维护内部滚动位置，但不再显示自己的滚动条。
 3. 预览区滚轮输入会转发给编辑器，再由编辑器统一驱动预览同步。
-4. 同步方式从简单独立滚动，改成“Markdown 块级锚点 + 块内插值”。
+4. 同步方式改成参考 VS Code `Markdown Language Features` 的 `data-line/code-line` DOM 锚点插值。
 5. 本地文件预览和远程文件预览共用同一套同步逻辑。
 
 ## 实现边界
 
 1. 本轮只覆盖 Markdown 双栏场景。
 2. 文本、JSON、CSV 等其他纯文本预览不改变滚动行为。
-3. 不追求逐字符级别精准映射，而是按顶层 Markdown block 做稳定同步。
+3. 不追求逐字符级别精准映射，而是按 `markdown-it token.map` 对应的块级 DOM 锚点做稳定同步。
 
 ## 代码落点
 
 1. `DesktopCodeEditor.vue` 透传 CodeMirror `ready / scroll` 事件。
-2. `markdown-preview.ts` 增加带 block 元数据的渲染结果。
-3. `markdown-preview-sync.ts` 统一处理编辑器滚动、预览定位、滚轮转发与 resize 后重对齐。
+2. `markdown-preview.ts` 切到 `markdown-it + highlight.js + source-map plugin`，直接输出带 `data-line` 的 HTML。
+3. `markdown-preview-sync.ts` 统一处理 `code-line[data-line]` 锚点扫描、编辑器滚动、预览定位、滚轮转发与 resize 后重对齐。
 4. `DesktopPreviewPane.vue` 和 `DesktopRemotePreviewPane.vue` 都接入该同步能力。
 
 ## 用户体验变化
@@ -54,5 +54,5 @@ source_tasks: []
 
 ## 当前遗留
 
-1. 顶层 block 同步已经比百分比同步更稳，但复杂嵌套列表、超长代码块仍可能存在轻微偏差。
-2. 本轮只做了代码与类型校验，尚未补一轮针对超长 Markdown 文档的人工视觉 smoke。
+1. 仍需对复杂 HTML block、图片加载后的重排和超长 Markdown 文档补一轮人工视觉 smoke。
+2. 本轮先对齐到 VS Code `Markdown Language Features` 的主方案，不再沿用旧的顶层 block 估算实现。

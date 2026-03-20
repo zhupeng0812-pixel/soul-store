@@ -19,6 +19,7 @@
 | `desktop-008` | 多工作区快捷切换 MVP | `design-only` | [Design](../plans/desktop/desktop-008-workspace-switcher-keyboard-navigation-design-v1.md) |
 | `desktop-012` | 远程工作区顶部导航与会话树重构 | `in-progress` | [Plan](../plans/desktop/desktop-012-remote-workspace-top-nav-and-session-tree-plan-v1.md) / [Summary](../summary/desktop-012-remote-workspace-chat-stop-mvp-summary-20260319.md) |
 | `desktop-013` | Markdown 单滚动条预览与块级同步 | `delivered` | [Plan](../plans/desktop/desktop-013-markdown-single-scroll-preview-plan-v1.md) / [Summary](../summary/desktop-013-markdown-single-scroll-preview-summary-20260319.md) |
+| `desktop-014` | ONLYOFFICE 在线 Word 与表格编辑 | `in-progress` | [Design](../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md) |
 
 这一阶段聚焦高频操作、快捷键、工作区切换、远程会话导航和工作台密度提升。
 

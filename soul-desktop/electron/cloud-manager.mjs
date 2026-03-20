@@ -2137,6 +2137,27 @@ export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
   }
 }
 
+export async function getRemoteOfficeConfig(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/office/config/${encodePath(relativePath)}`,
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  return {
+    mode: detail?.mode === 'online' ? 'online' : 'fallback',
+    docsBaseUrl: typeof detail?.docsBaseUrl === 'string' && detail.docsBaseUrl.trim()
+      ? detail.docsBaseUrl.trim()
+      : null,
+    config: detail?.config && typeof detail.config === 'object' ? detail.config : null,
+    fallbackReason: typeof detail?.fallbackReason === 'string' && detail.fallbackReason.trim()
+      ? detail.fallbackReason.trim()
+      : null,
+  }
+}
+
 export async function listRemoteInstanceModels(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const data = await fetchJson(
@@ -2693,6 +2714,27 @@ export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
   return {
     ok: true,
     savedTo: outputPath,
+  }
+}
+
+export async function getRemoteOfficeConfig(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/office/config/${encodePath(relativePath)}`,
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  return {
+    mode: detail?.mode === 'online' ? 'online' : 'fallback',
+    docsBaseUrl: typeof detail?.docsBaseUrl === 'string' && detail.docsBaseUrl.trim()
+      ? detail.docsBaseUrl.trim()
+      : null,
+    config: detail?.config && typeof detail.config === 'object' ? detail.config : null,
+    fallbackReason: typeof detail?.fallbackReason === 'string' && detail.fallbackReason.trim()
+      ? detail.fallbackReason.trim()
+      : null,
   }
 }
 

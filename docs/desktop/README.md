@@ -44,6 +44,7 @@
   - [desktop-011](../requirements/desktop/desktop-011-openclaw-cron-panel-requirement.md)
   - [desktop-012](../plans/desktop/desktop-012-remote-workspace-top-nav-and-session-tree-plan-v1.md)
   - [desktop-013](../plans/desktop/desktop-013-markdown-single-scroll-preview-plan-v1.md)
+  - [desktop-014](../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md)
 
 ## Backlog / 待 Formalize
 

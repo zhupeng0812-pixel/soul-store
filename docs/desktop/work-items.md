@@ -15,6 +15,7 @@
 | `desktop-011` | OpenClaw Cron 面板 | `openclaw-instance-operations` | `operations` | `delivered` | [Requirement](../requirements/desktop/desktop-011-openclaw-cron-panel-requirement.md)<br>[Plan](../plans/desktop/desktop-011-openclaw-cron-panel-plan-v1.md)<br>[Acceptance](../tests/desktop/desktop-011-openclaw-cron-panel-acceptance-log-20260314.md)<br>[Summary](../summary/desktop-011-openclaw-cron-panel-summary-20260314.md) | [T20260314-001](../../.codex/specflow/tasks/T20260314-001-openclaw-cron/spec.md) |
 | `desktop-012` | 远程工作区顶部导航与会话树重构 | `workbench-and-workspace` | `efficiency` | `in-progress` | [Plan](../plans/desktop/desktop-012-remote-workspace-top-nav-and-session-tree-plan-v1.md)<br>[Summary](../summary/desktop-012-remote-workspace-chat-stop-mvp-summary-20260319.md) | - |
 | `desktop-013` | Markdown 单滚动条预览与块级同步 | `workbench-and-workspace` | `efficiency` | `delivered` | [Plan](../plans/desktop/desktop-013-markdown-single-scroll-preview-plan-v1.md)<br>[Summary](../summary/desktop-013-markdown-single-scroll-preview-summary-20260319.md) | - |
+| `desktop-014` | ONLYOFFICE 在线 Word 与表格编辑 | `workbench-and-workspace` | `efficiency` | `in-progress` | [Design](../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md) | [T20260319-001](../../.codex/specflow/tasks/T20260319-001-desktop-onlyoffice-word-and-spreadsheet/spec.md) |
 
 ## 备注
 

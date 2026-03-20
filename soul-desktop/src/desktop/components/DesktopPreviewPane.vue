@@ -54,7 +54,6 @@ const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
 const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
   html: '',
-  blocks: [],
 }
 
 const activeTab = computed<DesktopEditorTab | null>(
@@ -83,7 +82,7 @@ const markdownPreview = computed(() => {
 
 const markdownPreviewSync = useMarkdownPreviewSync({
   enabled: isMarkdownPreview,
-  previewBlocks: computed(() => markdownPreview.value.blocks),
+  previewHtml: computed(() => markdownPreview.value.html),
   previewContainer: previewSurfaceRef,
 })
 
@@ -273,6 +272,13 @@ watch(
     loadFile(relativePath).catch(() => {})
   },
 )
+
+defineExpose({
+  refresh: async () => {
+    if (!activeTab.value) return
+    await loadFile(activeTab.value.filePath)
+  },
+})
 </script>
 
 <template>
@@ -338,6 +344,7 @@ watch(
               :model-value="activeTab?.draft || ''"
               :file-path="activeTab?.filePath || ''"
               :kind="current?.kind || 'text'"
+              @save="saveFile"
               @ready="markdownPreviewSync.handleEditorReady"
               @scroll="markdownPreviewSync.handleEditorScroll"
               @update:model-value="handleDraftChange"
@@ -350,6 +357,7 @@ watch(
                 :model-value="activeTab?.draft || ''"
                 :file-path="activeTab?.filePath || ''"
                 :kind="current?.kind || 'text'"
+                @save="saveFile"
                 @ready="markdownPreviewSync.handleEditorReady"
                 @scroll="markdownPreviewSync.handleEditorScroll"
                 @update:model-value="handleDraftChange"
