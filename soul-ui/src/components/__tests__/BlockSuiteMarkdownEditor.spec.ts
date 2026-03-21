@@ -4,12 +4,16 @@ import BlockSuiteMarkdownEditor from '../BlockSuiteMarkdownEditor.vue'
 
 const mocked = vi.hoisted(() => {
   const rootAddedOn = vi.fn()
+  const blockUpdatedOn = vi.fn(() => ({ dispose: vi.fn() }))
   const mockDoc = {
     id: 'doc-1',
     root: { id: 'root-1' },
     slots: {
       rootAdded: {
         on: rootAddedOn,
+      },
+      blockUpdated: {
+        on: blockUpdatedOn,
       },
     },
     load: vi.fn(),
@@ -53,6 +57,7 @@ const mocked = vi.hoisted(() => {
 
   return {
     rootAddedOn,
+    blockUpdatedOn,
     mockDoc,
     collectionGetDoc,
     collectionDispose,
@@ -161,6 +166,7 @@ describe('BlockSuiteMarkdownEditor', () => {
     expect(mocked.blockEffects).toHaveBeenCalledTimes(1)
     expect(mocked.connectedDocs).toEqual(['doc-1'])
     expect(mocked.rootAddedOn).toHaveBeenCalledTimes(1)
+    expect(mocked.blockUpdatedOn).toHaveBeenCalledTimes(1)
 
     appendSpy.mockRestore()
   })

@@ -13,6 +13,9 @@ const props = defineProps<{
   filename: string
   readonly?: boolean
 }>()
+const emit = defineEmits<{
+  change: [content: string]
+}>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
 const initError = ref('')
@@ -20,6 +23,9 @@ const initError = ref('')
 let collection: DocCollection | null = null
 let docId: string | null = null
 let editor: AffineEditorContainer | null = null
+let blockUpdatedDisposable: { dispose: () => void } | null = null
+let changeEmitTimer: number | null = null
+let suspendChangeEvents = false
 
 function runRegistrationSafely(register: () => void) {
   const registry = window.customElements
@@ -53,6 +59,33 @@ function ensureBlockSuiteElementsRegistered() {
   if (!window.customElements.get('affine-editor-container')) {
     runRegistrationSafely(registerPresetEffects)
   }
+}
+
+function clearDocChangeSubscription() {
+  blockUpdatedDisposable?.dispose()
+  blockUpdatedDisposable = null
+  if (changeEmitTimer !== null) {
+    window.clearTimeout(changeEmitTimer)
+    changeEmitTimer = null
+  }
+}
+
+function scheduleChangeEmit() {
+  if (suspendChangeEvents) return
+  if (changeEmitTimer !== null) {
+    window.clearTimeout(changeEmitTimer)
+  }
+  changeEmitTimer = window.setTimeout(async () => {
+    changeEmitTimer = null
+    emit('change', await getContent())
+  }, 120)
+}
+
+function bindDocChange(nextDoc: Doc) {
+  clearDocChangeSubscription()
+  blockUpdatedDisposable = nextDoc.slots.blockUpdated.on(() => {
+    scheduleChangeEmit()
+  })
 }
 
 function getDocTitle(filename: string): string {
@@ -102,26 +135,34 @@ async function buildDoc(markdown: string, filename: string, readonly: boolean) {
 }
 
 async function replaceDoc(markdown: string) {
+  suspendChangeEvents = true
   const nextReadonly = props.readonly ?? true
-  const nextState = await buildDoc(markdown, props.filename, nextReadonly)
-  const previousCollection = collection
+  try {
+    const nextState = await buildDoc(markdown, props.filename, nextReadonly)
+    const previousCollection = collection
 
-  collection = nextState.collection
-  docId = nextState.doc.id
+    collection = nextState.collection
+    docId = nextState.doc.id
 
-  if (editor) {
-    editor.doc = nextState.doc
-    editor.mode = 'page'
-    editor.pageSpecs = PageEditorBlockSpecs
+    bindDocChange(nextState.doc)
+
+    if (editor) {
+      editor.doc = nextState.doc
+      editor.mode = 'page'
+      editor.pageSpecs = PageEditorBlockSpecs
+    }
+
+    previousCollection?.dispose()
+  } finally {
+    suspendChangeEvents = false
   }
-
-  previousCollection?.dispose()
 }
 
 function syncReadonly(readonly: boolean) {
   if (!collection || !docId || !editor) return
   const nextDoc = collection.getDoc(docId, { readonly })
   if (nextDoc) {
+    bindDocChange(nextDoc)
     editor.doc = nextDoc
   }
 }
@@ -179,6 +220,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  clearDocChangeSubscription()
   editor?.remove()
   editor = null
   collection?.dispose()

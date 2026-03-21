@@ -55,6 +55,7 @@ const fileContentOriginal = ref('')
 const loadingContent = ref(false)
 const saving = ref(false)
 const editingContent = ref(false)
+const hasUnsavedChanges = ref(false)
 
 // ── 文件预览增强 ────────────────────────────────────────────
 type FileViewType = 'text' | 'image' | 'pdf' | 'binary'
@@ -113,6 +114,23 @@ const isMarkdownFile = computed(() =>
 const usesBlockSuiteEditor = computed(() =>
   fileViewType.value === 'text' && isMarkdownFile.value && !fileContentTruncated.value,
 )
+
+function isMarkdownFilename(filename: string): boolean {
+  return MARKDOWN_EXTS.has((filename.split('.').pop() ?? '').toLowerCase())
+}
+
+function syncEditingModeForFile(filename: string, truncated: boolean) {
+  editingContent.value = isMarkdownFilename(filename) && !truncated
+}
+
+function resetDirtyState() {
+  hasUnsavedChanges.value = false
+}
+
+function handleEditorChange(content: string) {
+  fileContent.value = content
+  hasUnsavedChanges.value = content !== fileContentOriginal.value
+}
 
 // ── 预览缓存（同一 instanceId 内复用，切换 instance 时清空） ──
 const CACHE_MAX_ENTRIES = 30
@@ -485,6 +503,7 @@ function onSelect(keys: (string | number)[]) {
   selectedKeys.value = keys as string[]
   if (keys.length === 0) {
     selectedNode.value = null
+    resetDirtyState()
     return
   }
   const node = findNode(treeData.value, String(keys[0]))
@@ -497,6 +516,7 @@ function onSelect(keys: (string | number)[]) {
     fileFullContent.value = ''
     fileContentTruncated.value = false
     editingContent.value = false
+    resetDirtyState()
     largeFileConfirmed.value = false
     return
   }
@@ -510,6 +530,7 @@ async function loadFileContent(node: FileTreeOption, force = false) {
   fileFullContent.value = ''
   fileContentTruncated.value = false
   editingContent.value = false
+  resetDirtyState()
   downloadProgress.value = 0
 
   const vtype = detectViewType(String(node.label ?? ''))
@@ -541,6 +562,8 @@ async function loadFileContent(node: FileTreeOption, force = false) {
         fileContent.value = cached
         fileContentTruncated.value = false
       }
+      syncEditingModeForFile(String(node.label ?? ''), fileContentTruncated.value)
+      resetDirtyState()
       contentLoadKey.value++
       return
     }
@@ -571,6 +594,8 @@ async function loadFileContent(node: FileTreeOption, force = false) {
         fileContent.value = content
         fileContentTruncated.value = false
       }
+      syncEditingModeForFile(String(node.label ?? ''), fileContentTruncated.value)
+      resetDirtyState()
 
       // 递增 key → CM6 以新内容重新挂载
       contentLoadKey.value++
@@ -594,6 +619,8 @@ async function loadFullContent() {
     fileContent.value = full
     fileContentOriginal.value = full
     fileContentTruncated.value = false
+    syncEditingModeForFile(String(selectedNode.value?.label ?? ''), false)
+    resetDirtyState()
     contentLoadKey.value++
     await nextTick()
   } finally {
@@ -608,7 +635,8 @@ async function cancelEdit() {
   } else {
     cmEditorRef.value?.setContent(fileContentOriginal.value)
   }
-  editingContent.value = false
+  resetDirtyState()
+  editingContent.value = usesBlockSuiteEditor.value
 }
 
 async function saveFile() {
@@ -627,7 +655,8 @@ async function saveFile() {
     fileFullContent.value = contentToSave
     // 更新缓存
     setCache(node.path, contentToSave)
-    editingContent.value = false
+    resetDirtyState()
+    editingContent.value = usesBlockSuiteEditor.value
     message.success('保存成功')
   } catch {
     message.error('保存失败')
@@ -1026,9 +1055,23 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                 下载
               </NTooltip>
 
-              <!-- 编辑按钮：仅文本文件、内容已加载且未截断时显示 -->
-              <template v-if="fileViewType === 'text' && fileContent && !fileContentTruncated">
-                <template v-if="!editingContent">
+              <!-- 编辑 / 保存按钮：markdown 默认编辑，源码模式手动切换 -->
+              <template v-if="fileViewType === 'text' && !loadingContent && !fileContentTruncated">
+                <template v-if="usesBlockSuiteEditor">
+                  <NTooltip trigger="hover">
+                    <template #trigger>
+                      <NButton
+                        size="small"
+                        type="primary"
+                        :disabled="!hasUnsavedChanges || saving"
+                        :loading="saving"
+                        @click="saveFile"
+                      >✓</NButton>
+                    </template>
+                    保存
+                  </NTooltip>
+                </template>
+                <template v-else-if="!editingContent">
                   <NTooltip trigger="hover">
                     <template #trigger>
                       <NButton size="small" @click="editingContent = true">✎</NButton>
@@ -1039,7 +1082,13 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                 <template v-else>
                   <NTooltip trigger="hover">
                     <template #trigger>
-                      <NButton size="small" type="primary" :loading="saving" @click="saveFile">✓</NButton>
+                      <NButton
+                        size="small"
+                        type="primary"
+                        :disabled="!hasUnsavedChanges || saving"
+                        :loading="saving"
+                        @click="saveFile"
+                      >✓</NButton>
                     </template>
                     保存
                   </NTooltip>
@@ -1164,6 +1213,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                   :content="fileContent"
                   :filename="String(selectedNode?.label ?? '')"
                   :readonly="!editingContent"
+                  @change="handleEditorChange"
                   class="flex-1 min-h-0 min-w-0"
                   style="height: 100%"
                 />
@@ -1175,6 +1225,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                   :filename="String(selectedNode?.label ?? '')"
                   :readonly="!editingContent"
                   :word-wrap="wordWrap"
+                  @change="handleEditorChange"
                   class="flex-1 min-h-0 min-w-0"
                   style="height: 100%"
                 />

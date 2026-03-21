@@ -29,13 +29,14 @@ vi.mock('../../api/openclaw', () => ({
 
 const CodeMirrorEditorStub = defineComponent({
   name: 'CodeMirrorEditor',
+  emits: ['change'],
   props: {
     content: {
       type: String,
       default: '',
     },
   },
-  setup(props, { expose }) {
+  setup(props, { expose, emit }) {
     const currentContent = ref(props.content)
     watch(() => props.content, (value) => {
       currentContent.value = value
@@ -44,6 +45,7 @@ const CodeMirrorEditorStub = defineComponent({
       getContent: () => currentContent.value,
       setContent: (value: string) => {
         currentContent.value = value
+        emit('change', value)
       },
     })
     return () => h('div', { class: 'cm-stub' }, currentContent.value)
@@ -52,13 +54,14 @@ const CodeMirrorEditorStub = defineComponent({
 
 const BlockSuiteMarkdownEditorStub = defineComponent({
   name: 'BlockSuiteMarkdownEditor',
+  emits: ['change'],
   props: {
     content: {
       type: String,
       default: '',
     },
   },
-  setup(props, { expose }) {
+  setup(props, { expose, emit }) {
     const currentContent = ref(props.content)
     watch(() => props.content, (value) => {
       currentContent.value = value
@@ -67,6 +70,7 @@ const BlockSuiteMarkdownEditorStub = defineComponent({
       getContent: async () => currentContent.value,
       setContent: async (value: string) => {
         currentContent.value = value
+        emit('change', value)
       },
     })
     return () => h('div', { class: 'blocksuite-stub' }, currentContent.value)
@@ -120,7 +124,7 @@ describe('OpenClawFileManager', () => {
       .mockResolvedValueOnce('new content')
   })
 
-  it('refresh invalidates cached preview content and reloads the selected file', async () => {
+  it('opens markdown files in edit mode and enables save only after changes', async () => {
     const wrapper = mount(TestShell, {
       global: {
         stubs: {
@@ -150,11 +154,37 @@ describe('OpenClawFileManager', () => {
     expect(mocks.getOpenClawFile).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('old content')
 
+    const setupState = (fileManager.vm as unknown as {
+      $: {
+        setupState?: {
+          editingContent?: boolean
+          hasUnsavedChanges?: boolean
+        }
+      }
+    }).$?.setupState
+
+    const findSaveButton = () => wrapper.findAll('button').find((btn) => btn.text() === '✓')
+    const markdownEditor = wrapper.findComponent(BlockSuiteMarkdownEditorStub)
+
+    expect(markdownEditor.exists()).toBe(true)
+    expect(setupState?.editingContent).toBe(true)
+    expect(setupState?.hasUnsavedChanges).toBe(false)
+    expect(findSaveButton()?.attributes('disabled')).toBeDefined()
+
+    markdownEditor.vm.$emit('change', 'updated content')
+    await flushPromises()
+
+    expect(setupState?.hasUnsavedChanges).toBe(true)
+    expect(findSaveButton()?.attributes('disabled')).toBeUndefined()
+
     await (fileManager.vm as unknown as { refresh: () => Promise<void> }).refresh()
     await flushPromises()
     await flushPromises()
 
     expect(mocks.getOpenClawFile).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('new content')
+    expect(setupState?.editingContent).toBe(true)
+    expect(setupState?.hasUnsavedChanges).toBe(false)
+    expect(findSaveButton()?.attributes('disabled')).toBeDefined()
   })
 })
