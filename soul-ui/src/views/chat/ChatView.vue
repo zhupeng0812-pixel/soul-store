@@ -2264,12 +2264,12 @@ watch(currentSessionKey, (key, prevKey) => {
   width: 2px;
   height: 100%;
   transform: translateX(-50%);
-  background: #d1d5db;
+  background: transparent;
 }
 
 .chat-split-resizer:hover::before,
 .chat-split-resizer--active::before {
-  background: #60a5fa;
+  background: transparent;
 }
 
 .chat-split-resizer:focus-visible {
@@ -2277,7 +2277,7 @@ watch(currentSessionKey, (key, prevKey) => {
 }
 
 .chat-split-resizer:focus-visible::before {
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+  box-shadow: none;
 }
 
 .runtime-floating-panel {
