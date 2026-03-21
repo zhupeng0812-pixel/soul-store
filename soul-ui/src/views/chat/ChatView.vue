@@ -46,6 +46,7 @@ import { isAdmin } from '../../utils/permission'
 import { buildSessionListItems, formatMessageForCopy, formatMessageForQuote } from './chatViewHelpers'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
+import FileTreeToggleIcon from '../../components/FileTreeToggleIcon.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 
 const route = useRoute()
@@ -124,14 +125,36 @@ const showFileManagerDrawer = ref(false)
 
 // 分栏布局
 const splitLayout = ref(false)
-type FileManagerRef = { agentOnline: boolean | null; loadingFiles: boolean; loadRoots: () => void; refresh: () => void; startCreateDir: () => void; triggerUpload: () => void }
+const inlineFileTreeCollapsed = ref(false)
+const drawerFileTreeCollapsed = ref(false)
+type FileManagerRef = {
+  agentOnline: boolean | null
+  loadingFiles: boolean
+  loadRoots: () => void
+  refresh: () => void
+  startCreateDir: () => void
+  triggerUpload: () => void
+  toggleFileTree: () => void
+}
 const fileManagerRef = ref<FileManagerRef | null>(null)
 const inlineFileManagerRef = ref<FileManagerRef | null>(null)
+const inlineFileTreeToggleLabel = computed(() => inlineFileTreeCollapsed.value ? '展开文件树' : '收起文件树')
+const drawerFileTreeToggleLabel = computed(() => drawerFileTreeCollapsed.value ? '展开文件树' : '收起文件树')
 function toggleSplitLayout() {
   splitLayout.value = !splitLayout.value
   if (splitLayout.value) {
     showFileManagerDrawer.value = false
   }
+}
+
+function toggleInlineFileTree() {
+  inlineFileManagerRef.value?.toggleFileTree()
+  inlineFileTreeCollapsed.value = !inlineFileTreeCollapsed.value
+}
+
+function toggleDrawerFileTree() {
+  fileManagerRef.value?.toggleFileTree()
+  drawerFileTreeCollapsed.value = !drawerFileTreeCollapsed.value
 }
 
 // C14: 会话标题编辑
@@ -1771,6 +1794,15 @@ watch(currentSessionKey, (key, prevKey) => {
             </template>
             <NTooltip trigger="hover">
               <template #trigger>
+                <NButton size="small" @click="toggleInlineFileTree">
+                  <FileTreeToggleIcon :collapsed="inlineFileTreeCollapsed" />
+                  <span class="sr-only">{{ inlineFileTreeToggleLabel }}</span>
+                </NButton>
+              </template>
+              {{ inlineFileTreeToggleLabel }}
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
                 <NButton size="small" :loading="inlineFileManagerRef?.loadingFiles" @click="inlineFileManagerRef?.refresh()">↺</NButton>
               </template>
               刷新
@@ -1892,6 +1924,15 @@ watch(currentSessionKey, (key, prevKey) => {
             </template>
             <NTooltip trigger="hover">
               <template #trigger>
+                <NButton size="small" @click="toggleDrawerFileTree">
+                  <FileTreeToggleIcon :collapsed="drawerFileTreeCollapsed" />
+                  <span class="sr-only">{{ drawerFileTreeToggleLabel }}</span>
+                </NButton>
+              </template>
+              {{ drawerFileTreeToggleLabel }}
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
                 <NButton size="small" :loading="fileManagerRef?.loadingFiles" @click="fileManagerRef?.refresh()">↺</NButton>
               </template>
               刷新
@@ -1970,6 +2011,18 @@ watch(currentSessionKey, (key, prevKey) => {
 .prose-user :deep(.code-copy-btn:hover) {
   background: rgba(255, 255, 255, 0.25);
   color: #fff;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* C5: 代码块复制按钮 */

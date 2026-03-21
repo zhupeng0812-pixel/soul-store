@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   updateChatSessionTitle: vi.fn(),
   uploadOpenClawFile: vi.fn(),
   getOpenClawInstance: vi.fn(),
+  toggleFileTree: vi.fn(),
 }))
 
 vi.mock('../../../api/chat', () => ({
@@ -53,6 +54,22 @@ const ScrollbarStub = defineComponent({
   setup(_props, { slots, expose }) {
     expose({ scrollTo: vi.fn() })
     return () => slots.default?.()
+  },
+})
+
+const OpenClawFileManagerStub = defineComponent({
+  name: 'OpenClawFileManager',
+  setup(_props, { expose }) {
+    expose({
+      agentOnline: true,
+      loadingFiles: false,
+      loadRoots: vi.fn(),
+      refresh: vi.fn(),
+      startCreateDir: vi.fn(),
+      triggerUpload: vi.fn(),
+      toggleFileTree: mocks.toggleFileTree,
+    })
+    return () => null
   },
 })
 
@@ -140,7 +157,7 @@ async function mountChatView() {
       plugins: [pinia, router],
       stubs: {
         BreadcrumbNav: { template: '<div />' },
-        OpenClawFileManager: { template: '<div />' },
+        OpenClawFileManager: OpenClawFileManagerStub,
         ChatFileCard: { template: '<div />' },
         NScrollbar: ScrollbarStub,
         NDrawer: SlotStub,
@@ -175,6 +192,7 @@ describe('ChatView', () => {
     mocks.updateChatSessionTitle.mockReset()
     mocks.uploadOpenClawFile.mockReset()
     mocks.getOpenClawInstance.mockReset()
+    mocks.toggleFileTree.mockReset()
 
     vi.stubGlobal('ResizeObserver', class {
       observe() {}
@@ -331,6 +349,32 @@ describe('ChatView', () => {
 
     expect(clipboardWriteText).toHaveBeenCalledTimes(1)
     expect(clipboardWriteText.mock.calls[0]?.[0]).toContain('聊天分享：Instance One')
+  })
+
+  it('shows a file tree toggle button in split file manager mode when the embedded toolbar is hidden', async () => {
+    const wrapper = await mountChatView()
+
+    const chatView = wrapper.findComponent(ChatView)
+    const toggleSplitLayout = (chatView.vm as unknown as {
+      $: {
+        setupState?: {
+          toggleSplitLayout?: () => void
+        }
+      }
+    }).$?.setupState?.toggleSplitLayout
+
+    expect(typeof toggleSplitLayout).toBe('function')
+    toggleSplitLayout?.()
+    await flushPromises()
+
+    const treeToggleButton = wrapper.findAll('button').find((button) => button.text().includes('收起文件树'))
+    expect(treeToggleButton).toBeTruthy()
+
+    await treeToggleButton!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.toggleFileTree).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('button').some((button) => button.text().includes('展开文件树'))).toBe(true)
   })
 
   it('sends runtime observability controls and renders runtime events', async () => {

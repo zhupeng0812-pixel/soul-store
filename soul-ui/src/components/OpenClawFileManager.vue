@@ -6,6 +6,7 @@ import {
   useMessage, type TreeOption,
 } from 'naive-ui'
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
+import FileTreeToggleIcon from './FileTreeToggleIcon.vue'
 import {
   listOpenClawFiles,
   getOpenClawFile,
@@ -47,6 +48,12 @@ const treeData = ref<FileTreeOption[]>([])
 const loadingFiles = ref(false)
 const expandedKeys = ref<string[]>([])
 const selectedKeys = ref<string[]>([])
+const fileTreeCollapsed = ref(false)
+const fileTreeWidth = ref(220)
+const lastExpandedFileTreeWidth = ref(220)
+const resizingFileTree = ref(false)
+const fileTreeResizeStartX = ref(0)
+const fileTreeResizeStartWidth = ref(220)
 
 /** 当前选中的节点（文件或文件夹） */
 const selectedNode = ref<FileTreeOption | null>(null)
@@ -114,6 +121,65 @@ const isMarkdownFile = computed(() =>
 const usesBlockSuiteEditor = computed(() =>
   fileViewType.value === 'text' && isMarkdownFile.value && !fileContentTruncated.value,
 )
+
+const fileTreeToggleLabel = computed(() =>
+  fileTreeCollapsed.value ? '展开文件树' : '收起文件树',
+)
+
+const fileTreePaneStyle = computed(() => ({
+  width: `${fileTreeWidth.value}px`,
+}))
+
+const MIN_FILE_TREE_WIDTH = 180
+const MAX_FILE_TREE_WIDTH = 520
+
+function clampFileTreeWidth(width: number) {
+  return Math.min(MAX_FILE_TREE_WIDTH, Math.max(MIN_FILE_TREE_WIDTH, Math.round(width)))
+}
+
+function toggleFileTree() {
+  if (fileTreeCollapsed.value) {
+    fileTreeCollapsed.value = false
+    fileTreeWidth.value = clampFileTreeWidth(lastExpandedFileTreeWidth.value)
+    return
+  }
+
+  lastExpandedFileTreeWidth.value = clampFileTreeWidth(fileTreeWidth.value)
+  fileTreeCollapsed.value = true
+}
+
+function handleFileTreeResizeMove(event: MouseEvent) {
+  if (!resizingFileTree.value) return
+
+  const nextWidth = clampFileTreeWidth(
+    fileTreeResizeStartWidth.value + (event.clientX - fileTreeResizeStartX.value),
+  )
+  fileTreeWidth.value = nextWidth
+  lastExpandedFileTreeWidth.value = nextWidth
+}
+
+function stopFileTreeResize() {
+  if (!resizingFileTree.value) return
+
+  resizingFileTree.value = false
+  window.removeEventListener('mousemove', handleFileTreeResizeMove)
+  window.removeEventListener('mouseup', stopFileTreeResize)
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+}
+
+function startFileTreeResize(event: MouseEvent) {
+  if (fileTreeCollapsed.value) return
+
+  resizingFileTree.value = true
+  fileTreeResizeStartX.value = event.clientX
+  fileTreeResizeStartWidth.value = fileTreeWidth.value
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', handleFileTreeResizeMove)
+  window.addEventListener('mouseup', stopFileTreeResize)
+  event.preventDefault()
+}
 
 function isMarkdownFilename(filename: string): boolean {
   return MARKDOWN_EXTS.has((filename.split('.').pop() ?? '').toLowerCase())
@@ -880,6 +946,7 @@ function renderLabel({ option }: { option: TreeOption }) {
 
 onMounted(loadRoots)
 onUnmounted(() => {
+  stopFileTreeResize()
   revokeBlobUrl()
   jsonWorker?.terminate()
   jsonWorker = null
@@ -890,7 +957,16 @@ watch(() => props.instanceId, () => {
   loadRoots()
 })
 
-defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, triggerUpload })
+defineExpose({
+  agentOnline,
+  loadingFiles,
+  loadRoots,
+  refresh,
+  startCreateDir,
+  triggerUpload,
+  toggleFileTree,
+  fileTreeCollapsed,
+})
 </script>
 
 <template>
@@ -911,6 +987,15 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
           soul-agent 离线
         </NTag>
       </template>
+      <NTooltip trigger="hover">
+        <template #trigger>
+          <NButton size="small" data-tree-toggle @click="toggleFileTree">
+            <FileTreeToggleIcon :collapsed="fileTreeCollapsed" />
+            <span class="sr-only">{{ fileTreeToggleLabel }}</span>
+          </NButton>
+        </template>
+        {{ fileTreeToggleLabel }}
+      </NTooltip>
       <NButton size="small" :loading="loadingFiles" @click="loadRoots">刷新</NButton>
       <NButton size="small" :disabled="!agentOnline" @click="startCreateDir">新建目录</NButton>
       <NButton size="small" :disabled="!agentOnline" @click="triggerUpload">上传文件</NButton>
@@ -949,9 +1034,14 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
       <div v-if="agentError" class="mt-1 text-xs text-gray-500">{{ agentError }}</div>
     </NAlert>
 
-    <div v-if="agentOnline" class="flex flex-1 min-h-0 min-w-0 overflow-hidden gap-2">
+    <div v-if="agentOnline" class="flex flex-1 min-h-0 min-w-0 overflow-hidden">
       <!-- Left: file tree -->
-      <div class="flex w-44 shrink-0 flex-col border-r border-gray-200">
+      <div
+        v-if="!fileTreeCollapsed"
+        data-tree-pane
+        class="flex shrink-0 flex-col"
+        :style="fileTreePaneStyle"
+      >
         <div class="shrink-0 border-b border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-500">
           文件树
         </div>
@@ -977,6 +1067,15 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
           </div>
         </NSpin>
       </div>
+      <div
+        v-if="!fileTreeCollapsed"
+        data-tree-resizer
+        class="file-tree-resizer shrink-0"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整文件树宽度"
+        @mousedown="startFileTreeResize"
+      />
 
       <!-- Right: detail / content -->
       <div class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
@@ -1264,5 +1363,38 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.file-tree-resizer {
+  width: 8px;
+  cursor: col-resize;
+  position: relative;
+  background: transparent;
+}
+
+.file-tree-resizer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: 0 auto;
+  width: 1px;
+  background: #e5e7eb;
+  transition: background-color 0.15s ease;
+}
+
+.file-tree-resizer:hover::before {
+  background: #9ca3af;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>

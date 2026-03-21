@@ -89,6 +89,18 @@ const TestShell = defineComponent({
   `,
 })
 
+const TestShellWithToolbar = defineComponent({
+  components: {
+    NMessageProvider,
+    OpenClawFileManager,
+  },
+  template: `
+    <NMessageProvider>
+      <OpenClawFileManager instance-id="inst-1" />
+    </NMessageProvider>
+  `,
+})
+
 describe('OpenClawFileManager', () => {
   beforeEach(() => {
     mocks.listOpenClawFiles.mockReset()
@@ -186,5 +198,54 @@ describe('OpenClawFileManager', () => {
     expect(setupState?.editingContent).toBe(true)
     expect(setupState?.hasUnsavedChanges).toBe(false)
     expect(findSaveButton()?.attributes('disabled')).toBeDefined()
+  })
+
+  it('supports collapsing and resizing the file tree', async () => {
+    const wrapper = mount(TestShellWithToolbar, {
+      global: {
+        stubs: {
+          CodeMirrorEditor: CodeMirrorEditorStub,
+          BlockSuiteMarkdownEditor: BlockSuiteMarkdownEditorStub,
+        },
+      },
+    })
+
+    await flushPromises()
+    await flushPromises()
+
+    const fileManager = wrapper.findComponent(OpenClawFileManager)
+    const setupState = (fileManager.vm as unknown as {
+      $: {
+        setupState?: {
+          toggleFileTree?: () => void
+        }
+      }
+    }).$?.setupState
+    const treePane = () => wrapper.find('[data-tree-pane]')
+    const resizer = () => wrapper.find('[data-tree-resizer]')
+
+    expect(treePane().exists()).toBe(true)
+    expect(treePane().attributes('style')).toContain('width: 220px')
+    expect(resizer().exists()).toBe(true)
+    expect(typeof setupState?.toggleFileTree).toBe('function')
+
+    await resizer().trigger('mousedown', { clientX: 220 })
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 320 }))
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    await flushPromises()
+
+    expect(treePane().attributes('style')).toContain('width: 320px')
+
+    setupState?.toggleFileTree?.()
+    await flushPromises()
+
+    expect(treePane().exists()).toBe(false)
+    expect(resizer().exists()).toBe(false)
+
+    setupState?.toggleFileTree?.()
+    await flushPromises()
+
+    expect(treePane().exists()).toBe(true)
+    expect(treePane().attributes('style')).toContain('width: 320px')
   })
 })
