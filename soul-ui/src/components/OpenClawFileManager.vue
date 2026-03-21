@@ -132,6 +132,10 @@ function handleEditorChange(content: string) {
   hasUnsavedChanges.value = content !== fileContentOriginal.value
 }
 
+function handleMarkdownDirty() {
+  hasUnsavedChanges.value = true
+}
+
 // ── 预览缓存（同一 instanceId 内复用，切换 instance 时清空） ──
 const CACHE_MAX_ENTRIES = 30
 const previewCache = new Map<string, string>()
@@ -1213,7 +1217,7 @@ defineExpose({ agentOnline, loadingFiles, loadRoots, refresh, startCreateDir, tr
                   :content="fileContent"
                   :filename="String(selectedNode?.label ?? '')"
                   :readonly="!editingContent"
-                  @change="handleEditorChange"
+                  @dirty="handleMarkdownDirty"
                   class="flex-1 min-h-0 min-w-0"
                   style="height: 100%"
                 />

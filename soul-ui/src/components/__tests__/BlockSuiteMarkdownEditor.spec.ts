@@ -1,14 +1,54 @@
 import { mount, flushPromises } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { combinedLightCssVariables } from '@toeverything/theme'
 import BlockSuiteMarkdownEditor from '../BlockSuiteMarkdownEditor.vue'
+
+const nativeAppendChild = HTMLElement.prototype.appendChild
 
 const mocked = vi.hoisted(() => {
   const rootAddedOn = vi.fn()
   const blockUpdatedOn = vi.fn(() => ({ dispose: vi.fn() }))
+  const slashHandleInput = vi.fn()
+  const syncInlineRange = vi.fn()
+  const inlineToDomRange = vi.fn(() => ({
+    getBoundingClientRect: () => ({
+      left: 12,
+      bottom: 34,
+      width: 12,
+      height: 16,
+    }),
+  }))
+  const inlineGetNativeRange = vi.fn(() => null)
+  const inlineEditor = {
+    getInlineRange: vi.fn(() => ({ index: 1, length: 0 })),
+    getNativeRange: inlineGetNativeRange,
+    getTextPoint: vi.fn(() => [{ textContent: '/' }, 1]),
+    syncInlineRange,
+    toDomRange: inlineToDomRange,
+    yText: {
+      toString: vi.fn(() => '/'),
+    },
+  }
+  const hostSelectionFind = vi.fn(() => ({ blockId: 'block-1' }))
+  const hostViewGetWidget = vi.fn(() => ({
+    _handleInput: slashHandleInput,
+    config: {
+      triggerKeys: ['/'],
+      ignoreBlockTypes: ['affine:code'],
+      items: [],
+      maxHeight: 344,
+      tooltipTimeout: 800,
+    },
+  }))
   const mockDoc = {
     id: 'doc-1',
     root: { id: 'root-1' },
+    getBlock: vi.fn(() => ({
+      model: {
+        id: 'block-1',
+        flavour: 'affine:paragraph',
+      },
+    })),
     slots: {
       rootAdded: {
         on: rootAddedOn,
@@ -28,12 +68,64 @@ const mocked = vi.hoisted(() => {
   class MockPageRoot extends HTMLElement {}
   class MockNote extends HTMLElement {}
   class MockSurface extends HTMLElement {}
+  class MockSlashMenu extends HTMLElement {
+    private readonly menuElement: HTMLDivElement
+
+    constructor(_inlineEditor?: unknown, _abortController?: AbortController) {
+      super()
+      const root = this.attachShadow({ mode: 'open' })
+      const innerHost = document.createElement('inner-slash-menu')
+      const innerRoot = innerHost.attachShadow({ mode: 'open' })
+      this.menuElement = document.createElement('div')
+      this.menuElement.className = 'slash-menu'
+      this.menuElement.style.display = 'block'
+      this.menuElement.style.visibility = 'visible'
+      this.menuElement.style.width = '258px'
+      this.menuElement.style.height = '344px'
+      Object.defineProperty(this.menuElement, 'getBoundingClientRect', {
+        value: () => ({
+          width: 258,
+          height: 344,
+          top: 24,
+          left: 16,
+          right: 274,
+          bottom: 368,
+        }),
+      })
+      innerRoot.appendChild(this.menuElement)
+      root.appendChild(innerHost)
+    }
+
+    updatePosition(position: { x: string; y: string; height: number }) {
+      this.menuElement.style.transform = `translate(${position.x}, ${position.y})`
+      this.menuElement.style.maxHeight = `${position.height}px`
+    }
+
+    override getBoundingClientRect() {
+      return {
+        width: 180,
+        height: 240,
+      } as DOMRect
+    }
+  }
+  class MockSlashMenuWidget extends HTMLElement {}
+  class MockInnerSlashMenu extends HTMLElement {}
+  class MockIconButton extends HTMLElement {}
 
   class MockAffineEditorContainer extends HTMLElement {
     doc: typeof mockDoc | undefined
     mode = 'page'
     pageSpecs: unknown[] = []
     autofocus = false
+    host = {
+      selection: {
+        find: hostSelectionFind,
+      },
+      view: {
+        getBlock: vi.fn(() => ({ id: 'root-1' })),
+        getWidget: hostViewGetWidget,
+      },
+    }
 
     connectedCallback() {
       if (!this.doc) {
@@ -54,6 +146,18 @@ const mocked = vi.hoisted(() => {
     if (!window.customElements.get('affine-surface')) {
       window.customElements.define('affine-surface', MockSurface)
     }
+    if (!window.customElements.get('affine-slash-menu')) {
+      window.customElements.define('affine-slash-menu', MockSlashMenu)
+    }
+    if (!window.customElements.get('affine-slash-menu-widget')) {
+      window.customElements.define('affine-slash-menu-widget', MockSlashMenuWidget)
+    }
+    if (!window.customElements.get('inner-slash-menu')) {
+      window.customElements.define('inner-slash-menu', MockInnerSlashMenu)
+    }
+    if (!window.customElements.get('icon-button')) {
+      window.customElements.define('icon-button', MockIconButton)
+    }
   })
 
   return {
@@ -64,9 +168,20 @@ const mocked = vi.hoisted(() => {
     collectionDispose,
     connectedDocs,
     blockEffects,
+    slashHandleInput,
+    syncInlineRange,
+    inlineToDomRange,
+    inlineGetNativeRange,
+    inlineEditor,
+    hostSelectionFind,
+    hostViewGetWidget,
     MockAffineEditorContainer,
   }
 })
+
+vi.mock('@blocksuite/affine-components/rich-text', () => ({
+  getInlineEditorByModel: vi.fn(() => mocked.inlineEditor),
+}))
 
 vi.mock('@blocksuite/blocks', () => ({
   MarkdownAdapter: class {
@@ -139,10 +254,30 @@ vi.mock('@blocksuite/store', () => ({
 }))
 
 describe('BlockSuiteMarkdownEditor', () => {
+  beforeEach(() => {
+    mocked.slashHandleInput.mockClear()
+    mocked.syncInlineRange.mockClear()
+    mocked.inlineToDomRange.mockClear()
+    mocked.inlineGetNativeRange.mockClear()
+    mocked.inlineGetNativeRange.mockReturnValue(null)
+    mocked.hostSelectionFind.mockClear()
+    mocked.hostViewGetWidget.mockClear()
+    document.querySelectorAll('affine-slash-menu').forEach((element) => element.remove())
+  })
+
   it('sets doc before mounting the editor element', async () => {
     document.documentElement.style.removeProperty('--affine-background-overlay-panel-color')
     document.documentElement.style.removeProperty('--affine-background-primary-color')
     mocked.connectedDocs.length = 0
+    if (!window.customElements.get('affine-page-root')) {
+      window.customElements.define('affine-page-root', class extends HTMLElement {})
+    }
+    if (!window.customElements.get('affine-note')) {
+      window.customElements.define('affine-note', class extends HTMLElement {})
+    }
+    if (!window.customElements.get('affine-surface')) {
+      window.customElements.define('affine-surface', class extends HTMLElement {})
+    }
     const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
     appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
       if (node instanceof mocked.MockAffineEditorContainer) {
@@ -166,6 +301,10 @@ describe('BlockSuiteMarkdownEditor', () => {
     expect(window.customElements.get('affine-page-root')).toBeDefined()
     expect(window.customElements.get('affine-note')).toBeDefined()
     expect(window.customElements.get('affine-surface')).toBeDefined()
+    expect(window.customElements.get('affine-slash-menu')).toBeDefined()
+    expect(window.customElements.get('affine-slash-menu-widget')).toBeDefined()
+    expect(window.customElements.get('inner-slash-menu')).toBeDefined()
+    expect(window.customElements.get('icon-button')).toBeDefined()
     expect(document.documentElement.style.getPropertyValue('--affine-background-overlay-panel-color')).toBe(
       combinedLightCssVariables['--affine-background-overlay-panel-color'],
     )
@@ -181,5 +320,239 @@ describe('BlockSuiteMarkdownEditor', () => {
     document.documentElement.style.removeProperty('--affine-background-overlay-panel-color')
     document.documentElement.style.removeProperty('--affine-background-primary-color')
     appendSpy.mockRestore()
+  })
+
+  it('falls back to opening slash menu after slash input from the editor composed path', async () => {
+    vi.useFakeTimers()
+    const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
+    appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
+      if (node instanceof mocked.MockAffineEditorContainer) {
+        node.connectedCallback()
+      }
+      return nativeAppendChild.call(this, node)
+    })
+
+    const wrapper = mount(BlockSuiteMarkdownEditor, {
+      props: {
+        content: '# title',
+        filename: 'README.md',
+        readonly: false,
+      },
+    })
+
+    await flushPromises()
+
+    const editorElement = wrapper.element.querySelector('affine-editor-container')
+    expect(editorElement).toBeTruthy()
+    const shadowTreeNode = document.createElement('span')
+
+    const scheduleSlashMenuFallback = (wrapper.vm as unknown as {
+      $: {
+        setupState?: {
+          scheduleSlashMenuFallback?: (event: InputEvent) => void
+        }
+      }
+    }).$?.setupState?.scheduleSlashMenuFallback
+
+    expect(typeof scheduleSlashMenuFallback).toBe('function')
+
+    const inputEvent = new Event('input') as InputEvent
+    Object.defineProperty(inputEvent, 'data', {
+      value: '/',
+    })
+    Object.defineProperty(inputEvent, 'target', {
+      value: shadowTreeNode,
+    })
+    Object.defineProperty(inputEvent, 'composedPath', {
+      value: () => [shadowTreeNode, editorElement, wrapper.element, document.body, document, window],
+    })
+    scheduleSlashMenuFallback?.(inputEvent)
+
+    await vi.advanceTimersByTimeAsync(260)
+
+    expect(mocked.hostSelectionFind).toHaveBeenCalledWith('text')
+    expect(mocked.hostViewGetWidget).toHaveBeenCalledWith('affine-slash-menu-widget', 'root-1')
+    expect(mocked.slashHandleInput).toHaveBeenCalledWith(mocked.inlineEditor, true)
+
+    wrapper.unmount()
+    appendSpy.mockRestore()
+    vi.useRealTimers()
+  })
+
+  it('falls back to opening slash menu after slash keydown from the editor composed path', async () => {
+    vi.useFakeTimers()
+    const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
+    appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
+      if (node instanceof mocked.MockAffineEditorContainer) {
+        node.connectedCallback()
+      }
+      return nativeAppendChild.call(this, node)
+    })
+
+    const wrapper = mount(BlockSuiteMarkdownEditor, {
+      props: {
+        content: '# title',
+        filename: 'README.md',
+        readonly: false,
+      },
+    })
+
+    await flushPromises()
+
+    const editorElement = wrapper.element.querySelector('affine-editor-container')
+    expect(editorElement).toBeTruthy()
+    const shadowTreeNode = document.createElement('span')
+
+    const scheduleSlashMenuFallback = (wrapper.vm as unknown as {
+      $: {
+        setupState?: {
+          scheduleSlashMenuFallback?: (event: KeyboardEvent) => void
+        }
+      }
+    }).$?.setupState?.scheduleSlashMenuFallback
+
+    expect(typeof scheduleSlashMenuFallback).toBe('function')
+
+    const keydownEvent = new KeyboardEvent('keydown', {
+      key: '/',
+      code: 'Slash',
+    })
+    Object.defineProperty(keydownEvent, 'target', {
+      value: shadowTreeNode,
+    })
+    Object.defineProperty(keydownEvent, 'composedPath', {
+      value: () => [shadowTreeNode, editorElement, wrapper.element, document.body, document, window],
+    })
+    scheduleSlashMenuFallback?.(keydownEvent)
+
+    await vi.advanceTimersByTimeAsync(220)
+
+    expect(mocked.hostSelectionFind).toHaveBeenCalledWith('text')
+    expect(mocked.hostViewGetWidget).toHaveBeenCalledWith('affine-slash-menu-widget', 'root-1')
+    expect(mocked.slashHandleInput).toHaveBeenCalledWith(mocked.inlineEditor, false)
+
+    wrapper.unmount()
+    appendSpy.mockRestore()
+    vi.useRealTimers()
+  })
+
+  it('opens a slash menu element manually when the widget path stays silent', async () => {
+    vi.useFakeTimers()
+    const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
+    appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
+      if (node instanceof mocked.MockAffineEditorContainer) {
+        node.connectedCallback()
+      }
+      return nativeAppendChild.call(this, node)
+    })
+
+    const wrapper = mount(BlockSuiteMarkdownEditor, {
+      props: {
+        content: '# title',
+        filename: 'README.md',
+        readonly: false,
+      },
+    })
+
+    await flushPromises()
+
+    const editorElement = wrapper.element.querySelector('affine-editor-container')
+    expect(editorElement).toBeTruthy()
+    const shadowTreeNode = document.createElement('span')
+
+    const scheduleSlashMenuFallback = (wrapper.vm as unknown as {
+      $: {
+        setupState?: {
+          scheduleSlashMenuFallback?: (event: InputEvent) => void
+        }
+      }
+    }).$?.setupState?.scheduleSlashMenuFallback
+
+    const inputEvent = new Event('input') as InputEvent
+    Object.defineProperty(inputEvent, 'data', {
+      value: '/',
+    })
+    Object.defineProperty(inputEvent, 'target', {
+      value: shadowTreeNode,
+    })
+    Object.defineProperty(inputEvent, 'composedPath', {
+      value: () => [shadowTreeNode, editorElement, wrapper.element, document.body, document, window],
+    })
+    scheduleSlashMenuFallback?.(inputEvent)
+
+    await vi.advanceTimersByTimeAsync(280)
+
+    expect(mocked.syncInlineRange).toHaveBeenCalledWith({ index: 1, length: 0 })
+    expect(document.querySelector('affine-slash-menu')).toBeTruthy()
+
+    wrapper.unmount()
+    appendSpy.mockRestore()
+    vi.useRealTimers()
+  })
+
+  it('does not add a duplicate slash menu when the official widget already rendered one', async () => {
+    vi.useFakeTimers()
+    mocked.slashHandleInput.mockImplementationOnce(() => {
+      const ctor = window.customElements.get('affine-slash-menu')
+      if (!ctor) {
+        throw new Error('missing slash menu constructor')
+      }
+      const slashMenu = new ctor() as HTMLElement & {
+        updatePosition: (position: { x: string; y: string; height: number }) => void
+      }
+      document.body.appendChild(slashMenu)
+      slashMenu.updatePosition({ x: '16px', y: '24px', height: 300 })
+    })
+
+    const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
+    appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
+      if (node instanceof mocked.MockAffineEditorContainer) {
+        node.connectedCallback()
+      }
+      return nativeAppendChild.call(this, node)
+    })
+
+    const wrapper = mount(BlockSuiteMarkdownEditor, {
+      props: {
+        content: '# title',
+        filename: 'README.md',
+        readonly: false,
+      },
+    })
+
+    await flushPromises()
+
+    const editorElement = wrapper.element.querySelector('affine-editor-container')
+    expect(editorElement).toBeTruthy()
+    const shadowTreeNode = document.createElement('span')
+
+    const scheduleSlashMenuFallback = (wrapper.vm as unknown as {
+      $: {
+        setupState?: {
+          scheduleSlashMenuFallback?: (event: InputEvent) => void
+        }
+      }
+    }).$?.setupState?.scheduleSlashMenuFallback
+
+    const inputEvent = new Event('input') as InputEvent
+    Object.defineProperty(inputEvent, 'data', {
+      value: '/',
+    })
+    Object.defineProperty(inputEvent, 'target', {
+      value: shadowTreeNode,
+    })
+    Object.defineProperty(inputEvent, 'composedPath', {
+      value: () => [shadowTreeNode, editorElement, wrapper.element, document.body, document, window],
+    })
+    scheduleSlashMenuFallback?.(inputEvent)
+
+    await vi.advanceTimersByTimeAsync(280)
+
+    expect(document.querySelectorAll('affine-slash-menu')).toHaveLength(1)
+
+    wrapper.unmount()
+    appendSpy.mockRestore()
+    mocked.slashHandleInput.mockReset()
+    vi.useRealTimers()
   })
 })

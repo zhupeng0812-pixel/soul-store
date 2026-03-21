@@ -54,7 +54,7 @@ const CodeMirrorEditorStub = defineComponent({
 
 const BlockSuiteMarkdownEditorStub = defineComponent({
   name: 'BlockSuiteMarkdownEditor',
-  emits: ['change'],
+  emits: ['change', 'dirty'],
   props: {
     content: {
       type: String,
@@ -171,7 +171,7 @@ describe('OpenClawFileManager', () => {
     expect(setupState?.hasUnsavedChanges).toBe(false)
     expect(findSaveButton()?.attributes('disabled')).toBeDefined()
 
-    markdownEditor.vm.$emit('change', 'updated content')
+    markdownEditor.vm.$emit('dirty')
     await flushPromises()
 
     expect(setupState?.hasUnsavedChanges).toBe(true)
