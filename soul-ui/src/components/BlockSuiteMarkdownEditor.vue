@@ -7,6 +7,7 @@ import { AffineSchemas } from '@blocksuite/blocks/schemas'
 import { AffineEditorContainer } from '@blocksuite/presets'
 import { effects as registerPresetEffects } from '@blocksuite/presets/effects'
 import { DocCollection, Job, Schema, type Doc } from '@blocksuite/store'
+import { combinedDarkCssVariables, combinedLightCssVariables } from '@toeverything/theme'
 
 const props = defineProps<{
   content: string
@@ -26,6 +27,76 @@ let editor: AffineEditorContainer | null = null
 let blockUpdatedDisposable: { dispose: () => void } | null = null
 let changeEmitTimer: number | null = null
 let suspendChangeEvents = false
+let rootThemeObserver: MutationObserver | null = null
+let themeMediaQuery: MediaQueryList | null = null
+let removeThemeMediaListener: (() => void) | null = null
+
+function resolveAffineThemeMode(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light'
+
+  const rootTheme = document.documentElement.dataset.theme?.toLowerCase()
+  if (rootTheme === 'light' || rootTheme === 'dark') {
+    return rootTheme
+  }
+
+  const colorScheme = document.documentElement.style.colorScheme.toLowerCase()
+  if (colorScheme === 'dark') {
+    return 'dark'
+  }
+
+  return 'light'
+}
+
+function applyAffineThemeVariables() {
+  if (typeof window === 'undefined') return
+
+  const rootStyle = document.documentElement.style
+  const nextVariables =
+    resolveAffineThemeMode() === 'dark'
+      ? combinedDarkCssVariables
+      : combinedLightCssVariables
+
+  for (const [name, value] of Object.entries(nextVariables)) {
+    rootStyle.setProperty(name, String(value))
+  }
+}
+
+function startThemeVariableSync() {
+  if (typeof window === 'undefined') return
+
+  applyAffineThemeVariables()
+
+  const syncThemeVariables = () => {
+    applyAffineThemeVariables()
+  }
+
+  themeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  if (typeof themeMediaQuery.addEventListener === 'function') {
+    themeMediaQuery.addEventListener('change', syncThemeVariables)
+    removeThemeMediaListener = () => {
+      themeMediaQuery?.removeEventListener('change', syncThemeVariables)
+    }
+  } else {
+    themeMediaQuery.addListener(syncThemeVariables)
+    removeThemeMediaListener = () => {
+      themeMediaQuery?.removeListener(syncThemeVariables)
+    }
+  }
+
+  rootThemeObserver = new MutationObserver(syncThemeVariables)
+  rootThemeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  })
+}
+
+function stopThemeVariableSync() {
+  rootThemeObserver?.disconnect()
+  rootThemeObserver = null
+  removeThemeMediaListener?.()
+  removeThemeMediaListener = null
+  themeMediaQuery = null
+}
 
 function runRegistrationSafely(register: () => void) {
   const registry = window.customElements
@@ -199,6 +270,7 @@ onMounted(async () => {
   if (!containerRef.value) {
     return
   }
+  startThemeVariableSync()
   ensureBlockSuiteElementsRegistered()
 
   try {
@@ -220,6 +292,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  stopThemeVariableSync()
   clearDocChangeSubscription()
   editor?.remove()
   editor = null

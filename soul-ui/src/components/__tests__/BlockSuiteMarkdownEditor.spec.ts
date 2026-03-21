@@ -1,5 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { combinedLightCssVariables } from '@toeverything/theme'
 import BlockSuiteMarkdownEditor from '../BlockSuiteMarkdownEditor.vue'
 
 const mocked = vi.hoisted(() => {
@@ -139,6 +140,8 @@ vi.mock('@blocksuite/store', () => ({
 
 describe('BlockSuiteMarkdownEditor', () => {
   it('sets doc before mounting the editor element', async () => {
+    document.documentElement.style.removeProperty('--affine-background-overlay-panel-color')
+    document.documentElement.style.removeProperty('--affine-background-primary-color')
     mocked.connectedDocs.length = 0
     const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
     appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
@@ -163,11 +166,20 @@ describe('BlockSuiteMarkdownEditor', () => {
     expect(window.customElements.get('affine-page-root')).toBeDefined()
     expect(window.customElements.get('affine-note')).toBeDefined()
     expect(window.customElements.get('affine-surface')).toBeDefined()
+    expect(document.documentElement.style.getPropertyValue('--affine-background-overlay-panel-color')).toBe(
+      combinedLightCssVariables['--affine-background-overlay-panel-color'],
+    )
+    expect(document.documentElement.style.getPropertyValue('--affine-background-primary-color')).toBe(
+      combinedLightCssVariables['--affine-background-primary-color'],
+    )
     expect(mocked.blockEffects).toHaveBeenCalledTimes(1)
     expect(mocked.connectedDocs).toEqual(['doc-1'])
     expect(mocked.rootAddedOn).toHaveBeenCalledTimes(1)
     expect(mocked.blockUpdatedOn).toHaveBeenCalledTimes(1)
 
+    wrapper.unmount()
+    document.documentElement.style.removeProperty('--affine-background-overlay-panel-color')
+    document.documentElement.style.removeProperty('--affine-background-primary-color')
     appendSpy.mockRestore()
   })
 })
