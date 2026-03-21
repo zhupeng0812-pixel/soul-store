@@ -103,6 +103,7 @@ def test_generate_openclaw_config_uses_normalized_model_reference():
         api_key_encrypted=None,
         model_provider=None,
         model_name=None,
+        llm_access_mode="direct",
         endpoints={},
         provision={},
     )
@@ -149,6 +150,7 @@ def test_generate_openclaw_config_exports_builtin_env_for_prefixed_google_provid
         api_key_encrypted=None,
         model_provider=None,
         model_name=None,
+        llm_access_mode="direct",
         endpoints={},
         provision={},
     )
@@ -195,6 +197,7 @@ def test_generate_openclaw_config_exports_builtin_provider_api_keys_to_env():
         api_key_encrypted=None,
         model_provider=None,
         model_name=None,
+        llm_access_mode="direct",
         endpoints={},
         provision={},
     )
@@ -292,6 +295,27 @@ def test_instance_runtime_model_refs_ignore_gateway_published_name_in_direct_mod
     assert refs[0].full_name == "deepseek/deepseek-chat"
 
 
+def test_instance_runtime_model_refs_defaults_to_direct_mode_when_not_set():
+    provider = SimpleNamespace(
+        id=uuid4(),
+        name="deepseek",
+        is_builtin=False,
+    )
+    model = SimpleNamespace(
+        provider=provider,
+        model_id="deepseek-chat",
+    )
+
+    refs = derive_instance_runtime_model_refs(
+        [SimpleNamespace(id=uuid4(), model=model)]
+    )
+
+    assert len(refs) == 1
+    assert refs[0].provider_alias == "deepseek"
+    assert refs[0].model_id == "deepseek-chat"
+    assert refs[0].full_name == "deepseek/deepseek-chat"
+
+
 def test_resolve_instance_runtime_model_name_normalizes_gateway_aliases():
     provider = SimpleNamespace(
         id=uuid4(),
@@ -331,6 +355,56 @@ def test_resolve_instance_runtime_model_name_normalizes_gateway_aliases():
             llm_access_mode="gateway",
         )
         == "platform/zai/glm-5-turbo"
+    )
+
+
+def test_resolve_instance_runtime_model_name_ambiguous_short_alias_returns_none():
+    provider_one = SimpleNamespace(
+        id=uuid4(),
+        name="openai",
+        is_builtin=False,
+    )
+    provider_two = SimpleNamespace(
+        id=uuid4(),
+        name="azure",
+        is_builtin=False,
+    )
+    model_one = SimpleNamespace(
+        provider=provider_one,
+        model_id="gpt-4o",
+    )
+    model_two = SimpleNamespace(
+        provider=provider_two,
+        model_id="gpt-4o",
+    )
+    bindings = [
+        SimpleNamespace(id=uuid4(), model=model_one),
+        SimpleNamespace(id=uuid4(), model=model_two),
+    ]
+
+    assert (
+        resolve_instance_runtime_model_name(
+            "gpt-4o",
+            bindings,
+            llm_access_mode="direct",
+        )
+        is None
+    )
+    assert (
+        resolve_instance_runtime_model_name(
+            "openai/gpt-4o",
+            bindings,
+            llm_access_mode="direct",
+        )
+        == "openai/gpt-4o"
+    )
+    assert (
+        resolve_instance_runtime_model_name(
+            "azure/gpt-4o",
+            bindings,
+            llm_access_mode="direct",
+        )
+        == "azure/gpt-4o"
     )
 
 
@@ -445,6 +519,7 @@ def _make_instance(**overrides):
         api_key_encrypted=None,
         model_provider=None,
         model_name=None,
+        llm_access_mode="direct",
         endpoints={},
         provision={},
     )

@@ -446,6 +446,55 @@ class TestChatAttachmentAPI:
         assert response.status_code == 400
         assert response.json()["detail"] == "Selected model is not enabled for this instance"
 
+    async def test_send_message_rejects_ambiguous_model_name(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试模型简称在多个提供商同时存在时应拒绝歧义匹配。"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        instance = SimpleNamespace(id=instance_id)
+
+        provider_openai = SimpleNamespace(name="openai", display_name="OpenAI")
+        provider_azure = SimpleNamespace(name="azure", display_name="Azure")
+        bound_openai = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider_openai,
+            model_id="gpt-4o",
+        )
+        bound_azure = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider_azure,
+            model_id="gpt-4o",
+        )
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [
+                SimpleNamespace(model=bound_openai),
+                SimpleNamespace(model=bound_azure),
+            ]
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "gpt-4o",
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Selected model is not enabled for this instance"
+
     async def test_send_message_passes_selected_model_to_bridge(
         self,
         client_with_auth: AsyncClient,
