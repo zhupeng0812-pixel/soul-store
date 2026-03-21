@@ -125,8 +125,16 @@ const showFileManagerDrawer = ref(false)
 
 // 分栏布局
 const splitLayout = ref(false)
+const splitLayoutRef = ref<HTMLElement | null>(null)
 const inlineFileTreeCollapsed = ref(false)
 const drawerFileTreeCollapsed = ref(false)
+const CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO = 33.333
+const MIN_CHAT_FILE_SPLIT_PERCENT = 20
+const MAX_CHAT_FILE_SPLIT_PERCENT = 68
+const SPLIT_LAYOUT_HANDLE_PX = 8
+const SPLIT_LAYOUT_CHAT_WIDTH_KEY = 'soul-chat-split-chat-width-percent'
+const splitChatWidthPercent = ref(CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO)
+const isResizingSplitLayout = ref(false)
 type FileManagerRef = {
   agentOnline: boolean | null
   loadingFiles: boolean
@@ -140,10 +148,85 @@ const fileManagerRef = ref<FileManagerRef | null>(null)
 const inlineFileManagerRef = ref<FileManagerRef | null>(null)
 const inlineFileTreeToggleLabel = computed(() => inlineFileTreeCollapsed.value ? '展开文件树' : '收起文件树')
 const drawerFileTreeToggleLabel = computed(() => drawerFileTreeCollapsed.value ? '展开文件树' : '收起文件树')
+const splitLayoutStyle = computed(() => splitLayout.value ? {
+  '--chat-split-width': `${splitChatWidthPercent.value}%`,
+  '--chat-split-handle': `${SPLIT_LAYOUT_HANDLE_PX}px`,
+} : {})
+function getSavedSplitChatWidthPercent(): number {
+  try {
+    const raw = window.localStorage.getItem(SPLIT_LAYOUT_CHAT_WIDTH_KEY)
+    if (!raw) return CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO
+    return Math.max(MIN_CHAT_FILE_SPLIT_PERCENT, Math.min(MAX_CHAT_FILE_SPLIT_PERCENT, parsed))
+  } catch {
+    return CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO
+  }
+}
+
+function setSplitChatWidthPercent(nextPercent: number) {
+  const next = Math.max(MIN_CHAT_FILE_SPLIT_PERCENT, Math.min(MAX_CHAT_FILE_SPLIT_PERCENT, nextPercent))
+  splitChatWidthPercent.value = Number(next.toFixed(3))
+  if (splitLayout.value) {
+    try {
+      if (typeof window !== 'undefined' && 'localStorage' in window && window.localStorage) {
+        window.localStorage.setItem(SPLIT_LAYOUT_CHAT_WIDTH_KEY, String(splitChatWidthPercent.value))
+      }
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
+  }
+}
+
+function resetSplitChatWidth() {
+  setSplitChatWidthPercent(CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO)
+}
+
+function updateSplitChatWidthFromPointer(clientX: number) {
+  const container = splitLayoutRef.value
+  if (!container) return
+  const rect = container.getBoundingClientRect()
+  const available = Math.max(1, rect.width - SPLIT_LAYOUT_HANDLE_PX)
+  const next = ((clientX - rect.left) / available) * 100
+  setSplitChatWidthPercent(next)
+}
+
+function onSplitLayoutPointerMove(e: PointerEvent) {
+  if (!isResizingSplitLayout.value) return
+  e.preventDefault()
+  updateSplitChatWidthFromPointer(e.clientX)
+}
+
+function endSplitLayoutResize() {
+  if (!isResizingSplitLayout.value) return
+  isResizingSplitLayout.value = false
+  document.body.style.removeProperty('cursor')
+  document.body.style.removeProperty('user-select')
+  window.removeEventListener('pointermove', onSplitLayoutPointerMove)
+  window.removeEventListener('pointerup', endSplitLayoutResize)
+  window.removeEventListener('pointercancel', endSplitLayoutResize)
+}
+
+function startSplitLayoutResize(event: PointerEvent) {
+  if (!splitLayout.value) return
+  isResizingSplitLayout.value = true
+  event.preventDefault()
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('pointermove', onSplitLayoutPointerMove)
+  window.addEventListener('pointerup', endSplitLayoutResize)
+  window.addEventListener('pointercancel', endSplitLayoutResize)
+}
+
+function adjustSplitLayoutByStep(delta: number) {
+  setSplitChatWidthPercent(splitChatWidthPercent.value + delta)
+}
+
 function toggleSplitLayout() {
   splitLayout.value = !splitLayout.value
   if (splitLayout.value) {
     showFileManagerDrawer.value = false
+    setSplitChatWidthPercent(getSavedSplitChatWidthPercent())
   }
 }
 
@@ -1208,6 +1291,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  endSplitLayoutResize()
   stopSSE()
   runtimeViewportObserver?.disconnect()
   runtimeViewportObserver = null
@@ -1263,7 +1347,13 @@ watch(currentSessionKey, (key, prevKey) => {
   <div class="flex h-full flex-col space-y-2">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex flex-1 gap-3 overflow-hidden" style="min-height: 0">
+    <div
+      ref="splitLayoutRef"
+      class="flex flex-1 overflow-hidden"
+      :class="splitLayout ? 'chat-split-row' : 'gap-3'"
+      :style="splitLayoutStyle"
+      style="min-height: 0"
+    >
       <!-- Session sidebar - 桌面端显示，分栏模式下隐藏 -->
       <div v-if="showSidebar && !splitLayout" class="flex w-48 shrink-0 flex-col rounded-lg border bg-white">
         <div class="flex items-center justify-between border-b px-2.5 py-1.5">
@@ -1342,7 +1432,7 @@ watch(currentSessionKey, (key, prevKey) => {
       </div>
 
       <!-- Chat panel -->
-      <div class="flex flex-1 flex-col rounded-lg border bg-white">
+      <div :class="splitLayout ? 'chat-split-chat' : 'flex-1'" class="flex flex-col rounded-lg border bg-white">
         <!-- Header -->
         <div class="flex items-center justify-between border-b px-3 py-1.5">
           <NSpace align="center" :size="8">
@@ -1777,9 +1867,26 @@ watch(currentSessionKey, (key, prevKey) => {
         </div>
       </div>
 
+      <div
+        v-if="splitLayout"
+        class="chat-split-resizer"
+        :class="{ 'chat-split-resizer--active': isResizingSplitLayout }"
+        role="separator"
+        aria-label="调整聊天与文件管理宽度"
+        aria-orientation="vertical"
+        tabindex="0"
+        @pointerdown="startSplitLayoutResize"
+        @keydown.left.prevent="adjustSplitLayoutByStep(-2)"
+        @keydown.right.prevent="adjustSplitLayoutByStep(2)"
+        @dblclick="resetSplitChatWidth"
+      />
+
       <!-- 分栏布局：内联文件管理面板 -->
       <Transition name="split-panel">
-      <div v-show="splitLayout" class="flex flex-1 min-w-0 flex-col rounded-lg border bg-white">
+      <div
+        v-show="splitLayout"
+        class="chat-split-file flex min-w-0 flex-col rounded-lg border bg-white"
+      >
         <div class="flex shrink-0 items-center justify-between border-b px-3 py-1.5">
           <div class="flex items-center gap-2">
             <span class="font-medium text-gray-700">文件管理</span>
@@ -2122,6 +2229,55 @@ watch(currentSessionKey, (key, prevKey) => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.chat-split-row {
+  --chat-split-handle: 8px;
+  display: grid;
+  align-items: stretch;
+  min-height: 0;
+  height: 100%;
+  grid-template-columns: minmax(20rem, var(--chat-split-width)) var(--chat-split-handle) minmax(22rem, 1fr);
+}
+
+.chat-split-chat,
+.chat-split-file {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  height: 100%;
+}
+
+.chat-split-resizer {
+  position: relative;
+  width: var(--chat-split-handle);
+  min-width: var(--chat-split-handle);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chat-split-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2px;
+  height: 100%;
+  transform: translateX(-50%);
+  background: #d1d5db;
+}
+
+.chat-split-resizer:hover::before,
+.chat-split-resizer--active::before {
+  background: #60a5fa;
+}
+
+.chat-split-resizer:focus-visible {
+  outline: none;
+}
+
+.chat-split-resizer:focus-visible::before {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
 }
 
 .runtime-floating-panel {

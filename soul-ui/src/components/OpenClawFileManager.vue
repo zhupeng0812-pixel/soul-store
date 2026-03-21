@@ -2,7 +2,7 @@
 import { ref, h, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import {
   NButton, NInput, NTree, NSpin, NTag, NAlert, NEmpty,
-  NPopconfirm, NTooltip, NProgress,
+  NPopconfirm, NTooltip, NProgress, NPopover,
   useMessage, type TreeOption,
 } from 'naive-ui'
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
@@ -54,6 +54,7 @@ const lastExpandedFileTreeWidth = ref(220)
 const resizingFileTree = ref(false)
 const fileTreeResizeStartX = ref(0)
 const fileTreeResizeStartWidth = ref(220)
+const quickFileTreeVisible = ref(false)
 
 /** 当前选中的节点（文件或文件夹） */
 const selectedNode = ref<FileTreeOption | null>(null)
@@ -141,6 +142,7 @@ function toggleFileTree() {
   if (fileTreeCollapsed.value) {
     fileTreeCollapsed.value = false
     fileTreeWidth.value = clampFileTreeWidth(lastExpandedFileTreeWidth.value)
+    quickFileTreeVisible.value = false
     return
   }
 
@@ -573,6 +575,7 @@ function onSelect(keys: (string | number)[]) {
   selectedKeys.value = keys as string[]
   if (keys.length === 0) {
     selectedNode.value = null
+    quickFileTreeVisible.value = false
     resetDirtyState()
     return
   }
@@ -590,6 +593,7 @@ function onSelect(keys: (string | number)[]) {
     largeFileConfirmed.value = false
     return
   }
+  quickFileTreeVisible.value = false
   loadFileContent(node)
 }
 
@@ -953,6 +957,7 @@ onUnmounted(() => {
   clearPreviewCache()
 })
 watch(() => props.instanceId, () => {
+  quickFileTreeVisible.value = false
   clearPreviewCache()
   loadRoots()
 })
@@ -1096,9 +1101,48 @@ defineExpose({
         <template v-else>
           <!-- 文件头部：路径 + 操作按钮 -->
           <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex min-w-0 items-center justify-between gap-2">
-            <span class="min-w-0 flex-1 text-sm font-mono text-gray-700 truncate" :title="selectedNode.path">
-              {{ selectedNode.path }}
-            </span>
+            <NPopover
+              v-model:show="quickFileTreeVisible"
+              trigger="click"
+              placement="bottom-start"
+              :show-arrow="false"
+            >
+              <template #trigger>
+                <button
+                  type="button"
+                  class="file-path-trigger min-w-0 flex flex-1 items-center gap-1"
+                  :title="selectedNode.path"
+                >
+                  <span class="truncate">{{ selectedNode.path }}</span>
+                  <span class="shrink-0 text-xs text-gray-400" aria-hidden="true">
+                    {{ quickFileTreeVisible ? '▴' : '▾' }}
+                  </span>
+                </button>
+              </template>
+              <div data-quick-file-tree-popover class="quick-file-tree-popover">
+                <NSpin :show="loadingFiles" class="quick-file-tree-popover__body">
+                  <div class="h-full overflow-auto py-1">
+                    <NTree
+                      v-if="treeData.length"
+                      :data="treeData"
+                      :expanded-keys="expandedKeys"
+                      :selected-keys="selectedKeys"
+                      block-line
+                      selectable
+                      :indent="12"
+                      key-field="key"
+                      label-field="label"
+                      children-field="children"
+                      :default-expand-all="false"
+                      :render-label="renderLabel"
+                      @update:expanded-keys="onExpand"
+                      @update:selected-keys="onSelect"
+                    />
+                    <NEmpty v-else description="暂无文件" class="py-8" />
+                  </div>
+                </NSpin>
+              </div>
+            </NPopover>
             <!-- 文件信息 & 工具栏 -->
             <div class="shrink-0 flex items-center gap-1">
               <!-- 行数 / 字节（文本已加载时） -->
@@ -1384,6 +1428,33 @@ defineExpose({
 
 .file-tree-resizer:hover::before {
   background: #9ca3af;
+}
+
+.file-path-trigger {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #374151;
+  font-size: 0.875rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  text-align: left;
+}
+
+.file-path-trigger:hover {
+  color: #111827;
+}
+
+.quick-file-tree-popover {
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: min(28rem, calc(100vh - 8rem));
+  overflow: hidden;
+}
+
+.quick-file-tree-popover__body {
+  display: block;
+  min-height: 12rem;
+  max-height: min(28rem, calc(100vh - 8rem));
 }
 
 .sr-only {

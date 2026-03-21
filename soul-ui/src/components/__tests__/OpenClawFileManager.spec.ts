@@ -248,4 +248,88 @@ describe('OpenClawFileManager', () => {
     expect(treePane().exists()).toBe(true)
     expect(treePane().attributes('style')).toContain('width: 320px')
   })
+
+  it('opens a quick file tree popover from the file title when the main tree is collapsed', async () => {
+    mocks.listOpenClawFiles.mockImplementation((_instanceId: string, path = '') => {
+      if (path === '') return Promise.resolve({ entries: [] })
+      if (path === '.') {
+        return Promise.resolve({
+          entries: [
+            { name: 'workspace', path: 'workspace', is_dir: true },
+          ],
+        })
+      }
+      if (path === 'workspace') {
+        return Promise.resolve({
+          entries: [
+            { name: 'SOUL.md', path: 'workspace/SOUL.md', is_dir: false, size: 128 },
+            { name: 'USER.md', path: 'workspace/USER.md', is_dir: false, size: 96 },
+          ],
+        })
+      }
+      return Promise.resolve({ entries: [] })
+    })
+
+    mocks.getOpenClawFile.mockReset()
+    mocks.getOpenClawFile.mockImplementation((_instanceId: string, path: string) => {
+      if (path === 'workspace/USER.md') return Promise.resolve('user content')
+      return Promise.resolve('soul content')
+    })
+
+    const wrapper = mount(TestShellWithToolbar, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          CodeMirrorEditor: CodeMirrorEditorStub,
+          BlockSuiteMarkdownEditor: BlockSuiteMarkdownEditorStub,
+        },
+      },
+    })
+
+    await flushPromises()
+    await flushPromises()
+
+    const fileManager = wrapper.findComponent(OpenClawFileManager)
+    const setupState = (fileManager.vm as unknown as {
+      $: {
+        setupState?: {
+          onSelect?: (keys: string[]) => void
+          toggleFileTree?: () => void
+        }
+      }
+    }).$?.setupState
+
+    setupState?.onSelect?.(['workspace/SOUL.md'])
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('soul content')
+
+    setupState?.toggleFileTree?.()
+    await flushPromises()
+
+    expect(wrapper.find('[data-tree-pane]').exists()).toBe(false)
+
+    const quickSwitchTrigger = wrapper.get('button[title="workspace/SOUL.md"]')
+    await quickSwitchTrigger.trigger('click')
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('USER.md')
+
+    const userNodeLabel = Array.from(document.body.querySelectorAll('*')).find(
+      (element) => element.textContent?.trim() === 'USER.md',
+    )
+
+    expect(userNodeLabel).toBeTruthy()
+    ;(userNodeLabel?.closest('.n-tree-node-content') ?? userNodeLabel)?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true }),
+    )
+    await flushPromises()
+    await flushPromises()
+
+    expect(mocks.getOpenClawFile.mock.calls.some((call) => call[1] === 'workspace/USER.md')).toBe(true)
+    expect(wrapper.text()).toContain('user content')
+
+    wrapper.unmount()
+  })
 })
