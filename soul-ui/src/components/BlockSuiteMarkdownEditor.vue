@@ -89,6 +89,17 @@ type SlashFallbackState = {
   triggerKey: string
 }
 
+type SnapshotWithRootTitle = {
+  blocks?: {
+    props?: Record<string, unknown>
+  }
+}
+
+const EMPTY_BLOCKSUITE_TEXT = {
+  '$blocksuite:internal:text$': true,
+  delta: [],
+} as const
+
 function resolveAffineThemeMode(): 'light' | 'dark' {
   if (typeof window === 'undefined') return 'light'
 
@@ -585,6 +596,29 @@ function syncReadonly(readonly: boolean) {
   }
 }
 
+function stripRootTitleFromSnapshot<T>(snapshot: T): T {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return snapshot
+  }
+
+  const typedSnapshot = snapshot as SnapshotWithRootTitle
+  const blockProps = typedSnapshot.blocks?.props
+  if (!blockProps || !Object.prototype.hasOwnProperty.call(blockProps, 'title')) {
+    return snapshot
+  }
+
+  return {
+    ...typedSnapshot,
+    blocks: {
+      ...typedSnapshot.blocks,
+      props: {
+        ...blockProps,
+        title: EMPTY_BLOCKSUITE_TEXT,
+      },
+    },
+  } as T
+}
+
 async function getContent(): Promise<string> {
   if (!collection || !docId) return props.content
 
@@ -600,7 +634,7 @@ async function getContent(): Promise<string> {
 
   const adapter = new MarkdownAdapter(job)
   const result = await adapter.fromDocSnapshot({
-    snapshot,
+    snapshot: stripRootTitleFromSnapshot(snapshot),
     assets: job.assetsManager,
   })
   return result.file

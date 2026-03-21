@@ -9,6 +9,11 @@ const mocked = vi.hoisted(() => {
   const rootAddedOn = vi.fn()
   const blockUpdatedOn = vi.fn(() => ({ dispose: vi.fn() }))
   const slashHandleInput = vi.fn()
+  const markdownImportToDoc = vi.fn(async () => 'doc-1')
+  const markdownFromDocSnapshot = vi.fn<(payload?: unknown) => Promise<{ file: string }>>(
+    async () => ({ file: '# title' }),
+  )
+  const jobDocToSnapshot = vi.fn(() => ({}))
   const syncInlineRange = vi.fn()
   const inlineToDomRange = vi.fn(() => ({
     getBoundingClientRect: () => ({
@@ -169,6 +174,9 @@ const mocked = vi.hoisted(() => {
     connectedDocs,
     blockEffects,
     slashHandleInput,
+    markdownImportToDoc,
+    markdownFromDocSnapshot,
+    jobDocToSnapshot,
     syncInlineRange,
     inlineToDomRange,
     inlineGetNativeRange,
@@ -185,12 +193,12 @@ vi.mock('@blocksuite/affine-components/rich-text', () => ({
 
 vi.mock('@blocksuite/blocks', () => ({
   MarkdownAdapter: class {
-    fromDocSnapshot() {
-      return Promise.resolve({ file: '# title' })
+    fromDocSnapshot(payload?: unknown) {
+      return mocked.markdownFromDocSnapshot(payload)
     }
   },
   MarkdownTransformer: {
-    importMarkdownToDoc: vi.fn(async () => 'doc-1'),
+    importMarkdownToDoc: mocked.markdownImportToDoc,
   },
   PageEditorBlockSpecs: [],
 }))
@@ -248,7 +256,7 @@ vi.mock('@blocksuite/store', () => ({
     constructor(_config: unknown) {}
 
     docToSnapshot() {
-      return {}
+      return mocked.jobDocToSnapshot()
     }
   },
 }))
@@ -256,6 +264,12 @@ vi.mock('@blocksuite/store', () => ({
 describe('BlockSuiteMarkdownEditor', () => {
   beforeEach(() => {
     mocked.slashHandleInput.mockClear()
+    mocked.markdownImportToDoc.mockClear()
+    mocked.markdownImportToDoc.mockResolvedValue('doc-1')
+    mocked.markdownFromDocSnapshot.mockClear()
+    mocked.markdownFromDocSnapshot.mockResolvedValue({ file: '# title' })
+    mocked.jobDocToSnapshot.mockClear()
+    mocked.jobDocToSnapshot.mockReturnValue({})
     mocked.syncInlineRange.mockClear()
     mocked.inlineToDomRange.mockClear()
     mocked.inlineGetNativeRange.mockClear()
@@ -554,5 +568,74 @@ describe('BlockSuiteMarkdownEditor', () => {
     appendSpy.mockRestore()
     mocked.slashHandleInput.mockReset()
     vi.useRealTimers()
+  })
+
+  it('does not serialize the root page title back into exported markdown', async () => {
+    const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
+    appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
+      if (node instanceof mocked.MockAffineEditorContainer) {
+        node.connectedCallback()
+      }
+      return nativeAppendChild.call(this, node)
+    })
+
+    mocked.jobDocToSnapshot.mockReturnValue({
+      blocks: {
+        props: {
+          title: {
+            '$blocksuite:internal:text$': true,
+            delta: [{ insert: 'Header' }],
+          },
+        },
+      },
+    })
+    mocked.markdownFromDocSnapshot.mockImplementation(async (payload?: unknown) => {
+      const title = (payload as {
+        snapshot?: {
+          blocks?: {
+            props?: {
+              title?: {
+                delta?: Array<unknown>
+              }
+            }
+          }
+        }
+      })?.snapshot?.blocks?.props?.title
+
+      return {
+        file: Array.isArray(title?.delta) && title.delta.length > 0 ? '# Header\n\nbody' : 'body',
+      }
+    })
+
+    const wrapper = mount(BlockSuiteMarkdownEditor, {
+      props: {
+        content: 'body',
+        filename: 'README.md',
+        readonly: false,
+      },
+    })
+
+    await flushPromises()
+
+    const content = await (wrapper.vm as unknown as { getContent: () => Promise<string> }).getContent()
+
+    expect(content).toBe('body')
+    expect(mocked.markdownFromDocSnapshot).toHaveBeenCalledTimes(1)
+    expect(mocked.markdownFromDocSnapshot).toHaveBeenCalledWith({
+      snapshot: {
+        blocks: {
+          props: {
+            title: {
+              '$blocksuite:internal:text$': true,
+              delta: [],
+            },
+          },
+        },
+      },
+      assets: {},
+    })
+
+    wrapper.unmount()
+    appendSpy.mockRestore()
   })
 })
