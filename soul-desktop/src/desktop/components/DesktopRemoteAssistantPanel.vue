@@ -27,6 +27,7 @@ import type {
   DesktopWorkspace,
 } from '../types'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopIcon from './DesktopIcon.vue'
 import {
@@ -59,6 +60,7 @@ import {
   resolveRemoteModelBadge,
   resolveRemoteModelBadgeRank,
   resolveRemoteModelIndicator,
+  resolveRemoteModelSwitchTarget,
 } from '../utils/remote-model.mjs'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
@@ -70,6 +72,7 @@ import {
   formatWorkspaceFileQuote,
   formatWorkspaceFileQuotePreview,
 } from '../utils/workspace-file-quote'
+import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const props = withDefaults(defineProps<{
@@ -324,6 +327,7 @@ const attachmentPreview = ref<{
   content: null,
   kind: null,
 })
+const attachmentPdfPreviewUrl = ref<string | null>(null)
 const streamChannelId = crypto.randomUUID()
 const chatExportOptions = [
   { label: '导出 Markdown', key: 'markdown' },
@@ -512,8 +516,19 @@ const shouldRefreshRemoteConnectionState = computed(() => {
 async function selectRemoteModel(modelFullName: string) {
   const normalizedModelFullName = String(modelFullName || '').trim()
   if (!normalizedModelFullName) return
+  if (pendingWorkspaceQuotes.value.length) {
+    message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
+    return
+  }
+  if (pendingAttachments.value.length) {
+    message.warning('Slash 命令不能和附件一起发送，请先移除附件')
+    return
+  }
   const selectedModel =
     remoteInstanceModels.value.find((item) => item.fullName === normalizedModelFullName) || null
+  const switchTarget =
+    resolveRemoteModelSwitchTarget(selectedModel, remoteInstanceModels.value)
+    || normalizedModelFullName
   const changed = currentModelFullName.value !== normalizedModelFullName
   modelPickerVisible.value = false
   if (!changed) {
@@ -521,7 +536,7 @@ async function selectRemoteModel(modelFullName: string) {
     return
   }
   const switched = await sendMessage({
-    retryContent: `/model ${normalizedModelFullName}`,
+    retryContent: `/model ${switchTarget}`,
     retryAttachments: [],
     preserveComposerState: true,
   })
@@ -617,7 +632,7 @@ const slashCommandCatalog = computed<SlashSuggestionOption[]>(() => {
     description: item.providerDisplayName
       ? `${item.fullName} · ${item.providerDisplayName}`
       : item.fullName,
-    insertText: `/model ${item.fullName}`,
+    insertText: `/model ${resolveRemoteModelSwitchTarget(item, remoteInstanceModels.value)}`,
     scope: 'model' as const,
     badge: item.isDefault ? '默认' : null,
   }))
@@ -2961,6 +2976,8 @@ async function downloadAttachment(attachment: {
 }
 
 function closeAttachmentPreview() {
+  revokeObjectUrl(attachmentPdfPreviewUrl.value)
+  attachmentPdfPreviewUrl.value = null
   attachmentPreview.value = {
     visible: false,
     loading: false,
@@ -2970,6 +2987,21 @@ function closeAttachmentPreview() {
     kind: null,
   }
 }
+
+watch(
+  () => (
+    attachmentPreview.value.kind === 'pdf'
+      ? attachmentPreview.value.content?.dataUrl || ''
+      : ''
+  ),
+  (dataUrl) => {
+    revokeObjectUrl(attachmentPdfPreviewUrl.value)
+    attachmentPdfPreviewUrl.value = null
+    if (!dataUrl) return
+    attachmentPdfPreviewUrl.value = createObjectUrlFromDataUrl(dataUrl)
+  },
+  { immediate: true },
+)
 
 async function openAttachmentPreview(attachment: ComposerAttachment) {
   if (!props.workspace.remoteInstanceId) return
@@ -3184,7 +3216,12 @@ async function copySelectedMessages() {
     return
   }
   try {
-    await window.navigator.clipboard.writeText(buildSelectedMessagesMarkdown())
+    await window.navigator.clipboard.writeText(
+      selectedMessages.value
+        .map((message) => formatRemoteChatMessageForCopy(message))
+        .filter(Boolean)
+        .join('\n\n'),
+    )
     message.success('已复制所选消息')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '复制所选消息失败')
@@ -3478,6 +3515,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  revokeObjectUrl(attachmentPdfPreviewUrl.value)
   writeWorkspaceCacheSnapshot()
   unsubscribeCloud?.()
   clearReplyTimers()
@@ -3547,12 +3585,12 @@ defineExpose({
                   @keydown.enter.prevent="sessionPickerVisible = !sessionPickerVisible"
                   @keydown.space.prevent="sessionPickerVisible = !sessionPickerVisible"
                 >
-                  <span
+                  <DesktopOverflowTooltip
                     class="desktop-remote-session-trigger-label min-w-0 flex-1 truncate text-[12px] font-medium"
-                    :title="currentSessionDisplayTitle || '选择任务'"
+                    :content="currentSessionDisplayTitle || '选择任务'"
                   >
                     {{ currentSessionDisplayTitle || '选择任务' }}
-                  </span>
+                  </DesktopOverflowTooltip>
                   <span
                     v-if="currentSessionKey"
                     role="button"
@@ -3588,12 +3626,12 @@ defineExpose({
                     @keydown.enter.prevent="selectRemoteSession(session.sessionKey)"
                     @keydown.space.prevent="selectRemoteSession(session.sessionKey)"
                   >
-                    <span
+                    <DesktopOverflowTooltip
                       class="desktop-remote-session-option-label min-w-0 flex-1 truncate text-[12px] font-medium"
-                      :title="session.displayTitle"
+                      :content="session.displayTitle"
                     >
                       {{ session.displayTitle }}
-                    </span>
+                    </DesktopOverflowTooltip>
                     <span class="desktop-remote-session-option-icon-shell inline-flex h-5 w-5 shrink-0 items-center justify-center">
                       <span
                         role="button"
@@ -3767,15 +3805,19 @@ defineExpose({
                   @click.stop="toggleRemoteTrace(item.messageId)"
                 >
                   <div class="min-w-0 flex-1">
-                    <div class="truncate text-[11px] font-semibold text-[var(--desktop-text)]">
+                    <DesktopOverflowTooltip
+                      class="truncate text-[11px] font-semibold text-[var(--desktop-text)]"
+                      :content="getRemoteTraceTitle(item)"
+                    >
                       {{ getRemoteTraceTitle(item) }}
-                    </div>
-                    <div
+                    </DesktopOverflowTooltip>
+                    <DesktopOverflowTooltip
                       v-if="getRemoteTraceDetail(item)"
                       class="mt-0.5 truncate text-[10px] text-[var(--desktop-soft)]"
+                      :content="getRemoteTraceDetail(item)"
                     >
                       {{ getRemoteTraceDetail(item) }}
-                    </div>
+                    </DesktopOverflowTooltip>
                   </div>
                   <span class="shrink-0 text-[10px] font-medium text-[var(--desktop-soft)]">
                     展开
@@ -3813,8 +3855,12 @@ defineExpose({
                   >
                     <div class="flex items-center justify-between gap-3">
                       <div class="min-w-0 flex-1">
-                        <div class="truncate font-medium">{{ attachment.name }}</div>
-                        <div class="mt-1 truncate opacity-70">{{ attachment.path }}</div>
+                        <DesktopOverflowTooltip class="truncate font-medium" :content="attachment.name">
+                          {{ attachment.name }}
+                        </DesktopOverflowTooltip>
+                        <DesktopOverflowTooltip class="mt-1 truncate opacity-70" :content="attachment.path">
+                          {{ attachment.path }}
+                        </DesktopOverflowTooltip>
                       </div>
                       <NTag
                         size="small"
@@ -3918,12 +3964,19 @@ defineExpose({
                 <DesktopIcon name="quote" :size="12" />
               </div>
               <div class="min-w-0 flex-1">
-                <div class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">
+                <DesktopOverflowTooltip
+                  class="truncate text-[12px] font-semibold text-[var(--desktop-text)]"
+                  :content="quote.title"
+                >
                   {{ quote.title }}
-                </div>
-                <div v-if="quote.detail" class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]">
+                </DesktopOverflowTooltip>
+                <DesktopOverflowTooltip
+                  v-if="quote.detail"
+                  class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]"
+                  :content="quote.detail"
+                >
                   {{ quote.detail }}
-                </div>
+                </DesktopOverflowTooltip>
               </div>
               <button
                 type="button"
@@ -4349,11 +4402,11 @@ defineExpose({
             />
           </div>
           <div
-            v-else-if="attachmentPreview.kind === 'pdf' && attachmentPreview.content?.dataUrl"
+            v-else-if="attachmentPreview.kind === 'pdf' && attachmentPdfPreviewUrl"
             class="desktop-remote-chat-preview-pdf overflow-hidden rounded-[24px] border border-[var(--desktop-border)]"
           >
             <iframe
-              :src="attachmentPreview.content.dataUrl"
+              :src="attachmentPdfPreviewUrl"
               class="desktop-collab-preview-frame"
               title="PDF 阅读器"
             />

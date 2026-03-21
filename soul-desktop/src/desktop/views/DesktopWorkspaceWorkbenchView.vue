@@ -317,7 +317,7 @@ async function saveWorkspaceFileArea() {
 }
 
 async function handleWorkspaceFileQuote(request: DesktopWorkspaceFileQuoteRequest) {
-  if (!request.selectionText.trim()) return
+  if (!String(request.filePath || '').trim()) return
   if (activeMode.value === 'file') {
     await navigateToMode('split')
     await nextTick()
@@ -759,7 +759,6 @@ onBeforeUnmount(() => {
               :office-sync-state="selectedOfficeSyncState"
               :on-open-office-document="reopenSelectedOfficeDocument"
               :on-refresh-files="refreshRemoteFiles"
-              :on-create-directory="createRemoteDirectory"
               :on-upload-files="uploadRemoteFiles"
               :on-delete-selected="deleteSelectedEntry"
               @open-file="openFileFromCollaborate"

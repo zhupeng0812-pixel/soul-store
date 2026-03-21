@@ -5,6 +5,15 @@ export interface MarkdownPreviewRenderResult {
   html: string
 }
 
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function normalizeHighlightLang(language: string | undefined) {
   switch (language?.trim().toLowerCase()) {
     case 'shell':
@@ -25,8 +34,8 @@ function normalizeHighlightLang(language: string | undefined) {
   }
 }
 
-const pluginSourceMap: MarkdownIt.PluginSimple = (md) => {
-  md.core.ruler.push('source_map_data_attribute', (state) => {
+const pluginSourceMap = (md: MarkdownIt) => {
+  md.core.ruler.push('source_map_data_attribute', (state: any) => {
     for (const token of state.tokens) {
       if (token.map && token.type !== 'inline') {
         token.attrSet('data-line', String(token.map[0]))
@@ -37,7 +46,7 @@ const pluginSourceMap: MarkdownIt.PluginSimple = (md) => {
   })
 
   const originalHtmlBlockRenderer = md.renderer.rules.html_block
-  md.renderer.rules.html_block = (tokens, idx, options, env, self) => (
+  md.renderer.rules.html_block = (tokens: any[], idx: number, options: any, env: any, self: any) => (
     `<div ${self.renderAttrs(tokens[idx])}></div>\n`
     + (originalHtmlBlockRenderer
       ? originalHtmlBlockRenderer(tokens, idx, options, env, self)
@@ -45,7 +54,7 @@ const pluginSourceMap: MarkdownIt.PluginSimple = (md) => {
   )
 
   const originalFenceRenderer = md.renderer.rules.fence
-  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  md.renderer.rules.fence = (tokens: any[], idx: number, options: any, env: any, self: any) => {
     const token = tokens[idx]
     if (token.map?.length) {
       token.attrJoin('class', 'hljs')
@@ -60,7 +69,7 @@ const markdown = new MarkdownIt({
   html: true,
   linkify: true,
   typographer: false,
-  highlight: (code, language) => {
+  highlight: (code: string, language?: string): string => {
     const normalizedLanguage = normalizeHighlightLang(language)
     if (normalizedLanguage && hljs.getLanguage(normalizedLanguage)) {
       try {
@@ -72,7 +81,7 @@ const markdown = new MarkdownIt({
         // Fallback to escaped text below.
       }
     }
-    return markdown.utils.escapeHtml(code)
+    return escapeHtml(code)
   },
 })
 

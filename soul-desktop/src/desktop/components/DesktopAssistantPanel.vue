@@ -34,6 +34,7 @@ import {
   formatWorkspaceFileQuotePreview,
 } from '../utils/workspace-file-quote'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
 const props = defineProps<{
   workspace: DesktopWorkspace | null
@@ -580,9 +581,13 @@ defineExpose({
                 {{ currentResolvedModel.model.displayName }}
               </NTag>
             </div>
-            <div v-if="currentRun?.latestSummary" class="mt-0.5 truncate text-[10px] text-[var(--desktop-muted)]">
+            <DesktopOverflowTooltip
+              v-if="currentRun?.latestSummary"
+              class="mt-0.5 truncate text-[10px] text-[var(--desktop-muted)]"
+              :content="currentRun.latestSummary"
+            >
               {{ currentRun.latestSummary }}
-            </div>
+            </DesktopOverflowTooltip>
           </div>
           <div class="flex shrink-0 gap-1">
             <NButton size="tiny" quaternary :loading="creatingSession" @click="createSession">新建</NButton>
@@ -807,12 +812,19 @@ defineExpose({
                 <DesktopIcon name="quote" :size="12" />
               </div>
               <div class="min-w-0 flex-1">
-                <div class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">
+                <DesktopOverflowTooltip
+                  class="truncate text-[12px] font-semibold text-[var(--desktop-text)]"
+                  :content="quote.title"
+                >
                   {{ quote.title }}
-                </div>
-                <div v-if="quote.detail" class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]">
+                </DesktopOverflowTooltip>
+                <DesktopOverflowTooltip
+                  v-if="quote.detail"
+                  class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]"
+                  :content="quote.detail"
+                >
                   {{ quote.detail }}
-                </div>
+                </DesktopOverflowTooltip>
               </div>
               <button
                 type="button"

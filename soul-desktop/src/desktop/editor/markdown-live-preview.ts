@@ -113,12 +113,15 @@ function markRangeWithAttributes(
 }
 
 class PrefixWidget extends WidgetType {
-  constructor(
-    private readonly className: string,
-    private readonly text: string,
-    private readonly attributes: Record<string, string> | null = null,
-  ) {
+  private readonly className: string
+  private readonly text: string
+  private readonly attributes: Record<string, string> | null
+
+  constructor(className: string, text: string, attributes: Record<string, string> | null = null) {
     super()
+    this.className = className
+    this.text = text
+    this.attributes = attributes
   }
 
   eq(other: PrefixWidget) {
@@ -144,13 +147,22 @@ class PrefixWidget extends WidgetType {
 }
 
 class TableRowWidget extends WidgetType {
+  private readonly cells: string[]
+  private readonly columns: number
+  private readonly header: boolean
+  private readonly alignments: Array<'left' | 'center' | 'right'>
+
   constructor(
-    private readonly cells: string[],
-    private readonly columns: number,
-    private readonly header: boolean,
-    private readonly alignments: Array<'left' | 'center' | 'right'> = [],
+    cells: string[],
+    columns: number,
+    header: boolean,
+    alignments: Array<'left' | 'center' | 'right'> = [],
   ) {
     super()
+    this.cells = cells
+    this.columns = columns
+    this.header = header
+    this.alignments = alignments
   }
 
   eq(other: TableRowWidget) {
@@ -403,7 +415,8 @@ function decorateActiveMarkdownLine(
     }
   }
   if (headingMatch) {
-    const level = Math.min(headingMatch[2].length, 6)
+    const marker = headingMatch[2] ?? ''
+    const level = Math.min(marker.length, 6)
     const className = headingLineClassByLevel.get(level)
     if (className) {
       decorations.push(Decoration.line({ class: className }).range(lineFrom))
@@ -673,7 +686,10 @@ function decorateMarkdownLine(
     }
   }
   if (headingMatch) {
-    const level = Math.min(headingMatch[2].length, 6)
+    const marker = headingMatch[2] ?? ''
+    const wholeMatch = headingMatch[0] ?? ''
+    const indent = headingMatch[1] ?? ''
+    const level = Math.min(marker.length, 6)
     const className = headingLineClassByLevel.get(level)
     if (className) {
       decorations.push(
@@ -681,24 +697,25 @@ function decorateMarkdownLine(
       )
       markRange(
         decorations,
-        lineFrom + headingMatch[0].length,
+        lineFrom + wholeMatch.length,
         lineTo,
         `cm-md-live-heading-${level}`,
       )
     }
     hideRange(
       decorations,
-      lineFrom + headingMatch[1].length,
-      lineFrom + headingMatch[0].length,
+      lineFrom + indent.length,
+      lineFrom + wholeMatch.length,
     )
   }
 
   const boldPattern = /\*\*([^*\n]+)\*\*/g
   for (const match of lineText.matchAll(boldPattern)) {
+    const content = match[1] ?? ''
     const start = lineFrom + (match.index || 0)
     hideRange(decorations, start, start + 2)
-    markRange(decorations, start + 2, start + 2 + match[1].length, 'cm-md-live-strong')
-    hideRange(decorations, start + 2 + match[1].length, start + 4 + match[1].length)
+    markRange(decorations, start + 2, start + 2 + content.length, 'cm-md-live-strong')
+    hideRange(decorations, start + 2 + content.length, start + 4 + content.length)
   }
 
   const italicPattern = /(^|[^*])\*([^*\n]+)\*(?!\*)/g
@@ -939,8 +956,10 @@ function decorateMarkdownLine(
 
   const orderedListMatch = lineText.match(/^(\s*)(\d+[.)]\s+)/)
   if (orderedListMatch) {
-    const start = lineFrom + (orderedListMatch[1]?.length || 0)
-    hideRange(decorations, start, start + (orderedListMatch[2]?.length || 0))
+    const indent = orderedListMatch[1] ?? ''
+    const marker = orderedListMatch[2] ?? ''
+    const start = lineFrom + indent.length
+    hideRange(decorations, start, start + marker.length)
     const orderedClasses = ['cm-md-live-list-line']
     if (lineMeta?.listBlock?.first) orderedClasses.push('cm-md-live-list-line--first')
     if (lineMeta?.listBlock?.last) orderedClasses.push('cm-md-live-list-line--last')
@@ -956,7 +975,7 @@ function decorateMarkdownLine(
       decorations,
       start,
       'cm-md-live-prefix cm-md-live-order-prefix',
-      orderedListMatch[2].trim(),
+      marker.trim(),
     )
     return
   }

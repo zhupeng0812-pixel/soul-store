@@ -15,6 +15,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
 import type {
   DesktopCloudSession,
@@ -543,7 +544,13 @@ watch(
                       <td class="px-2.5 py-2 align-top">
                         <div class="text-[13px] text-stone-900">{{ job.lastRunStatus || '—' }}</div>
                         <div class="mt-0.5 text-xs text-[var(--desktop-muted)]">{{ formatTime(job.lastRunAt) }}</div>
-                        <div v-if="job.lastRunError" class="mt-0.5 max-w-[220px] truncate text-xs text-rose-700">{{ job.lastRunError }}</div>
+                        <DesktopOverflowTooltip
+                          v-if="job.lastRunError"
+                          class="mt-0.5 max-w-[220px] truncate text-xs text-rose-700"
+                          :content="job.lastRunError"
+                        >
+                          {{ job.lastRunError }}
+                        </DesktopOverflowTooltip>
                       </td>
                       <td class="px-2.5 py-2 align-top text-[12px] text-[var(--desktop-muted)]">
                         <div>{{ job.sourceSessionKey || job.sourceSessionId || '—' }}</div>

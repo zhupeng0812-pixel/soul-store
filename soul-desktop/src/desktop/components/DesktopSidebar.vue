@@ -5,6 +5,7 @@ import { NTooltip } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import type { DesktopWorkspace } from '../types'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
 type SidebarIconName = 'home' | 'workspaces' | 'primary' | 'cron' | 'settings'
 
@@ -236,13 +237,16 @@ watch(
               />
             </span>
             <div v-if="!props.collapsed" class="min-w-0 flex-1">
-              <div class="truncate text-[12px] font-medium">{{ item.label }}</div>
-              <div
+              <DesktopOverflowTooltip class="truncate text-[12px] font-medium" :content="item.label">
+                {{ item.label }}
+              </DesktopOverflowTooltip>
+              <DesktopOverflowTooltip
                 v-if="item.workspaceId && primaryWorkspace?.name"
                 class="truncate text-[10px] text-[var(--desktop-soft)]"
+                :content="primaryWorkspace.name"
               >
                 {{ primaryWorkspace.name }}
-              </div>
+              </DesktopOverflowTooltip>
             </div>
           </button>
         </template>

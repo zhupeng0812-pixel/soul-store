@@ -520,7 +520,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    class="environment-panel flex min-h-0 flex-col"
+    class="environment-panel flex h-full min-h-0 flex-col"
     :class="embeddedMode ? 'environment-panel--embedded' : 'desktop-panel-strong p-4'"
   >
     <div v-if="!embeddedMode" class="mb-3 flex flex-wrap items-start justify-between gap-3">
@@ -580,8 +580,8 @@ onBeforeUnmount(() => {
 
       <NEmpty v-if="!hasSelection && !loading" class="mt-10" description="先选择一个远程实例，再查看环境详情。" />
 
-      <NSpin :show="loading" :class="embeddedMode ? 'min-h-0 flex-1' : 'mt-3 min-h-0 flex-1'">
-        <div v-if="overview" class="flex min-h-0 flex-col gap-3">
+      <NSpin :show="loading" :class="embeddedMode ? 'flex h-full min-h-0 flex-1 flex-col' : 'mt-3 flex min-h-0 flex-1 flex-col'">
+        <div v-if="overview" class="flex min-h-0 flex-1 flex-col gap-3">
           <div class="grid gap-2 xl:grid-cols-4 md:grid-cols-2">
             <div class="environment-metric-card">
               <div class="environment-metric-label">运行时</div>
@@ -894,7 +894,8 @@ onBeforeUnmount(() => {
 }
 
 .environment-panel--embedded {
-  overflow: visible;
+  height: 100%;
+  overflow: hidden;
 }
 
 .environment-panel--embedded .desktop-panel-muted {
@@ -951,10 +952,33 @@ onBeforeUnmount(() => {
 }
 
 .environment-capability-scroll {
+  flex: 1 1 auto;
   min-height: 0;
   max-height: min(56vh, 560px);
   overflow: auto;
   padding-right: 4px;
+}
+
+.environment-panel--embedded .environment-capability-scroll {
+  max-height: none;
+}
+
+:deep(.n-spin-container) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+:deep(.n-spin-content) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
 }
 
 .environment-capability-scroll::-webkit-scrollbar {

@@ -364,6 +364,12 @@ describe('BlockSuiteMarkdownEditor', () => {
     appendSpy.mockRestore()
   })
 
+  it('provides a positioned popup root for BlockSuite data-view menus', () => {
+    expect(blockSuiteMarkdownEditorSource).toContain('class="blocksuite-host data-view-popup-container h-full w-full overflow-hidden"')
+    expect(blockSuiteMarkdownEditorSource).toContain('.blocksuite-host :deep(editor-host)')
+    expect(blockSuiteMarkdownEditorSource).toContain('position: relative;')
+  })
+
   it('falls back to opening slash menu after slash input from the editor composed path', async () => {
     vi.useFakeTimers()
     const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')

@@ -699,7 +699,7 @@ watch(
 </script>
 
 <template>
-  <div class="blocksuite-host h-full w-full overflow-hidden">
+  <div class="blocksuite-host data-view-popup-container h-full w-full overflow-hidden">
     <div v-if="initError" class="flex h-full items-center justify-center px-6 text-center text-sm text-red-500">
       {{ initError }}
     </div>
@@ -712,6 +712,17 @@ watch(
 </template>
 
 <style scoped>
+.blocksuite-host {
+  position: relative;
+}
+
+.blocksuite-host :deep(editor-host) {
+  position: relative;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
 .blocksuite-host :deep(affine-editor-container) {
   height: 100%;
   width: 100%;

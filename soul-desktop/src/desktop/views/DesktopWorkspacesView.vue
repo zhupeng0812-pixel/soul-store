@@ -17,6 +17,7 @@ import { desktopFeedbackCopy } from '../copy/feedback'
 import { useDesktopCommands } from '../commands/command-context'
 import { DESKTOP_OPEN_REMOTE_WORKSPACE_REQUEST } from '../commands/command-events'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import DesktopRemoteInstanceRequestModal from '../components/DesktopRemoteInstanceRequestModal.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
@@ -30,7 +31,6 @@ import type {
   DesktopCloudSession,
   DesktopRemoteInstanceRequest,
   DesktopRemoteWorkspaceSummary,
-  DesktopWorkspace,
 } from '../types'
 
 const router = useRouter()
@@ -358,11 +358,6 @@ function handleRemoteRequestCreated(request: DesktopRemoteInstanceRequest) {
   void refreshRemoteSection()
 }
 
-async function togglePrimaryWorkspace(workspace: DesktopWorkspace) {
-  await desktopApi.workspaces.update(workspace.workspaceId, { primary: !workspace.primary })
-  await loadRemoteWorkspacesPage()
-}
-
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const workspace = await desktopApi.cloud.openRemoteWorkspace(summary.workspace.remoteInstanceId || '')
   router.push(`/desktop/workspaces/${workspace.workspaceId}`)
@@ -548,9 +543,12 @@ onBeforeUnmount(() => {
                     <article v-for="summary in remoteWorkspaces" :key="`workspace-${summary.workspace.workspaceId}`" class="remote-entry-row">
                       <div class="remote-entry-main">
                         <div class="flex min-w-0 flex-wrap items-center gap-2">
-                          <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                          <DesktopOverflowTooltip
+                            class="truncate text-[13px] font-semibold text-[var(--desktop-text)]"
+                            :content="summary.workspace.name"
+                          >
                             {{ summary.workspace.name }}
-                          </div>
+                          </DesktopOverflowTooltip>
                           <NTag v-if="summary.workspace.primary" size="small" :bordered="false" type="primary">
                             主工作区
                           </NTag>
@@ -573,9 +571,6 @@ onBeforeUnmount(() => {
                         </div>
                       </div>
                       <div class="remote-entry-actions">
-                        <NButton size="small" tertiary @click="togglePrimaryWorkspace(summary.workspace)">
-                          {{ summary.workspace.primary ? '取消主工作区' : '设为主工作区' }}
-                        </NButton>
                         <NButton size="small" tertiary @click="editingRemoteWorkspace = summary">
                           编辑
                         </NButton>

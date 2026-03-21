@@ -378,7 +378,8 @@ export async function upsertRemoteWorkspace(input) {
         item.serverOrigin === input.serverOrigin,
     )
     if (existing) {
-      Object.assign(existing, input, { updatedAt: nowIso(), lastOpenedAt: nowIso() })
+      const { lastOpenedAt: _ignoredLastOpenedAt, ...safeInput } = input || {}
+      Object.assign(existing, safeInput, { updatedAt: nowIso() })
       return existing
     }
     const workspace = withWorkspaceDefaults({

@@ -21,6 +21,35 @@ export function findRemoteModelBinding(models = [], currentModelFullName) {
 }
 
 /**
+ * Prefer the shortest stable `/model` target that still uniquely identifies a binding.
+ * This aligns the picker with manual slash commands that often use `modelName`.
+ *
+ * @param {DesktopRemoteInstanceModelBinding | null | undefined} model
+ * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
+ * @returns {string}
+ */
+export function resolveRemoteModelSwitchTarget(model, models = []) {
+  const normalizedModelName = normalizeModelName(model?.modelName)
+  const normalizedFullName = normalizeModelName(model?.fullName)
+  if (!normalizedModelName) {
+    return normalizedFullName
+  }
+
+  const sameModelNameCount = Array.isArray(models)
+    ? models.filter(
+        (item) =>
+          normalizeModelName(item?.modelName).toLowerCase() === normalizedModelName.toLowerCase(),
+      ).length
+    : 0
+
+  if (sameModelNameCount <= 1) {
+    return normalizedModelName
+  }
+
+  return normalizedFullName || normalizedModelName
+}
+
+/**
  * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
  * @returns {DesktopRemoteInstanceModelBinding | null}
  */

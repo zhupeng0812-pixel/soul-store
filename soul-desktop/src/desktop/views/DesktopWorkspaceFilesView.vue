@@ -357,7 +357,6 @@ onBeforeUnmount(() => {
           }
         "
         :on-refresh-files="refreshRemoteFiles"
-        :on-create-directory="createRemoteDirectory"
         :on-upload-files="uploadRemoteFiles"
         @open-file="openRelativePathFromPreview"
         @quote-selection="dispatchQuoteToWorkbench"

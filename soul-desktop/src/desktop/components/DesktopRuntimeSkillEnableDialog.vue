@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { NButton, NCheckbox, NEmpty, NModal, NSpin, NTag, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import type { DesktopRemoteRuntimeSkillEntry } from '../types'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
 const props = defineProps<{
   show: boolean
@@ -181,7 +182,12 @@ watch(
 
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
-                <div class="truncate text-[15px] font-semibold text-[var(--desktop-text)]">{{ entry.slug }}</div>
+                <DesktopOverflowTooltip
+                  class="truncate text-[15px] font-semibold text-[var(--desktop-text)]"
+                  :content="entry.slug"
+                >
+                  {{ entry.slug }}
+                </DesktopOverflowTooltip>
                 <NTag size="small" :type="entry.enabled ? 'success' : 'default'">
                   {{ entry.enabled ? '已启用' : '未启用' }}
                 </NTag>

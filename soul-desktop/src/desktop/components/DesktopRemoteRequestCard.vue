@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { NButton, NTag } from 'naive-ui'
 import type { DesktopRemoteInstanceRequest } from '../types'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
 const props = defineProps<{
   request: DesktopRemoteInstanceRequest
@@ -48,9 +49,13 @@ const canDelete = computed(() =>
     <div class="min-w-0">
       <div class="desktop-kicker">Remote Request</div>
       <div class="mt-1 flex flex-wrap items-center gap-2">
-        <h3 class="truncate text-[15px] font-semibold tracking-[-0.03em] text-slate-900">
+        <DesktopOverflowTooltip
+          tag="h3"
+          class="truncate text-[15px] font-semibold tracking-[-0.03em] text-slate-900"
+          :content="request.name"
+        >
           {{ request.name }}
-        </h3>
+        </DesktopOverflowTooltip>
         <NTag size="small" type="info" :bordered="false">远程申请</NTag>
         <NTag size="small" :type="statusType" :bordered="false">
           {{ statusLabel }}

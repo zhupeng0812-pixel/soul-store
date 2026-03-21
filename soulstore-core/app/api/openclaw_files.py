@@ -60,9 +60,20 @@ OFFICE_ACCESS_TOKEN_TTL_SECONDS = 30 * 60
 ONLYOFFICE_DOCUMENT_TYPE_BY_EXTENSION = {
     ".doc": "word",
     ".docx": "word",
+    ".wps": "word",
+    ".wpt": "word",
     ".xls": "cell",
     ".xlsx": "cell",
+    ".xlsm": "cell",
+    ".xlsb": "cell",
+    ".ods": "cell",
     ".csv": "cell",
+    ".et": "cell",
+    ".ett": "cell",
+    ".ppt": "slide",
+    ".pptx": "slide",
+    ".dps": "slide",
+    ".dpt": "slide",
 }
 
 
@@ -1068,7 +1079,7 @@ async def get_instance_office_editor_config(
             "mode": "fallback",
             "docsBaseUrl": None,
             "config": None,
-            "fallbackReason": "当前在线编辑仅支持 doc/docx/xls/xlsx/csv 文档。",
+            "fallbackReason": "当前在线编辑仅支持 Word、表格、演示文档（含 WPS 兼容格式）。",
         }
 
     docs_base_url = _normalize_external_base_url(settings.onlyoffice_docs_base_url)

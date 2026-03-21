@@ -627,7 +627,14 @@ function buildShareMarkdown(): string {
 
 async function copySelectedMessages() {
   if (selectedMessages.value.length === 0) return
-  await copyToClipboard(buildShareMarkdown(), '已复制所选消息', '复制失败')
+  await copyToClipboard(
+    selectedMessages.value
+      .map((message) => formatMessageForCopy(message))
+      .filter(Boolean)
+      .join('\n\n'),
+    '已复制所选消息',
+    '复制失败',
+  )
 }
 
 function downloadSelectedMessages() {

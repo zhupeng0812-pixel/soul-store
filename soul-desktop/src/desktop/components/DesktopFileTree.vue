@@ -278,7 +278,8 @@ async function refreshDirectory(
   selectionPath: string | null = getActiveSelectionPath(),
 ) {
   loadedKeys.value = new Set()
-  await loadRoot(selectionPath)
+  void selectionPath
+  await loadRoot()
 }
 
 function focusTree() {

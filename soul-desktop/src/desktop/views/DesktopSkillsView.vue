@@ -20,6 +20,7 @@ import {
   type DesktopSkillsSearchRequestDetail,
 } from '../commands/command-events'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
+import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import DesktopRuntimeSkillEnableDialog from '../components/DesktopRuntimeSkillEnableDialog.vue'
 import { useDesktopTitlebarActions } from '../titlebar'
 import type {
@@ -1152,9 +1153,12 @@ onBeforeUnmount(() => {
                       <div class="flex flex-wrap items-start justify-between gap-4">
                         <div class="min-w-0 flex-1">
                           <div class="flex flex-wrap items-center gap-2">
-                            <div class="truncate text-[15px] font-semibold text-slate-900">
+                            <DesktopOverflowTooltip
+                              class="truncate text-[15px] font-semibold text-slate-900"
+                              :content="item.displayName"
+                            >
                               {{ item.displayName }}
-                            </div>
+                            </DesktopOverflowTooltip>
                             <NTag size="small" type="error">失配</NTag>
                             <NTag v-if="item.category" size="small" :bordered="false">
                               {{ categoryLabel[item.category] ?? item.category }}
@@ -1235,9 +1239,12 @@ onBeforeUnmount(() => {
                           </div>
                           <div class="skills-card-content">
                             <div class="flex flex-wrap items-center gap-2">
-                              <div class="truncate text-[15px] font-semibold text-slate-900">
+                              <DesktopOverflowTooltip
+                                class="truncate text-[15px] font-semibold text-slate-900"
+                                :content="item.displayName"
+                              >
                                 {{ item.displayName }}
-                              </div>
+                              </DesktopOverflowTooltip>
                               <NTag
                                 size="small"
                                 :type="item.enabled ? 'success' : 'default'"

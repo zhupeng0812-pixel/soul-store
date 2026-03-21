@@ -1239,6 +1239,7 @@ watch(
 onMounted(() => {
   createEditor()
   const handlePointerDown = (event: MouseEvent) => {
+    if (event.button !== 0) return
     const target = event.target as Node | null
     if (target && contextMenuRef.value?.contains(target)) return
     hideQuoteMenu()

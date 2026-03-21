@@ -47,6 +47,11 @@ const paths = computed(() => {
         'M2.5 12s3.75-6.5 9.5-6.5s9.5 6.5 9.5 6.5S17.75 18.5 12 18.5S2.5 12 2.5 12Z',
         'M12 15.25a3.25 3.25 0 1 0 0-6.5a3.25 3.25 0 0 0 0 6.5Z',
       ]
+    case 'pin':
+      return [
+        'M9 4h6l-1.2 4.2 3.2 3.3H7.1l3.1-3.3L9 4z',
+        'M12 11.5V20',
+      ]
     case 'keyboard':
       return [
         'M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
@@ -152,6 +157,13 @@ const paths = computed(() => {
         'M12 16V5',
         'm5 5-5-5-5 5',
         'M5 19h14',
+      ]
+    case 'upload-file':
+      return [
+        'M14 3v4a1 1 0 0 0 1 1h4',
+        'M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2',
+        'M12 17v-7',
+        'm9.5 13.5 2.5-2.5 2.5 2.5',
       ]
     case 'paperclip':
       return [
@@ -335,6 +347,12 @@ const paths = computed(() => {
         'M5 5h11l3 3v11H5z',
         'M8 5v5h6',
         'M8 19v-6h8',
+      ]
+    case 'save-file':
+      return [
+        'M6 4h10l4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2',
+        'M10 14a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+        'M14 4v4H8V4',
       ]
     case 'maximize':
       return ['M5 5h14v14H5z']

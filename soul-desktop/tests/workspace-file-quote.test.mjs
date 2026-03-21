@@ -11,12 +11,16 @@ test('workspace file quote utility includes kind-aware labels and reference fall
   assert.ok(source.includes('export function describeWorkspaceFileQuoteSubject'))
   assert.ok(source.includes("return 'Word 文档'"))
   assert.ok(source.includes("return 'Excel 表格'"))
+  assert.ok(source.includes("return 'PowerPoint 演示文稿'"))
   assert.ok(source.includes("return 'PDF 文件'"))
   assert.ok(source.includes("return '图片文件'"))
   assert.ok(source.includes("return 'Markdown 文件'"))
   assert.ok(source.includes("return 'JSON 文件'"))
   assert.ok(source.includes("return 'CSV 文件'"))
   assert.match(source, /请参考\$\{subject\} \\`\$\{filePath\}\\`/)
+  assert.match(source, /\['doc', 'docx', 'wps', 'wpt'\]/)
+  assert.match(source, /\['xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'csv', 'et', 'ett'\]/)
+  assert.match(source, /\['ppt', 'pptx', 'dps', 'dpt'\]/)
 })
 
 test('workspace file quote utility formats selection quote with subject and line numbers', async () => {

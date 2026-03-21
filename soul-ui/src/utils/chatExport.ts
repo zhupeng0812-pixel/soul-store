@@ -10,6 +10,8 @@ export function exportChatAsMarkdown(
     sessionKey: string
     exportedAt?: Date
     includeHeader?: boolean
+    includeExportedAt?: boolean
+    includeMessageTime?: boolean
     title?: string
   },
 ): string {
@@ -18,6 +20,8 @@ export function exportChatAsMarkdown(
     sessionKey,
     exportedAt = new Date(),
     includeHeader = true,
+    includeExportedAt = includeHeader,
+    includeMessageTime = true,
     title = `对话记录：${instanceName}`,
   } = options
   const dateStr = exportedAt.toLocaleString('zh-CN')
@@ -26,13 +30,18 @@ export function exportChatAsMarkdown(
   if (includeHeader) {
     content += `# ${title}\n`
     content += `会话：${sessionKey}\n`
-    content += `导出时间：${dateStr}\n\n---\n\n`
+    if (includeExportedAt) {
+      content += `导出时间：${dateStr}\n`
+    }
+    content += '\n---\n\n'
   }
 
   for (const msg of messages) {
     const role = msg.role === 'user' ? '**用户**' : '**AI**'
-    const time = new Date(msg.created_at).toLocaleTimeString('zh-CN')
-    content += `${role} (${time})：\n\n${msg.content ?? ''}\n\n`
+    const messageLabel = includeMessageTime
+      ? `${role} (${new Date(msg.created_at).toLocaleTimeString('zh-CN')})：`
+      : `${role}：`
+    content += `${messageLabel}\n\n${msg.content ?? ''}\n\n`
 
     if (msg.attachments && msg.attachments.length > 0) {
       for (const att of msg.attachments) {

@@ -25,6 +25,13 @@
     "desktop:pack:unsigned": "cross-env SOUL_ALLOW_UNSIGNED=1 node ./scripts/package-windows.mjs"
   },
   "dependencies": {
+    "@blocksuite/affine-components": "^0.19.5",
+    "@blocksuite/affine-shared": "^0.19.5",
+    "@blocksuite/block-std": "^0.19.5",
+    "@blocksuite/blocks": "^0.19.5",
+    "@blocksuite/icons": "^2.1.75",
+    "@blocksuite/presets": "^0.19.5",
+    "@blocksuite/store": "^0.19.5",
     "@codemirror/commands": "^6.10.3",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-go": "^6.0.1",
@@ -42,6 +49,7 @@
     "@codemirror/legacy-modes": "^6.5.2",
     "@codemirror/state": "^6.6.0",
     "@codemirror/view": "^6.40.0",
+    "@toeverything/theme": "^1.1.1",
     "highlight.js": "^11.11.1",
     "markdown-it": "^14.1.1",
     "marked": "^17.0.3",

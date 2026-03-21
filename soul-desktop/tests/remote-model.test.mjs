@@ -8,6 +8,7 @@ import {
   resolveRemoteModelBadge,
   resolveRemoteModelBadgeRank,
   resolveRemoteModelIndicator,
+  resolveRemoteModelSwitchTarget,
 } from '../src/desktop/utils/remote-model.mjs'
 
 const REMOTE_MODELS = [
@@ -37,6 +38,37 @@ test('findRemoteModelBinding resolves the explicitly selected model without fall
     REMOTE_MODELS[1],
   )
   assert.equal(findRemoteModelBinding(REMOTE_MODELS, 'openai/missing'), null)
+})
+
+test('resolveRemoteModelSwitchTarget prefers modelName when it is unique', () => {
+  assert.equal(
+    resolveRemoteModelSwitchTarget(
+      {
+        fullName: 'openrouter/xiaomi/mimo-v2-pro',
+        modelName: 'xiaomi/mimo-v2-pro',
+      },
+      REMOTE_MODELS,
+    ),
+    'xiaomi/mimo-v2-pro',
+  )
+})
+
+test('resolveRemoteModelSwitchTarget falls back to fullName when modelName is duplicated', () => {
+  const duplicateModels = [
+    {
+      fullName: 'openai/gpt-4.1',
+      modelName: 'gpt-4.1',
+    },
+    {
+      fullName: 'azure/gpt-4.1',
+      modelName: 'gpt-4.1',
+    },
+  ]
+
+  assert.equal(
+    resolveRemoteModelSwitchTarget(duplicateModels[0], duplicateModels),
+    'openai/gpt-4.1',
+  )
 })
 
 test('resolveDefaultRemoteModelBinding falls back to the instance default model', () => {

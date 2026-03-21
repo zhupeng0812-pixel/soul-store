@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import { NButton, NTag, NTooltip } from 'naive-ui'
 import DesktopIcon from './DesktopIcon.vue'
-import type { DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
+import type { DesktopRemoteWorkspaceSummary } from '../types'
 
 const props = defineProps<{
   summary: DesktopRemoteWorkspaceSummary
@@ -14,7 +15,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open', summary: DesktopRemoteWorkspaceSummary): void
-  (e: 'primary', workspace: DesktopWorkspace): void
   (e: 'edit', summary: DesktopRemoteWorkspaceSummary): void
   (e: 'refresh', summary: DesktopRemoteWorkspaceSummary): void
   (e: 'restart', summary: DesktopRemoteWorkspaceSummary): void
@@ -38,9 +38,13 @@ const updatedAtLabel = computed(() =>
       <div class="min-w-0 flex-1">
         <div class="desktop-kicker">Remote Workspace</div>
         <div class="mt-1 flex flex-wrap items-center gap-2">
-          <h3 class="truncate text-[15px] font-semibold tracking-[-0.03em] text-slate-900">
+          <DesktopOverflowTooltip
+            tag="h3"
+            class="truncate text-[15px] font-semibold tracking-[-0.03em] text-slate-900"
+            :content="summary.workspace.name"
+          >
             {{ summary.workspace.name }}
-          </h3>
+          </DesktopOverflowTooltip>
           <NTag v-if="summary.workspace.primary" size="small" type="primary" :bordered="false">
             主工作区
           </NTag>
@@ -49,24 +53,6 @@ const updatedAtLabel = computed(() =>
       </div>
 
       <div class="flex items-center gap-1">
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <NButton
-              quaternary
-              circle
-              size="small"
-              :type="summary.workspace.primary ? 'primary' : 'default'"
-              :aria-label="summary.workspace.primary ? '取消主工作区' : '设为主工作区'"
-              @click="emit('primary', summary.workspace)"
-            >
-              <template #icon>
-                <DesktopIcon name="primary" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          {{ summary.workspace.primary ? '取消主工作区' : '设为主工作区' }}
-        </NTooltip>
-
         <NTooltip v-if="showRefresh" trigger="hover">
           <template #trigger>
             <NButton

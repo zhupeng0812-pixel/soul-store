@@ -363,7 +363,11 @@ describe('ChatView', () => {
     await flushPromises()
 
     expect(clipboardWriteText).toHaveBeenCalledTimes(1)
-    expect(clipboardWriteText.mock.calls[0]?.[0]).toContain('聊天分享：Instance One')
+    expect(clipboardWriteText.mock.calls[0]?.[0]).not.toContain('聊天分享：Instance One')
+    expect(clipboardWriteText.mock.calls[0]?.[0]).not.toContain('导出时间：')
+    expect(clipboardWriteText.mock.calls[0]?.[0]).not.toContain('00:00:')
+    expect(clipboardWriteText.mock.calls[0]?.[0]).not.toContain('**用户**')
+    expect(clipboardWriteText.mock.calls[0]?.[0]).toContain('session-a-message-051')
   })
 
   it('enters session edit mode when clicking the rename action', async () => {

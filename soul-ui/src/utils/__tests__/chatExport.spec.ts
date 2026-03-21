@@ -90,6 +90,19 @@ describe('exportChatAsMarkdown', () => {
     expect(result).not.toContain('# 对话记录：')
     expect(result).toContain('**用户**')
   })
+
+  it('supports omitting exported and message timestamps', () => {
+    const result = exportChatAsMarkdown(sampleMessages, {
+      instanceName: 'Test',
+      sessionKey: 'test',
+      includeExportedAt: false,
+      includeMessageTime: false,
+      exportedAt: new Date('2026-03-04T10:00:00Z'),
+    })
+    expect(result).not.toContain('导出时间：')
+    expect(result).toContain('**用户**：')
+    expect(result).not.toContain('10:00:00')
+  })
 })
 
 describe('exportChatAsJson', () => {

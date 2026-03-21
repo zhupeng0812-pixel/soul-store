@@ -132,10 +132,7 @@ export function buildRemoteTraceMarkdown(snapshot) {
 }
 
 export function formatRemoteChatMessageForCopy(message) {
-  const roleLabel = formatRoleLabel(message?.role)
-  const timeLabel = formatTimestamp(message?.createdAt)
-  const header = timeLabel ? `[${roleLabel} | ${timeLabel}]` : `[${roleLabel}]`
-  const parts = [header, String(message?.content || '')]
+  const parts = [String(message?.content || '')]
   const attachments = formatAttachmentSummary(message?.attachments)
   if (attachments.length > 0) {
     parts.push(...attachments)

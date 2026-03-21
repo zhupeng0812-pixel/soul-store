@@ -18,6 +18,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
+import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import {
   desktopThemeModeOptions,
   desktopThemePresetOptions,
@@ -656,11 +657,16 @@ onBeforeUnmount(() => {
             <div class="settings-nav-item-head">
               <div class="min-w-0">
                 <div class="settings-nav-eyebrow">{{ section.eyebrow }}</div>
-                <div class="mt-1 truncate text-sm font-semibold text-[var(--desktop-text)]">
+                <DesktopOverflowTooltip
+                  class="mt-1 truncate text-sm font-semibold text-[var(--desktop-text)]"
+                  :content="section.label"
+                >
                   {{ section.label }}
-                </div>
+                </DesktopOverflowTooltip>
               </div>
-              <span class="settings-nav-summary" :title="section.summary">{{ section.summary }}</span>
+              <DesktopOverflowTooltip class="settings-nav-summary" :content="section.summary">
+                {{ section.summary }}
+              </DesktopOverflowTooltip>
             </div>
             <div class="mt-2 text-xs leading-6 text-[var(--desktop-muted)]">
               {{ section.description }}
@@ -811,7 +817,9 @@ onBeforeUnmount(() => {
               >
                 <template #header>
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
-                    <span class="truncate font-medium">{{ provider.displayName }}</span>
+                    <DesktopOverflowTooltip class="truncate font-medium" :content="provider.displayName">
+                      {{ provider.displayName }}
+                    </DesktopOverflowTooltip>
                     <NTag size="small" :bordered="false">{{ provider.name }}</NTag>
                     <NTag size="small" type="info" :bordered="false">{{ provider.apiType }}</NTag>
                     <NTag v-if="!provider.enabled" size="small" type="warning" :bordered="false">已停用</NTag>

@@ -64,9 +64,11 @@ describe('buildSessionListItems', () => {
 })
 
 describe('message formatting helpers', () => {
-  it('formats copy text with role, content and attachments', () => {
+  it('formats copy text with only content and attachments', () => {
     const text = formatMessageForCopy(sampleMessage)
-    expect(text).toContain('[AI |')
+    expect(text).not.toContain('[AI]')
+    expect(text).not.toContain('用户')
+    expect(text).not.toContain('2026')
     expect(text).toContain('第一行')
     expect(text).toContain('附件：report.md')
   })

@@ -13,8 +13,9 @@ export function describeWorkspaceFileQuoteSubject(filePath: string, fileKind: st
   const normalizedKind = String(fileKind || '').trim().toLowerCase()
   const ext = normalizeFileExt(filePath)
 
-  if (['doc', 'docx'].includes(ext)) return 'Word 文档'
-  if (['xls', 'xlsx'].includes(ext)) return 'Excel 表格'
+  if (['doc', 'docx', 'wps', 'wpt'].includes(ext)) return 'Word 文档'
+  if (['xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'csv', 'et', 'ett'].includes(ext)) return 'Excel 表格'
+  if (['ppt', 'pptx', 'dps', 'dpt'].includes(ext)) return 'PowerPoint 演示文稿'
   if (ext === 'pdf') return 'PDF 文件'
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return '图片文件'
   if (['mp3', 'wav', 'ogg', 'm4a', 'mp4', 'mov', 'webm'].includes(ext)) return '媒体文件'

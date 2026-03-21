@@ -8,8 +8,18 @@ from tests.test_openclaw_runtime_skills import _create_openclaw_instance
     ('relative_path', 'expected_document_type'),
     [
         ('docs/demo.docx', 'word'),
+        ('docs/demo.wps', 'word'),
+        ('docs/template.wpt', 'word'),
         ('docs/report.xlsx', 'cell'),
+        ('docs/report.xlsm', 'cell'),
+        ('docs/report.ods', 'cell'),
         ('docs/report.csv', 'cell'),
+        ('docs/report.et', 'cell'),
+        ('docs/report.ett', 'cell'),
+        ('docs/slides/demo.ppt', 'slide'),
+        ('docs/slides/demo.pptx', 'slide'),
+        ('docs/slides/demo.dps', 'slide'),
+        ('docs/slides/demo.dpt', 'slide'),
     ],
 )
 def test_resolve_onlyoffice_document_type(relative_path: str, expected_document_type: str):
@@ -110,6 +120,33 @@ async def test_get_office_editor_config_returns_online_payload(
 
 
 @pytest.mark.asyncio
+async def test_get_office_editor_config_returns_online_payload_for_wps_document(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_jwt_secret", "docs-secret")
+    monkeypatch.setattr(openclaw_files.settings, "server_public_base_url", "https://soul.example.com")
+
+    async def fake_version_hint(*args, **kwargs):
+        return "size=1024;mtime=1742369696.123456"
+
+    monkeypatch.setattr(openclaw_files, "_resolve_onlyoffice_document_version_hint", fake_version_hint)
+
+    response = await client_with_auth.get(
+        f"/api/v1/openclaw/{instance_id}/office/config/docs/demo.wps",
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["mode"] == "online"
+    assert payload["config"]["documentType"] == "word"
+    assert payload["config"]["document"]["title"] == "demo.wps"
+    assert payload["config"]["document"]["fileType"] == "wps"
+
+
+@pytest.mark.asyncio
 async def test_get_office_editor_config_returns_online_payload_for_spreadsheet(
     client_with_auth,
     monkeypatch: pytest.MonkeyPatch,
@@ -137,6 +174,33 @@ async def test_get_office_editor_config_returns_online_payload_for_spreadsheet(
 
 
 @pytest.mark.asyncio
+async def test_get_office_editor_config_returns_online_payload_for_wps_spreadsheet(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_jwt_secret", "docs-secret")
+    monkeypatch.setattr(openclaw_files.settings, "server_public_base_url", "https://soul.example.com")
+
+    async def fake_version_hint(*args, **kwargs):
+        return "size=2048;mtime=1742369700.500000"
+
+    monkeypatch.setattr(openclaw_files, "_resolve_onlyoffice_document_version_hint", fake_version_hint)
+
+    response = await client_with_auth.get(
+        f"/api/v1/openclaw/{instance_id}/office/config/docs/report.et",
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["mode"] == "online"
+    assert payload["config"]["documentType"] == "cell"
+    assert payload["config"]["document"]["title"] == "report.et"
+    assert payload["config"]["document"]["fileType"] == "et"
+
+
+@pytest.mark.asyncio
 async def test_get_office_editor_config_returns_online_payload_for_csv(
     client_with_auth,
     monkeypatch: pytest.MonkeyPatch,
@@ -161,6 +225,60 @@ async def test_get_office_editor_config_returns_online_payload_for_csv(
     assert payload["config"]["documentType"] == "cell"
     assert payload["config"]["document"]["title"] == "report.csv"
     assert payload["config"]["document"]["fileType"] == "csv"
+
+
+@pytest.mark.asyncio
+async def test_get_office_editor_config_returns_online_payload_for_wps_presentation(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_jwt_secret", "docs-secret")
+    monkeypatch.setattr(openclaw_files.settings, "server_public_base_url", "https://soul.example.com")
+
+    async def fake_version_hint(*args, **kwargs):
+        return "size=3072;mtime=1742369720.875000"
+
+    monkeypatch.setattr(openclaw_files, "_resolve_onlyoffice_document_version_hint", fake_version_hint)
+
+    response = await client_with_auth.get(
+        f"/api/v1/openclaw/{instance_id}/office/config/slides/roadmap.dps",
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["mode"] == "online"
+    assert payload["config"]["documentType"] == "slide"
+    assert payload["config"]["document"]["title"] == "roadmap.dps"
+    assert payload["config"]["document"]["fileType"] == "dps"
+
+
+@pytest.mark.asyncio
+async def test_get_office_editor_config_returns_online_payload_for_presentation(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_jwt_secret", "docs-secret")
+    monkeypatch.setattr(openclaw_files.settings, "server_public_base_url", "https://soul.example.com")
+
+    async def fake_version_hint(*args, **kwargs):
+        return "size=3072;mtime=1742369720.875000"
+
+    monkeypatch.setattr(openclaw_files, "_resolve_onlyoffice_document_version_hint", fake_version_hint)
+
+    response = await client_with_auth.get(
+        f"/api/v1/openclaw/{instance_id}/office/config/slides/roadmap.pptx",
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["mode"] == "online"
+    assert payload["config"]["documentType"] == "slide"
+    assert payload["config"]["document"]["title"] == "roadmap.pptx"
+    assert payload["config"]["document"]["fileType"] == "pptx"
 
 
 @pytest.mark.asyncio

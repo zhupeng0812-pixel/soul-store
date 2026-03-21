@@ -56,14 +56,6 @@ test('markdown editor exposes a persistent icon toolbar, save hook, and image pa
     new URL('../src/desktop/components/DesktopCodeEditor.vue', import.meta.url),
     'utf8',
   )
-  const localPreviewSource = await fs.readFile(
-    new URL('../src/desktop/components/DesktopPreviewPane.vue', import.meta.url),
-    'utf8',
-  )
-  const remotePreviewSource = await fs.readFile(
-    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
-    'utf8',
-  )
 
   assert.match(editorSource, /desktop-markdown-toolbar/)
   assert.match(editorSource, /props\.kind === 'markdown' && !props\.readonly/)
@@ -80,12 +72,43 @@ test('markdown editor exposes a persistent icon toolbar, save hook, and image pa
   assert.match(editorSource, /clipboardIncludesImageData/)
   assert.match(editorSource, /undo\(view\)/)
   assert.match(editorSource, /redo\(view\)/)
-  assert.match(localPreviewSource, /@request-save="saveFile"/)
-  assert.match(localPreviewSource, /:paste-image-handler="handleMarkdownPasteImage"/)
-  assert.match(localPreviewSource, /desktopApi\.files\.importLocal/)
-  assert.match(remotePreviewSource, /@request-save="saveFile"/)
-  assert.match(remotePreviewSource, /:paste-image-handler="handleMarkdownPasteImage"/)
-  assert.match(remotePreviewSource, /desktopApi\.cloud\.uploadFiles/)
+})
+
+test('markdown files use BlockSuite editor while other text files stay on CM6', async () => {
+  const packageSource = await fs.readFile(
+    new URL('../package.json', import.meta.url),
+    'utf8',
+  )
+  const localPreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopPreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const remotePreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const blockSuiteSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopBlockSuiteMarkdownEditor.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(packageSource, /"@blocksuite\/blocks"/)
+  assert.match(packageSource, /"@blocksuite\/presets"/)
+  assert.match(packageSource, /"@blocksuite\/store"/)
+  assert.match(packageSource, /"@toeverything\/theme"/)
+  assert.match(localPreviewSource, /DesktopBlockSuiteMarkdownEditor/)
+  assert.match(localPreviewSource, /v-if="isMarkdownDocument"/)
+  assert.match(remotePreviewSource, /DesktopBlockSuiteMarkdownEditor/)
+  assert.match(remotePreviewSource, /v-if="isMarkdownDocument"/)
+  assert.match(blockSuiteSource, /MarkdownTransformer\.importMarkdownToDoc/)
+  assert.match(blockSuiteSource, /MarkdownAdapter/)
+  assert.match(blockSuiteSource, /AffineEditorContainer/)
+  assert.match(blockSuiteSource, /emit\('request-save'\)/)
+  assert.match(blockSuiteSource, /emit\('quote-selection', quoteSelection\.value\)/)
+  assert.match(blockSuiteSource, /emit\('open-link', target\)/)
+  assert.match(blockSuiteSource, /desktopApi\.app\.openExternal/)
+  assert.match(blockSuiteSource, /class="desktop-blocksuite-host data-view-popup-container h-full w-full overflow-hidden"/)
+  assert.match(blockSuiteSource, /\.desktop-blocksuite-host :deep\(editor-host\) \{\s*position: relative;/)
 })
 
 test('workspace file quote flow is wired from CM6 editor to workbench assistant composer', async () => {
@@ -131,6 +154,7 @@ test('workspace file quote flow is wired from CM6 editor to workbench assistant 
   assert.match(workbenchSource, /handleWorkspaceFileQuote/)
   assert.match(workbenchSource, /insertWorkspaceQuote/)
   assert.match(workbenchSource, /@quote-selection="handleWorkspaceFileQuote"/)
+  assert.match(workbenchSource, /if \(!String\(request\.filePath \|\| ''\)\.trim\(\)\) return/)
   assert.match(remoteAssistantSource, /function insertWorkspaceQuote/)
   assert.match(remoteAssistantSource, /formatWorkspaceFileQuote/)
   assert.match(remoteAssistantSource, /formatWorkspaceFileQuotePreview/)
@@ -148,6 +172,7 @@ test('workspace file quote flow is wired from CM6 editor to workbench assistant 
   assert.match(quoteUtilSource, /describeWorkspaceFileQuoteSubject/)
   assert.match(quoteUtilSource, /Word 文档/)
   assert.match(quoteUtilSource, /Excel 表格/)
+  assert.match(quoteUtilSource, /PowerPoint 演示文稿/)
   assert.match(quoteUtilSource, /引用\$\{subject\} \\`/)
 })
 
@@ -194,13 +219,40 @@ test('workspace file reference fallback is wired from file tree and preview pane
   assert.match(localTreeSource, /handleContextMenuAction\('quote'\)/)
   assert.match(remoteTreeSource, /quote-file/)
   assert.match(remoteTreeSource, /handleContextMenuAction\('quote'\)/)
+  assert.match(localPreviewSource, /@quote-selection="handleEditorQuoteSelection"/)
+  assert.match(remotePreviewSource, /@quote-selection="handleEditorQuoteSelection"/)
   assert.match(workbenchSource, /DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST/)
   assert.match(workbenchSource, /handleWorkspaceChatQuoteRequest/)
   assert.match(workbenchSource, /handleFileReferenceQuote/)
+  assert.doesNotMatch(workbenchSource, /if \(!request\.selectionText\.trim\(\)\) return/)
   assert.match(filesViewSource, /dispatchDesktopCommandEvent\(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST/)
   assert.match(filesViewSource, /@quote-selection="dispatchQuoteToWorkbench"/)
   assert.match(commandEventsSource, /DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST/)
   assert.match(commandEventsSource, /DesktopWorkspaceChatQuoteRequestDetail/)
+  assert.match(localPreviewSource, /DesktopCodeEditor/)
+  assert.match(remotePreviewSource, /DesktopCodeEditor/)
+  assert.match(localPreviewSource, /DesktopBlockSuiteMarkdownEditor/)
+  assert.match(remotePreviewSource, /DesktopBlockSuiteMarkdownEditor/)
+  assert.match(localTreeSource, /引用到对话/)
+  assert.match(remoteTreeSource, /引用到对话/)
+})
+
+test('quote popovers close on left click outside the action button', async () => {
+  const codeEditorSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopCodeEditor.vue', import.meta.url),
+    'utf8',
+  )
+  const blocksuiteSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopBlockSuiteMarkdownEditor.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(codeEditorSource, /if \(event\.button !== 0\) return/)
+  assert.match(codeEditorSource, /if \(target && contextMenuRef\.value\?\.contains\(target\)\) return/)
+  assert.match(codeEditorSource, /hideQuoteMenu\(\)/)
+  assert.match(blocksuiteSource, /if \(event\.button !== 0\) return/)
+  assert.match(blocksuiteSource, /if \(target instanceof Node && quoteMenuRef\.value\?\.contains\(target\)\) return/)
+  assert.doesNotMatch(blocksuiteSource, /containerRef\.value\?\.contains\(target\) \|\| quoteMenuRef\.value\?\.contains\(target\)/)
 })
 
 test('markdown live preview extension is driven by CM6 decorations', async () => {

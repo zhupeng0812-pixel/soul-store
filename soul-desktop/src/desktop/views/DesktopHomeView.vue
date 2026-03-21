@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
+import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import { filterRemoteWorkspacesForSession, normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
 import type { DesktopCloudSession, DesktopLaunchState, DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
@@ -38,7 +39,7 @@ const scopedRemoteWorkspaces = computed(() =>
   filterRemoteWorkspacesForSession(allWorkspaces.value, remoteWorkspaceSessionScope.value),
 )
 
-const recentWorkspaces = computed(() => scopedRemoteWorkspaces.value.slice(0, 6))
+const recentWorkspaces = computed(() => scopedRemoteWorkspaces.value.slice(0, 14))
 
 const primaryWorkspace = computed(
   () => scopedRemoteWorkspaces.value.find((item) => item.primary && item.workspaceType === 'remote_shell') || null,
@@ -99,6 +100,25 @@ const recentRemoteWorkspaceSummaries = computed<DesktopRemoteWorkspaceSummary[]>
     )
   })
 })
+
+function shouldShowRemoteRestart(summary: DesktopRemoteWorkspaceSummary) {
+  if (!summary.workspace.remoteInstanceId) return false
+  if (!summary.bridgeConnected) return true
+  const normalizedStatus = String(summary.deployStatus || '').trim().toLowerCase()
+  if (!normalizedStatus) return false
+  return [
+    'fail',
+    'error',
+    'offline',
+    'down',
+    'stop',
+    'crash',
+    'exit',
+    'dead',
+    'unhealthy',
+    'timeout',
+  ].some((keyword) => normalizedStatus.includes(keyword))
+}
 
 function readDismissedRecoveryKey() {
   try {
@@ -420,9 +440,12 @@ onMounted(() => {
           >
             <div class="min-w-0">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <div class="truncate text-[13px] font-semibold text-[var(--desktop-text)]">
+                <DesktopOverflowTooltip
+                  class="truncate text-[13px] font-semibold text-[var(--desktop-text)]"
+                  :content="summary.workspace.name"
+                >
                   {{ summary.workspace.name }}
-                </div>
+                </DesktopOverflowTooltip>
                 <NTag v-if="summary.workspace.primary" size="small" :bordered="false" type="primary">主工作区</NTag>
                 <NTag
                   size="small"
@@ -440,7 +463,13 @@ onMounted(() => {
               </div>
             </div>
             <div class="flex flex-wrap justify-end gap-1.5">
-              <NButton size="small" tertiary :loading="restartingRemoteWorkspaceId === summary.workspace.remoteInstanceId" @click="restartRemoteWorkspace(summary)">
+              <NButton
+                v-if="shouldShowRemoteRestart(summary)"
+                size="small"
+                tertiary
+                :loading="restartingRemoteWorkspaceId === summary.workspace.remoteInstanceId"
+                @click="restartRemoteWorkspace(summary)"
+              >
                 重启
               </NButton>
               <NButton size="small" type="primary" strong @click="openRemoteWorkspace(summary)">
@@ -535,6 +564,10 @@ onMounted(() => {
 }
 
 @media (min-width: 960px) {
+  .home-recent-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .home-recent-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }

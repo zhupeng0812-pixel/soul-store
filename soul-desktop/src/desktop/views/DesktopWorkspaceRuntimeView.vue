@@ -289,8 +289,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="workspace" class="runtime-view flex h-full min-h-0 flex-col gap-3 overflow-auto pr-1">
-    <section class="desktop-panel-strong runtime-surface p-4">
+  <div v-if="workspace" class="runtime-view flex h-full min-h-0 flex-col gap-3 overflow-hidden pr-1">
+    <section class="desktop-panel-strong runtime-surface runtime-surface--header shrink-0 p-4">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0">
           <div class="desktop-kicker">Runtime</div>
@@ -334,7 +334,10 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section v-if="isRemoteWorkspace" class="desktop-panel-strong runtime-surface p-4">
+    <section
+      v-if="isRemoteWorkspace"
+      class="desktop-panel-strong runtime-surface runtime-surface--main flex min-h-0 flex-1 flex-col p-4"
+    >
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div class="text-base font-semibold tracking-[-0.02em] text-[var(--desktop-text)]">环境与受控安装</div>
@@ -342,15 +345,16 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="mt-3">
+      <div class="mt-3 flex min-h-0 flex-1 flex-col">
         <DesktopEnvironmentConfigPanel
           v-if="cloudSession"
+          class="h-full min-h-0"
           embedded
           :cloud-session="cloudSession"
           :initial-instance-id="workspace.remoteInstanceId || null"
           :workspace-summary="remoteSummary"
         />
-        <div v-else class="flex h-[140px] items-center justify-center">
+        <div v-else class="flex h-full min-h-0 flex-1 items-center justify-center">
           <NSpin size="small" />
         </div>
       </div>
@@ -446,6 +450,10 @@ onBeforeUnmount(() => {
 
 .runtime-surface {
   border-radius: 14px;
+}
+
+.runtime-surface--main {
+  overflow: hidden;
 }
 
 .runtime-action-strip {

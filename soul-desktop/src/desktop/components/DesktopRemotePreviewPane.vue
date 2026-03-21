@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton, NEmpty, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import DesktopRemoteOfficeEditor from './DesktopRemoteOfficeEditor.vue'
 import type {
   DesktopFileContent,
   DesktopFileEntry,
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
-import { buildMarkdownRelativePath, resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
+import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
+import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import {
   createWorkspaceFileReferenceRequest,
@@ -33,7 +36,6 @@ const props = defineProps<{
   } | null
   onOpenOfficeDocument?: () => void
   onRefreshFiles?: () => void | Promise<void>
-  onCreateDirectory?: () => void
   onUploadFiles?: () => void
   onDeleteSelected?: () => void
 }>()
@@ -51,6 +53,7 @@ const current = ref<DesktopFileContent | null>(null)
 const draft = ref('')
 const saving = ref(false)
 const pdfViewerVisible = ref(false)
+const pdfPreviewUrl = ref<string | null>(null)
 const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
@@ -67,13 +70,16 @@ const isTextLike = computed(() => {
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
+const isMarkdownDocument = computed(() => effectiveKind.value === 'markdown')
 const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote Preview'))
 
-const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
+const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdfPreviewUrl.value))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
 const isOfficeDocumentSelected = computed(() =>
-  /\.(doc|docx|xls|xlsx|csv)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
+  /\.(doc|docx|wps|wpt|xls|xlsx|xlsm|xlsb|ods|csv|et|ett|ppt|pptx|dps|dpt)$/i.test(
+    String(props.entry?.relativePath || props.entry?.name || ''),
+  ),
 )
 
 function handleDraftUpdate(value: string) {
@@ -117,45 +123,6 @@ function quoteCurrentFile() {
     props.entry.relativePath,
     effectiveKind.value || current.value?.kind || props.entry.previewKind || 'text',
   ))
-}
-
-function joinWorkspacePath(dirPath: string, fileName: string) {
-  const normalizedDir = String(dirPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  const normalizedName = String(fileName || '').replace(/\\/g, '/').replace(/^\/+/, '')
-  return normalizedDir ? `${normalizedDir}/${normalizedName}` : normalizedName
-}
-
-function dirnameForFilePath(filePath: string) {
-  const parts = String(filePath || '').replace(/\\/g, '/').split('/').filter(Boolean)
-  if (parts.length > 0) parts.pop()
-  return parts.join('/')
-}
-
-function inferPastedImageAltText(fileName: string) {
-  return String(fileName || '').replace(/\.[^.]+$/, '') || 'image'
-}
-
-async function handleMarkdownPasteImage(payload: {
-  sourcePath: string
-  sourceName: string
-  filePath: string
-}) {
-  if (!props.instanceId || !props.entry?.relativePath) {
-    throw new Error('当前远程工作区未准备好，无法插入图片')
-  }
-
-  const targetDir = dirnameForFilePath(props.entry.relativePath)
-  const uploaded = await desktopApi.cloud.uploadFiles(
-    props.instanceId,
-    [payload.sourcePath],
-    targetDir || undefined,
-  )
-  const uploadedPath = uploaded.uploaded[0] || joinWorkspacePath(targetDir, payload.sourceName)
-  emit('files-changed')
-  return {
-    markdownTarget: buildMarkdownRelativePath(props.entry.relativePath, uploadedPath),
-    altText: inferPastedImageAltText(payload.sourceName),
-  }
 }
 
 async function loadFile() {
@@ -221,7 +188,26 @@ function retryLoadFile() {
   loadFile().catch(() => {})
 }
 
+function resetPdfPreviewUrl() {
+  revokeObjectUrl(pdfPreviewUrl.value)
+  pdfPreviewUrl.value = null
+}
+
 watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
+
+watch(
+  () => (current.value?.kind === 'pdf' ? current.value?.dataUrl || '' : ''),
+  (dataUrl) => {
+    resetPdfPreviewUrl()
+    if (!dataUrl) return
+    pdfPreviewUrl.value = createObjectUrlFromDataUrl(dataUrl)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  resetPdfPreviewUrl()
+})
 
 defineExpose({
   refresh: loadFile,
@@ -234,10 +220,67 @@ defineExpose({
     <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
-        <span class="truncate text-[11px] font-medium text-[var(--desktop-text)]">{{ entry?.name || '' }}</span>
+        <DesktopOverflowTooltip
+          class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
+          :content="entry?.name || ''"
+        >
+          {{ entry?.name || '' }}
+        </DesktopOverflowTooltip>
         <NTag v-if="current" size="small" :bordered="false">{{ effectiveKind }}</NTag>
       </div>
-      <div class="flex shrink-0 gap-1">
+      <div class="flex shrink-0 items-center gap-1">
+        <NTooltip v-if="isPdfPreview" trigger="hover">
+          <template #trigger>
+            <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
+              <template #icon>
+                <DesktopIcon name="fit-screen" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          全屏阅读
+        </NTooltip>
+        <NTooltip v-if="isVideoPreview" trigger="hover">
+          <template #trigger>
+            <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
+              <template #icon>
+                <DesktopIcon name="fit-screen" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          全屏播放
+        </NTooltip>
+        <NTooltip v-if="isTextLike" trigger="hover">
+          <template #trigger>
+            <NButton size="small" quaternary circle :loading="saving" aria-label="保存文件" @click="saveFile">
+              <template #icon>
+                <DesktopIcon name="save-file" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          保存
+        </NTooltip>
+        <NTooltip v-if="entry && !entry.isDir" trigger="hover">
+          <template #trigger>
+            <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
+              <template #icon>
+                <DesktopIcon name="quote" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          引用到对话
+        </NTooltip>
+        <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
+        <NTooltip v-if="entry && !entry.isDir" trigger="hover">
+          <template #trigger>
+            <NButton size="small" quaternary circle aria-label="下载文件" @click="() => downloadFile()">
+              <template #icon>
+                <DesktopIcon name="download" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          下载
+        </NTooltip>
+        <div class="mx-1 h-4 w-px bg-[var(--desktop-border)]/80" />
         <NTooltip trigger="hover">
           <template #trigger>
             <NButton
@@ -246,7 +289,7 @@ defineExpose({
               circle
               :disabled="bridgeConnected === false"
               :loading="refreshingFiles"
-              aria-label="刷新文件"
+              aria-label="刷新文件区"
               @click="onRefreshFiles?.()"
             >
               <template #icon>
@@ -254,24 +297,7 @@ defineExpose({
               </template>
             </NButton>
           </template>
-          刷新文件
-        </NTooltip>
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :disabled="!bridgeConnected"
-              aria-label="新建目录"
-              @click="onCreateDirectory?.()"
-            >
-              <template #icon>
-                <DesktopIcon name="plus" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          新建目录
+          刷新文件区
         </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
@@ -285,7 +311,7 @@ defineExpose({
               @click="onUploadFiles?.()"
             >
               <template #icon>
-                <DesktopIcon name="upload" :size="14" />
+                <DesktopIcon name="upload-file" :size="14" />
               </template>
             </NButton>
           </template>
@@ -316,12 +342,6 @@ defineExpose({
           </template>
           确认删除“{{ entry?.name || '当前项' }}”？
         </NPopconfirm>
-        <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
-        <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
-        <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
-        <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="quoteCurrentFile">引用到对话</NButton>
-        <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
-        <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="() => downloadFile()">下载</NButton>
       </div>
     </div>
     <div class="flex-1 min-h-0 overflow-hidden px-2 pb-2 pt-2">
@@ -342,10 +362,10 @@ defineExpose({
           <DesktopImageViewer :src="current.dataUrl" :alt="entry?.name || '图片预览'" />
         </div>
         <div
-          v-else-if="current?.kind === 'pdf' && current.dataUrl"
+          v-else-if="current?.kind === 'pdf' && pdfPreviewUrl"
           class="h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)] bg-white"
         >
-          <iframe :src="current.dataUrl" class="desktop-pdf-frame" />
+          <iframe :src="pdfPreviewUrl" class="desktop-pdf-frame" />
         </div>
         <div v-else-if="isMediaPreview" class="h-full min-h-0">
           <DesktopMediaPlayer
@@ -360,12 +380,23 @@ defineExpose({
           />
         </div>
         <div v-else-if="isTextLike" class="h-full min-h-0">
+          <DesktopBlockSuiteMarkdownEditor
+            v-if="isMarkdownDocument"
+            class="h-full min-h-0"
+            :model-value="draft"
+            :file-path="entry?.relativePath || ''"
+            :readonly="false"
+            @request-save="saveFile"
+            @open-link="handleEditorOpenLink"
+            @quote-selection="handleEditorQuoteSelection"
+            @update:model-value="handleDraftUpdate"
+          />
           <DesktopCodeEditor
+            v-else
             fill-height
             :model-value="draft"
             :file-path="entry?.relativePath || ''"
             :kind="effectiveKind"
-            :paste-image-handler="handleMarkdownPasteImage"
             @request-save="saveFile"
             @open-link="handleEditorOpenLink"
             @quote-selection="handleEditorQuoteSelection"
@@ -392,21 +423,26 @@ defineExpose({
     >
       <template #header>
         <div class="flex min-w-0 items-center gap-2">
-          <span class="truncate text-sm font-semibold text-[var(--desktop-text)]">
+          <DesktopOverflowTooltip
+            class="truncate text-sm font-semibold text-[var(--desktop-text)]"
+            :content="entry?.name || 'PDF 阅读器'"
+          >
             {{ entry?.name || 'PDF 阅读器' }}
-          </span>
+          </DesktopOverflowTooltip>
           <NTag size="small" :bordered="false" type="info">PDF</NTag>
         </div>
       </template>
       <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
-        <span class="truncate">{{ entry?.relativePath || '' }}</span>
+        <DesktopOverflowTooltip class="truncate" :content="entry?.relativePath || ''">
+          {{ entry?.relativePath || '' }}
+        </DesktopOverflowTooltip>
         <div class="flex gap-2">
           <NButton size="small" secondary @click="() => downloadFile()">下载</NButton>
           <NButton size="small" @click="pdfViewerVisible = false">关闭</NButton>
         </div>
       </div>
       <div class="desktop-pdf-modal-shell">
-        <iframe v-if="current?.dataUrl" :src="current.dataUrl" class="desktop-pdf-modal-frame" title="PDF 阅读器" />
+        <iframe v-if="pdfPreviewUrl" :src="pdfPreviewUrl" class="desktop-pdf-modal-frame" title="PDF 阅读器" />
         <NEmpty v-else description="当前 PDF 暂时不可预览" />
       </div>
     </NModal>

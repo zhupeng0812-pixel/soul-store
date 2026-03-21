@@ -59,6 +59,15 @@ const editorModeTag = computed(() => {
   if (editorSurfaceVisible.value || loading.value) return 'loading'
   return 'fallback'
 })
+const isCsvDocument = computed(() => {
+  const config = editorConfig.value
+  if (!config || typeof config !== 'object') return false
+  const documentConfig =
+    'document' in config && config.document && typeof config.document === 'object'
+      ? (config.document as Record<string, unknown>)
+      : null
+  return String(documentConfig?.fileType || '').trim().toLowerCase() === 'csv'
+})
 
 const officeScriptCache = new Map<string, Promise<OfficeDocsApi>>()
 
@@ -194,6 +203,18 @@ function finishOfficeLoadTrace(
   officeLoadTraces.delete(loadToken)
 }
 
+function markEditorReady(
+  loadToken: number,
+  stage: 'app' | 'document',
+) {
+  if (loadToken !== loadSequence || editorReady.value) return
+  clearReadyTimeout()
+  editorReady.value = true
+  loading.value = false
+  fallbackReason.value = null
+  finishOfficeLoadTrace(loadToken, 'ready', { readyStage: stage })
+}
+
 function createEditorConfig(loadToken: number) {
   const baseConfig = editorConfig.value && typeof editorConfig.value === 'object'
     ? editorConfig.value
@@ -212,15 +233,14 @@ function createEditorConfig(loadToken: number) {
           instanceId: props.instanceId,
           relativePath: props.entry?.relativePath || '',
         })
+        if (isCsvDocument.value) {
+          markEditorReady(loadToken, 'app')
+        }
         existingEvents.onAppReady?.(event)
       },
       onDocumentReady: (event: unknown) => {
         if (loadToken !== loadSequence) return
-        clearReadyTimeout()
-        editorReady.value = true
-        loading.value = false
-        fallbackReason.value = null
-        finishOfficeLoadTrace(loadToken, 'ready')
+        markEditorReady(loadToken, 'document')
         console.info('[desktop-onlyoffice] document.ready', {
           instanceId: props.instanceId,
           relativePath: props.entry?.relativePath || '',

@@ -19,11 +19,12 @@ function getParentsWithTagName<T extends HTMLElement>(element: HTMLElement, tagN
 
 class CodeLineElement {
   private readonly detailParentElements: readonly HTMLDetailsElement[]
+  readonly element: HTMLElement
+  readonly line: number
 
-  constructor(
-    readonly element: HTMLElement,
-    readonly line: number,
-  ) {
+  constructor(element: HTMLElement, line: number) {
+    this.element = element
+    this.line = line
     this.detailParentElements = getParentsWithTagName<HTMLDetailsElement>(element, 'DETAILS')
   }
 

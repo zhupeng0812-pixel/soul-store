@@ -31,10 +31,11 @@ const sampleMessage = {
   createdAt: '2026-03-12T12:34:56.000Z',
 }
 
-test('formatRemoteChatMessageForCopy includes header, content, and attachments', () => {
+test('formatRemoteChatMessageForCopy includes only content and attachments', () => {
   const text = formatRemoteChatMessageForCopy(sampleMessage)
 
-  assert.match(text, /^\[AI \| /)
+  assert.doesNotMatch(text, /^\[/)
+  assert.doesNotMatch(text, /AI|用户|系统/)
   assert.match(text, /第一行\n第二行/)
   assert.match(text, /附件：diagram\.png（图片）uploads\/diagram\.png/)
   assert.match(text, /附件：notes\.md（文件）docs\/notes\.md/)
@@ -58,7 +59,7 @@ test('formatRemoteChatMessageForCopy supports system messages without attachment
     createdAt: '',
   })
 
-  assert.equal(text, '[系统]\n系统提示')
+  assert.equal(text, '系统提示')
 })
 
 test('buildRemoteTraceMarkdown merges process, reasoning, and tools into one block', () => {

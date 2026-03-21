@@ -69,9 +69,7 @@ export function formatAttachmentSummary(message: ChatMessageResponse): string[] 
 }
 
 export function formatMessageForCopy(message: ChatMessageResponse): string {
-  const roleLabel = message.role === 'user' ? '用户' : 'AI'
-  const timeLabel = new Date(message.created_at).toLocaleString('zh-CN')
-  const parts = [`[${roleLabel} | ${timeLabel}]`, message.content ?? '']
+  const parts = [message.content ?? '']
   const attachments = formatAttachmentSummary(message)
   if (attachments.length > 0) parts.push(...attachments)
   return parts.filter(Boolean).join('\n')

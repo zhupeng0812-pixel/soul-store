@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { NButton, NTag } from 'naive-ui'
 import type { DesktopWorkspace } from '../types'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
 const props = defineProps<{
   workspace: DesktopWorkspace
@@ -68,9 +69,13 @@ function formatDate(dateStr: string) {
         </span>
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-1.5">
-            <h3 class="truncate text-[14px] font-semibold tracking-[-0.02em] text-slate-900">
+            <DesktopOverflowTooltip
+              tag="h3"
+              class="truncate text-[14px] font-semibold tracking-[-0.02em] text-slate-900"
+              :content="workspace.name"
+            >
               {{ workspace.name }}
-            </h3>
+            </DesktopOverflowTooltip>
             <NTag size="small" :type="typeVariant" :bordered="false">{{ typeLabel }}</NTag>
             <NTag v-if="workspace.primary" size="small" type="primary" :bordered="false">主工作区</NTag>
             <NTag v-if="workspace.favorite" size="small" :bordered="false">固定</NTag>

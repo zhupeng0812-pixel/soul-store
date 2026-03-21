@@ -9,9 +9,9 @@ test('remote preview pane mounts ONLYOFFICE inline editor for office documents',
   )
 
   assert.match(source, /import DesktopRemoteOfficeEditor from '\.\/DesktopRemoteOfficeEditor\.vue'/)
-  assert.match(source, /\/\\\.\(doc\|docx\|xls\|xlsx\|csv\)\$\/i/)
+  assert.match(source, /\/\\\.\(doc\|docx\|wps\|wpt\|xls\|xlsx\|xlsm\|xlsb\|ods\|csv\|et\|ett\|ppt\|pptx\|dps\|dpt\)\$\/i/)
   assert.match(source, /<DesktopRemoteOfficeEditor[\s\S]*:instance-id="instanceId"/)
-  assert.match(source, /<NButton[\s\S]*v-if="isOfficeDocumentSelected"[\s\S]*>[\s\S]*桌面版[\s\S]*<\/NButton>/)
+  assert.match(source, /v-else-if="isOfficeDocumentSelected"/)
 })
 
 test('remote office editor loads config before falling back to desktop app', async () => {
@@ -33,10 +33,13 @@ test('remote office editor renders host before marking online', async () => {
   )
 
   assert.match(source, /const editorSurfaceVisible = ref\(false\)/)
+  assert.match(source, /const isCsvDocument = computed\(\(\) =>/)
   assert.match(source, /editorSurfaceVisible\.value = true[\s\S]*await nextTick\(\)[\s\S]*await mountEditor/)
   assert.match(source, /v-if="editorSurfaceVisible"/)
   assert.match(source, /onDocumentReady:/)
-  assert.match(source, /editorReady\.value = true/)
+  assert.match(source, /if \(isCsvDocument\.value\) \{/)
+  assert.match(source, /markEditorReady\(loadToken, 'app'\)/)
+  assert.match(source, /markEditorReady\(loadToken, 'document'\)/)
 })
 
 test('electron main imports remote office config handler directly', async () => {
@@ -65,11 +68,11 @@ test('workspace file views no longer auto-launch desktop ONLYOFFICE on selection
   assert.doesNotMatch(workbenchView, /const session = await desktopApi\.cloud\.openOfficeDocument\(/)
 })
 
-test('desktop office sync manager supports spreadsheets and csv', async () => {
+test('desktop office sync manager supports spreadsheets, csv, and presentations', async () => {
   const source = await fs.readFile(
     new URL('../electron/office-sync-manager.mjs', import.meta.url),
     'utf8',
   )
 
-  assert.match(source, /const OFFICE_DOCUMENT_PATTERN = \/\\\.\(doc\|docx\|xls\|xlsx\|csv\)\$\/i/)
+  assert.match(source, /const OFFICE_DOCUMENT_PATTERN = \/\\\.\(doc\|docx\|wps\|wpt\|xls\|xlsx\|xlsm\|xlsb\|ods\|csv\|et\|ett\|ppt\|pptx\|dps\|dpt\)\$\/i/)
 })
