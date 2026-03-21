@@ -27,7 +27,10 @@ onMounted(() => {
     <AppSidebar />
     <div class="flex min-h-0 min-w-0 flex-1 flex-col">
       <AppHeader />
-      <main class="flex-1 min-h-0 overflow-auto overscroll-contain p-4 sm:p-6">
+      <main
+        id="app-main-content"
+        class="relative flex-1 min-h-0 overflow-auto overscroll-contain p-2 sm:p-4 bg-white"
+      >
         <DashboardSkeleton v-if="isLoading" />
         <router-view v-else :key="$route.fullPath" v-slot="{ Component, route }">
           <transition name="fade" mode="out-in">
@@ -47,5 +50,13 @@ onMounted(() => {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
+}
+
+#app-main-content:fullscreen {
+  background-color: #ffffff;
+}
+
+#app-main-content:-webkit-full-screen {
+  background-color: #ffffff;
 }
 </style>

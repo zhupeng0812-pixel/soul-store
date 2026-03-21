@@ -34,7 +34,13 @@ interface FileTreeOption extends TreeOption {
   children?: FileTreeOption[]
 }
 
-const props = defineProps<{ instanceId: string; showToolbar?: boolean }>()
+const props = withDefaults(defineProps<{
+  instanceId: string
+  showToolbar?: boolean
+  initialFileTreeCollapsed?: boolean
+}>(), {
+  initialFileTreeCollapsed: true,
+})
 const showToolbar = computed(() => props.showToolbar !== false)
 const message = useMessage()
 const BlockSuiteMarkdownEditor = defineAsyncComponent({
@@ -50,7 +56,7 @@ const treeData = ref<FileTreeOption[]>([])
 const loadingFiles = ref(false)
 const expandedKeys = ref<string[]>([])
 const selectedKeys = ref<string[]>([ROOT_DIRECTORY_KEY])
-const fileTreeCollapsed = ref(false)
+const fileTreeCollapsed = ref(props.initialFileTreeCollapsed)
 const fileTreeWidth = ref(220)
 const lastExpandedFileTreeWidth = ref(220)
 const resizingFileTree = ref(false)
@@ -387,6 +393,15 @@ function entriesToTreeNodes(entries: FileEntry[], parentPath: string): FileTreeO
   })
 }
 
+async function loadTopLevelEntries(instanceId: string): Promise<FileEntry[]> {
+  try {
+    const rootData = await listOpenClawFiles(instanceId, OPENCLAW_LIST_ROOT_PATH)
+    return parseEntries(rootData, '')
+  } catch {
+    return parseEntries(await listOpenClawFiles(instanceId), '')
+  }
+}
+
 function buildRootTreeNode(entries: FileEntry[]): FileTreeOption {
   return {
     key: ROOT_DIRECTORY_KEY,
@@ -470,8 +485,7 @@ async function refreshDirectory(dirPath: string) {
   if (!dirPath) {
     // root
     loadedKeys.value = new Set()
-    const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
-    const entries = parseEntries(dirData, '')
+    const entries = await loadTopLevelEntries(props.instanceId)
     treeData.value = [buildRootTreeNode(entries)]
     return
   }
@@ -484,7 +498,41 @@ async function refreshDirectory(dirPath: string) {
   }
 }
 
-/** 加载根目录，并在首次加载时自动展开 workspace 第一层 */
+/** 加载根目录，并在首次加载时展示根目录内容 */
+function ensureWorkspaceExpanded(nextExpanded: string[] = []): string[] {
+  const root = treeData.value[0]
+  const normalizePath = (value: string) => value.replace(/^\/+/, '').replace(/\/+$/, '')
+  const workspaceNode = root?.children?.find(
+    (node) => {
+      const normalizedPath = normalizePath(String(node.path ?? ''))
+      const normalizedLabel = String(node.label ?? '').trim().toLowerCase()
+      return (
+        node.key === 'workspace'
+        || normalizedPath === 'workspace'
+        || normalizedLabel === 'workspace'
+      )
+    },
+  )
+  const keys = new Set<string>([ROOT_DIRECTORY_KEY, ...nextExpanded])
+  if (workspaceNode) {
+    keys.add(String(workspaceNode.key))
+  }
+  return [...keys]
+}
+
+async function preloadExpandedNodes(expanded: string[]) {
+  const keysToLoad = [...new Set(expanded)]
+    .filter((key) => key && key !== ROOT_DIRECTORY_KEY)
+    .sort((a, b) => a.split('/').length - b.split('/').length)
+
+  for (const key of keysToLoad) {
+    const node = findNode(treeData.value, key)
+    if (!node || !node.isDir || !node.children) continue
+    if (node.children.length > 0 && loadedKeys.value.has(key)) continue
+    await loadChildrenForNode(node)
+  }
+}
+
 async function loadRoots() {
   if (!props.instanceId) return
   loadingFiles.value = true
@@ -495,21 +543,13 @@ async function loadRoots() {
   creatingDirIn.value = null
   try {
     await listOpenClawFiles(props.instanceId)
-    const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
-    const entries = parseEntries(dirData, '')
+    const entries = await loadTopLevelEntries(props.instanceId)
     treeData.value = [buildRootTreeNode(entries)]
+    expandedKeys.value = ensureWorkspaceExpanded()
+    await preloadExpandedNodes(expandedKeys.value)
     agentOnline.value = true
     selectedKeys.value = [ROOT_DIRECTORY_KEY]
     selectedNode.value = getRootSelectionNode()
-    // 首次加载时自动展开 workspace 第一层
-    if (expandedKeys.value.length === 0) {
-      const wsNode = treeData.value[0]?.children?.find((n) => n.label === 'workspace')
-      if (wsNode) {
-        const wsKey = String(wsNode.key)
-        expandedKeys.value = [ROOT_DIRECTORY_KEY, wsKey]
-        await loadChildrenForNode(wsNode)
-      }
-    }
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } }; message?: string }
     const detail = err.response?.data?.detail ?? err.message ?? '连接失败'
@@ -517,10 +557,11 @@ async function loadRoots() {
     agentOnline.value = false
     treeData.value = []
     try {
-      const rootsData = await listOpenClawFiles(props.instanceId)
-      const rootsEntries = parseEntries(rootsData, '')
+      const rootsEntries = await loadTopLevelEntries(props.instanceId)
       if (rootsEntries.length) {
         treeData.value = [buildRootTreeNode(rootsEntries)]
+        expandedKeys.value = ensureWorkspaceExpanded()
+        await preloadExpandedNodes(expandedKeys.value)
         agentOnline.value = true
         agentError.value = `根目录列表加载失败: ${detail}，已显示根节点可手动展开`
         selectedKeys.value = [ROOT_DIRECTORY_KEY]
@@ -555,8 +596,7 @@ async function refresh() {
   clearPreviewCache()
 
   try {
-    const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
-    const entries = parseEntries(dirData, '')
+    const entries = await loadTopLevelEntries(props.instanceId)
     treeData.value = [buildRootTreeNode(entries)]
     agentOnline.value = true
 
@@ -570,7 +610,9 @@ async function refresh() {
     }
 
     // 恢复展开状态
-    expandedKeys.value = prevExpandedKeys.filter((k) => !!findNode(treeData.value, k))
+    expandedKeys.value = ensureWorkspaceExpanded(
+      prevExpandedKeys.filter((k) => !!findNode(treeData.value, k)),
+    )
 
     // 恢复已选文件/目录
       if (prevSelectedKey) {
@@ -596,17 +638,55 @@ async function refresh() {
 }
 
 function onExpand(keys: (string | number)[]) {
-  expandedKeys.value = keys as string[]
-  keys.forEach((k) => {
-    const keyStr = String(k)
-    const node = findNode(treeData.value, keyStr)
-    if (node && node.isDir && node.children && node.children.length === 0 && !loadedKeys.value.has(keyStr)) {
-      loadChildrenForNode(node)
-    }
-  })
+  const nextExpandedKeys = keys.map((k) => String(k))
+  expandedKeys.value = nextExpandedKeys
+  const nodesToExpand = nextExpandedKeys
+    .map((key) => findNode(treeData.value, key))
+    .filter((node): node is FileTreeOption => {
+      return !!node && !!node.isDir && !!node.children && !loadedKeys.value.has(String(node.key))
+    })
+  void Promise.all(nodesToExpand.map((node) => loadChildrenForNode(node)))
 }
 
-function onSelect(keys: (string | number)[]) {
+function normalizeTreeKey(key: string): string {
+  return String(key)
+    .replace(/^\/+/, '')
+    .replace(/\\/g, '/')
+}
+
+function keySegmentsForPath(key: string): string[] {
+  const normalized = normalizeTreeKey(key)
+  if (!normalized || normalized === ROOT_DIRECTORY_KEY) return []
+  return normalized.split('/').filter(Boolean)
+}
+
+async function resolveNodeByKey(rawKey: string): Promise<FileTreeOption | null> {
+  const normalized = normalizeTreeKey(rawKey)
+  if (!normalized || normalized === ROOT_DIRECTORY_KEY) {
+    return getRootSelectionNode()
+  }
+  const root = treeData.value[0]
+  if (!root) return null
+  const segments = keySegmentsForPath(normalized)
+  if (segments.length === 0) return root
+  let parentNode: FileTreeOption | null = root
+
+  for (let idx = 1; idx <= segments.length; idx++) {
+    const targetPath = segments.slice(0, idx).join('/')
+    let node = findNode(treeData.value, targetPath)
+    if (!node) {
+      if (!parentNode || !parentNode.isDir) return null
+      await loadChildrenForNode(parentNode)
+      node = findNode(treeData.value, targetPath)
+    }
+    if (!node) return null
+    parentNode = node
+  }
+
+  return findNode(treeData.value, normalized)
+}
+
+async function onSelect(keys: (string | number)[]) {
   selectedKeys.value = keys as string[]
   quickFileTreeVisible.value = false
   if (keys.length === 0) {
@@ -615,13 +695,15 @@ function onSelect(keys: (string | number)[]) {
     resetDirtyState()
     return
   }
-  const node = findNode(treeData.value, String(keys[0]))
-  selectedNode.value = node ?? getRootSelectionNode()
+  const key = String(keys[0])
+  const node = await resolveNodeByKey(key)
   if (!node) {
     selectedKeys.value = [ROOT_DIRECTORY_KEY]
     selectedNode.value = getRootSelectionNode()
+    resetDirtyState()
     return
   }
+  selectedNode.value = node
   if (node.isDir) {
     revokeBlobUrl()
     fileContent.value = ''
@@ -635,6 +717,10 @@ function onSelect(keys: (string | number)[]) {
   }
   quickFileTreeVisible.value = false
   loadFileContent(node)
+}
+
+function setFileTreeCollapsed(value: boolean) {
+  fileTreeCollapsed.value = value
 }
 
 async function loadFileContent(node: FileTreeOption, force = false) {
@@ -1012,6 +1098,7 @@ defineExpose({
   triggerUpload,
   toggleFileTree,
   fileTreeCollapsed,
+  setFileTreeCollapsed,
 })
 </script>
 

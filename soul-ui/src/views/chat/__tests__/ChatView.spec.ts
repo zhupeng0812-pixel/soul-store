@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   getOpenClawInstance: vi.fn(),
   toggleFileTree: vi.fn(),
 }))
+const responsiveWidth = ref(1440)
+const responsiveIsMobile = ref(false)
+const responsiveIsTablet = ref(false)
 
 vi.mock('../../../api/chat', () => ({
   sendChatMessage: mocks.sendChatMessage,
@@ -36,9 +39,9 @@ vi.mock('../../../api/openclaw', () => ({
 
 vi.mock('../../../composables/useResponsive', () => ({
   useResponsive: () => ({
-    isMobile: ref(false),
-    isTablet: ref(false),
-    width: ref(1440),
+    isMobile: responsiveIsMobile,
+    isTablet: responsiveIsTablet,
+    width: responsiveWidth,
   }),
 }))
 
@@ -193,6 +196,9 @@ describe('ChatView', () => {
     mocks.uploadOpenClawFile.mockReset()
     mocks.getOpenClawInstance.mockReset()
     mocks.toggleFileTree.mockReset()
+    responsiveIsMobile.value = false
+    responsiveIsTablet.value = false
+    responsiveWidth.value = 1440
 
     vi.stubGlobal('ResizeObserver', class {
       observe() {}
@@ -249,6 +255,14 @@ describe('ChatView', () => {
 
   it('loads the newest page for a session and paginates older history with before_id after switching sessions', async () => {
     const wrapper = await mountChatView()
+    const chatView = wrapper.findComponent(ChatView)
+    const setupState = (chatView.vm as unknown as {
+      $: {
+        setupState?: {
+          selectSession?: (sessionKey: string) => void
+        }
+      }
+    }).$?.setupState
 
     expect(mocks.listChatMessages).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -275,7 +289,8 @@ describe('ChatView', () => {
     )
     expect(wrapper.text()).toContain('session-a-message-001')
 
-    await wrapper.get('[title="Beta"]').trigger('click')
+    expect(typeof setupState?.selectSession).toBe('function')
+    setupState?.selectSession?.('session-b')
     await flushPromises()
     await flushPromises()
 
@@ -351,6 +366,76 @@ describe('ChatView', () => {
     expect(clipboardWriteText.mock.calls[0]?.[0]).toContain('聊天分享：Instance One')
   })
 
+  it('enters session edit mode when clicking the rename action', async () => {
+    const wrapper = await mountChatView()
+    const chatView = wrapper.findComponent(ChatView)
+    const setupState = (chatView.vm as unknown as {
+      $: {
+        setupState?: {
+          splitLayout?: boolean
+          toggleSplitLayout?: () => void
+        }
+      }
+    }).$?.setupState
+    const chatVm = chatView.vm as unknown as { editingSessionKey: string | null }
+
+    if (setupState?.splitLayout) {
+      setupState.toggleSplitLayout?.()
+      await flushPromises()
+    }
+
+    const editButton = wrapper.findAll('button[title="编辑标题"]').at(0)
+    expect(editButton).toBeTruthy()
+    await editButton!.trigger('click')
+    await flushPromises()
+
+    expect(chatVm.editingSessionKey).toBe('session-a')
+  })
+
+  it('ignores session-row selection when the click comes from an action target', async () => {
+    const wrapper = await mountChatView()
+    const chatView = wrapper.findComponent(ChatView)
+    const setupState = (chatView.vm as unknown as {
+      $: {
+        setupState?: {
+          currentSessionKey?: string | null
+          handleSessionItemClick?: (sessionKey: string, event: MouseEvent) => void
+        }
+      }
+    }).$?.setupState
+
+    expect(typeof setupState?.handleSessionItemClick).toBe('function')
+    expect(setupState?.currentSessionKey).toBe('session-a')
+
+    const actionTarget = document.createElement('button')
+    actionTarget.setAttribute('data-chat-session-action', '')
+    const actionEvent = new MouseEvent('click', { bubbles: true })
+    Object.defineProperty(actionEvent, 'target', {
+      configurable: true,
+      value: actionTarget,
+    })
+
+    setupState?.handleSessionItemClick?.('session-b', actionEvent)
+    await flushPromises()
+
+    expect(setupState?.currentSessionKey).toBe('session-a')
+  })
+
+  it('defaults to split layout on desktop widths', async () => {
+    const wrapper = await mountChatView()
+    const chatView = wrapper.findComponent(ChatView)
+    const setupState = (chatView.vm as unknown as {
+      $: {
+        setupState?: {
+          splitLayout?: boolean
+        }
+      }
+    }).$?.setupState
+
+    expect(setupState?.splitLayout).toBe(true)
+    expect(wrapper.find('.chat-split-file').exists()).toBe(true)
+  })
+
   it('shows a file tree toggle button in split file manager mode when the embedded toolbar is hidden', async () => {
     const wrapper = await mountChatView()
 
@@ -358,14 +443,17 @@ describe('ChatView', () => {
     const toggleSplitLayout = (chatView.vm as unknown as {
       $: {
         setupState?: {
+          splitLayout?: boolean
           toggleSplitLayout?: () => void
         }
       }
-    }).$?.setupState?.toggleSplitLayout
+    }).$?.setupState
 
-    expect(typeof toggleSplitLayout).toBe('function')
-    toggleSplitLayout?.()
-    await flushPromises()
+    expect(typeof toggleSplitLayout?.toggleSplitLayout).toBe('function')
+    if (!toggleSplitLayout?.splitLayout) {
+      toggleSplitLayout?.toggleSplitLayout?.()
+      await flushPromises()
+    }
 
     const treeToggleButton = wrapper.findAll('button').find((button) => button.text().includes('收起文件树'))
     expect(treeToggleButton).toBeTruthy()

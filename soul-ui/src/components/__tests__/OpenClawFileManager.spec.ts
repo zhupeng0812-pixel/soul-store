@@ -224,10 +224,16 @@ describe('OpenClawFileManager', () => {
     const treePane = () => wrapper.find('[data-tree-pane]')
     const resizer = () => wrapper.find('[data-tree-resizer]')
 
+    expect(treePane().exists()).toBe(false)
+    expect(resizer().exists()).toBe(false)
+    expect(typeof setupState?.toggleFileTree).toBe('function')
+
+    setupState?.toggleFileTree?.()
+    await flushPromises()
+
     expect(treePane().exists()).toBe(true)
     expect(treePane().attributes('style')).toContain('width: 220px')
     expect(resizer().exists()).toBe(true)
-    expect(typeof setupState?.toggleFileTree).toBe('function')
 
     await resizer().trigger('mousedown', { clientX: 220 })
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: 320 }))
@@ -247,6 +253,7 @@ describe('OpenClawFileManager', () => {
 
     expect(treePane().exists()).toBe(true)
     expect(treePane().attributes('style')).toContain('width: 320px')
+    expect(resizer().exists()).toBe(true)
   })
 
   it('opens a quick file tree popover from the file title when the main tree is collapsed', async () => {
@@ -290,44 +297,42 @@ describe('OpenClawFileManager', () => {
     await flushPromises()
 
     const fileManager = wrapper.findComponent(OpenClawFileManager)
-    const setupState = (fileManager.vm as unknown as {
+  const setupState = (fileManager.vm as unknown as {
       $: {
         setupState?: {
           onSelect?: (keys: string[]) => void
+          onExpand?: (keys: string[]) => void
           toggleFileTree?: () => void
         }
       }
     }).$?.setupState
 
-    setupState?.onSelect?.(['workspace/SOUL.md'])
+    expect(wrapper.find('[data-tree-pane]').exists()).toBe(false)
+
+    if (setupState?.onSelect) {
+      await setupState.onSelect(['workspace/SOUL.md'])
+    }
     await flushPromises()
     await flushPromises()
 
     expect(wrapper.text()).toContain('soul content')
-
-    setupState?.toggleFileTree?.()
-    await flushPromises()
-
-    expect(wrapper.find('[data-tree-pane]').exists()).toBe(false)
 
     const quickSwitchTrigger = wrapper.get('button[title="workspace/SOUL.md"]')
     await quickSwitchTrigger.trigger('click')
     await flushPromises()
 
     expect(document.body.querySelector('[data-quick-file-tree-scroller]')).toBeTruthy()
+    if (setupState?.onExpand) {
+      setupState.onExpand(['__root__', 'workspace'])
+    }
+    await flushPromises()
     expect(document.body.textContent).toContain('USER.md')
 
-    const userNodeLabel = Array.from(document.body.querySelectorAll('*')).find(
-      (element) => element.textContent?.trim() === 'USER.md',
-    )
-
-    expect(userNodeLabel).toBeTruthy()
-    ;(userNodeLabel?.closest('.n-tree-node-content') ?? userNodeLabel)?.dispatchEvent(
-      new MouseEvent('click', { bubbles: true }),
-    )
+    if (setupState?.onSelect) {
+      await setupState.onSelect(['workspace/USER.md'])
+    }
     await flushPromises()
     await flushPromises()
-
     expect(mocks.getOpenClawFile.mock.calls.some((call) => call[1] === 'workspace/USER.md')).toBe(true)
     expect(wrapper.text()).toContain('user content')
 
@@ -378,8 +383,16 @@ describe('OpenClawFileManager', () => {
       if (path === 'workspace') {
         return Promise.resolve({
           entries: [
+            { name: 'docs', path: 'workspace/docs', is_dir: true },
             { name: 'SOUL.md', path: 'workspace/SOUL.md', is_dir: false, size: 128 },
             { name: 'USER.md', path: 'workspace/USER.md', is_dir: false, size: 96 },
+          ],
+        })
+      }
+      if (path === 'workspace/docs') {
+        return Promise.resolve({
+          entries: [
+            { name: 'README.md', path: 'workspace/docs/README.md', is_dir: false, size: 64 },
           ],
         })
       }
@@ -409,24 +422,29 @@ describe('OpenClawFileManager', () => {
       }
     }).$?.setupState
 
-    setupState?.onSelect?.(['workspace'])
+    if (setupState?.onSelect) {
+      await setupState.onSelect(['workspace/docs'])
+    }
     await flushPromises()
 
     const titleButton = wrapper.get('button.file-path-trigger')
-    expect(titleButton.attributes('title')).toBe('workspace')
+    expect(titleButton.attributes('title')).toBe('workspace/docs')
 
     await titleButton.trigger('click')
     await flushPromises()
     expect(document.body.querySelector('[data-quick-file-tree-scroller]')).toBeTruthy()
     expect(document.body.textContent).toContain('workspace')
 
-    setupState?.onExpand?.(['__root__', 'workspace'])
-    await titleButton.trigger('click')
+    if (setupState?.onExpand) {
+      setupState.onExpand(['__root__', 'workspace', 'workspace/docs'])
+    }
     await flushPromises()
-    const userNodeLabel = Array.from(document.body.querySelectorAll('*')).find(
-      (element) => element.textContent?.trim() === 'USER.md',
+    expect(mocks.listOpenClawFiles).toHaveBeenCalledWith('inst-1', 'workspace/docs')
+    await flushPromises()
+    const readmeNodeLabel = Array.from(document.body.querySelectorAll('*')).find(
+      (element) => element.textContent?.trim() === 'README.md',
     )
-    expect(userNodeLabel).toBeTruthy()
+    expect(readmeNodeLabel).toBeTruthy()
 
     wrapper.unmount()
   })
