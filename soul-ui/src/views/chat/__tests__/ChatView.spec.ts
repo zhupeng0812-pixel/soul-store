@@ -384,7 +384,7 @@ describe('ChatView', () => {
       await flushPromises()
     }
 
-    const editButton = wrapper.findAll('button[title="编辑标题"]').at(0)
+    const editButton = wrapper.findAll('button[title="编辑标题"]')[0]
     expect(editButton).toBeTruthy()
     await editButton!.trigger('click')
     await flushPromises()
