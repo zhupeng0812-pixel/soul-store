@@ -46,6 +46,7 @@ import { isAdmin } from '../../utils/permission'
 import { buildSessionListItems, formatMessageForCopy, formatMessageForQuote } from './chatViewHelpers'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
+import FileTreeToggleIcon from '../../components/FileTreeToggleIcon.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 
 const route = useRoute()
@@ -123,14 +124,155 @@ const showSessionDrawer = ref(false)
 const showFileManagerDrawer = ref(false)
 
 // 分栏布局
-const splitLayout = ref(false)
-type FileManagerRef = { agentOnline: boolean | null; loadingFiles: boolean; loadRoots: () => void; refresh: () => void; startCreateDir: () => void; triggerUpload: () => void }
+const splitLayout = ref(!isMobile.value && !isTablet.value)
+const splitLayoutRef = ref<HTMLElement | null>(null)
+const isMainFullscreen = ref(false)
+const inlineFileTreeCollapsed = ref(false)
+const drawerFileTreeCollapsed = ref(false)
+const MAIN_CONTENT_ID = 'app-main-content'
+const DRAWER_TELEPORT_TARGET = `#${MAIN_CONTENT_ID}`
+const CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO = 33.333
+const MIN_CHAT_FILE_SPLIT_PERCENT = 20
+const MAX_CHAT_FILE_SPLIT_PERCENT = 68
+const SPLIT_LAYOUT_HANDLE_PX = 8
+const SPLIT_LAYOUT_CHAT_WIDTH_KEY = 'soul-chat-split-chat-width-percent'
+const splitChatWidthPercent = ref(
+  splitLayout.value ? getSavedSplitChatWidthPercent() : CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO,
+)
+const isResizingSplitLayout = ref(false)
+type FileManagerRef = {
+  agentOnline: boolean | null
+  loadingFiles: boolean
+  loadRoots: () => void
+  refresh: () => void
+  startCreateDir: () => void
+  triggerUpload: () => void
+  toggleFileTree: () => void
+}
 const fileManagerRef = ref<FileManagerRef | null>(null)
 const inlineFileManagerRef = ref<FileManagerRef | null>(null)
+const inlineFileTreeToggleLabel = computed(() => inlineFileTreeCollapsed.value ? '展开文件树' : '收起文件树')
+const drawerFileTreeToggleLabel = computed(() => drawerFileTreeCollapsed.value ? '展开文件树' : '收起文件树')
+const splitLayoutStyle = computed(() => splitLayout.value ? {
+  '--chat-split-width': `${splitChatWidthPercent.value}%`,
+  '--chat-split-handle': `${SPLIT_LAYOUT_HANDLE_PX}px`,
+} : {})
+function getSavedSplitChatWidthPercent(): number {
+  try {
+    const raw = window.localStorage.getItem(SPLIT_LAYOUT_CHAT_WIDTH_KEY)
+    if (!raw) return CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO
+    return Math.max(MIN_CHAT_FILE_SPLIT_PERCENT, Math.min(MAX_CHAT_FILE_SPLIT_PERCENT, parsed))
+  } catch {
+    return CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO
+  }
+}
+
+function setSplitChatWidthPercent(nextPercent: number) {
+  const next = Math.max(MIN_CHAT_FILE_SPLIT_PERCENT, Math.min(MAX_CHAT_FILE_SPLIT_PERCENT, nextPercent))
+  splitChatWidthPercent.value = Number(next.toFixed(3))
+  if (splitLayout.value) {
+    try {
+      if (typeof window !== 'undefined' && 'localStorage' in window && window.localStorage) {
+        window.localStorage.setItem(SPLIT_LAYOUT_CHAT_WIDTH_KEY, String(splitChatWidthPercent.value))
+      }
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
+  }
+}
+
+function resetSplitChatWidth() {
+  setSplitChatWidthPercent(CHAT_FILE_SPLIT_LAYOUT_CHAT_RATIO)
+}
+
+function updateSplitChatWidthFromPointer(clientX: number) {
+  const container = splitLayoutRef.value
+  if (!container) return
+  const rect = container.getBoundingClientRect()
+  const available = Math.max(1, rect.width - SPLIT_LAYOUT_HANDLE_PX)
+  const next = ((clientX - rect.left) / available) * 100
+  setSplitChatWidthPercent(next)
+}
+
+function onSplitLayoutPointerMove(e: PointerEvent) {
+  if (!isResizingSplitLayout.value) return
+  e.preventDefault()
+  updateSplitChatWidthFromPointer(e.clientX)
+}
+
+function endSplitLayoutResize() {
+  if (!isResizingSplitLayout.value) return
+  isResizingSplitLayout.value = false
+  document.body.style.removeProperty('cursor')
+  document.body.style.removeProperty('user-select')
+  window.removeEventListener('pointermove', onSplitLayoutPointerMove)
+  window.removeEventListener('pointerup', endSplitLayoutResize)
+  window.removeEventListener('pointercancel', endSplitLayoutResize)
+}
+
+function startSplitLayoutResize(event: PointerEvent) {
+  if (!splitLayout.value) return
+  isResizingSplitLayout.value = true
+  event.preventDefault()
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('pointermove', onSplitLayoutPointerMove)
+  window.addEventListener('pointerup', endSplitLayoutResize)
+  window.addEventListener('pointercancel', endSplitLayoutResize)
+}
+
+function adjustSplitLayoutByStep(delta: number) {
+  setSplitChatWidthPercent(splitChatWidthPercent.value + delta)
+}
+
 function toggleSplitLayout() {
   splitLayout.value = !splitLayout.value
   if (splitLayout.value) {
     showFileManagerDrawer.value = false
+    setSplitChatWidthPercent(getSavedSplitChatWidthPercent())
+  }
+}
+
+function toggleInlineFileTree() {
+  inlineFileManagerRef.value?.toggleFileTree()
+  inlineFileTreeCollapsed.value = !inlineFileTreeCollapsed.value
+}
+
+function toggleDrawerFileTree() {
+  fileManagerRef.value?.toggleFileTree()
+  drawerFileTreeCollapsed.value = !drawerFileTreeCollapsed.value
+}
+
+function getMainContainer(): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  return document.getElementById(MAIN_CONTENT_ID)
+}
+
+function syncMainFullscreenState() {
+  if (typeof document === 'undefined') return
+  isMainFullscreen.value = document.fullscreenElement?.id === MAIN_CONTENT_ID
+}
+
+async function toggleMainFullscreen() {
+  if (typeof document === 'undefined') return
+  const mainEl = getMainContainer()
+  if (!mainEl) return
+
+  if (document.fullscreenElement) {
+    try {
+      await document.exitFullscreen()
+    } catch {
+      // Ignore fullscreen exit errors.
+    }
+    return
+  }
+
+  try {
+    await mainEl.requestFullscreen()
+  } catch {
+    // Ignore fullscreen request errors.
   }
 }
 
@@ -943,6 +1085,15 @@ function selectSession(key: string) {
   showSessionDrawer.value = false
 }
 
+function isSessionActionTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest('[data-chat-session-action]'))
+}
+
+function handleSessionItemClick(sessionKey: string, event: MouseEvent) {
+  if (isSessionActionTarget(event.target)) return
+  selectSession(sessionKey)
+}
+
 function handleKeydown(e: KeyboardEvent) {
   if (isComposing.value || e.isComposing || e.keyCode === 229) return
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -1173,6 +1324,7 @@ async function resetAndLoadChat() {
 
 onMounted(() => {
   syncRuntimeViewportWidth()
+  document.addEventListener('fullscreenchange', syncMainFullscreenState)
   if (typeof ResizeObserver !== 'undefined') {
     runtimeViewportObserver = new ResizeObserver(() => {
       syncRuntimeViewportWidth()
@@ -1181,10 +1333,13 @@ onMounted(() => {
       runtimeViewportObserver.observe(chatViewportRef.value)
     }
   }
+  syncMainFullscreenState()
   resetAndLoadChat()
 })
 
 onUnmounted(() => {
+  document.removeEventListener('fullscreenchange', syncMainFullscreenState)
+  endSplitLayoutResize()
   stopSSE()
   runtimeViewportObserver?.disconnect()
   runtimeViewportObserver = null
@@ -1237,10 +1392,16 @@ watch(currentSessionKey, (key, prevKey) => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col space-y-2">
+  <div class="flex h-full flex-col space-y-1">
     <BreadcrumbNav :items="breadcrumbItems" />
 
-    <div class="flex flex-1 gap-3 overflow-hidden" style="min-height: 0">
+    <div
+      ref="splitLayoutRef"
+      class="flex flex-1 overflow-hidden"
+      :class="splitLayout ? 'chat-split-row' : 'gap-2'"
+      :style="splitLayoutStyle"
+      style="min-height: 0"
+    >
       <!-- Session sidebar - 桌面端显示，分栏模式下隐藏 -->
       <div v-if="showSidebar && !splitLayout" class="flex w-48 shrink-0 flex-col rounded-lg border bg-white">
         <div class="flex items-center justify-between border-b px-2.5 py-1.5">
@@ -1259,7 +1420,7 @@ watch(currentSessionKey, (key, prevKey) => {
               v-else
               class="group cursor-pointer border-b px-2.5 py-1.5 text-sm transition hover:bg-gray-50"
               :class="{ 'bg-blue-50': item.session.session_key === currentSessionKey }"
-              @click="selectSession(item.session.session_key)"
+              @click="handleSessionItemClick(item.session.session_key, $event)"
             >
             <!-- C14: 编辑标题模式 -->
             <template v-if="editingSessionKey === item.session.session_key">
@@ -1281,13 +1442,22 @@ watch(currentSessionKey, (key, prevKey) => {
                 <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(item.session)">
                   {{ sessionTitle(item.session) }}
                 </div>
-                <!-- 操作按钮：hover 显示 -->
-                <div class="hidden group-hover:flex items-center gap-0.5 shrink-0 ml-1">
-                  <button
-                    class="text-gray-400 hover:text-blue-500 text-xs px-1"
-                    title="编辑标题"
-                    @click.stop="startEditTitle(item.session)"
-                  >✎</button>
+                <!-- Keep actions mounted to avoid hover/click race conditions in drawers/fullscreen. -->
+                <div
+                  class="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+                  data-chat-session-action
+                  @click.stop
+                >
+                    <button
+                        type="button"
+                        class="rounded px-1 py-0 text-xs text-gray-500 hover:text-blue-700"
+                        title="编辑标题"
+                        @mousedown.stop.prevent
+                        @click.stop="startEditTitle(item.session)"
+                        data-chat-session-action
+                      >
+                        ✎
+                      </button>
                   <NPopconfirm
                     @positive-click="handleDeleteSession(item.session.session_key)"
                   >
@@ -1296,6 +1466,7 @@ watch(currentSessionKey, (key, prevKey) => {
                         class="text-gray-400 hover:text-red-500 text-xs px-1"
                         title="删除会话"
                         @click.stop
+                        data-chat-session-action
                       >🗑️</button>
                     </template>
                     确定删除此会话？
@@ -1319,13 +1490,19 @@ watch(currentSessionKey, (key, prevKey) => {
       </div>
 
       <!-- Chat panel -->
-      <div class="flex flex-1 flex-col rounded-lg border bg-white">
+      <div :class="splitLayout ? 'chat-split-chat' : 'flex-1'" class="flex flex-col rounded-lg border bg-white">
         <!-- Header -->
-        <div class="flex items-center justify-between border-b px-3 py-1.5">
+        <div class="flex items-center justify-between border-b px-2 py-1">
           <NSpace align="center" :size="8">
-            <NButton v-if="!showSidebar || splitLayout" size="small" @click="showSessionDrawer = true">
+            <NTooltip v-if="!showSidebar || splitLayout" trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="showSessionDrawer = true">
+                  <span aria-hidden="true">📋</span>
+                  <span class="sr-only">会话列表</span>
+                </NButton>
+              </template>
               会话列表
-            </NButton>
+            </NTooltip>
             <span class="font-medium">{{ instance?.name ?? '...' }}</span>
             <NTag
               v-if="instance"
@@ -1339,7 +1516,15 @@ watch(currentSessionKey, (key, prevKey) => {
             </NTag>
           </NSpace>
           <NSpace :size="8">
-            <NButton size="small" @click="handleNewSession">新建会话</NButton>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="handleNewSession">
+                  <span aria-hidden="true">＋</span>
+                  <span class="sr-only">新建会话</span>
+                </NButton>
+              </template>
+              新建会话
+            </NTooltip>
             <button
               type="button"
               data-testid="chat-runtime-toggle"
@@ -1348,62 +1533,105 @@ watch(currentSessionKey, (key, prevKey) => {
                 ? 'border-blue-500 bg-blue-50 text-blue-700'
                 : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900'"
               @click="toggleRuntimePanel"
+              :title="runtimePanelVisible ? '关闭运行过程' : '打开运行过程'"
             >
-              运行过程
+              <span aria-hidden="true">{{ runtimePanelVisible ? '⛭' : '⚙️' }}</span>
+              <span class="sr-only">{{ runtimePanelVisible ? '关闭运行过程' : '打开运行过程' }}</span>
             </button>
-            <NButton
-              v-if="messages.length > 0"
-              size="small"
-              :type="shareMode ? 'primary' : 'default'"
-              @click="toggleShareMode"
-            >
+            <NTooltip v-if="messages.length > 0" trigger="hover">
+              <template #trigger>
+                <NButton
+                  size="small"
+                  :type="shareMode ? 'primary' : 'default'"
+                  @click="toggleShareMode"
+                >
+                  <span aria-hidden="true">{{ shareMode ? '✕' : '🔗' }}</span>
+                  <span class="sr-only">{{ shareMode ? '退出分享' : '开启分享' }}</span>
+                </NButton>
+              </template>
               {{ shareMode ? '退出分享' : '分享' }}
-            </NButton>
+            </NTooltip>
             <NTooltip v-if="messages.length > 0" trigger="hover">
               <template #trigger>
                 <NDropdown :options="exportOptions" @select="handleExport">
-                  <NButton size="small">⬇</NButton>
+                  <NButton size="small">
+                    <span aria-hidden="true">⤓</span>
+                    <span class="sr-only">导出</span>
+                  </NButton>
                 </NDropdown>
               </template>
               导出
             </NTooltip>
             <NTooltip v-if="!splitLayout" trigger="hover">
               <template #trigger>
-                <NButton size="small" @click="showFileManagerDrawer = true">📂</NButton>
+                <NButton size="small" @click="showFileManagerDrawer = true">
+                  <span aria-hidden="true">📂</span>
+                  <span class="sr-only">文件管理</span>
+                </NButton>
               </template>
               文件管理
             </NTooltip>
             <NTooltip trigger="hover">
               <template #trigger>
-                <NButton size="small" @click="toggleSplitLayout">{{ splitLayout ? '⊡' : '⊞' }}</NButton>
+                <NButton size="small" @click="toggleSplitLayout">
+                  <span aria-hidden="true">{{ splitLayout ? '🗗' : '🗖' }}</span>
+                  <span class="sr-only">{{ splitLayout ? '退出分栏' : '切换布局' }}</span>
+                </NButton>
               </template>
               {{ splitLayout ? '退出分栏' : '切换布局' }}
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="toggleMainFullscreen">
+                  <span aria-hidden="true">{{ isMainFullscreen ? '⤢' : '⛶' }}</span>
+                  <span class="sr-only">{{ isMainFullscreen ? '退出全屏' : '全屏' }}</span>
+                </NButton>
+              </template>
+              {{ isMainFullscreen ? '退出全屏' : '全屏' }}
             </NTooltip>
           </NSpace>
         </div>
 
         <div
           v-if="shareMode"
-          class="flex flex-wrap items-center justify-between gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-900"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-blue-100 bg-blue-50 px-2 py-1.5 text-sm text-blue-900"
         >
           <span>已选择 {{ shareSelectionCount }} 条消息</span>
           <div class="flex items-center gap-2">
-            <NButton size="small" :disabled="shareSelectionCount === 0" @click="copySelectedMessages">
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :disabled="shareSelectionCount === 0" @click="copySelectedMessages">
+                  <span aria-hidden="true">⎘</span>
+                  <span class="sr-only">复制到剪贴板</span>
+                </NButton>
+              </template>
               复制到剪贴板
-            </NButton>
-            <NButton size="small" :disabled="shareSelectionCount === 0" @click="downloadSelectedMessages">
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" :disabled="shareSelectionCount === 0" @click="downloadSelectedMessages">
+                  <span aria-hidden="true">⬇</span>
+                  <span class="sr-only">下载 Markdown</span>
+                </NButton>
+              </template>
               下载 Markdown
-            </NButton>
-            <NButton size="small" quaternary @click="clearShareSelection">
+            </NTooltip>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" quaternary @click="clearShareSelection">
+                  <span aria-hidden="true">✕</span>
+                  <span class="sr-only">取消</span>
+                </NButton>
+              </template>
               取消
-            </NButton>
+            </NTooltip>
           </div>
         </div>
 
         <!-- Offline banner -->
         <div
           v-if="instance && !instance.bridge_connected"
-          class="border-b border-yellow-200 bg-yellow-50 px-4 py-2 text-sm text-yellow-800"
+          class="border-b border-yellow-200 bg-yellow-50 px-3 py-1.5 text-sm text-yellow-800"
         >
           实例离线，无法发送消息。请前往
           <router-link :to="`/openclaw/${instanceId}`" class="font-medium underline">
@@ -1416,7 +1644,7 @@ watch(currentSessionKey, (key, prevKey) => {
           <!-- Messages -->
           <NScrollbar
             ref="scrollbarRef"
-            class="h-full px-3 py-2"
+            class="h-full px-2 py-1.5"
             style="min-height: 0; height: 100%;"
             @scroll="handleScroll"
           >
@@ -1655,7 +1883,7 @@ watch(currentSessionKey, (key, prevKey) => {
 
         <!-- Input -->
         <div
-          class="border-t px-3 py-2"
+          class="border-t px-2 py-1.5"
           @dragover="handleDragOver"
           @drop="handleDrop"
         >
@@ -1716,6 +1944,9 @@ watch(currentSessionKey, (key, prevKey) => {
               type="file"
               multiple
               class="hidden"
+              style="display: none"
+              tabindex="-1"
+              aria-hidden="true"
               @change="handleFileInputChange"
             />
             <NButton
@@ -1732,7 +1963,7 @@ watch(currentSessionKey, (key, prevKey) => {
               v-model:value="inputText"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
-              placeholder="输入消息... (Enter 发送, Shift+Enter 换行，支持粘贴图片)"
+              placeholder="输入消息..."
               :disabled="sending || (instance !== null && !instance.bridge_connected)"
               @keydown="handleKeydown"
               @paste="handlePaste"
@@ -1751,10 +1982,27 @@ watch(currentSessionKey, (key, prevKey) => {
         </div>
       </div>
 
+      <div
+        v-if="splitLayout"
+        class="chat-split-resizer"
+        :class="{ 'chat-split-resizer--active': isResizingSplitLayout }"
+        role="separator"
+        aria-label="调整聊天与文件管理宽度"
+        aria-orientation="vertical"
+        tabindex="0"
+        @pointerdown="startSplitLayoutResize"
+        @keydown.left.prevent="adjustSplitLayoutByStep(-2)"
+        @keydown.right.prevent="adjustSplitLayoutByStep(2)"
+        @dblclick="resetSplitChatWidth"
+      />
+
       <!-- 分栏布局：内联文件管理面板 -->
       <Transition name="split-panel">
-      <div v-show="splitLayout" class="flex flex-1 min-w-0 flex-col rounded-lg border bg-white">
-        <div class="flex shrink-0 items-center justify-between border-b px-3 py-1.5">
+      <div
+        v-show="splitLayout"
+        class="chat-split-file flex min-w-0 flex-col rounded-lg border bg-white"
+      >
+        <div class="flex shrink-0 items-center justify-between border-b px-2 py-1">
           <div class="flex items-center gap-2">
             <span class="font-medium text-gray-700">文件管理</span>
             <template v-if="inlineFileManagerRef?.agentOnline === null">
@@ -1766,6 +2014,15 @@ watch(currentSessionKey, (key, prevKey) => {
             <template v-else-if="inlineFileManagerRef?.agentOnline === false">
               <NTag type="error" size="small">离线</NTag>
             </template>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="toggleInlineFileTree">
+                  <FileTreeToggleIcon :collapsed="inlineFileTreeCollapsed" />
+                  <span class="sr-only">{{ inlineFileTreeToggleLabel }}</span>
+                </NButton>
+              </template>
+              {{ inlineFileTreeToggleLabel }}
+            </NTooltip>
             <NTooltip trigger="hover">
               <template #trigger>
                 <NButton size="small" :loading="inlineFileManagerRef?.loadingFiles" @click="inlineFileManagerRef?.refresh()">↺</NButton>
@@ -1792,15 +2049,25 @@ watch(currentSessionKey, (key, prevKey) => {
             退出分栏
           </NTooltip>
         </div>
-        <div class="flex-1 overflow-hidden p-3" style="min-height: 0">
-          <OpenClawFileManager ref="inlineFileManagerRef" :instance-id="instanceId" :show-toolbar="false" />
+        <div class="flex-1 overflow-hidden p-2" style="min-height: 0">
+          <OpenClawFileManager
+            ref="inlineFileManagerRef"
+            :instance-id="instanceId"
+            :initial-file-tree-collapsed="true"
+            :show-toolbar="false"
+          />
         </div>
       </div>
       </Transition>
     </div>
 
     <!-- 移动端会话列表面板 -->
-    <NDrawer v-model:show="showSessionDrawer" placement="left" :width="280">
+<NDrawer
+      v-model:show="showSessionDrawer"
+      placement="left"
+      :width="280"
+      :to="DRAWER_TELEPORT_TARGET"
+    >
       <NDrawerContent title="会话列表">
         <div class="flex flex-col h-full">
           <div class="flex items-center justify-between mb-4">
@@ -1819,40 +2086,62 @@ watch(currentSessionKey, (key, prevKey) => {
                 v-else
                 class="group cursor-pointer rounded border-b px-3 py-3 text-sm transition hover:bg-gray-50"
                 :class="{ 'bg-blue-50': item.session.session_key === currentSessionKey }"
-                @click="selectSession(item.session.session_key)"
+                @click="handleSessionItemClick(item.session.session_key, $event)"
               >
-              <div class="flex items-center justify-between">
-                <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(item.session)">
-                  {{ sessionTitle(item.session) }}
+                <template v-if="editingSessionKey === item.session.session_key">
+                  <NInput
+                    v-model:value="editingTitle"
+                    size="tiny"
+                    placeholder="输入会话标题"
+                    @keydown.enter="saveTitle(item.session.session_key)"
+                    @keydown.escape="cancelEditTitle"
+                    @click.stop
+                  />
+                  <div class="mt-1 flex gap-1">
+                    <NButton size="tiny" type="primary" @click.stop="saveTitle(item.session.session_key)">保存</NButton>
+                    <NButton size="tiny" @click.stop="cancelEditTitle">取消</NButton>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="flex items-center justify-between">
+                    <div class="truncate font-medium text-gray-700 flex-1" :title="sessionTitle(item.session)">
+                      {{ sessionTitle(item.session) }}
+                    </div>
+                    <div
+                      class="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+                      data-chat-session-action
+                      @click.stop
+                    >
+                    <button
+                        type="button"
+                        class="rounded px-1 py-0 text-xs text-gray-500 hover:text-blue-700"
+                        title="编辑标题"
+                        @mousedown.stop.prevent
+                        @click.stop="startEditTitle(item.session)"
+                        data-chat-session-action
+                      >
+                        ✎
+                      </button>
+                      <NPopconfirm
+                        @positive-click="handleDeleteSession(item.session.session_key)"
+                      >
+                        <template #trigger>
+                          <button
+                            class="text-gray-400 hover:text-red-500 text-xs px-1"
+                            title="删除会话"
+                            @click.stop
+                            data-chat-session-action
+                          >🗑️</button>
+                        </template>
+                        确定删除此会话？
+                      </NPopconfirm>
+                    </div>
+                  </div>
+                </template>
+                <div class="mt-0.5 text-xs text-gray-400">
+                  {{ item.session.message_count }} 条 · {{ item.session.last_message_at ? formatDate(item.session.last_message_at) : '' }}
+                  <span v-if="item.session.total_tokens > 0" class="ml-1" title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">~{{ fmtTokens(item.session.total_tokens) }} ctx</span>
                 </div>
-                <div class="hidden group-hover:flex items-center gap-0.5 shrink-0 ml-1">
-                  <button
-                    class="text-gray-400 hover:text-blue-500 text-xs px-1"
-                    title="编辑标题"
-                    @click.stop="startEditTitle(item.session)"
-                  >✎</button>
-                  <NPopconfirm
-                    @positive-click="handleDeleteSession(item.session.session_key)"
-                  >
-                    <template #trigger>
-                      <button
-                        class="text-gray-400 hover:text-red-500 text-xs px-1"
-                        title="删除会话"
-                        @click.stop
-                      >🗑️</button>
-                    </template>
-                    确定删除此会话？
-                  </NPopconfirm>
-                </div>
-              </div>
-              <div class="mt-0.5 text-xs text-gray-400">
-                {{ item.session.message_count }} 条 · {{ item.session.last_message_at ? formatDate(item.session.last_message_at) : '' }}
-              </div>
-              <div v-if="item.session.total_tokens > 0" class="mt-0.5 text-xs text-gray-400">
-                <span title="基于消息字符数估算的 context 用量（实际 token 数以模型计费为准）">
-                  ~{{ fmtTokens(item.session.total_tokens) }} ctx
-                </span>
-              </div>
               </div>
             </template>
             <NEmpty
@@ -1867,15 +2156,15 @@ watch(currentSessionKey, (key, prevKey) => {
     </NDrawer>
 
     <!-- File Manager Drawer -->
-    <NDrawer
+<NDrawer
       v-model:show="showFileManagerDrawer"
       :width="fileManagerDrawerWidth"
       placement="right"
-      display-directive="show"
+      :to="DRAWER_TELEPORT_TARGET"
     >
       <div class="flex h-full w-full flex-col bg-white">
         <!-- 自定义标题栏 -->
-        <div class="flex shrink-0 items-center justify-between border-b px-4 py-2">
+        <div class="flex shrink-0 items-center justify-between border-b px-3 py-1.5">
           <div class="flex items-center gap-2">
             <span class="font-medium">文件管理</span>
             <template v-if="fileManagerRef?.agentOnline === null">
@@ -1887,6 +2176,15 @@ watch(currentSessionKey, (key, prevKey) => {
             <template v-else-if="fileManagerRef?.agentOnline === false">
               <NTag type="error" size="small">离线</NTag>
             </template>
+            <NTooltip trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="toggleDrawerFileTree">
+                  <FileTreeToggleIcon :collapsed="drawerFileTreeCollapsed" />
+                  <span class="sr-only">{{ drawerFileTreeToggleLabel }}</span>
+                </NButton>
+              </template>
+              {{ drawerFileTreeToggleLabel }}
+            </NTooltip>
             <NTooltip trigger="hover">
               <template #trigger>
                 <NButton size="small" :loading="fileManagerRef?.loadingFiles" @click="fileManagerRef?.refresh()">↺</NButton>
@@ -1909,8 +2207,13 @@ watch(currentSessionKey, (key, prevKey) => {
           <NButton text size="small" @click="showFileManagerDrawer = false">×</NButton>
         </div>
         <!-- 内容区 -->
-        <div class="flex-1 overflow-hidden p-3">
-          <OpenClawFileManager ref="fileManagerRef" :instance-id="instanceId" :show-toolbar="false" />
+        <div class="flex-1 overflow-hidden p-2">
+          <OpenClawFileManager
+            ref="fileManagerRef"
+            :instance-id="instanceId"
+            :initial-file-tree-collapsed="true"
+            :show-toolbar="false"
+          />
         </div>
       </div>
     </NDrawer>
@@ -1967,6 +2270,18 @@ watch(currentSessionKey, (key, prevKey) => {
 .prose-user :deep(.code-copy-btn:hover) {
   background: rgba(255, 255, 255, 0.25);
   color: #fff;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* C5: 代码块复制按钮 */
@@ -2066,6 +2381,59 @@ watch(currentSessionKey, (key, prevKey) => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.chat-split-row {
+  --chat-split-handle: 8px;
+  display: grid;
+  align-items: stretch;
+  min-height: 0;
+  height: 100%;
+  grid-template-columns: minmax(500px, var(--chat-split-width)) var(--chat-split-handle) minmax(22rem, 1fr);
+}
+
+.chat-split-chat,
+.chat-split-file {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  height: 100%;
+}
+
+.chat-split-chat {
+  min-width: 500px;
+}
+
+.chat-split-resizer {
+  position: relative;
+  width: var(--chat-split-handle);
+  min-width: var(--chat-split-handle);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chat-split-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2px;
+  height: 100%;
+  transform: translateX(-50%);
+  background: transparent;
+}
+
+.chat-split-resizer:hover::before,
+.chat-split-resizer--active::before {
+  background: transparent;
+}
+
+.chat-split-resizer:focus-visible {
+  outline: none;
+}
+
+.chat-split-resizer:focus-visible::before {
+  box-shadow: none;
 }
 
 .runtime-floating-panel {

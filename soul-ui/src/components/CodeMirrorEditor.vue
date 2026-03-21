@@ -19,6 +19,9 @@ const props = defineProps<{
   readonly?: boolean
   wordWrap?: boolean
 }>()
+const emit = defineEmits<{
+  change: [content: string]
+}>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
 let view: EditorView | null = null
@@ -112,6 +115,11 @@ onMounted(async () => {
         },
         '.cm-content': { minHeight: '100%' },
         '&.cm-focused': { outline: 'none' },
+      }),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          emit('change', update.state.doc.toString())
+        }
       }),
     ],
   })

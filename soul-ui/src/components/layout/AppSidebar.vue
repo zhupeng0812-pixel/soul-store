@@ -23,11 +23,13 @@ const { isNarrowScreen } = useResponsive()
 const adminUser = computed(() => isAdmin(auth.user))
 
 // 响应式折叠状态
-const collapsed = ref(isNarrowScreen.value)
+const collapsed = ref(true)
 
 // 监听屏幕宽度变化，自动折叠/展开
 watch(isNarrowScreen, (narrow) => {
-  collapsed.value = narrow
+  if (narrow) {
+    collapsed.value = true
+  }
 }, { immediate: true })
 
 const iconMap: Record<string, string> = {
