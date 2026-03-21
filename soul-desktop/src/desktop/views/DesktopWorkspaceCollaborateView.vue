@@ -12,6 +12,7 @@ import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPan
 import type { DesktopFileEntry } from '../types'
 import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
 const context = useDesktopWorkspaceContext()
 const router = useRouter()
@@ -88,16 +89,7 @@ function handleWorkspaceSessionRequest(event: Event) {
 }
 
 function inferPreviewKind(name: string) {
-  const lower = String(name || '').toLowerCase()
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
-  if (lower.endsWith('.json')) return 'json'
-  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
-  if (lower.endsWith('.pdf')) return 'pdf'
-  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
-  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
-    return 'text'
-  }
-  return 'binary'
+  return guessPreviewKindFromPath(name)
 }
 
 onMounted(() => {

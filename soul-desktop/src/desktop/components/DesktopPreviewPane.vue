@@ -14,6 +14,11 @@ import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import {
+  formatTextLanguageLabel,
+  inferTextLanguageId,
+  isTextLikePreviewKind,
+} from '../../../shared/file-language.mjs'
+import {
   createWorkspaceFileReferenceRequest,
   inferWorkspaceFileQuoteLanguage,
 } from '../utils/workspace-file-quote'
@@ -76,11 +81,21 @@ const effectiveKind = computed(() =>
     props.entry?.previewKind || undefined,
   ),
 )
+const effectiveLanguageId = computed(() =>
+  inferTextLanguageId(
+    activeTab.value?.filePath || '',
+    effectiveKind.value || activeTab.value?.kind || 'text',
+  ),
+)
 
 const isTextLike = computed(() => {
-  const kind = effectiveKind.value
-  return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
+  return isTextLikePreviewKind(effectiveKind.value)
 })
+const kindTagLabel = computed(() =>
+  isTextLike.value
+    ? formatTextLanguageLabel(effectiveLanguageId.value, effectiveKind.value)
+    : effectiveKind.value,
+)
 
 const isMarkdownDocument = computed(() => effectiveKind.value === 'markdown')
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdfPreviewUrl.value))
@@ -335,7 +350,7 @@ defineExpose({
         >
           {{ activeTab?.title || '' }}
         </DesktopOverflowTooltip>
-        <NTag v-if="current" size="small" :bordered="false">{{ effectiveKind }}</NTag>
+        <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
       </div>
       <div class="flex shrink-0 gap-1">
         <NTooltip v-if="isPdfPreview" trigger="hover">

@@ -1,4 +1,5 @@
 import type { DesktopWorkspaceFileQuoteRequest } from '../types'
+import { inferTextLanguageId } from '../../../shared/file-language.mjs'
 
 function normalizeFenceLanguage(value: string | null | undefined) {
   const normalized = String(value || '').trim().toLowerCase()
@@ -34,56 +35,12 @@ export function inferWorkspaceFileQuoteLanguage(filePath: string, fileKind: stri
   if (normalizedKind === 'markdown') return 'md'
   if (normalizedKind === 'json') return 'json'
   if (normalizedKind === 'csv') return 'csv'
-  if (normalizedKind === 'text') {
-    const ext = String(filePath || '').split('.').pop()?.trim().toLowerCase() || ''
-    switch (ext) {
-      case 'md':
-      case 'markdown':
-        return 'md'
-      case 'txt':
-      case 'text':
-        return 'text'
-      case 'js':
-      case 'cjs':
-      case 'mjs':
-        return 'js'
-      case 'jsx':
-        return 'jsx'
-      case 'ts':
-        return 'ts'
-      case 'tsx':
-        return 'tsx'
-      case 'py':
-        return 'python'
-      case 'go':
-        return 'go'
-      case 'rs':
-        return 'rust'
-      case 'java':
-        return 'java'
-      case 'sh':
-      case 'bash':
-        return 'bash'
-      case 'css':
-        return 'css'
-      case 'html':
-      case 'htm':
-        return 'html'
-      case 'xml':
-        return 'xml'
-      case 'sql':
-        return 'sql'
-      case 'yaml':
-      case 'yml':
-        return 'yaml'
-      case 'toml':
-        return 'toml'
-      case 'ini':
-      case 'env':
-        return 'ini'
-      default:
-        return ext || 'text'
-    }
+  if (normalizedKind === 'text' || normalizedKind === '') {
+    const inferredLanguage = inferTextLanguageId(filePath, normalizedKind || 'text')
+    if (inferredLanguage === 'javascript') return 'js'
+    if (inferredLanguage === 'typescript') return 'ts'
+    if (inferredLanguage === 'shell') return 'bash'
+    return inferredLanguage || 'text'
   }
   return normalizedKind || null
 }

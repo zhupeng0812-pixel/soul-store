@@ -522,6 +522,76 @@ class TestChatAttachmentAPI:
         assert captured["calls"][1]["params"]["sessionKey"] == response.json()["session_key"]
         assert "model" not in captured["calls"][1]["params"]
 
+    async def test_send_message_normalizes_gateway_model_alias_before_switch(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """测试 gateway 实例会把 published name 归一成真实 runtime model 再切换。"""
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        message_id = uuid.uuid4()
+        provider = SimpleNamespace(name="zai", display_name="ZAI")
+        bound_model = SimpleNamespace(
+            id=uuid.uuid4(),
+            provider=provider,
+            model_id="glm-5-turbo",
+        )
+        instance = SimpleNamespace(id=instance_id, llm_access_mode="gateway")
+        captured = {"calls": []}
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_get_instance_models(*args, **kwargs):
+            return [
+                SimpleNamespace(
+                    model=bound_model,
+                    config={"gateway_published_name": "zai/glm-5-turbo"},
+                )
+            ]
+
+        async def fake_ensure_session(*args, **kwargs):
+            return SimpleNamespace(id=uuid.uuid4())
+
+        async def fake_create_message(*args, **kwargs):
+            captured["metadata_json"] = kwargs.get("metadata_json")
+            return SimpleNamespace(id=message_id)
+
+        async def fake_send_and_wait(instance_key, frame, timeout=8.0):
+            captured["calls"].append(frame)
+            return {"type": "res", "id": frame["id"], "ok": True}
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
+        monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
+        monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(chat_api.bridge_pool, "is_connected", lambda value: True)
+        monkeypatch.setattr(chat_api.bridge_pool, "send_and_wait", fake_send_and_wait)
+        monkeypatch.setattr(
+            chat_api.quota_svc,
+            "reserve_user_quota",
+            AsyncMock(return_value=(None, None)),
+        )
+
+        response = await client_with_auth.post(
+            "/api/v1/chat/send",
+            json={
+                "instance_id": str(instance_id),
+                "message": "hello",
+                "model": "zai/glm-5-turbo",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert captured["metadata_json"]["requested_model"] == "platform/zai/glm-5-turbo"
+        assert captured["calls"][0]["params"] == {
+            "key": response.json()["session_key"],
+            "model": "platform/zai/glm-5-turbo",
+        }
+
     async def test_send_message_passes_runtime_observability_controls(
         self,
         client_with_auth: AsyncClient,

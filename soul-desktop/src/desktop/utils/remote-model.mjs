@@ -21,32 +21,98 @@ export function findRemoteModelBinding(models = [], currentModelFullName) {
 }
 
 /**
- * Prefer the shortest stable `/model` target that still uniquely identifies a binding.
- * This aligns the picker with manual slash commands that often use `modelName`.
- *
  * @param {DesktopRemoteInstanceModelBinding | null | undefined} model
- * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
  * @returns {string}
  */
-export function resolveRemoteModelSwitchTarget(model, models = []) {
-  const normalizedModelName = normalizeModelName(model?.modelName)
+export function resolveRemoteModelSwitchTarget(model) {
+  return normalizeModelName(model?.fullName)
+}
+
+function resolveRemoteModelRuntimeAlias(model) {
   const normalizedFullName = normalizeModelName(model?.fullName)
-  if (!normalizedModelName) {
-    return normalizedFullName
+  const segments = normalizedFullName.split('/').filter(Boolean)
+  if (segments.length <= 1) {
+    return ''
+  }
+  return segments.slice(1).join('/')
+}
+
+/**
+ * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
+ * @param {string | null | undefined} target
+ * @returns {DesktopRemoteInstanceModelBinding | null}
+ */
+export function findRemoteModelBindingByTarget(models = [], target) {
+  const normalizedTarget = normalizeModelName(target).toLowerCase()
+  if (!normalizedTarget || !Array.isArray(models)) {
+    return null
   }
 
-  const sameModelNameCount = Array.isArray(models)
-    ? models.filter(
-        (item) =>
-          normalizeModelName(item?.modelName).toLowerCase() === normalizedModelName.toLowerCase(),
-      ).length
-    : 0
-
-  if (sameModelNameCount <= 1) {
-    return normalizedModelName
+  const fullNameMatch =
+    models.find((item) => normalizeModelName(item?.fullName).toLowerCase() === normalizedTarget) ||
+    null
+  if (fullNameMatch) {
+    return fullNameMatch
   }
 
-  return normalizedFullName || normalizedModelName
+  const predicates = [
+    (item) => resolveRemoteModelRuntimeAlias(item).toLowerCase() === normalizedTarget,
+    (item) => normalizeModelName(item?.modelName).toLowerCase() === normalizedTarget,
+    (item) => normalizeModelName(item?.displayName).toLowerCase() === normalizedTarget,
+  ]
+
+  for (const predicate of predicates) {
+    const matches = models.filter(predicate)
+    if (matches.length === 1) {
+      return matches[0]
+    }
+  }
+
+  return null
+}
+
+function parseRemoteModelSlashCommand(text) {
+  const normalized = normalizeModelName(text)
+  if (!normalized.startsWith('/')) return null
+
+  const withoutSlash = normalized.slice(1).trim()
+  const spaceIndex = withoutSlash.indexOf(' ')
+  if (spaceIndex < 0) return null
+
+  const commandName = withoutSlash.slice(0, spaceIndex).trim().toLowerCase()
+  if (commandName !== 'model') return null
+
+  const rawTarget = withoutSlash.slice(spaceIndex + 1).trim()
+  if (!rawTarget) return null
+
+  return { rawTarget }
+}
+
+/**
+ * @param {string | null | undefined} text
+ * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
+ * @returns {string | null}
+ */
+export function resolveRemoteModelSlashSelection(text, models = []) {
+  const parsed = parseRemoteModelSlashCommand(text)
+  if (!parsed) {
+    return null
+  }
+  return findRemoteModelBindingByTarget(models, parsed.rawTarget)?.fullName || null
+}
+
+/**
+ * @param {string | null | undefined} text
+ * @param {string | null | undefined} modelFullName
+ * @returns {string}
+ */
+export function rewriteRemoteModelSlashCommand(text, modelFullName) {
+  const parsed = parseRemoteModelSlashCommand(text)
+  const normalizedModelFullName = normalizeModelName(modelFullName)
+  if (!parsed || !normalizedModelFullName) {
+    return String(text || '')
+  }
+  return `/model ${normalizedModelFullName}`
 }
 
 /**

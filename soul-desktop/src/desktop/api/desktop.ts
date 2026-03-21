@@ -313,6 +313,10 @@ export const desktopApi = {
     deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),
     uploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) => bridge().cloud.uploadFiles(instanceId, localPaths, targetDir),
     downloadFile: (instanceId: string, relativePath: string, targetDir: string) => bridge().cloud.downloadFile(instanceId, relativePath, targetDir),
+    createRemoteHtmlPreview: (instanceId: string, relativePath: string) =>
+      requireCloudMethod('createRemoteHtmlPreview')(instanceId, relativePath),
+    disposeRemoteHtmlPreview: (previewId: string) =>
+      requireCloudMethod('disposeRemoteHtmlPreview')(previewId),
     getRemoteOfficeConfig: (instanceId: string, relativePath: string) =>
       requireCloudMethod('getRemoteOfficeConfig')(instanceId, relativePath),
     openOfficeDocument: (instanceId: string, relativePath: string) =>

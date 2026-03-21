@@ -9,6 +9,7 @@ from app.utils.model_names import (
     build_model_full_name,
     derive_instance_runtime_model_refs,
     derive_openclaw_model_ref,
+    resolve_instance_runtime_model_name,
 )
 
 
@@ -259,12 +260,78 @@ def test_instance_runtime_model_refs_prefer_gateway_published_name():
         )
     ]
 
-    refs = derive_instance_runtime_model_refs(bindings)
+    refs = derive_instance_runtime_model_refs(bindings, llm_access_mode="gateway")
 
     assert len(refs) == 1
-    assert refs[0].provider_alias == "gateway"
-    assert refs[0].model_id == "chat-default"
-    assert refs[0].full_name == "gateway/chat-default"
+    assert refs[0].provider_alias == "platform"
+    assert refs[0].model_id == "gateway/chat-default"
+    assert refs[0].full_name == "platform/gateway/chat-default"
+
+
+def test_instance_runtime_model_refs_ignore_gateway_published_name_in_direct_mode():
+    provider = SimpleNamespace(
+        id=uuid4(),
+        name="deepseek",
+        is_builtin=False,
+    )
+    model = SimpleNamespace(
+        provider=provider,
+        model_id="deepseek-chat",
+    )
+    binding = SimpleNamespace(
+        id=uuid4(),
+        model=model,
+        config={"gateway_published_name": "gateway/chat-default"},
+    )
+
+    refs = derive_instance_runtime_model_refs([binding], llm_access_mode="direct")
+
+    assert len(refs) == 1
+    assert refs[0].provider_alias == "deepseek"
+    assert refs[0].model_id == "deepseek-chat"
+    assert refs[0].full_name == "deepseek/deepseek-chat"
+
+
+def test_resolve_instance_runtime_model_name_normalizes_gateway_aliases():
+    provider = SimpleNamespace(
+        id=uuid4(),
+        name="zai",
+        is_builtin=False,
+    )
+    model = SimpleNamespace(
+        provider=provider,
+        model_id="glm-5-turbo",
+    )
+    binding = SimpleNamespace(
+        id=uuid4(),
+        model=model,
+        config={"gateway_published_name": "zai/glm-5-turbo"},
+    )
+
+    assert (
+        resolve_instance_runtime_model_name(
+            "platform/zai/glm-5-turbo",
+            [binding],
+            llm_access_mode="gateway",
+        )
+        == "platform/zai/glm-5-turbo"
+    )
+    assert (
+        resolve_instance_runtime_model_name(
+            "zai/glm-5-turbo",
+            [binding],
+            llm_access_mode="gateway",
+        )
+        == "platform/zai/glm-5-turbo"
+    )
+    assert (
+        resolve_instance_runtime_model_name(
+            "glm-5-turbo",
+            [binding],
+            llm_access_mode="gateway",
+        )
+        == "platform/zai/glm-5-turbo"
+    )
 
 
 def test_instance_runtime_model_refs_avoid_duplicate_provider_and_model_name():

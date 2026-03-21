@@ -1,13 +1,12 @@
+import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
+
 /**
  * @param {string | null | undefined} filePath
  * @returns {'markdown' | 'json' | 'csv' | null}
  */
 function inferStructuredTextKind(filePath = '') {
-  const lower = String(filePath || '').toLowerCase()
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
-  if (lower.endsWith('.json')) return 'json'
-  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
-  return null
+  const previewKind = guessPreviewKindFromPath(filePath)
+  return ['markdown', 'json', 'csv'].includes(previewKind) ? previewKind : null
 }
 
 /**

@@ -18,6 +18,7 @@
 | `desktop-014` | ONLYOFFICE 在线 Word 与表格编辑 | `workbench-and-workspace` | `efficiency` | `in-progress` | [Design](../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md) | [T20260319-001](../../.codex/specflow/tasks/T20260319-001-desktop-onlyoffice-word-and-spreadsheet/spec.md) |
 | `desktop-015` | Markdown 编辑区 Obsidian-like Live Preview | `workbench-and-workspace` | `efficiency` | `in-progress` | [Design](../plans/desktop/desktop-015-markdown-live-preview-design-v1.md) | - |
 | `desktop-016` | 文件选区右键引用到对话 | `workbench-and-workspace` | `efficiency` | `in-progress` | [Design](../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md)<br>[Plan](../plans/desktop/desktop-016-file-selection-quote-to-chat-plan-v1.md) | - |
+| `desktop-017` | 远程工作区 HTML 页面预览服务 | `workbench-and-workspace` | `efficiency` | `design-only` | [Design](../plans/desktop/desktop-017-remote-html-preview-server-design-v1.md) | [T20260321-001](../../.codex/specflow/tasks/T20260321-001-desktop-remote-html-preview/spec.md) |
 
 ## 备注
 

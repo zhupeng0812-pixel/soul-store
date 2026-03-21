@@ -2,13 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  findRemoteModelBindingByTarget,
   findRemoteModelBinding,
   formatRemoteModelLabel,
   resolveDefaultRemoteModelBinding,
   resolveRemoteModelBadge,
   resolveRemoteModelBadgeRank,
   resolveRemoteModelIndicator,
+  resolveRemoteModelSlashSelection,
   resolveRemoteModelSwitchTarget,
+  rewriteRemoteModelSlashCommand,
 } from '../src/desktop/utils/remote-model.mjs'
 
 const REMOTE_MODELS = [
@@ -40,34 +43,56 @@ test('findRemoteModelBinding resolves the explicitly selected model without fall
   assert.equal(findRemoteModelBinding(REMOTE_MODELS, 'openai/missing'), null)
 })
 
-test('resolveRemoteModelSwitchTarget prefers modelName when it is unique', () => {
+test('resolveRemoteModelSwitchTarget keeps the canonical runtime fullName', () => {
   assert.equal(
     resolveRemoteModelSwitchTarget(
       {
-        fullName: 'openrouter/xiaomi/mimo-v2-pro',
+        fullName: 'platform/zai/glm-5-turbo',
         modelName: 'xiaomi/mimo-v2-pro',
       },
-      REMOTE_MODELS,
     ),
-    'xiaomi/mimo-v2-pro',
+    'platform/zai/glm-5-turbo',
   )
 })
 
-test('resolveRemoteModelSwitchTarget falls back to fullName when modelName is duplicated', () => {
-  const duplicateModels = [
+test('findRemoteModelBindingByTarget matches a gateway alias without the runtime provider prefix', () => {
+  const gatewayModels = [
     {
-      fullName: 'openai/gpt-4.1',
-      modelName: 'gpt-4.1',
-    },
-    {
-      fullName: 'azure/gpt-4.1',
-      modelName: 'gpt-4.1',
+      fullName: 'platform/zai/glm-5-turbo',
+      modelName: 'glm-5-turbo',
+      displayName: 'GLM 5 Turbo',
     },
   ]
 
   assert.equal(
-    resolveRemoteModelSwitchTarget(duplicateModels[0], duplicateModels),
-    'openai/gpt-4.1',
+    findRemoteModelBindingByTarget(gatewayModels, 'zai/glm-5-turbo')?.fullName,
+    'platform/zai/glm-5-turbo',
+  )
+  assert.equal(
+    findRemoteModelBindingByTarget(gatewayModels, 'glm-5-turbo')?.fullName,
+    'platform/zai/glm-5-turbo',
+  )
+})
+
+test('resolveRemoteModelSlashSelection canonicalizes a /model command target', () => {
+  const gatewayModels = [
+    {
+      fullName: 'platform/zai/glm-5-turbo',
+      modelName: 'glm-5-turbo',
+      displayName: 'GLM 5 Turbo',
+    },
+  ]
+
+  assert.equal(
+    resolveRemoteModelSlashSelection('/model zai/glm-5-turbo', gatewayModels),
+    'platform/zai/glm-5-turbo',
+  )
+})
+
+test('rewriteRemoteModelSlashCommand rewrites the outgoing command to the canonical runtime name', () => {
+  assert.equal(
+    rewriteRemoteModelSlashCommand('/model zai/glm-5-turbo', 'platform/zai/glm-5-turbo'),
+    '/model platform/zai/glm-5-turbo',
   )
 })
 

@@ -782,6 +782,13 @@ export interface DesktopRemoteOfficeEditorConfig {
   fallbackReason: string | null
 }
 
+export interface DesktopRemoteHtmlPreviewSession {
+  ok: true
+  previewId: string
+  entryPath: string
+  url: string
+}
+
 export interface DesktopHandoffExportResult {
   outputDir: string
   summaryPath: string
@@ -1039,6 +1046,8 @@ export interface DesktopBridge {
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
     uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
     downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
+    createRemoteHtmlPreview(instanceId: string, relativePath: string): Promise<DesktopRemoteHtmlPreviewSession>
+    disposeRemoteHtmlPreview(previewId: string): Promise<{ ok: true }>
     getRemoteOfficeConfig(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeEditorConfig>
     openOfficeDocument(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeSyncSession>
     listRemoteInstanceModels(instanceId: string): Promise<DesktopRemoteInstanceModelBinding[]>

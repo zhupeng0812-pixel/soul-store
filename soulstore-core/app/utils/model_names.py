@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 _PROVIDER_KEY_RE = re.compile(r"[^a-z0-9._-]+")
+GATEWAY_RUNTIME_PROVIDER_ALIAS = "platform"
 
 
 def build_model_full_name(provider_name: str | None, model_id: str | None) -> str:
@@ -41,18 +42,16 @@ class InstanceRuntimeModelRef:
     full_name: str
 
 
-def _derive_gateway_published_ref(binding: Any) -> tuple[str, str] | None:
+def _normalize_access_mode(llm_access_mode: str | None) -> str:
+    return str(llm_access_mode or "").strip().lower()
+
+
+def _derive_gateway_published_name(binding: Any) -> str | None:
     config = getattr(binding, "config", None)
     if not isinstance(config, dict):
         return None
     published_name = str(config.get("gateway_published_name") or "").strip()
-    if not published_name or "/" not in published_name:
-        return None
-    provider_part, model_part = published_name.split("/", 1)
-    provider_alias = _sanitize_provider_key(provider_part)
-    if not provider_alias or not model_part:
-        return None
-    return provider_alias, model_part
+    return published_name or None
 
 
 def derive_openclaw_model_ref(
@@ -85,7 +84,11 @@ def derive_openclaw_model_ref(
 
 def derive_instance_runtime_model_refs(
     instance_models: Iterable[Any],
+    *,
+    llm_access_mode: str | None = None,
+    gateway_provider_alias: str = GATEWAY_RUNTIME_PROVIDER_ALIAS,
 ) -> list[InstanceRuntimeModelRef]:
+    gateway_mode = _normalize_access_mode(llm_access_mode) == "gateway"
     provider_aliases: dict[Any, str] = {}
     used_aliases: set[str] = set()
     refs: list[InstanceRuntimeModelRef] = []
@@ -96,27 +99,25 @@ def derive_instance_runtime_model_refs(
         if not model or not provider:
             continue
 
-        gateway_ref = _derive_gateway_published_ref(binding)
-        if gateway_ref is not None:
-            provider_alias, model_id = gateway_ref
-            provider_lookup_key = ("gateway", provider_alias)
-            provider_aliases[provider_lookup_key] = provider_alias
-            used_aliases.add(provider_alias)
-            refs.append(
-                InstanceRuntimeModelRef(
-                    binding=binding,
-                    provider_alias=provider_alias,
-                    model_id=model_id,
-                    full_name=build_model_full_name(provider_alias, model_id),
-                )
-            )
-            continue
-
         model_ref = derive_openclaw_model_ref(
             getattr(provider, "name", None),
             getattr(model, "model_id", None),
             provider_is_builtin=getattr(provider, "is_builtin", None),
         )
+
+        if gateway_mode:
+            published_name = _derive_gateway_published_name(binding) or model_ref.full_name
+            if not published_name:
+                continue
+            refs.append(
+                InstanceRuntimeModelRef(
+                    binding=binding,
+                    provider_alias=gateway_provider_alias,
+                    model_id=published_name,
+                    full_name=build_model_full_name(gateway_provider_alias, published_name),
+                )
+            )
+            continue
 
         provider_lookup_key = getattr(provider, "id", None)
         if provider_lookup_key is None:
@@ -143,3 +144,66 @@ def derive_instance_runtime_model_refs(
         )
 
     return refs
+
+
+def _derive_instance_runtime_aliases(
+    binding: Any,
+    ref: InstanceRuntimeModelRef,
+) -> tuple[str, ...]:
+    model = getattr(binding, "model", None)
+    provider = getattr(model, "provider", None)
+    candidates = [
+        ref.full_name,
+        ref.model_id,
+        build_model_full_name(getattr(provider, "name", None), getattr(model, "model_id", None)),
+        str(getattr(model, "model_id", None) or "").strip(),
+    ]
+    aliases: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        normalized = str(candidate or "").strip()
+        key = normalized.lower()
+        if not normalized or key in seen:
+            continue
+        seen.add(key)
+        aliases.append(normalized)
+    return tuple(aliases)
+
+
+def resolve_instance_runtime_model_name(
+    requested_model: str | None,
+    instance_models: Iterable[Any],
+    *,
+    llm_access_mode: str | None = None,
+    gateway_provider_alias: str = GATEWAY_RUNTIME_PROVIDER_ALIAS,
+) -> str | None:
+    normalized_requested = str(requested_model or "").strip()
+    if not normalized_requested:
+        return None
+
+    refs = derive_instance_runtime_model_refs(
+        instance_models,
+        llm_access_mode=llm_access_mode,
+        gateway_provider_alias=gateway_provider_alias,
+    )
+    if not refs:
+        return None
+
+    requested_key = normalized_requested.lower()
+    direct_match = next((ref.full_name for ref in refs if ref.full_name.lower() == requested_key), None)
+    if direct_match:
+        return direct_match
+
+    alias_map: dict[str, str | None] = {}
+    for ref in refs:
+        for alias in _derive_instance_runtime_aliases(ref.binding, ref):
+            alias_key = alias.lower()
+            current = alias_map.get(alias_key)
+            if current is None and alias_key in alias_map:
+                continue
+            if current and current != ref.full_name:
+                alias_map[alias_key] = None
+                continue
+            alias_map[alias_key] = ref.full_name
+
+    return alias_map.get(requested_key)

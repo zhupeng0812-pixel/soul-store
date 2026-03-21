@@ -24,6 +24,7 @@ import {
   unwrapRemoteCollectionTotal,
 } from '../src/desktop/utils/remote-workspace.mjs'
 import { buildDingtalkAuthorizeUrl } from '../src/desktop/utils/dingtalk-auth.mjs'
+import { guessPreviewKindFromPath } from '../shared/file-language.mjs'
 
 const ACCESS_KEY = 'desktop_cloud_access_token'
 const REFRESH_KEY = 'desktop_cloud_refresh_token'
@@ -385,23 +386,8 @@ function normalizeRemoteFileEntries(data, parentPath = '') {
     isDir: Boolean(entry.isDir),
     size: Number(entry.size || 0),
     updatedAt: '',
-    previewKind: entry.isDir ? 'directory' : guessPreviewKind(entry.name),
+    previewKind: entry.isDir ? 'directory' : guessPreviewKindFromPath(entry.name),
   }))
-}
-
-function guessPreviewKind(name) {
-  const lower = String(name || '').toLowerCase()
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
-  if (lower.endsWith('.json')) return 'json'
-  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
-  if (lower.endsWith('.pdf')) return 'pdf'
-  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
-  if (AUDIO_EXTENSIONS.has(path.extname(lower))) return 'audio'
-  if (VIDEO_EXTENSIONS.has(path.extname(lower))) return 'video'
-  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
-    return 'text'
-  }
-  return 'binary'
 }
 
 function inferBinaryPreviewMimeType(name, kind, contentType = '') {
@@ -1787,7 +1773,7 @@ export async function readRemoteFile(instanceId, relativePath) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
-  const previewKind = guessPreviewKind(relativePath)
+  const previewKind = guessPreviewKindFromPath(relativePath)
   const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
 
   if (resolvedBinaryKind) {
@@ -1969,7 +1955,7 @@ export async function readRemoteFile(instanceId, relativePath) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
-  const previewKind = guessPreviewKind(relativePath)
+  const previewKind = guessPreviewKindFromPath(relativePath)
   const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
 
   if (resolvedBinaryKind) {
@@ -2549,7 +2535,7 @@ export async function readRemoteFile(instanceId, relativePath) {
     throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
   }
   const contentType = response.headers.get('content-type') || 'text/plain'
-  const previewKind = guessPreviewKind(relativePath)
+  const previewKind = guessPreviewKindFromPath(relativePath)
   const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
 
   if (resolvedBinaryKind) {
@@ -3550,4 +3536,27 @@ export async function listRemoteCronRuns(instanceId, params = {}) {
     await fetchJson(`/api/v1/openclaw/${normalizedInstanceId}/cron/runs${suffix}`),
   )
   return data.map((item) => mapRemoteCronRun(item))
+}
+
+export async function fetchRemoteFileAsset(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedRelativePath = String(relativePath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+  if (!normalizedRelativePath) {
+    throw new Error('远程文件路径无效')
+  }
+
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(normalizedRelativePath)}`,
+  )
+  if (!response.ok) {
+    const detail = await readJsonResponse(response)
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+
+  return {
+    buffer: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get('content-type') || 'application/octet-stream',
+  }
 }

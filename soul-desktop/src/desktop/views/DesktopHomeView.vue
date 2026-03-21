@@ -337,9 +337,6 @@ onMounted(() => {
             首页只保留恢复、跳转和最近工作区摘要，不再占用大面积介绍区。常用入口、最近状态和主工作区统一收进这一屏。
           </p>
           <div class="home-hero-actions mt-3 flex flex-wrap gap-2">
-            <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="router.push('/desktop/workspaces')">
-              打开远程工作区
-            </NButton>
             <NButton
               v-if="primaryWorkspace"
               size="small"
@@ -402,18 +399,6 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="showResumeActions" class="desktop-panel-muted flex h-full flex-col px-3 py-3">
-            <div class="desktop-kicker">最近一次</div>
-            <div class="mt-1.5 text-sm font-semibold text-slate-900">
-              返回最近打开的工作区
-            </div>
-            <div class="mt-1 mb-5 text-xs leading-6 text-[var(--desktop-muted)]">
-              直接恢复到上次离开的上下文，不需要重新从列表里查找。
-            </div>
-            <NButton class="mt-3 w-full" size="small" secondary @click="resumeLastWorkspace">
-              继续工作
-            </NButton>
-          </div>
         </div>
       </div>
     </section>
@@ -424,7 +409,6 @@ onMounted(() => {
           <div class="desktop-section-title">最近远程工作区</div>
           <div class="desktop-section-copy mt-0.5">从最近打开的远程工作区里快速继续</div>
         </div>
-        <NButton size="small" tertiary @click="router.push('/desktop/workspaces')">进入工作区</NButton>
       </div>
 
       <NSpin :show="loading" style="height: calc(100% - 60px); overflow: auto;padding-right: 10px;margin-right: -10px;">

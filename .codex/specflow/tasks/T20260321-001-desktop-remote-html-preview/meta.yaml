@@ -1,0 +1,10 @@
+id: T20260321-001
+title: Soul Desktop 远程工作区 HTML 页面预览服务设计与实现
+slug: desktop-remote-html-preview
+status: in_progress
+project_root: /mnt/d/code/soul-store
+created_at: 2026-03-21 21:20:00
+updated_at: 2026-03-21 22:20:00
+current_step: 4
+next_action: 启动 Windows desktop dev，对远程工作区 HTML 页面预览做实机联调，验证相对路径、根路径、刷新和浏览器打开行为
+archive_reason:

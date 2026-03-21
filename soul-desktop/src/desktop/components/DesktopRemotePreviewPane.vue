@@ -18,6 +18,11 @@ import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import {
+  formatTextLanguageLabel,
+  inferTextLanguageId,
+  isTextLikePreviewKind,
+} from '../../../shared/file-language.mjs'
+import {
   createWorkspaceFileReferenceRequest,
   inferWorkspaceFileQuoteLanguage,
 } from '../utils/workspace-file-quote'
@@ -58,6 +63,12 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
+const htmlPreviewLoading = ref(false)
+const htmlPreviewMode = ref<'rendered' | 'source'>('rendered')
+const htmlPreviewUrl = ref<string | null>(null)
+const htmlPreviewId = ref<string | null>(null)
+const htmlPreviewError = ref<string | null>(null)
+const htmlPreviewRevision = ref(0)
 const effectiveKind = computed(() =>
   resolveStructuredTextKind(
     current.value?.kind,
@@ -65,10 +76,20 @@ const effectiveKind = computed(() =>
     props.entry?.previewKind || undefined,
   ),
 )
+const effectiveLanguageId = computed(() =>
+  inferTextLanguageId(
+    props.entry?.relativePath || props.entry?.name || '',
+    effectiveKind.value || current.value?.kind || props.entry?.previewKind || 'text',
+  ),
+)
 const isTextLike = computed(() => {
-  const kind = effectiveKind.value
-  return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
+  return isTextLikePreviewKind(effectiveKind.value)
 })
+const kindTagLabel = computed(() =>
+  isTextLike.value
+    ? formatTextLanguageLabel(effectiveLanguageId.value, effectiveKind.value)
+    : effectiveKind.value,
+)
 
 const isMarkdownDocument = computed(() => effectiveKind.value === 'markdown')
 const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote Preview'))
@@ -76,6 +97,19 @@ const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote 
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdfPreviewUrl.value))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
+const isHtmlPreviewable = computed(() =>
+  !props.entry?.isDir
+  && !isOfficeDocumentSelected.value
+  && inferTextLanguageId(
+    props.entry?.relativePath || props.entry?.name || '',
+    props.entry?.previewKind || current.value?.kind || 'text',
+  ) === 'html',
+)
+const htmlPreviewFrameSrc = computed(() => {
+  if (!htmlPreviewUrl.value) return null
+  const joiner = htmlPreviewUrl.value.includes('?') ? '&' : '?'
+  return `${htmlPreviewUrl.value}${joiner}ts=${htmlPreviewRevision.value}`
+})
 const isOfficeDocumentSelected = computed(() =>
   /\.(doc|docx|wps|wpt|xls|xlsx|xlsm|xlsb|ods|csv|et|ett|ppt|pptx|dps|dpt)$/i.test(
     String(props.entry?.relativePath || props.entry?.name || ''),
@@ -179,6 +213,50 @@ async function openExternalFile() {
   await downloadFile(true)
 }
 
+async function disposeHtmlPreviewSession() {
+  const previewId = htmlPreviewId.value
+  htmlPreviewId.value = null
+  htmlPreviewUrl.value = null
+  htmlPreviewError.value = null
+  htmlPreviewLoading.value = false
+  if (!previewId) return
+  try {
+    await desktopApi.cloud.disposeRemoteHtmlPreview(previewId)
+  } catch {
+    // Preview sessions are best-effort cleanup only.
+  }
+}
+
+async function loadHtmlPreview() {
+  await disposeHtmlPreviewSession()
+  if (!props.entry || props.entry.isDir || !isHtmlPreviewable.value) {
+    return
+  }
+  htmlPreviewLoading.value = true
+  try {
+    const preview = await desktopApi.cloud.createRemoteHtmlPreview(props.instanceId, props.entry.relativePath)
+    htmlPreviewId.value = preview.previewId
+    htmlPreviewUrl.value = preview.url
+    htmlPreviewError.value = null
+    htmlPreviewRevision.value = Date.now()
+    htmlPreviewMode.value = 'rendered'
+  } catch (error) {
+    htmlPreviewError.value = error instanceof Error ? error.message : '页面预览启动失败'
+  } finally {
+    htmlPreviewLoading.value = false
+  }
+}
+
+function refreshHtmlPreview() {
+  if (!htmlPreviewUrl.value) return
+  htmlPreviewRevision.value = Date.now()
+}
+
+async function openHtmlPreviewInBrowser() {
+  if (!htmlPreviewFrameSrc.value) return
+  await desktopApi.app.openExternal(htmlPreviewFrameSrc.value)
+}
+
 async function openMediaFullscreen() {
   if (!isVideoPreview.value) return
   await mediaPlayerRef.value?.requestFullscreen()
@@ -193,7 +271,14 @@ function resetPdfPreviewUrl() {
   pdfPreviewUrl.value = null
 }
 
-watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
+watch(
+  () => [props.instanceId, props.entry?.relativePath].join('::'),
+  async () => {
+    await loadFile()
+    await loadHtmlPreview()
+  },
+  { immediate: true },
+)
 
 watch(
   () => (current.value?.kind === 'pdf' ? current.value?.dataUrl || '' : ''),
@@ -207,6 +292,7 @@ watch(
 
 onBeforeUnmount(() => {
   resetPdfPreviewUrl()
+  void disposeHtmlPreviewSession()
 })
 
 defineExpose({
@@ -226,7 +312,7 @@ defineExpose({
         >
           {{ entry?.name || '' }}
         </DesktopOverflowTooltip>
-        <NTag v-if="current" size="small" :bordered="false">{{ effectiveKind }}</NTag>
+        <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
       </div>
       <div class="flex shrink-0 items-center gap-1">
         <NTooltip v-if="isPdfPreview" trigger="hover">
@@ -248,6 +334,62 @@ defineExpose({
             </NButton>
           </template>
           全屏播放
+        </NTooltip>
+        <div
+          v-if="isHtmlPreviewable"
+          class="mr-1 flex items-center gap-1 rounded-full border border-[var(--desktop-border)] bg-[var(--desktop-surface)] px-1 py-0.5"
+        >
+          <NButton
+            size="tiny"
+            quaternary
+            :type="htmlPreviewMode === 'rendered' ? 'primary' : 'default'"
+            @click="htmlPreviewMode = 'rendered'"
+          >
+            页面
+          </NButton>
+          <NButton
+            size="tiny"
+            quaternary
+            :type="htmlPreviewMode === 'source' ? 'primary' : 'default'"
+            @click="htmlPreviewMode = 'source'"
+          >
+            源码
+          </NButton>
+        </div>
+        <NTooltip v-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'" trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :loading="htmlPreviewLoading"
+              :disabled="!htmlPreviewUrl"
+              aria-label="刷新页面预览"
+              @click="refreshHtmlPreview"
+            >
+              <template #icon>
+                <DesktopIcon name="refresh" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          刷新页面预览
+        </NTooltip>
+        <NTooltip v-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'" trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!htmlPreviewFrameSrc"
+              aria-label="用浏览器打开页面"
+              @click="openHtmlPreviewInBrowser"
+            >
+              <template #icon>
+                <DesktopIcon name="share" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          用浏览器打开
         </NTooltip>
         <NTooltip v-if="isTextLike" trigger="hover">
           <template #trigger>
@@ -379,6 +521,32 @@ defineExpose({
             @retry="retryLoadFile"
           />
         </div>
+        <div
+          v-else-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'"
+          class="h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)] bg-white"
+        >
+          <NSpin :show="htmlPreviewLoading" class="h-full min-h-0">
+            <div
+              v-if="htmlPreviewFrameSrc"
+              class="h-full min-h-0 overflow-hidden"
+            >
+              <iframe
+                :key="htmlPreviewFrameSrc"
+                :src="htmlPreviewFrameSrc"
+                class="desktop-html-preview-frame"
+                sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals"
+                title="HTML 页面预览"
+              />
+            </div>
+            <div
+              v-else
+              class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed px-4 text-center"
+            >
+              <div class="text-sm text-[var(--desktop-muted)]">{{ htmlPreviewError || '当前 HTML 页面暂时无法预览' }}</div>
+              <NButton tertiary @click="htmlPreviewMode = 'source'">查看源码</NButton>
+            </div>
+          </NSpin>
+        </div>
         <div v-else-if="isTextLike" class="h-full min-h-0">
           <DesktopBlockSuiteMarkdownEditor
             v-if="isMarkdownDocument"
@@ -473,6 +641,14 @@ defineExpose({
   width: 100%;
   height: 100%;
   border: 0;
+}
+
+.desktop-html-preview-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
 }
 
 .desktop-pdf-modal-shell {

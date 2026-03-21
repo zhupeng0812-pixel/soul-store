@@ -19,6 +19,7 @@ import type { DesktopFileEntry, DesktopWorkspaceFileQuoteRequest } from '../type
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import { buildRemoteWorkspaceToolActions } from '../workspace/titlebar-actions'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
+import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
 const context = useDesktopWorkspaceContext()
 const route = useRoute()
@@ -88,19 +89,6 @@ async function handleSelected(entry: Parameters<typeof context.updateSelectedEnt
   context.updateSelectedEntry(entry)
 }
 
-function inferPreviewKind(name: string) {
-  const lower = String(name || '').toLowerCase()
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
-  if (lower.endsWith('.json')) return 'json'
-  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
-  if (lower.endsWith('.pdf')) return 'pdf'
-  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
-  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
-    return 'text'
-  }
-  return 'binary'
-}
-
 function openRelativePathFromPreview(relativePath: string) {
   const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
   if (!normalizedPath) return
@@ -112,7 +100,7 @@ function openRelativePathFromPreview(relativePath: string) {
     isDir: false,
     size: 0,
     updatedAt: '',
-    previewKind: inferPreviewKind(name),
+    previewKind: guessPreviewKindFromPath(name),
   }
   context.updateSelectedEntry(nextEntry)
 }
@@ -134,7 +122,7 @@ function handleFileReferenceQuote(entry: DesktopFileEntry) {
     createWorkspaceFileReferenceRequest(
       workspace.value.workspaceId,
       entry.relativePath,
-      entry.previewKind || inferPreviewKind(entry.name),
+      entry.previewKind || guessPreviewKindFromPath(entry.name),
     ),
   )
 }

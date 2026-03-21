@@ -26,6 +26,7 @@ import {
   buildWorkspaceModeActions,
 } from '../workspace/titlebar-actions'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
+import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
 type WorkbenchMode = 'chat' | 'split' | 'file'
 const SPLIT_DIVIDER_WIDTH = 8
@@ -248,16 +249,7 @@ function restoreLayoutSidebar() {
 }
 
 function inferPreviewKind(name: string) {
-  const lower = String(name || '').toLowerCase()
-  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
-  if (lower.endsWith('.json')) return 'json'
-  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
-  if (lower.endsWith('.pdf')) return 'pdf'
-  if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(lower)) return 'image'
-  if (/\.(txt|txet|js|ts|tsx|jsx|py|java|go|rs|css|html|xml|ini|toml|sql|sh|bat|yaml|yml)$/i.test(lower)) {
-    return 'text'
-  }
-  return 'binary'
+  return guessPreviewKindFromPath(name)
 }
 
 async function openFileFromCollaborate(relativePath: string) {

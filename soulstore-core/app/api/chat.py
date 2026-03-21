@@ -30,7 +30,7 @@ from app.services import session_registry
 from app.services import sse_manager
 from app.services import token_governance_service as quota_svc
 from app.services.bridge_connection_pool import bridge_pool
-from app.utils.model_names import derive_instance_runtime_model_refs
+from app.utils.model_names import derive_instance_runtime_model_refs, resolve_instance_runtime_model_name
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -98,10 +98,22 @@ async def send_message(
             detail="Instance bridge is offline",
         )
 
+    resolved_model = body.model
     if body.model:
         instance_models = await model_svc.get_instance_models(db, instance.id)
-        allowed_models = {ref.full_name for ref in derive_instance_runtime_model_refs(instance_models)}
-        if allowed_models and body.model not in allowed_models:
+        resolved_model = resolve_instance_runtime_model_name(
+            body.model,
+            instance_models,
+            llm_access_mode=getattr(instance, "llm_access_mode", None),
+        )
+        allowed_models = {
+            ref.full_name
+            for ref in derive_instance_runtime_model_refs(
+                instance_models,
+                llm_access_mode=getattr(instance, "llm_access_mode", None),
+            )
+        }
+        if allowed_models and not resolved_model:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Selected model is not enabled for this instance",
@@ -119,7 +131,7 @@ async def send_message(
             source_request_id=request_id,
             instance_id=instance.id,
             session_key=session_key,
-            model=body.model,
+            model=resolved_model,
         )
     except quota_svc.QuotaLimitExceededError as exc:
         raise _quota_limit_http_exception(exc) from exc
@@ -141,8 +153,8 @@ async def send_message(
     metadata = {}
     if attachments_data:
         metadata["attachments"] = attachments_data
-    if body.model:
-        metadata["requested_model"] = body.model
+    if resolved_model:
+        metadata["requested_model"] = resolved_model
     if body.thinking:
         metadata["requested_thinking"] = body.thinking
     if body.reasoning_level:
@@ -174,7 +186,7 @@ async def send_message(
         ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
 
     try:
-        if body.model:
+        if resolved_model:
             patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
             patch_frame = {
                 "type": "req",
@@ -182,7 +194,7 @@ async def send_message(
                 "method": "sessions.patch",
                 "params": {
                     "key": session_key,
-                    "model": body.model,
+                    "model": resolved_model,
                 },
             }
             patch_response = await bridge_pool.send_and_wait(

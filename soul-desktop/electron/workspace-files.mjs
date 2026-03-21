@@ -1,11 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { guessPreviewKindFromPath } from '../shared/file-language.mjs'
 
-const TEXT_EXTENSIONS = new Set([
-  '.txt', '.txet', '.md', '.markdown', '.json', '.yaml', '.yml', '.csv', '.tsv',
-  '.js', '.ts', '.tsx', '.jsx', '.py', '.java', '.go', '.rs', '.css',
-  '.html', '.xml', '.ini', '.toml', '.sql', '.sh', '.bat',
-])
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.amr'])
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi', '.flv', '.wmv'])
 const MEDIA_PREVIEW_LIMITS = {
@@ -32,16 +28,7 @@ export function resolveWorkspacePath(localRootPath, relativePath = '') {
 }
 
 export function fileKindForPath(filePath) {
-  const ext = path.extname(filePath).toLowerCase()
-  if (ext === '.md' || ext === '.markdown') return 'markdown'
-  if (ext === '.json') return 'json'
-  if (ext === '.csv' || ext === '.tsv') return 'csv'
-  if (ext === '.pdf') return 'pdf'
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) return 'image'
-  if (AUDIO_EXTENSIONS.has(ext)) return 'audio'
-  if (VIDEO_EXTENSIONS.has(ext)) return 'video'
-  if (TEXT_EXTENSIONS.has(ext)) return 'text'
-  return 'binary'
+  return guessPreviewKindFromPath(filePath)
 }
 
 function inferMimeType(filePath, kind) {

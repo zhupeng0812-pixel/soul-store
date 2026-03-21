@@ -131,6 +131,11 @@ import {
   installDownloadedUpdate,
   setUpdateEventBroadcaster,
 } from './update-manager.mjs'
+import {
+  createRemoteHtmlPreview,
+  disposeRemoteHtmlPreview,
+  disposeRemoteHtmlPreviewSessions,
+} from './preview-server.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -782,6 +787,12 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:upload-files', (_event, instanceId, localPaths, targetDir) => uploadRemoteFiles(instanceId, localPaths, targetDir))
   ipcMain.handle('desktop:cloud:download-file', (_event, instanceId, relativePath, targetDir) => downloadRemoteFile(instanceId, relativePath, targetDir))
+  ipcMain.handle('desktop:cloud:create-html-preview', (_event, instanceId, relativePath) =>
+    createRemoteHtmlPreview(instanceId, relativePath),
+  )
+  ipcMain.handle('desktop:cloud:dispose-html-preview', (_event, previewId) =>
+    disposeRemoteHtmlPreview(previewId),
+  )
   ipcMain.handle('desktop:cloud:get-office-config', (_event, instanceId, relativePath) =>
     getRemoteOfficeConfig(instanceId, relativePath),
   )
@@ -860,6 +871,7 @@ if (gotSingleInstanceLock) {
 app.on('before-quit', () => {
   markAppExitClean().catch(() => {})
   disposeOfficeSyncSessions().catch(() => {})
+  disposeRemoteHtmlPreviewSessions().catch(() => {})
 })
 
 app.on('window-all-closed', () => {

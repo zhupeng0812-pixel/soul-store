@@ -22,6 +22,7 @@
 | `desktop-014` | ONLYOFFICE 在线 Word 与表格编辑 | `in-progress` | [Design](../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md) |
 | `desktop-015` | Markdown 编辑区 Obsidian-like Live Preview | `in-progress` | [Design](../plans/desktop/desktop-015-markdown-live-preview-design-v1.md) |
 | `desktop-016` | 文件选区右键引用到对话 | `in-progress` | [Design](../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md) / [Plan](../plans/desktop/desktop-016-file-selection-quote-to-chat-plan-v1.md) |
+| `desktop-017` | 远程工作区 HTML 页面预览服务 | `design-only` | [Design](../plans/desktop/desktop-017-remote-html-preview-server-design-v1.md) |
 
 这一阶段聚焦高频操作、快捷键、工作区切换、远程会话导航和工作台密度提升。
 

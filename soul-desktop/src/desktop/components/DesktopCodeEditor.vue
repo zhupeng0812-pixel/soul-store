@@ -47,6 +47,7 @@ import {
 import { markdownLivePreviewExtension, resolveMarkdownLinkAtPosition } from '../editor/markdown-live-preview'
 import { desktopApi } from '../api/desktop'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
+import { inferTextLanguageId } from '../../../shared/file-language.mjs'
 import DesktopIcon from './DesktopIcon.vue'
 import type { DesktopIconName } from './desktop-icon-names'
 
@@ -90,32 +91,32 @@ const emit = defineEmits<{
 const message = useMessage()
 
 function languageForFile(filePath: string, kind: string): Extension {
-  if (kind === 'markdown') return markdown()
-  if (kind === 'json') return json()
-  if (kind === 'csv') return []
-  const ext = filePath.split('.').pop()?.toLowerCase() || ''
-  switch (ext) {
-    case 'js':
+  switch (inferTextLanguageId(filePath, kind)) {
+    case 'markdown':
+      return markdown()
+    case 'json':
+      return json()
+    case 'csv':
+      return []
+    case 'javascript':
       return javascript()
     case 'jsx':
       return javascript({ jsx: true })
-    case 'ts':
+    case 'typescript':
       return javascript({ typescript: true })
     case 'tsx':
       return javascript({ typescript: true, jsx: true })
-    case 'py':
+    case 'python':
       return python()
     case 'html':
-    case 'htm':
       return html()
     case 'css':
       return css()
     case 'xml':
       return xml()
     case 'yaml':
-    case 'yml':
       return yaml()
-    case 'sh':
+    case 'shell':
       return StreamLanguage.define(shellLanguage)
     case 'sql':
       return sql()
@@ -125,7 +126,7 @@ function languageForFile(filePath: string, kind: string): Extension {
       return javaLanguage()
     case 'go':
       return go()
-    case 'rs':
+    case 'rust':
       return rust()
     case 'toml':
       return StreamLanguage.define(tomlLanguage)
@@ -267,6 +268,50 @@ const markdownHeadingHighlightOverride = HighlightStyle.define([
     textDecoration: 'none',
     color: 'inherit',
     fontWeight: 'inherit',
+  },
+])
+const codeSyntaxHighlightStyle = HighlightStyle.define([
+  {
+    tag: [tags.keyword, tags.modifier, tags.controlKeyword, tags.operatorKeyword],
+    color: '#8b5cf6',
+    fontWeight: '600',
+  },
+  {
+    tag: [tags.string, tags.special(tags.string), tags.regexp, tags.escape],
+    color: '#0f766e',
+  },
+  {
+    tag: [tags.number, tags.integer, tags.float, tags.bool, tags.null, tags.atom],
+    color: '#b45309',
+  },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
+    color: 'rgba(100, 116, 139, 0.92)',
+    fontStyle: 'italic',
+  },
+  {
+    tag: [tags.propertyName, tags.attributeName],
+    color: '#1d4ed8',
+  },
+  {
+    tag: [tags.variableName, tags.definition(tags.variableName), tags.labelName],
+    color: '#0f172a',
+  },
+  {
+    tag: [tags.typeName, tags.className, tags.namespace],
+    color: '#be185d',
+  },
+  {
+    tag: [tags.tagName],
+    color: '#c2410c',
+  },
+  {
+    tag: [tags.angleBracket, tags.bracket, tags.paren, tags.squareBracket, tags.punctuation],
+    color: 'rgba(71, 85, 105, 0.9)',
+  },
+  {
+    tag: [tags.meta],
+    color: '#7c3aed',
   },
 ])
 const isMarkdownToolbarEnabled = computed(() => props.kind === 'markdown' && !props.readonly)
@@ -1152,6 +1197,7 @@ function createEditor() {
         drawSelection(),
         dropCursor(),
         indentOnInput(),
+        syntaxHighlighting(codeSyntaxHighlightStyle),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         syntaxHighlighting(markdownHeadingHighlightOverride),
         bracketMatching(),

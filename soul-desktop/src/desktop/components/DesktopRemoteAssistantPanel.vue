@@ -60,7 +60,9 @@ import {
   resolveRemoteModelBadge,
   resolveRemoteModelBadgeRank,
   resolveRemoteModelIndicator,
+  resolveRemoteModelSlashSelection,
   resolveRemoteModelSwitchTarget,
+  rewriteRemoteModelSlashCommand,
 } from '../utils/remote-model.mjs'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
@@ -526,9 +528,7 @@ async function selectRemoteModel(modelFullName: string) {
   }
   const selectedModel =
     remoteInstanceModels.value.find((item) => item.fullName === normalizedModelFullName) || null
-  const switchTarget =
-    resolveRemoteModelSwitchTarget(selectedModel, remoteInstanceModels.value)
-    || normalizedModelFullName
+  const switchTarget = resolveRemoteModelSwitchTarget(selectedModel) || normalizedModelFullName
   const changed = currentModelFullName.value !== normalizedModelFullName
   modelPickerVisible.value = false
   if (!changed) {
@@ -632,7 +632,7 @@ const slashCommandCatalog = computed<SlashSuggestionOption[]>(() => {
     description: item.providerDisplayName
       ? `${item.fullName} · ${item.providerDisplayName}`
       : item.fullName,
-    insertText: `/model ${resolveRemoteModelSwitchTarget(item, remoteInstanceModels.value)}`,
+    insertText: `/model ${resolveRemoteModelSwitchTarget(item)}`,
     scope: 'model' as const,
     badge: item.isDefault ? '默认' : null,
   }))
@@ -1206,25 +1206,7 @@ function parseComposerSlashContext(text: string, caret: number): ComposerSlashCo
 }
 
 function resolveSlashModelSelection(text: string) {
-  const normalized = String(text || '').trim()
-  if (!normalized.startsWith('/')) return null
-
-  const withoutSlash = normalized.slice(1).trim()
-  const spaceIndex = withoutSlash.indexOf(' ')
-  if (spaceIndex < 0) return null
-
-  const commandName = withoutSlash.slice(0, spaceIndex).trim().toLowerCase()
-  if (commandName !== 'model') return null
-
-  const rawTarget = withoutSlash.slice(spaceIndex + 1).trim().toLowerCase()
-  if (!rawTarget) return null
-
-  const exactMatch =
-    remoteInstanceModels.value.find((item) => item.fullName.toLowerCase() === rawTarget) ||
-    remoteInstanceModels.value.find((item) => item.modelName.toLowerCase() === rawTarget) ||
-    remoteInstanceModels.value.find((item) => item.displayName.toLowerCase() === rawTarget)
-
-  return exactMatch?.fullName || null
+  return resolveRemoteModelSlashSelection(text, remoteInstanceModels.value)
 }
 
 function parseComposerMentionContext(text: string, caret: number): ComposerMentionContext | null {
@@ -2740,6 +2722,9 @@ async function sendMessage(options?: {
   const hasPendingQuotes = !options?.retryContent && pendingWorkspaceQuotes.value.length > 0
   const slashMode = content.startsWith('/')
   const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
+  const outboundContent = slashSelectedModel
+    ? rewriteRemoteModelSlashCommand(content, slashSelectedModel)
+    : content
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
   if (slashMode && hasPendingQuotes) {
     message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
@@ -2760,8 +2745,8 @@ async function sendMessage(options?: {
     message.warning(`${modelLabel} 不支持图片输入，请移除图片附件或切换到支持图片的模型`)
     return false
   }
-  if (!content && attachments.length === 0) return false
-  beginRemoteReplyPerf(sessionKey, content.length)
+  if (!outboundContent && attachments.length === 0) return false
+  beginRemoteReplyPerf(sessionKey, outboundContent.length)
   sending.value = true
   closeSlashSuggestions()
   closeHashSuggestions()
@@ -2785,7 +2770,7 @@ async function sendMessage(options?: {
     const result = await desktopApi.cloud.sendChatMessage({
       instanceId: props.workspace.remoteInstanceId,
       sessionKey,
-      message: content || '（发送了附件）',
+      message: outboundContent || '（发送了附件）',
       model: slashMode ? null : currentModelFullName.value,
       reasoningLevel: DEFAULT_REMOTE_REASONING_LEVEL,
       verboseLevel: DEFAULT_REMOTE_VERBOSE_LEVEL,
@@ -2819,7 +2804,7 @@ async function sendMessage(options?: {
       buildOptimisticRemoteMessage({
         messageId: result.messageId,
         role: 'user',
-        content: content || '（发送了附件）',
+        content: outboundContent || '（发送了附件）',
         attachments,
       }),
     )
@@ -2836,14 +2821,14 @@ async function sendMessage(options?: {
     if (!options?.retryMessageId) {
       const failedMessageId = `failed-${Date.now()}`
       failedMessages.value.set(failedMessageId, {
-        content: content || '（发送了附件）',
+        content: outboundContent || '（发送了附件）',
         attachments,
       })
       appendOptimisticRemoteMessage(
         buildOptimisticRemoteMessage({
           messageId: failedMessageId,
           role: 'user',
-          content: content || '（发送了附件）',
+          content: outboundContent || '（发送了附件）',
           attachments,
           status: 'failed',
         }),

@@ -331,7 +331,10 @@ async def set_instance_models(
     records = await model_svc.get_instance_models(db, instance_id)
     runtime_full_names = {
         getattr(ref.binding, "id", id(ref.binding)): ref.full_name
-        for ref in derive_instance_runtime_model_refs(records)
+        for ref in derive_instance_runtime_model_refs(
+            records,
+            llm_access_mode=getattr(instance, "llm_access_mode", None),
+        )
     }
     return [
         _instance_model_to_response(
@@ -363,7 +366,10 @@ async def get_instance_models(
     records = await model_svc.get_instance_models(db, instance_id)
     runtime_full_names = {
         getattr(ref.binding, "id", id(ref.binding)): ref.full_name
-        for ref in derive_instance_runtime_model_refs(records)
+        for ref in derive_instance_runtime_model_refs(
+            records,
+            llm_access_mode=getattr(instance, "llm_access_mode", None),
+        )
     }
     return [
         _instance_model_to_response(

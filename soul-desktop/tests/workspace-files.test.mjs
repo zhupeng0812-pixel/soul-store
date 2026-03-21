@@ -31,6 +31,8 @@ test('fileKindForPath maps common Sprint A preview types', () => {
   assert.equal(fileKindForPath('brief.md'), 'markdown')
   assert.equal(fileKindForPath('data.json'), 'json')
   assert.equal(fileKindForPath('table.csv'), 'csv')
+  assert.equal(fileKindForPath('app.js'), 'text')
+  assert.equal(fileKindForPath('service.py'), 'text')
   assert.equal(fileKindForPath('report.pdf'), 'pdf')
   assert.equal(fileKindForPath('diagram.png'), 'image')
   assert.equal(fileKindForPath('voice.mp3'), 'audio')

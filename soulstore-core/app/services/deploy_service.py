@@ -1159,14 +1159,20 @@ def generate_openclaw_config(
                 gateway_headers=gateway_headers,
             )
 
-        for runtime_ref in derive_instance_runtime_model_refs(instance_models):
+        for runtime_ref in derive_instance_runtime_model_refs(
+            instance_models,
+            llm_access_mode=instance.llm_access_mode,
+        ):
             im = runtime_ref.binding
             model = im.model
             if not model or not model.provider:
                 continue
             provider = model.provider
             provider_name = runtime_ref.provider_alias
-            published_name = _gateway_published_name(im, runtime_ref.full_name)
+            published_name = _gateway_published_name(
+                im,
+                runtime_ref.model_id if gateway_mode else runtime_ref.full_name,
+            )
             model_entry_id = published_name if gateway_mode else runtime_ref.model_id
 
             if gateway_mode:
