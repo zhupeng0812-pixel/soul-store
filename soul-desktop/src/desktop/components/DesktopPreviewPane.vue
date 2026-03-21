@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NEmpty, NModal, NSpin, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
-import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { desktopApi } from '../api/desktop'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type {
@@ -11,13 +10,8 @@ import type {
   DesktopWorkspaceFileQuoteRequest,
   DesktopWorkspaceViewState,
 } from '../types'
-import {
-  renderMarkdownPreviewWithBlocks,
-  type MarkdownPreviewRenderResult,
-} from '../utils/markdown-preview'
 import { buildMarkdownRelativePath, resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
-import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 import {
   createWorkspaceFileReferenceRequest,
   inferWorkspaceFileQuoteLanguage,
@@ -64,12 +58,8 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
-const previewSurfaceRef = ref<HTMLElement | null>(null)
 const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
-const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
-  html: '',
-}
 
 const activeTab = computed<DesktopEditorTab | null>(
   () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
@@ -87,27 +77,10 @@ const isTextLike = computed(() => {
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
-const isEditorOnlyTextDocument = computed(() =>
-  effectiveKind.value === 'markdown'
-  || /\.(txt|txet)$/i.test(String(activeTab.value?.filePath || '')),
-)
-
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
-const isMarkdownPreview = computed(() => effectiveKind.value === 'markdown')
-const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : 'Editor'))
-
-const markdownPreview = computed(() => {
-  if (!isMarkdownPreview.value) return EMPTY_MARKDOWN_PREVIEW
-  return renderMarkdownPreviewWithBlocks(activeTab.value?.draft || '')
-})
-
-const markdownPreviewSync = useMarkdownPreviewSync({
-  enabled: isMarkdownPreview,
-  previewHtml: computed(() => markdownPreview.value.html),
-  previewContainer: previewSurfaceRef,
-})
+const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : isTextLike.value ? 'Editor' : 'Preview'))
 
 function emitState() {
   const serialized = serializeEditorTabsState(editorState)
@@ -186,27 +159,6 @@ async function revealExternally() {
 async function openMediaFullscreen() {
   if (!isVideoPreview.value) return
   await mediaPlayerRef.value?.requestFullscreen()
-}
-
-async function handleMarkdownPreviewClick(event: MouseEvent) {
-  const target = event.target as HTMLElement | null
-  const anchor = target?.closest<HTMLAnchorElement>('a[href]')
-  if (!anchor) return
-
-  event.preventDefault()
-  event.stopPropagation()
-
-  const targetUrl = normalizeSafeExternalUrl(anchor.getAttribute('href'), window.location.href)
-  if (!targetUrl) {
-    message.warning('只允许打开 http / https 外部链接')
-    return
-  }
-
-  try {
-    await desktopApi.app.openExternal(targetUrl)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '打开外部链接失败')
-  }
 }
 
 function retryCurrentFile() {
@@ -445,52 +397,17 @@ defineExpose({
           />
         </div>
         <div v-else-if="isTextLike" class="h-full min-h-0">
-          <div v-if="isEditorOnlyTextDocument" class="h-full min-h-0">
-            <DesktopCodeEditor
-              fill-height
-              :model-value="activeTab?.draft || ''"
-              :file-path="activeTab?.filePath || ''"
-              :kind="effectiveKind"
-              :paste-image-handler="handleMarkdownPasteImage"
-              @ready="markdownPreviewSync.handleEditorReady"
-              @request-save="saveFile"
-              @scroll="markdownPreviewSync.handleEditorScroll"
-              @open-link="handleEditorOpenLink"
-              @quote-selection="handleEditorQuoteSelection"
-              @update:model-value="handleDraftChange"
-            />
-          </div>
-          <div class="desktop-file-preview-grid grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
-            <div class="desktop-file-preview-editor min-h-0">
-              <DesktopCodeEditor
-                fill-height
-                :model-value="activeTab?.draft || ''"
-                :file-path="activeTab?.filePath || ''"
-                :kind="effectiveKind"
-                :paste-image-handler="handleMarkdownPasteImage"
-                @ready="markdownPreviewSync.handleEditorReady"
-                @request-save="saveFile"
-                @scroll="markdownPreviewSync.handleEditorScroll"
-                @open-link="handleEditorOpenLink"
-                @quote-selection="handleEditorQuoteSelection"
-                @update:model-value="handleDraftChange"
-              />
-            </div>
-            <div
-              ref="previewSurfaceRef"
-              class="desktop-file-preview-surface desktop-panel-muted desktop-scrollbar h-full min-h-0 p-2.5"
-              :class="{ 'desktop-file-preview-surface--markdown': isMarkdownPreview }"
-              @click="handleMarkdownPreviewClick"
-              @wheel="markdownPreviewSync.handlePreviewWheel"
-            >
-              <div
-                v-if="isMarkdownPreview"
-                class="desktop-markdown-preview"
-                v-html="markdownPreview.html"
-              />
-              <pre v-else class="whitespace-pre-wrap break-all text-sm text-[var(--desktop-muted)]">{{ activeTab?.draft }}</pre>
-            </div>
-          </div>
+          <DesktopCodeEditor
+            fill-height
+            :model-value="activeTab?.draft || ''"
+            :file-path="activeTab?.filePath || ''"
+            :kind="effectiveKind"
+            :paste-image-handler="handleMarkdownPasteImage"
+            @request-save="saveFile"
+            @open-link="handleEditorOpenLink"
+            @quote-selection="handleEditorQuoteSelection"
+            @update:model-value="handleDraftChange"
+          />
         </div>
         <div v-else class="desktop-file-preview-empty desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed">
           <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
@@ -570,32 +487,6 @@ defineExpose({
 
 .desktop-file-preview-content {
   background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
-}
-
-.desktop-file-preview-grid {
-  align-items: stretch;
-}
-
-.desktop-file-preview-editor {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.desktop-file-preview-surface {
-  min-width: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-
-.desktop-file-preview-surface--markdown {
-  scrollbar-width: none;
-}
-
-.desktop-file-preview-surface--markdown::-webkit-scrollbar {
-  width: 0;
-  height: 0;
 }
 
 .desktop-file-preview-pdf,

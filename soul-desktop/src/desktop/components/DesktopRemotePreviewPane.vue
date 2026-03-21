@@ -2,7 +2,6 @@
 import { computed, ref, watch } from 'vue'
 import { NButton, NEmpty, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
-import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
@@ -13,13 +12,8 @@ import type {
   DesktopFileEntry,
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
-import {
-  renderMarkdownPreviewWithBlocks,
-  type MarkdownPreviewRenderResult,
-} from '../utils/markdown-preview'
 import { buildMarkdownRelativePath, resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
-import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
 import {
   createWorkspaceFileReferenceRequest,
   inferWorkspaceFileQuoteLanguage,
@@ -61,10 +55,6 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
-const previewSurfaceRef = ref<HTMLElement | null>(null)
-const EMPTY_MARKDOWN_PREVIEW: MarkdownPreviewRenderResult = {
-  html: '',
-}
 const effectiveKind = computed(() =>
   resolveStructuredTextKind(
     current.value?.kind,
@@ -77,31 +67,14 @@ const isTextLike = computed(() => {
   return ['text', 'markdown', 'json', 'csv'].includes(kind || '')
 })
 
-const isEditorOnlyTextDocument = computed(() =>
-  effectiveKind.value === 'markdown'
-  || /\.(txt|txet)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
-)
-
 const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote Preview'))
 
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(current.value?.dataUrl))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
-const isMarkdownPreview = computed(() => effectiveKind.value === 'markdown')
 const isOfficeDocumentSelected = computed(() =>
   /\.(doc|docx|xls|xlsx|csv)$/i.test(String(props.entry?.relativePath || props.entry?.name || '')),
 )
-
-const markdownPreview = computed(() => {
-  if (!isMarkdownPreview.value) return EMPTY_MARKDOWN_PREVIEW
-  return renderMarkdownPreviewWithBlocks(draft.value)
-})
-
-const markdownPreviewSync = useMarkdownPreviewSync({
-  enabled: isMarkdownPreview,
-  previewHtml: computed(() => markdownPreview.value.html),
-  previewContainer: previewSurfaceRef,
-})
 
 function handleDraftUpdate(value: string) {
   draft.value = value
@@ -248,27 +221,6 @@ function retryLoadFile() {
   loadFile().catch(() => {})
 }
 
-async function handleMarkdownPreviewClick(event: MouseEvent) {
-  const target = event.target as HTMLElement | null
-  const anchor = target?.closest<HTMLAnchorElement>('a[href]')
-  if (!anchor) return
-
-  event.preventDefault()
-  event.stopPropagation()
-
-  const targetUrl = normalizeSafeExternalUrl(anchor.getAttribute('href'), window.location.href)
-  if (!targetUrl) {
-    message.warning('只允许打开 http / https 外部链接')
-    return
-  }
-
-  try {
-    await desktopApi.app.openExternal(targetUrl)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '打开外部链接失败')
-  }
-}
-
 watch(() => [props.instanceId, props.entry?.relativePath].join('::'), loadFile, { immediate: true })
 
 defineExpose({
@@ -408,52 +360,17 @@ defineExpose({
           />
         </div>
         <div v-else-if="isTextLike" class="h-full min-h-0">
-          <div v-if="isEditorOnlyTextDocument" class="h-full min-h-0">
-            <DesktopCodeEditor
-              fill-height
-              :model-value="draft"
-              :file-path="entry?.relativePath || ''"
-              :kind="effectiveKind"
-              :paste-image-handler="handleMarkdownPasteImage"
-              @ready="markdownPreviewSync.handleEditorReady"
-              @request-save="saveFile"
-              @scroll="markdownPreviewSync.handleEditorScroll"
-              @open-link="handleEditorOpenLink"
-              @quote-selection="handleEditorQuoteSelection"
-              @update:model-value="handleDraftUpdate"
-            />
-          </div>
-          <div v-else class="desktop-remote-preview-grid grid h-full min-h-0 grid-cols-1 gap-1.5 xl:grid-cols-2">
-            <div class="desktop-remote-preview-editor min-h-0">
-              <DesktopCodeEditor
-                fill-height
-                :model-value="draft"
-                :file-path="entry?.relativePath || ''"
-                :kind="effectiveKind"
-                :paste-image-handler="handleMarkdownPasteImage"
-                @ready="markdownPreviewSync.handleEditorReady"
-                @request-save="saveFile"
-                @scroll="markdownPreviewSync.handleEditorScroll"
-                @open-link="handleEditorOpenLink"
-                @quote-selection="handleEditorQuoteSelection"
-                @update:model-value="handleDraftUpdate"
-              />
-            </div>
-            <div
-              ref="previewSurfaceRef"
-              class="desktop-panel-muted desktop-scrollbar desktop-remote-preview-surface h-full min-h-0 p-2.5"
-              :class="{ 'desktop-remote-preview-surface--markdown': isMarkdownPreview }"
-              @click="handleMarkdownPreviewClick"
-              @wheel="markdownPreviewSync.handlePreviewWheel"
-            >
-              <div
-                v-if="isMarkdownPreview"
-                class="desktop-markdown-preview"
-                v-html="markdownPreview.html"
-              />
-              <pre v-else class="whitespace-pre-wrap break-all text-sm text-stone-700">{{ draft }}</pre>
-            </div>
-          </div>
+          <DesktopCodeEditor
+            fill-height
+            :model-value="draft"
+            :file-path="entry?.relativePath || ''"
+            :kind="effectiveKind"
+            :paste-image-handler="handleMarkdownPasteImage"
+            @request-save="saveFile"
+            @open-link="handleEditorOpenLink"
+            @quote-selection="handleEditorQuoteSelection"
+            @update:model-value="handleDraftUpdate"
+          />
         </div>
         <div
           v-else
@@ -513,33 +430,6 @@ defineExpose({
   min-width: 0;
   overflow: hidden;
   flex-direction: column;
-}
-
-.desktop-remote-preview-grid {
-  align-items: stretch;
-}
-
-.desktop-remote-preview-editor {
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.desktop-remote-preview-surface {
-  min-width: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-
-.desktop-remote-preview-surface--markdown {
-  scrollbar-width: none;
-}
-
-.desktop-remote-preview-surface--markdown::-webkit-scrollbar {
-  width: 0;
-  height: 0;
 }
 
 .desktop-pdf-frame {
