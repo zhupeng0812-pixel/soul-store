@@ -314,6 +314,7 @@ describe('OpenClawFileManager', () => {
     await quickSwitchTrigger.trigger('click')
     await flushPromises()
 
+    expect(document.body.querySelector('[data-quick-file-tree-scroller]')).toBeTruthy()
     expect(document.body.textContent).toContain('USER.md')
 
     const userNodeLabel = Array.from(document.body.querySelectorAll('*')).find(

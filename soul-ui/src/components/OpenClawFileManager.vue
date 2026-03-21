@@ -1121,7 +1121,7 @@ defineExpose({
               </template>
               <div data-quick-file-tree-popover class="quick-file-tree-popover">
                 <NSpin :show="loadingFiles" class="quick-file-tree-popover__body">
-                  <div class="h-full overflow-auto py-1">
+                  <div data-quick-file-tree-scroller class="quick-file-tree-scroller py-1">
                     <NTree
                       v-if="treeData.length"
                       :data="treeData"
@@ -1447,14 +1447,29 @@ defineExpose({
 
 .quick-file-tree-popover {
   width: min(24rem, calc(100vw - 2rem));
+  display: flex;
+  flex-direction: column;
   max-height: min(28rem, calc(100vh - 8rem));
   overflow: hidden;
 }
 
 .quick-file-tree-popover__body {
-  display: block;
-  min-height: 12rem;
-  max-height: min(28rem, calc(100vh - 8rem));
+  flex: 1;
+  min-height: 0;
+}
+
+.quick-file-tree-popover__body :deep(.n-spin-container),
+.quick-file-tree-popover__body :deep(.n-spin-content) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.quick-file-tree-scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .sr-only {
