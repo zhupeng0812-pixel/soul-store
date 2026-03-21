@@ -41,13 +41,15 @@ const BlockSuiteMarkdownEditor = defineAsyncComponent({
   loader: () => import('./BlockSuiteMarkdownEditor.vue'),
   suspensible: false,
 })
+const ROOT_DIRECTORY_KEY = '__root__'
+const ROOT_DIRECTORY_LABEL = '根目录'
 
 const agentOnline = ref<boolean | null>(null)
 const agentError = ref('')
 const treeData = ref<FileTreeOption[]>([])
 const loadingFiles = ref(false)
 const expandedKeys = ref<string[]>([])
-const selectedKeys = ref<string[]>([])
+const selectedKeys = ref<string[]>([ROOT_DIRECTORY_KEY])
 const fileTreeCollapsed = ref(false)
 const fileTreeWidth = ref(220)
 const lastExpandedFileTreeWidth = ref(220)
@@ -57,7 +59,14 @@ const fileTreeResizeStartWidth = ref(220)
 const quickFileTreeVisible = ref(false)
 
 /** 当前选中的节点（文件或文件夹） */
-const selectedNode = ref<FileTreeOption | null>(null)
+const selectedNode = ref<FileTreeOption>({
+  key: ROOT_DIRECTORY_KEY,
+  label: ROOT_DIRECTORY_LABEL,
+  path: '',
+  isDir: true,
+  isLeaf: false,
+  children: [],
+})
 const fileContent = ref('')
 const fileContentOriginal = ref('')
 const loadingContent = ref(false)
@@ -378,6 +387,35 @@ function entriesToTreeNodes(entries: FileEntry[], parentPath: string): FileTreeO
   })
 }
 
+function buildRootTreeNode(entries: FileEntry[]): FileTreeOption {
+  return {
+    key: ROOT_DIRECTORY_KEY,
+    label: ROOT_DIRECTORY_LABEL,
+    path: '',
+    isDir: true,
+    isLeaf: false,
+    children: entriesToTreeNodes(entries, ''),
+  }
+}
+
+function getRootSelectionNode(): FileTreeOption {
+  return (
+    treeData.value[0] ??
+    {
+      key: ROOT_DIRECTORY_KEY,
+      label: ROOT_DIRECTORY_LABEL,
+      path: '',
+      isDir: true,
+      isLeaf: false,
+      children: [],
+    }
+  )
+}
+
+const selectedPathLabel = computed(() => selectedNode.value?.path || '/')
+
+const isRootSelected = computed(() => selectedNode.value?.key === ROOT_DIRECTORY_KEY)
+
 function findNode(nodes: FileTreeOption[], key: string): FileTreeOption | null {
   for (const n of nodes) {
     if (n.key === key) return n
@@ -434,7 +472,7 @@ async function refreshDirectory(dirPath: string) {
     loadedKeys.value = new Set()
     const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
     const entries = parseEntries(dirData, '')
-    treeData.value = entriesToTreeNodes(entries, '')
+    treeData.value = [buildRootTreeNode(entries)]
     return
   }
   const node = findNode(treeData.value, dirPath)
@@ -459,14 +497,16 @@ async function loadRoots() {
     await listOpenClawFiles(props.instanceId)
     const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
     const entries = parseEntries(dirData, '')
-    treeData.value = entriesToTreeNodes(entries, '')
+    treeData.value = [buildRootTreeNode(entries)]
     agentOnline.value = true
+    selectedKeys.value = [ROOT_DIRECTORY_KEY]
+    selectedNode.value = getRootSelectionNode()
     // 首次加载时自动展开 workspace 第一层
     if (expandedKeys.value.length === 0) {
-      const wsNode = treeData.value.find((n) => n.label === 'workspace')
+      const wsNode = treeData.value[0]?.children?.find((n) => n.label === 'workspace')
       if (wsNode) {
         const wsKey = String(wsNode.key)
-        expandedKeys.value = [wsKey]
+        expandedKeys.value = [ROOT_DIRECTORY_KEY, wsKey]
         await loadChildrenForNode(wsNode)
       }
     }
@@ -480,16 +520,11 @@ async function loadRoots() {
       const rootsData = await listOpenClawFiles(props.instanceId)
       const rootsEntries = parseEntries(rootsData, '')
       if (rootsEntries.length) {
-        treeData.value = rootsEntries.map((e) => ({
-          key: `root:${e.name}`,
-          label: e.name,
-          path: '',
-          isDir: true,
-          isLeaf: false,
-          children: [],
-        })) as FileTreeOption[]
+        treeData.value = [buildRootTreeNode(rootsEntries)]
         agentOnline.value = true
         agentError.value = `根目录列表加载失败: ${detail}，已显示根节点可手动展开`
+        selectedKeys.value = [ROOT_DIRECTORY_KEY]
+        selectedNode.value = getRootSelectionNode()
       }
     } catch {
       // keep agentError
@@ -522,7 +557,7 @@ async function refresh() {
   try {
     const dirData = await listOpenClawFiles(props.instanceId, OPENCLAW_LIST_ROOT_PATH)
     const entries = parseEntries(dirData, '')
-    treeData.value = entriesToTreeNodes(entries, '')
+    treeData.value = [buildRootTreeNode(entries)]
     agentOnline.value = true
 
     // 按顺序重新加载所有已展开的目录（浅层优先）
@@ -538,19 +573,19 @@ async function refresh() {
     expandedKeys.value = prevExpandedKeys.filter((k) => !!findNode(treeData.value, k))
 
     // 恢复已选文件/目录
-    if (prevSelectedKey) {
-      const node = findNode(treeData.value, prevSelectedKey)
-      if (node) {
-        selectedKeys.value = [prevSelectedKey]
-        selectedNode.value = node
-        if (!node.isDir) {
-          await loadFileContent(node, shouldForceSelectedFileReload)
+      if (prevSelectedKey) {
+        const node = findNode(treeData.value, prevSelectedKey)
+        if (node) {
+          selectedKeys.value = [prevSelectedKey]
+          selectedNode.value = node
+          if (!node.isDir) {
+            await loadFileContent(node, shouldForceSelectedFileReload)
+          }
+        } else {
+          selectedKeys.value = [ROOT_DIRECTORY_KEY]
+          selectedNode.value = getRootSelectionNode()
         }
-      } else {
-        selectedKeys.value = []
-        selectedNode.value = null
       }
-    }
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } }; message?: string }
     agentError.value = err.response?.data?.detail ?? err.message ?? '刷新失败'
@@ -573,15 +608,20 @@ function onExpand(keys: (string | number)[]) {
 
 function onSelect(keys: (string | number)[]) {
   selectedKeys.value = keys as string[]
+  quickFileTreeVisible.value = false
   if (keys.length === 0) {
-    selectedNode.value = null
-    quickFileTreeVisible.value = false
+    selectedNode.value = getRootSelectionNode()
+    selectedKeys.value = [ROOT_DIRECTORY_KEY]
     resetDirtyState()
     return
   }
   const node = findNode(treeData.value, String(keys[0]))
-  selectedNode.value = node ?? null
-  if (!node) return
+  selectedNode.value = node ?? getRootSelectionNode()
+  if (!node) {
+    selectedKeys.value = [ROOT_DIRECTORY_KEY]
+    selectedNode.value = getRootSelectionNode()
+    return
+  }
   if (node.isDir) {
     revokeBlobUrl()
     fileContent.value = ''
@@ -798,7 +838,8 @@ async function handleDelete(node: FileTreeOption) {
     await deleteOpenClawFile(props.instanceId, node.path)
     removeNodeFromTree(treeData.value, String(node.key))
     treeData.value = [...treeData.value]
-    if (selectedNode.value?.key === node.key) selectedNode.value = null
+    if (selectedNode.value?.key === node.key) selectedNode.value = getRootSelectionNode()
+    selectedKeys.value = [ROOT_DIRECTORY_KEY]
     message.success('已删除')
   } catch (e: unknown) {
     const err = e as { response?: { data?: { detail?: string } } }
@@ -1084,172 +1125,168 @@ defineExpose({
 
       <!-- Right: detail / content -->
       <div class="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
-        <template v-if="!selectedNode">
-          <div class="flex flex-1 items-center justify-center text-sm text-gray-400">
-            在左侧选中文件或文件夹查看详情
-          </div>
-        </template>
-        <template v-else-if="selectedNode.isDir">
-          <div class="shrink-0 border-b border-gray-200 px-3 py-2">
-            <span class="text-sm font-medium text-gray-700 font-mono">{{ selectedNode.path || '/' }}</span>
-            <span class="ml-2 text-xs text-gray-400">文件夹</span>
-          </div>
-          <div class="p-3 overflow-auto text-xs text-gray-500">
-            展开左侧树节点可查看该目录下的子文件与子文件夹。
-          </div>
-        </template>
-        <template v-else>
-          <!-- 文件头部：路径 + 操作按钮 -->
-          <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex min-w-0 items-center justify-between gap-2">
-            <NPopover
-              v-model:show="quickFileTreeVisible"
-              trigger="click"
-              placement="bottom-start"
-              :show-arrow="false"
-            >
-              <template #trigger>
-                <button
-                  type="button"
-                  class="file-path-trigger min-w-0 flex flex-1 items-center gap-1"
-                  :title="selectedNode.path"
-                >
-                  <span class="truncate">{{ selectedNode.path }}</span>
-                  <span class="shrink-0 text-xs text-gray-400" aria-hidden="true">
-                    {{ quickFileTreeVisible ? '▴' : '▾' }}
-                  </span>
-                </button>
-              </template>
-              <div data-quick-file-tree-popover class="quick-file-tree-popover">
-                <NSpin :show="loadingFiles" class="quick-file-tree-popover__body">
-                  <div data-quick-file-tree-scroller class="quick-file-tree-scroller py-1">
-                    <NTree
-                      v-if="treeData.length"
-                      :data="treeData"
-                      :expanded-keys="expandedKeys"
-                      :selected-keys="selectedKeys"
-                      block-line
-                      selectable
-                      :indent="12"
-                      key-field="key"
-                      label-field="label"
-                      children-field="children"
-                      :default-expand-all="false"
-                      :render-label="renderLabel"
-                      @update:expanded-keys="onExpand"
-                      @update:selected-keys="onSelect"
-                    />
-                    <NEmpty v-else description="暂无文件" class="py-8" />
-                  </div>
-                </NSpin>
-              </div>
-            </NPopover>
-            <!-- 文件信息 & 工具栏 -->
-            <div class="shrink-0 flex items-center gap-1">
-              <!-- 行数 / 字节（文本已加载时） -->
-              <template v-if="fileViewType === 'text' && (fileContent || fileContentTruncated)">
-                <span class="text-xs text-gray-400 mr-1 select-none">
-                  <template v-if="fileContentTruncated">
-                    {{ fileFullContent.split('\n').length.toLocaleString() }} 行 ·
-                    {{ formatBytes(fileFullContent.length) }}
-                  </template>
-                  <template v-else-if="fileContent">
-                    {{ fileContent.split('\n').length.toLocaleString() }} 行 ·
-                    {{ formatBytes(fileContent.length) }}
-                  </template>
+        <!-- 标题栏：文件名 / 目录路径 + 快捷树跳转 -->
+        <div class="shrink-0 border-b border-gray-200 px-3 py-2 flex min-w-0 items-center justify-between gap-2">
+          <NPopover
+            v-model:show="quickFileTreeVisible"
+            trigger="click"
+            placement="bottom-start"
+            :show-arrow="false"
+          >
+            <template #trigger>
+              <button
+                type="button"
+                class="file-path-trigger min-w-0 flex flex-1 items-center gap-1"
+                :title="selectedPathLabel"
+              >
+                <span class="truncate">{{ selectedPathLabel }}</span>
+                <span class="shrink-0 text-xs text-gray-400" aria-hidden="true">
+                  {{ quickFileTreeVisible ? '▴' : '▾' }}
                 </span>
+              </button>
+            </template>
+            <div data-quick-file-tree-popover class="quick-file-tree-popover">
+              <NSpin :show="loadingFiles" class="quick-file-tree-popover__body">
+                <div data-quick-file-tree-scroller class="quick-file-tree-scroller py-1">
+                  <NTree
+                    v-if="treeData.length"
+                    :data="treeData"
+                    :expanded-keys="expandedKeys"
+                    :selected-keys="selectedKeys"
+                    block-line
+                    selectable
+                    :indent="12"
+                    key-field="key"
+                    label-field="label"
+                    children-field="children"
+                    :default-expand-all="false"
+                    :render-label="renderLabel"
+                    @update:expanded-keys="onExpand"
+                    @update:selected-keys="onSelect"
+                  />
+                  <NEmpty v-else description="暂无文件" class="py-8" />
+                </div>
+              </NSpin>
+            </div>
+          </NPopover>
+          <!-- 文件信息 & 工具栏 -->
+          <div class="shrink-0 flex items-center gap-1">
+            <!-- 行数 / 字节（文本已加载时） -->
+            <template v-if="!selectedNode.isDir && fileViewType === 'text' && (fileContent || fileContentTruncated)">
+              <span class="text-xs text-gray-400 mr-1 select-none">
+                <template v-if="fileContentTruncated">
+                  {{ fileFullContent.split('\n').length.toLocaleString() }} 行 ·
+                  {{ formatBytes(fileFullContent.length) }}
+                </template>
+                <template v-else-if="fileContent">
+                  {{ fileContent.split('\n').length.toLocaleString() }} 行 ·
+                  {{ formatBytes(fileContent.length) }}
+                </template>
+              </span>
 
-                <!-- 自动换行切换 -->
-                <NTooltip v-if="!usesBlockSuiteEditor" trigger="hover">
-                  <template #trigger>
-                    <NButton
-                      size="small"
-                      :type="wordWrap ? 'primary' : 'default'"
-                      @click="wordWrap = !wordWrap"
-                    >↵</NButton>
-                  </template>
-                  {{ wordWrap ? '关闭自动换行' : '开启自动换行' }}
-                </NTooltip>
+              <!-- 自动换行切换 -->
+              <NTooltip v-if="!usesBlockSuiteEditor" trigger="hover">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    :type="wordWrap ? 'primary' : 'default'"
+                    @click="wordWrap = !wordWrap"
+                  >↵</NButton>
+                </template>
+                {{ wordWrap ? '关闭自动换行' : '开启自动换行' }}
+              </NTooltip>
 
-                <!-- JSON 格式化（仅 .json 文件 & 编辑模式下显示） -->
-                <NTooltip v-if="isJsonFile && editingContent" trigger="hover">
-                  <template #trigger>
-                    <NButton
-                      size="small"
-                      :loading="formattingJson"
-                      @click="formatJson"
-                    >{ }</NButton>
-                  </template>
-                  格式化 JSON（Web Worker）
-                </NTooltip>
+              <!-- JSON 格式化（仅 .json 文件 & 编辑模式下显示） -->
+              <NTooltip v-if="isJsonFile && editingContent" trigger="hover">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    :loading="formattingJson"
+                    @click="formatJson"
+                  >{ }</NButton>
+                </template>
+                格式化 JSON（Web Worker）
+              </NTooltip>
 
-                <!-- 复制到剪贴板 -->
+              <!-- 复制到剪贴板 -->
+              <NTooltip trigger="hover">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    @click="copySelectedText"
+                  >⎘</NButton>
+                </template>
+                复制全部内容
+              </NTooltip>
+            </template>
+
+            <!-- 下载 -->
+            <NTooltip v-if="!selectedNode.isDir" trigger="hover">
+              <template #trigger>
+                <NButton size="small" @click="downloadFile(selectedNode)">⬇</NButton>
+              </template>
+              下载
+            </NTooltip>
+
+            <!-- 编辑 / 保存按钮：markdown 默认编辑，源码模式手动切换 -->
+            <template v-if="!selectedNode.isDir && fileViewType === 'text' && !loadingContent && !fileContentTruncated">
+              <template v-if="usesBlockSuiteEditor">
                 <NTooltip trigger="hover">
                   <template #trigger>
                     <NButton
                       size="small"
-                      @click="copySelectedText"
-                    >⎘</NButton>
+                      type="primary"
+                      :disabled="!hasUnsavedChanges || saving"
+                      :loading="saving"
+                      @click="saveFile"
+                    >✓</NButton>
                   </template>
-                  复制全部内容
+                  保存
                 </NTooltip>
               </template>
-
-              <!-- 下载 -->
-              <NTooltip trigger="hover">
-                <template #trigger>
-                  <NButton size="small" @click="downloadFile(selectedNode)">⬇</NButton>
-                </template>
-                下载
-              </NTooltip>
-
-              <!-- 编辑 / 保存按钮：markdown 默认编辑，源码模式手动切换 -->
-              <template v-if="fileViewType === 'text' && !loadingContent && !fileContentTruncated">
-                <template v-if="usesBlockSuiteEditor">
-                  <NTooltip trigger="hover">
-                    <template #trigger>
-                      <NButton
-                        size="small"
-                        type="primary"
-                        :disabled="!hasUnsavedChanges || saving"
-                        :loading="saving"
-                        @click="saveFile"
-                      >✓</NButton>
-                    </template>
-                    保存
-                  </NTooltip>
-                </template>
-                <template v-else-if="!editingContent">
-                  <NTooltip trigger="hover">
-                    <template #trigger>
-                      <NButton size="small" @click="editingContent = true">✎</NButton>
-                    </template>
-                    编辑
-                  </NTooltip>
-                </template>
-                <template v-else>
-                  <NTooltip trigger="hover">
-                    <template #trigger>
-                      <NButton
-                        size="small"
-                        type="primary"
-                        :disabled="!hasUnsavedChanges || saving"
-                        :loading="saving"
-                        @click="saveFile"
-                      >✓</NButton>
-                    </template>
-                    保存
-                  </NTooltip>
-                  <NTooltip trigger="hover">
-                    <template #trigger>
-                      <NButton size="small" @click="cancelEdit">✕</NButton>
-                    </template>
-                    取消
-                  </NTooltip>
-                </template>
+              <template v-else-if="!editingContent">
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" @click="editingContent = true">✎</NButton>
+                  </template>
+                  编辑
+                </NTooltip>
               </template>
-            </div>
-          </div>
+              <template v-else>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      type="primary"
+                      :disabled="!hasUnsavedChanges || saving"
+                      :loading="saving"
+                      @click="saveFile"
+                    >✓</NButton>
+                  </template>
+                  保存
+                </NTooltip>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" @click="cancelEdit">✕</NButton>
+                  </template>
+                  取消
+                </NTooltip>
+              </template>
+            </template>
 
+            <span v-if="selectedNode.isDir" class="text-xs text-gray-400">
+              {{ isRootSelected ? '根目录' : '文件夹' }}
+            </span>
+          </div>
+        </div>
+
+        <template v-if="selectedNode.isDir">
+          <div class="p-3 overflow-auto text-xs text-gray-500">
+            <template v-if="isRootSelected">根目录下展示文件与文件夹，支持点击左侧树或下方下拉快速切换。</template>
+            <template v-else>展开左侧树节点可查看该目录下的子文件与子文件夹。</template>
+          </div>
+        </template>
+        <template v-else>
           <!-- 截断提示条（阶段二） -->
           <div
             v-if="fileContentTruncated"
@@ -1447,29 +1484,22 @@ defineExpose({
 
 .quick-file-tree-popover {
   width: min(24rem, calc(100vw - 2rem));
-  display: flex;
-  flex-direction: column;
   max-height: min(28rem, calc(100vh - 8rem));
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .quick-file-tree-popover__body {
-  flex: 1;
-  min-height: 0;
+  display: block;
 }
 
 .quick-file-tree-popover__body :deep(.n-spin-container),
 .quick-file-tree-popover__body :deep(.n-spin-content) {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
+  display: block;
 }
 
 .quick-file-tree-scroller {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+  min-height: min-content;
 }
 
 .sr-only {

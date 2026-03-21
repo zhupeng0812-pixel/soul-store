@@ -333,4 +333,101 @@ describe('OpenClawFileManager', () => {
 
     wrapper.unmount()
   })
+
+  it('keeps root selected by default and keeps the path toolbar visible', async () => {
+    const wrapper = mount(TestShell, {
+      global: {
+        stubs: {
+          CodeMirrorEditor: CodeMirrorEditorStub,
+          BlockSuiteMarkdownEditor: BlockSuiteMarkdownEditorStub,
+        },
+      },
+    })
+
+    await flushPromises()
+    await flushPromises()
+
+    const fileManager = wrapper.findComponent(OpenClawFileManager)
+    const setupState = (fileManager.vm as unknown as {
+      $: {
+        setupState?: {
+          selectedKeys?: string[]
+        }
+      }
+    }).$?.setupState
+
+    const titleButton = wrapper.find('button.file-path-trigger')
+    expect(titleButton.exists()).toBe(true)
+    expect(titleButton.attributes('title')).toBe('/')
+    expect(setupState?.selectedKeys?.[0]).toBe('__root__')
+    expect(wrapper.text()).toContain('根目录')
+
+    wrapper.unmount()
+  })
+
+  it('supports quick file tree popover when a directory is selected', async () => {
+    mocks.listOpenClawFiles.mockImplementation((_instanceId: string, path = '') => {
+      if (path === '') return Promise.resolve({ entries: [] })
+      if (path === '.') {
+        return Promise.resolve({
+          entries: [
+            { name: 'workspace', path: 'workspace', is_dir: true },
+          ],
+        })
+      }
+      if (path === 'workspace') {
+        return Promise.resolve({
+          entries: [
+            { name: 'SOUL.md', path: 'workspace/SOUL.md', is_dir: false, size: 128 },
+            { name: 'USER.md', path: 'workspace/USER.md', is_dir: false, size: 96 },
+          ],
+        })
+      }
+      return Promise.resolve({ entries: [] })
+    })
+
+    const wrapper = mount(TestShellWithToolbar, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          CodeMirrorEditor: CodeMirrorEditorStub,
+          BlockSuiteMarkdownEditor: BlockSuiteMarkdownEditorStub,
+        },
+      },
+    })
+
+    await flushPromises()
+    await flushPromises()
+
+    const fileManager = wrapper.findComponent(OpenClawFileManager)
+    const setupState = (fileManager.vm as unknown as {
+      $: {
+        setupState?: {
+          onSelect?: (keys: string[]) => void
+          onExpand?: (keys: string[]) => void
+        }
+      }
+    }).$?.setupState
+
+    setupState?.onSelect?.(['workspace'])
+    await flushPromises()
+
+    const titleButton = wrapper.get('button.file-path-trigger')
+    expect(titleButton.attributes('title')).toBe('workspace')
+
+    await titleButton.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-quick-file-tree-scroller]')).toBeTruthy()
+    expect(document.body.textContent).toContain('workspace')
+
+    setupState?.onExpand?.(['__root__', 'workspace'])
+    await titleButton.trigger('click')
+    await flushPromises()
+    const userNodeLabel = Array.from(document.body.querySelectorAll('*')).find(
+      (element) => element.textContent?.trim() === 'USER.md',
+    )
+    expect(userNodeLabel).toBeTruthy()
+
+    wrapper.unmount()
+  })
 })
