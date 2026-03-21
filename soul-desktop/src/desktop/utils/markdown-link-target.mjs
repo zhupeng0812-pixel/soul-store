@@ -34,3 +34,27 @@ export function resolveMarkdownWorkspacePath(basePath, target) {
 
   return parts.join('/')
 }
+
+export function buildMarkdownRelativePath(basePath, targetPath) {
+  const baseParts = String(basePath || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(isSafeSegment)
+  const targetParts = String(targetPath || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(isSafeSegment)
+
+  if (baseParts.length > 0) {
+    baseParts.pop()
+  }
+
+  let shared = 0
+  while (shared < baseParts.length && shared < targetParts.length && baseParts[shared] === targetParts[shared]) {
+    shared += 1
+  }
+
+  const upward = Array.from({ length: Math.max(baseParts.length - shared, 0) }, () => '..')
+  const downward = targetParts.slice(shared)
+  return [...upward, ...downward].join('/') || (targetParts[targetParts.length - 1] || '')
+}

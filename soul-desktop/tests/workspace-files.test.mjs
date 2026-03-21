@@ -7,6 +7,7 @@ import path from 'node:path'
 import {
   deleteWorkspacePathOnDisk,
   fileKindForPath,
+  importLocalFileToWorkspace,
   listWorkspaceFilesOnDisk,
   mkdirWorkspacePathOnDisk,
   readWorkspaceFileFromDisk,
@@ -93,4 +94,18 @@ test('workspace file helpers support list read write rename delete flow', async 
   assert.equal(deleted.ok, true)
   const trashEntries = await fs.readdir(path.join(root, '.trash'))
   assert.equal(trashEntries.length, 1)
+})
+
+test('workspace file helpers can import an external file into the workspace', async () => {
+  const root = await createTempWorkspace()
+  const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'soul-desktop-import-'))
+  const sourcePath = path.join(sourceDir, 'pasted-image.png')
+  await fs.writeFile(sourcePath, Buffer.from('png-binary-placeholder'))
+
+  const result = await importLocalFileToWorkspace(root, sourcePath, 'materials/pasted-image.png')
+  const imported = await fs.readFile(path.join(root, 'materials', 'pasted-image.png'))
+
+  assert.equal(result.ok, true)
+  assert.equal(result.relativePath, 'materials/pasted-image.png')
+  assert.equal(imported.toString('utf8'), 'png-binary-placeholder')
 })

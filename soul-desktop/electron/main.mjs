@@ -27,6 +27,7 @@ import {
   listWorkspaces,
   markAppExitClean,
   markAppLaunch,
+  importWorkspaceLocalFile,
   mkdirWorkspacePath,
   readWorkspaceFile,
   cloneWorkspaceToLocalTemp,
@@ -598,7 +599,7 @@ function registerHandlers() {
     })
     return result.canceled ? [] : result.filePaths
   })
-  ipcMain.handle('desktop:app:save-clipboard-image', async () => {
+  ipcMain.handle('desktop:app:save-clipboard-image', async (_event, filename = null) => {
     const image = clipboard.readImage()
     if (image.isEmpty()) {
       return null
@@ -609,7 +610,9 @@ function registerHandlers() {
 
     const targetPath = path.join(
       tempDir,
-      `clipboard-${Date.now()}-${Math.random().toString(36).slice(2)}.png`,
+      sanitizeExportFilename(
+        filename || `clipboard-${Date.now()}-${Math.random().toString(36).slice(2)}.png`,
+      ),
     )
     await fs.writeFile(targetPath, image.toPNG())
     return targetPath
@@ -697,6 +700,8 @@ function registerHandlers() {
   ipcMain.handle('desktop:files:list', (_event, workspaceId, relativePath) => listWorkspaceFiles(workspaceId, relativePath))
   ipcMain.handle('desktop:files:read', (_event, workspaceId, relativePath) => readWorkspaceFile(workspaceId, relativePath))
   ipcMain.handle('desktop:files:write', (_event, workspaceId, relativePath, content) => writeWorkspaceFile(workspaceId, relativePath, content))
+  ipcMain.handle('desktop:files:import-local', (_event, workspaceId, localPath, targetRelativePath) =>
+    importWorkspaceLocalFile(workspaceId, localPath, targetRelativePath))
   ipcMain.handle('desktop:files:mkdir', (_event, workspaceId, relativePath) => mkdirWorkspacePath(workspaceId, relativePath))
   ipcMain.handle('desktop:files:rename', (_event, workspaceId, fromRelativePath, toRelativePath) => renameWorkspacePath(workspaceId, fromRelativePath, toRelativePath))
   ipcMain.handle('desktop:files:delete', (_event, workspaceId, relativePath) => deleteWorkspacePath(workspaceId, relativePath))

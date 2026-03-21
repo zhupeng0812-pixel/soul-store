@@ -22,7 +22,7 @@ import {
   lineNumbers,
   rectangularSelection,
 } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { json } from '@codemirror/lang-json'
 import { javascript } from '@codemirror/lang-javascript'
@@ -38,7 +38,8 @@ import { java as javaLanguage } from '@codemirror/lang-java'
 import { shell as shellLanguage } from '@codemirror/legacy-modes/mode/shell'
 import { toml as tomlLanguage } from '@codemirror/legacy-modes/mode/toml'
 import { properties as propertiesLanguage } from '@codemirror/legacy-modes/mode/properties'
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useMessage } from 'naive-ui'
 import {
   createCodeMirrorEditorController,
   type DesktopCodeEditorController,
@@ -46,6 +47,27 @@ import {
 import { markdownLivePreviewExtension, resolveMarkdownLinkAtPosition } from '../editor/markdown-live-preview'
 import { desktopApi } from '../api/desktop'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
+import DesktopIcon from './DesktopIcon.vue'
+import type { DesktopIconName } from './desktop-icon-names'
+
+type DesktopMarkdownPastedImage = {
+  markdownTarget: string
+  altText?: string | null
+}
+
+type DesktopMarkdownPasteImagePayload = {
+  sourcePath: string
+  sourceName: string
+  filePath: string
+}
+
+type DesktopCodeEditorQuoteSelection = {
+  text: string
+  lineStart: number | null
+  lineEnd: number | null
+  columnStart: number | null
+  columnEnd: number | null
+}
 
 const props = defineProps<{
   modelValue: string
@@ -53,6 +75,7 @@ const props = defineProps<{
   kind: string
   readonly?: boolean
   fillHeight?: boolean
+  pasteImageHandler?: ((payload: DesktopMarkdownPasteImagePayload) => Promise<DesktopMarkdownPastedImage | null>) | null
 }>()
 
 const emit = defineEmits<{
@@ -60,7 +83,11 @@ const emit = defineEmits<{
   (e: 'ready', editor: DesktopCodeEditorController): void
   (e: 'scroll', editor: DesktopCodeEditorController): void
   (e: 'open-link', target: string): void
+  (e: 'request-save'): void
+  (e: 'quote-selection', payload: DesktopCodeEditorQuoteSelection): void
 }>()
+
+const message = useMessage()
 
 function languageForFile(filePath: string, kind: string): Extension {
   if (kind === 'markdown') return markdown()
@@ -176,6 +203,13 @@ function createMarkdownInteractionExtension(kind: string): Extension {
       event.stopPropagation()
       return true
     },
+    paste(event) {
+      if (props.readonly || !props.pasteImageHandler) return false
+      if (!clipboardIncludesImageData(event)) return false
+      event.preventDefault()
+      void handleMarkdownImagePaste()
+      return true
+    },
     click(event, view) {
       const resolvedTarget = resolveLinkTargetFromEvent(event, view)
       if (!resolvedTarget) return false
@@ -196,7 +230,16 @@ function createMarkdownInteractionExtension(kind: string): Extension {
   })
 }
 
+function createQuoteSelectionExtension(): Extension {
+  return EditorView.domEventHandlers({
+    contextmenu(event, view) {
+      return openQuoteMenu(event, view)
+    },
+  })
+}
+
 const containerRef = ref<HTMLElement | null>(null)
+const contextMenuRef = ref<HTMLElement | null>(null)
 const viewRef = shallowRef<EditorView | null>(null)
 const controllerRef = shallowRef<DesktopCodeEditorController | null>(null)
 const languageCompartment = new Compartment()
@@ -204,6 +247,12 @@ const readOnlyCompartment = new Compartment()
 const markdownPreviewCompartment = new Compartment()
 const markdownInteractionCompartment = new Compartment()
 let detachScrollListener: (() => void) | null = null
+let detachContextMenuDismiss: (() => void) | null = null
+const pastingImage = ref(false)
+const quoteMenuVisible = ref(false)
+const quoteMenuX = ref(0)
+const quoteMenuY = ref(0)
+const quoteSelection = ref<DesktopCodeEditorQuoteSelection | null>(null)
 const markdownHeadingHighlightOverride = HighlightStyle.define([
   {
     tag: [
@@ -220,6 +269,14 @@ const markdownHeadingHighlightOverride = HighlightStyle.define([
     fontWeight: 'inherit',
   },
 ])
+const isMarkdownToolbarEnabled = computed(() => props.kind === 'markdown' && !props.readonly)
+
+type MarkdownToolbarAction = {
+  key: string
+  icon: DesktopIconName
+  title: string
+  run: () => void
+}
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -276,11 +333,10 @@ const editorTheme = EditorView.theme({
 
 const markdownLivePreviewTheme = EditorView.baseTheme({
   '&.cm-markdown-live-preview-editor .cm-content': {
-    maxWidth: '940px',
     width: '100%',
   },
   '&.cm-markdown-live-preview-editor .cm-line': {
-    maxWidth: '940px',
+    maxWidth: '100%',
   },
   '&.cm-markdown-live-preview-editor .cm-activeLine': {
     backgroundColor: 'rgba(224, 233, 244, 0.18)',
@@ -365,6 +421,7 @@ const markdownLivePreviewTheme = EditorView.baseTheme({
     boxShadow: 'none',
   },
   '& .cm-line.cm-md-live-quote-line--last': {
+    borderBottomRightRadius: '10px',
     paddingBottom: '12px',
   },
   '& .cm-md-live-prefix': {
@@ -480,10 +537,6 @@ const markdownLivePreviewTheme = EditorView.baseTheme({
   '& .cm-line.cm-md-live-quote-line--first': {
     borderTopRightRadius: '10px',
     paddingTop: '10px',
-  },
-  '& .cm-line.cm-md-live-quote-line--last': {
-    borderBottomRightRadius: '10px',
-    paddingBottom: '10px',
   },
   '& .cm-md-live-quote-prefix': {
     color: 'var(--desktop-brand)',
@@ -750,6 +803,305 @@ function emitScroll() {
   }
 }
 
+function hideQuoteMenu() {
+  quoteMenuVisible.value = false
+  quoteSelection.value = null
+}
+
+function getQuoteSelectionPayload(view: EditorView | null) {
+  if (!view) return null
+  const range = view.state.selection.main
+  if (range.empty) return null
+  const text = view.state.sliceDoc(range.from, range.to)
+  if (!text.trim()) return null
+  const startLine = view.state.doc.lineAt(range.from)
+  const endOffset = Math.max(range.to - 1, range.from)
+  const endLine = view.state.doc.lineAt(endOffset)
+  return {
+    text,
+    lineStart: startLine.number,
+    lineEnd: endLine.number,
+    columnStart: range.from - startLine.from + 1,
+    columnEnd: endOffset - endLine.from + 1,
+  } satisfies DesktopCodeEditorQuoteSelection
+}
+
+function openQuoteMenu(event: MouseEvent, view: EditorView) {
+  const selection = getQuoteSelectionPayload(view)
+  if (!selection) {
+    hideQuoteMenu()
+    return false
+  }
+  const menuWidth = 220
+  const menuHeight = 52
+  quoteSelection.value = selection
+  quoteMenuVisible.value = true
+  quoteMenuX.value = Math.max(12, Math.min(event.clientX, window.innerWidth - menuWidth - 12))
+  quoteMenuY.value = Math.max(12, Math.min(event.clientY, window.innerHeight - menuHeight - 12))
+  event.preventDefault()
+  event.stopPropagation()
+  return true
+}
+
+function emitQuoteSelection() {
+  if (!quoteSelection.value) return
+  emit('quote-selection', quoteSelection.value)
+  hideQuoteMenu()
+}
+
+function clipboardIncludesImageData(event: ClipboardEvent) {
+  const items = Array.from(event.clipboardData?.items || [])
+  return items.some((item) => item.kind === 'file' && item.type.toLowerCase().startsWith('image/'))
+}
+
+function fileBasename(filePath: string) {
+  return String(filePath || '').split(/[\\/]/).filter(Boolean).pop() || ''
+}
+
+function stripFileExtension(fileName: string) {
+  return String(fileName || '').replace(/\.[^.]+$/, '')
+}
+
+function slugifyFilenameStem(value: string) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+}
+
+function buildClipboardImageFilename(filePath: string) {
+  const baseName = stripFileExtension(fileBasename(filePath))
+  const stem = slugifyFilenameStem(baseName) || 'pasted-image'
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\..+$/, '')
+    .replace('T', '-')
+  return `${stem}-image-${stamp}.png`
+}
+
+function focusEditor() {
+  const view = viewRef.value
+  if (!view) return null
+  view.focus()
+  return view
+}
+
+function replaceSelection(
+  insert: string,
+  selection?: {
+    anchor: number
+    head?: number
+  },
+) {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  view.dispatch({
+    changes: { from: range.from, to: range.to, insert },
+    selection: selection ?? { anchor: range.from + insert.length },
+  })
+}
+
+function insertMarkdownImage(target: string, altText?: string | null) {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  const selected = view.state.sliceDoc(range.from, range.to).trim()
+  const alt = (selected || altText || 'image').replace(/\]/g, '\\]')
+  const insert = `![${alt}](${target})`
+  replaceSelection(insert, { anchor: range.from + insert.length })
+}
+
+function wrapSelection(prefix: string, suffix = prefix, placeholderText = '文本') {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  const selected = view.state.sliceDoc(range.from, range.to)
+  const content = selected || placeholderText
+  const insert = `${prefix}${content}${suffix}`
+  const anchor = range.from + prefix.length
+  const head = anchor + content.length
+  replaceSelection(insert, { anchor, head })
+}
+
+function replaceSelectedLines(
+  transform: (lines: string[]) => string[],
+  placeholderText = '内容',
+) {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  const startLine = view.state.doc.lineAt(range.from)
+  const endLookup = Math.max(range.to, range.from)
+  const endLine = view.state.doc.lineAt(endLookup)
+  const blockFrom = startLine.from
+  const blockTo = endLine.to
+  const source = view.state.sliceDoc(blockFrom, blockTo)
+  const baseLines = source.length ? source.split('\n') : [placeholderText]
+  const nextLines = transform(baseLines)
+  const insert = nextLines.join('\n')
+  view.dispatch({
+    changes: { from: blockFrom, to: blockTo, insert },
+    selection: { anchor: blockFrom, head: blockFrom + insert.length },
+  })
+}
+
+function insertHeading() {
+  replaceSelectedLines((lines) => lines.map((line) => `## ${line || '标题'}`), '标题')
+}
+
+function insertUnorderedList() {
+  replaceSelectedLines((lines) => lines.map((line) => `- ${line || '列表项'}`), '列表项')
+}
+
+function insertOrderedList() {
+  replaceSelectedLines((lines) => lines.map((line, index) => `${index + 1}. ${line || '列表项'}`), '列表项')
+}
+
+function insertTaskList() {
+  replaceSelectedLines((lines) => lines.map((line) => `- [ ] ${line || '待办事项'}`), '待办事项')
+}
+
+function insertQuoteBlock() {
+  replaceSelectedLines((lines) => lines.map((line) => `> ${line || '引用内容'}`), '引用内容')
+}
+
+function insertInlineCode() {
+  wrapSelection('`', '`', 'code')
+}
+
+function insertCodeFence() {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  const selected = view.state.sliceDoc(range.from, range.to)
+  const content = selected || 'code'
+  const insert = ['```', content, '```'].join('\n')
+  const anchor = range.from + 4
+  const head = anchor + content.length
+  replaceSelection(insert, { anchor, head })
+}
+
+function insertLink() {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  const selected = view.state.sliceDoc(range.from, range.to).trim() || '链接文本'
+  const url = 'https://example.com'
+  const insert = `[${selected}](${url})`
+  const urlStart = range.from + selected.length + 3
+  const urlEnd = urlStart + url.length
+  replaceSelection(insert, { anchor: urlStart, head: urlEnd })
+}
+
+function insertImage() {
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  const alt = view.state.sliceDoc(range.from, range.to).trim() || '图片描述'
+  const url = 'https://example.com/image.png'
+  const insert = `![${alt}](${url})`
+  const urlStart = range.from + alt.length + 4
+  const urlEnd = urlStart + url.length
+  replaceSelection(insert, { anchor: urlStart, head: urlEnd })
+}
+
+function insertTable() {
+  const insert = [
+    '| 列 1 | 列 2 | 列 3 |',
+    '| --- | --- | --- |',
+    '| 内容 | 内容 | 内容 |',
+  ].join('\n')
+  const firstCellStart = 2
+  const firstCellEnd = firstCellStart + 3
+  const view = focusEditor()
+  if (!view) return
+  const range = view.state.selection.main
+  replaceSelection(insert, {
+    anchor: range.from + firstCellStart,
+    head: range.from + firstCellEnd,
+  })
+}
+
+function insertDivider() {
+  replaceSelection('\n---\n')
+}
+
+function triggerUndo() {
+  const view = focusEditor()
+  if (!view) return
+  undo(view)
+}
+
+function triggerRedo() {
+  const view = focusEditor()
+  if (!view) return
+  redo(view)
+}
+
+function triggerSave() {
+  emit('request-save')
+}
+
+async function handleMarkdownImagePaste() {
+  if (pastingImage.value) {
+    message.warning('图片处理中，请稍后再试')
+    return
+  }
+  if (props.readonly || !props.pasteImageHandler) {
+    return
+  }
+
+  pastingImage.value = true
+  try {
+    const suggestedName = buildClipboardImageFilename(props.filePath)
+    const sourcePath = await desktopApi.app.saveClipboardImage(suggestedName)
+    if (!sourcePath) {
+      message.warning('剪贴板里没有可插入的图片')
+      return
+    }
+    const sourceName = fileBasename(sourcePath) || suggestedName
+    const result = await props.pasteImageHandler({
+      sourcePath,
+      sourceName,
+      filePath: props.filePath,
+    })
+    if (!result?.markdownTarget) {
+      return
+    }
+    insertMarkdownImage(result.markdownTarget, result.altText || stripFileExtension(sourceName))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '粘贴图片失败')
+  } finally {
+    pastingImage.value = false
+  }
+}
+
+const markdownToolbarActions: MarkdownToolbarAction[] = [
+  { key: 'bold', icon: 'format-bold', title: '粗体', run: () => wrapSelection('**', '**', '粗体') },
+  { key: 'underline', icon: 'format-underline', title: '下划线', run: () => wrapSelection('<u>', '</u>', '下划线') },
+  { key: 'italic', icon: 'format-italic', title: '斜体', run: () => wrapSelection('*', '*', '斜体') },
+  { key: 'strike', icon: 'format-strike', title: '删除线', run: () => wrapSelection('~~', '~~', '删除线') },
+  { key: 'heading', icon: 'format-heading', title: '标题', run: insertHeading },
+  { key: 'sup', icon: 'format-superscript', title: '上标', run: () => wrapSelection('<sup>', '</sup>', '上标') },
+  { key: 'sub', icon: 'format-subscript', title: '下标', run: () => wrapSelection('<sub>', '</sub>', '下标') },
+  { key: 'ul', icon: 'list-unordered', title: '无序列表', run: insertUnorderedList },
+  { key: 'ol', icon: 'list-ordered', title: '有序列表', run: insertOrderedList },
+  { key: 'task', icon: 'list-task', title: '任务列表', run: insertTaskList },
+  { key: 'code', icon: 'code-inline', title: '行内代码', run: insertInlineCode },
+  { key: 'fence', icon: 'code-block', title: '代码块', run: insertCodeFence },
+  { key: 'link', icon: 'link', title: '链接', run: insertLink },
+  { key: 'image', icon: 'image', title: '图片', run: insertImage },
+  { key: 'table', icon: 'table', title: '表格', run: insertTable },
+  { key: 'quote', icon: 'quote', title: '引用', run: insertQuoteBlock },
+  { key: 'divider', icon: 'divider', title: '分隔线', run: insertDivider },
+  { key: 'undo', icon: 'rotate-left', title: '撤销', run: triggerUndo },
+  { key: 'redo', icon: 'rotate-right', title: '重做', run: triggerRedo },
+  { key: 'save', icon: 'save', title: '保存', run: triggerSave },
+]
+
 function syncDocument(value: string, resetSelection = false) {
   const view = viewRef.value
   if (!view) return
@@ -814,6 +1166,7 @@ function createEditor() {
         languageCompartment.of(languageForFile(props.filePath, props.kind)),
         markdownPreviewCompartment.of(createMarkdownLivePreviewExtension(props.kind)),
         markdownInteractionCompartment.of(createMarkdownInteractionExtension(props.kind)),
+        createQuoteSelectionExtension(),
         readOnlyCompartment.of(createReadOnlyExtension(props.readonly)),
         editorTheme,
         markdownLivePreviewTheme,
@@ -885,9 +1238,42 @@ watch(
 
 onMounted(() => {
   createEditor()
+  const handlePointerDown = (event: MouseEvent) => {
+    const target = event.target as Node | null
+    if (target && contextMenuRef.value?.contains(target)) return
+    hideQuoteMenu()
+  }
+  const handleGlobalContextMenu = (event: MouseEvent) => {
+    const target = event.target as Node | null
+    if (target && contextMenuRef.value?.contains(target)) return
+    if (target && containerRef.value?.contains(target)) return
+    hideQuoteMenu()
+  }
+  const handleKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      hideQuoteMenu()
+    }
+  }
+  const handleViewportChange = () => {
+    hideQuoteMenu()
+  }
+  window.addEventListener('mousedown', handlePointerDown, true)
+  window.addEventListener('contextmenu', handleGlobalContextMenu, true)
+  window.addEventListener('keydown', handleKeydown, true)
+  window.addEventListener('scroll', handleViewportChange, true)
+  window.addEventListener('resize', handleViewportChange)
+  detachContextMenuDismiss = () => {
+    window.removeEventListener('mousedown', handlePointerDown, true)
+    window.removeEventListener('contextmenu', handleGlobalContextMenu, true)
+    window.removeEventListener('keydown', handleKeydown, true)
+    window.removeEventListener('scroll', handleViewportChange, true)
+    window.removeEventListener('resize', handleViewportChange)
+  }
 })
 
 onBeforeUnmount(() => {
+  detachContextMenuDismiss?.()
+  detachContextMenuDismiss = null
   destroyEditor()
 })
 </script>
@@ -897,12 +1283,43 @@ onBeforeUnmount(() => {
     class="desktop-code-editor"
     :class="{ 'desktop-code-editor--fill': fillHeight }"
   >
+    <div v-if="isMarkdownToolbarEnabled" class="desktop-markdown-toolbar">
+      <button
+        v-for="action in markdownToolbarActions"
+        :key="action.key"
+        type="button"
+        class="desktop-markdown-toolbar__action"
+        :title="action.title"
+        :aria-label="action.title"
+        @click="action.run"
+      >
+        <DesktopIcon :name="action.icon" :size="14" :stroke-width="1.9" />
+      </button>
+    </div>
     <div ref="containerRef" class="desktop-code-editor__root" />
+    <teleport to="body">
+      <div
+        v-if="quoteMenuVisible"
+        ref="contextMenuRef"
+        class="desktop-code-editor-context-menu"
+        :style="{ left: `${quoteMenuX}px`, top: `${quoteMenuY}px` }"
+      >
+        <button
+          type="button"
+          class="desktop-code-editor-context-menu__item"
+          @click="emitQuoteSelection"
+        >
+          引用选中内容到对话
+        </button>
+      </div>
+    </teleport>
   </div>
 </template>
 
 <style scoped>
 .desktop-code-editor {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 420px;
   min-height: 0;
@@ -960,6 +1377,35 @@ onBeforeUnmount(() => {
     padding 120ms ease;
 }
 
+.desktop-code-editor-context-menu {
+  position: fixed;
+  z-index: 5000;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--desktop-border);
+  border-radius: 12px;
+  background: var(--desktop-panel-strong);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+}
+
+.desktop-code-editor-context-menu__item {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--desktop-text);
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.desktop-code-editor-context-menu__item:hover {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 28%, transparent);
+  color: var(--desktop-brand-strong);
+}
+
 .desktop-code-editor :deep(.cm-focused) {
   outline: none;
 }
@@ -969,5 +1415,46 @@ onBeforeUnmount(() => {
   --md-live-block-gap: 16px;
   --md-live-block-radius: 12px;
   --md-live-inline-radius: 8px;
+}
+
+.desktop-markdown-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--desktop-border);
+}
+
+.desktop-markdown-toolbar__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--desktop-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--desktop-panel) 92%, white 8%);
+  color: var(--desktop-text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease;
+}
+
+.desktop-markdown-toolbar__action:hover {
+  border-color: color-mix(in srgb, var(--desktop-brand) 45%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 28%, var(--desktop-panel-strong));
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-markdown-toolbar__action:active {
+  transform: translateY(1px);
 }
 </style>

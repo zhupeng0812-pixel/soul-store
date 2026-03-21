@@ -10,6 +10,7 @@
 | `desktop-013` Markdown 单滚动条预览与块级同步 | `delivered` | [Plan](../../plans/desktop/desktop-013-markdown-single-scroll-preview-plan-v1.md) / [Summary](../../summary/desktop-013-markdown-single-scroll-preview-summary-20260319.md) |
 | `desktop-014` ONLYOFFICE 在线 Word 与表格编辑 | `in-progress` | [Design](../../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md) |
 | `desktop-015` Markdown 编辑区 Obsidian-like Live Preview | `in-progress` | [Design](../../plans/desktop/desktop-015-markdown-live-preview-design-v1.md) |
+| `desktop-016` 文件选区右键引用到对话 | `in-progress` | [Design](../../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md) / [Plan](../../plans/desktop/desktop-016-file-selection-quote-to-chat-plan-v1.md) |
 
 ## 支撑材料
 

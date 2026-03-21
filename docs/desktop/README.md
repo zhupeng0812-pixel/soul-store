@@ -46,6 +46,7 @@
   - [desktop-013](../plans/desktop/desktop-013-markdown-single-scroll-preview-plan-v1.md)
   - [desktop-014](../plans/desktop/desktop-014-onlyoffice-word-and-spreadsheet-editing-design-v1.md)
   - [desktop-015](../plans/desktop/desktop-015-markdown-live-preview-design-v1.md)
+  - [desktop-016](../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md)
 
 ## Backlog / 待 Formalize
 

@@ -5,15 +5,20 @@ import { useMessage } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
+import {
+  DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
+  dispatchDesktopCommandEvent,
+} from '../commands/command-events'
 import DesktopFileTree from '../components/DesktopFileTree.vue'
 import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
 import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopTitlebarActions } from '../titlebar'
-import type { DesktopFileEntry } from '../types'
+import type { DesktopFileEntry, DesktopWorkspaceFileQuoteRequest } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import { buildRemoteWorkspaceToolActions } from '../workspace/titlebar-actions'
+import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 
 const context = useDesktopWorkspaceContext()
 const route = useRoute()
@@ -112,6 +117,28 @@ function openRelativePathFromPreview(relativePath: string) {
   context.updateSelectedEntry(nextEntry)
 }
 
+async function dispatchQuoteToWorkbench(request: DesktopWorkspaceFileQuoteRequest) {
+  if (!workspace.value) return
+  await router.push({
+    path: `/desktop/workspaces/${workspace.value.workspaceId}`,
+    query: { mode: 'split' },
+  })
+  window.setTimeout(() => {
+    dispatchDesktopCommandEvent(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, request)
+  }, 0)
+}
+
+function handleFileReferenceQuote(entry: DesktopFileEntry) {
+  if (!workspace.value || entry.isDir) return
+  void dispatchQuoteToWorkbench(
+    createWorkspaceFileReferenceRequest(
+      workspace.value.workspaceId,
+      entry.relativePath,
+      entry.previewKind || inferPreviewKind(entry.name),
+    ),
+  )
+}
+
 function handlePreviewSaved() {
   fileTreeRef.value?.refresh().catch(() => {})
   if (context.selectedEntry.value) {
@@ -120,6 +147,10 @@ function handlePreviewSaved() {
       updatedAt: new Date().toISOString(),
     }
   }
+}
+
+function handlePreviewFilesChanged() {
+  fileTreeRef.value?.refresh().catch(() => {})
 }
 
 async function refreshWorkspaceFilesArea() {
@@ -308,9 +339,11 @@ onBeforeUnmount(() => {
         :selected-path="context.selectedPath.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
         @selected="handleSelected"
+        @quote-file="handleFileReferenceQuote"
       />
       <DesktopRemotePreviewPane
         ref="previewPaneRef"
+        :workspace-id="workspace.workspaceId"
         :instance-id="workspace.remoteInstanceId || ''"
         :entry="context.selectedEntry.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
@@ -327,6 +360,8 @@ onBeforeUnmount(() => {
         :on-create-directory="createRemoteDirectory"
         :on-upload-files="uploadRemoteFiles"
         @open-file="openRelativePathFromPreview"
+        @quote-selection="dispatchQuoteToWorkbench"
+        @files-changed="handlePreviewFilesChanged"
         @saved="handlePreviewSaved"
       />
     </div>
@@ -341,14 +376,18 @@ onBeforeUnmount(() => {
         :selected-path="context.selectedPath.value"
         :expanded-paths="context.activeExpandedPaths.value"
         @selected="handleSelected"
+        @quote-file="handleFileReferenceQuote"
         @expanded-change="context.updateExpandedKeys"
       />
       <DesktopPreviewPane
         ref="previewPaneRef"
         :adapter="adapter"
+        :workspace-id="workspace.workspaceId"
         :entry="context.selectedEntry.value"
         :workspace-state="context.workspaceState.value"
         :confirm-before-discarding="context.settings.value?.workspace.confirmBeforeDiscardingChanges"
+        @quote-selection="dispatchQuoteToWorkbench"
+        @files-changed="handlePreviewFilesChanged"
         @saved="handlePreviewSaved"
         @state-change="context.updatePreviewState"
         @active-path-change="context.updateSelectedFile"

@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('desktop', {
     },
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
-    saveClipboardImage: () => ipcRenderer.invoke('desktop:app:save-clipboard-image'),
+    saveClipboardImage: (filename = null) => ipcRenderer.invoke('desktop:app:save-clipboard-image', filename),
     writeTextFile: (targetDir, filename, content) =>
       ipcRenderer.invoke('desktop:app:write-text-file', targetDir, filename, content),
     openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld('desktop', {
     list: (workspaceId, relativePath = '') => ipcRenderer.invoke('desktop:files:list', workspaceId, relativePath),
     read: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:read', workspaceId, relativePath),
     write: (workspaceId, relativePath, content) => ipcRenderer.invoke('desktop:files:write', workspaceId, relativePath, content),
+    importLocal: (workspaceId, localPath, targetRelativePath) =>
+      ipcRenderer.invoke('desktop:files:import-local', workspaceId, localPath, targetRelativePath),
     mkdir: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:mkdir', workspaceId, relativePath),
     rename: (workspaceId, fromRelativePath, toRelativePath) => ipcRenderer.invoke('desktop:files:rename', workspaceId, fromRelativePath, toRelativePath),
     delete: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:delete', workspaceId, relativePath),

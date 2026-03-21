@@ -50,7 +50,7 @@ export const desktopApi = {
       bridge().app.onUpdate(listener),
     selectDirectory: () => bridge().app.selectDirectory(),
     selectFiles: () => bridge().app.selectFiles(),
-    saveClipboardImage: () => bridge().app.saveClipboardImage(),
+    saveClipboardImage: (filename?: string | null) => bridge().app.saveClipboardImage(filename),
     writeTextFile: (targetDir: string, filename: string, content: string) =>
       bridge().app.writeTextFile(targetDir, filename, content),
     openPath: (targetPath: string) => bridge().app.openPath(targetPath),
@@ -151,6 +151,8 @@ export const desktopApi = {
       bridge().files.read(workspaceId, relativePath),
     write: (workspaceId: string, relativePath: string, content: string) =>
       bridge().files.write(workspaceId, relativePath, content),
+    importLocal: (workspaceId: string, localPath: string, targetRelativePath: string) =>
+      bridge().files.importLocal(workspaceId, localPath, targetRelativePath),
     mkdir: (workspaceId: string, relativePath: string) =>
       bridge().files.mkdir(workspaceId, relativePath),
     rename: (workspaceId: string, fromRelativePath: string, toRelativePath: string) =>

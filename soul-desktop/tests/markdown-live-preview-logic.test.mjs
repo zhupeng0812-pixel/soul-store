@@ -16,6 +16,7 @@ import {
   isFenceEnd,
 } from '../src/desktop/editor/markdown-live-preview-helpers.mjs'
 import {
+  buildMarkdownRelativePath,
   resolveMarkdownWorkspacePath,
   stripMarkdownLinkFragment,
 } from '../src/desktop/utils/markdown-link-target.mjs'
@@ -171,6 +172,9 @@ test('markdown workspace link target resolution handles fragments and relative p
   assert.equal(resolveMarkdownWorkspacePath('docs/desktop/README.md', './modules/foundation-and-baseline.md'), 'docs/desktop/modules/foundation-and-baseline.md')
   assert.equal(resolveMarkdownWorkspacePath('docs/desktop/README.md', '../summary/desktop-013.md'), 'docs/summary/desktop-013.md')
   assert.equal(resolveMarkdownWorkspacePath('docs/desktop/README.md', 'https://example.com'), null)
+  assert.equal(buildMarkdownRelativePath('docs/desktop/README.md', 'docs/desktop/image.png'), 'image.png')
+  assert.equal(buildMarkdownRelativePath('docs/desktop/README.md', 'docs/assets/image.png'), '../assets/image.png')
+  assert.equal(buildMarkdownRelativePath('README.md', 'images/pasted.png'), 'images/pasted.png')
 })
 
 test('markdown live preview structure analysis marks paragraph, list, and quote group boundaries', () => {

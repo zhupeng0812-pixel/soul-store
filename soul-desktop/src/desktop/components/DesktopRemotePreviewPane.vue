@@ -8,16 +8,24 @@ import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 import DesktopRemoteOfficeEditor from './DesktopRemoteOfficeEditor.vue'
-import type { DesktopFileContent, DesktopFileEntry } from '../types'
+import type {
+  DesktopFileContent,
+  DesktopFileEntry,
+  DesktopWorkspaceFileQuoteRequest,
+} from '../types'
 import {
   renderMarkdownPreviewWithBlocks,
   type MarkdownPreviewRenderResult,
 } from '../utils/markdown-preview'
-import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
+import { buildMarkdownRelativePath, resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
-
+import {
+  createWorkspaceFileReferenceRequest,
+  inferWorkspaceFileQuoteLanguage,
+} from '../utils/workspace-file-quote'
 const props = defineProps<{
+  workspaceId?: string | null
   instanceId: string
   entry: DesktopFileEntry | null
   bridgeConnected?: boolean
@@ -30,7 +38,7 @@ const props = defineProps<{
     error?: string
   } | null
   onOpenOfficeDocument?: () => void
-  onRefreshFiles?: () => void
+  onRefreshFiles?: () => void | Promise<void>
   onCreateDirectory?: () => void
   onUploadFiles?: () => void
   onDeleteSelected?: () => void
@@ -38,7 +46,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'saved'): void
+  (e: 'files-changed'): void
   (e: 'open-file', relativePath: string): void
+  (e: 'quote-selection', request: DesktopWorkspaceFileQuoteRequest): void
 }>()
 
 const message = useMessage()
@@ -59,7 +69,7 @@ const effectiveKind = computed(() =>
   resolveStructuredTextKind(
     current.value?.kind,
     props.entry?.relativePath || props.entry?.name || '',
-    props.entry?.previewKind || null,
+    props.entry?.previewKind || undefined,
   ),
 )
 const isTextLike = computed(() => {
@@ -101,6 +111,78 @@ function handleEditorOpenLink(target: string) {
   const relativePath = resolveMarkdownWorkspacePath(props.entry?.relativePath || props.entry?.name || '', target)
   if (!relativePath) return
   emit('open-file', relativePath)
+}
+
+function handleEditorQuoteSelection(payload: {
+  text: string
+  lineStart: number | null
+  lineEnd: number | null
+  columnStart: number | null
+  columnEnd: number | null
+}) {
+  if (!props.workspaceId || !props.entry?.relativePath) return
+  emit('quote-selection', {
+    workspaceId: props.workspaceId,
+    filePath: props.entry.relativePath,
+    fileKind: effectiveKind.value || current.value?.kind || props.entry.previewKind || 'text',
+    selectionText: payload.text,
+    lineStart: payload.lineStart,
+    lineEnd: payload.lineEnd,
+    columnStart: payload.columnStart,
+    columnEnd: payload.columnEnd,
+    language: inferWorkspaceFileQuoteLanguage(
+      props.entry.relativePath,
+      effectiveKind.value || current.value?.kind || props.entry.previewKind || 'text',
+    ),
+  })
+}
+
+function quoteCurrentFile() {
+  if (!props.workspaceId || !props.entry?.relativePath) return
+  emit('quote-selection', createWorkspaceFileReferenceRequest(
+    props.workspaceId,
+    props.entry.relativePath,
+    effectiveKind.value || current.value?.kind || props.entry.previewKind || 'text',
+  ))
+}
+
+function joinWorkspacePath(dirPath: string, fileName: string) {
+  const normalizedDir = String(dirPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const normalizedName = String(fileName || '').replace(/\\/g, '/').replace(/^\/+/, '')
+  return normalizedDir ? `${normalizedDir}/${normalizedName}` : normalizedName
+}
+
+function dirnameForFilePath(filePath: string) {
+  const parts = String(filePath || '').replace(/\\/g, '/').split('/').filter(Boolean)
+  if (parts.length > 0) parts.pop()
+  return parts.join('/')
+}
+
+function inferPastedImageAltText(fileName: string) {
+  return String(fileName || '').replace(/\.[^.]+$/, '') || 'image'
+}
+
+async function handleMarkdownPasteImage(payload: {
+  sourcePath: string
+  sourceName: string
+  filePath: string
+}) {
+  if (!props.instanceId || !props.entry?.relativePath) {
+    throw new Error('当前远程工作区未准备好，无法插入图片')
+  }
+
+  const targetDir = dirnameForFilePath(props.entry.relativePath)
+  const uploaded = await desktopApi.cloud.uploadFiles(
+    props.instanceId,
+    [payload.sourcePath],
+    targetDir || undefined,
+  )
+  const uploadedPath = uploaded.uploaded[0] || joinWorkspacePath(targetDir, payload.sourceName)
+  emit('files-changed')
+  return {
+    markdownTarget: buildMarkdownRelativePath(props.entry.relativePath, uploadedPath),
+    altText: inferPastedImageAltText(payload.sourceName),
+  }
 }
 
 async function loadFile() {
@@ -285,6 +367,7 @@ defineExpose({
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
+        <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="quoteCurrentFile">引用到对话</NButton>
         <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
         <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="() => downloadFile()">下载</NButton>
       </div>
@@ -331,9 +414,12 @@ defineExpose({
               :model-value="draft"
               :file-path="entry?.relativePath || ''"
               :kind="effectiveKind"
+              :paste-image-handler="handleMarkdownPasteImage"
               @ready="markdownPreviewSync.handleEditorReady"
+              @request-save="saveFile"
               @scroll="markdownPreviewSync.handleEditorScroll"
               @open-link="handleEditorOpenLink"
+              @quote-selection="handleEditorQuoteSelection"
               @update:model-value="handleDraftUpdate"
             />
           </div>
@@ -344,9 +430,12 @@ defineExpose({
                 :model-value="draft"
                 :file-path="entry?.relativePath || ''"
                 :kind="effectiveKind"
+                :paste-image-handler="handleMarkdownPasteImage"
                 @ready="markdownPreviewSync.handleEditorReady"
+                @request-save="saveFile"
                 @scroll="markdownPreviewSync.handleEditorScroll"
                 @open-link="handleEditorOpenLink"
+                @quote-selection="handleEditorQuoteSelection"
                 @update:model-value="handleDraftUpdate"
               />
             </div>

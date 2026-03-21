@@ -291,6 +291,222 @@ function analyzeMarkdownStructure(view: EditorView) {
   return analyzeMarkdownStructureFromLines(lines) as Map<number, MarkdownLineMeta>
 }
 
+function decorateActiveMarkdownLine(
+  decorations: Range<Decoration>[],
+  metadata: Map<number, MarkdownLineMeta>,
+  lineNumber: number,
+  lineFrom: number,
+  lineText: string,
+) {
+  const lineMeta = metadata.get(lineNumber)
+
+  if (lineMeta?.codeBlock) {
+    if (lineMeta.codeBlock.kind === 'fence-start') {
+      decorations.push(
+        Decoration.line({
+          class: `cm-md-live-code-block-fence cm-md-live-code-block-fence--start${
+            lineMeta.codeBlock.language ? ' cm-md-live-code-block-fence--named' : ''
+          }`,
+          attributes: lineMeta.codeBlock.language
+            ? { 'data-code-language': lineMeta.codeBlock.language }
+            : undefined,
+        }).range(lineFrom),
+      )
+      return
+    }
+
+    if (lineMeta.codeBlock.kind === 'fence-end') {
+      decorations.push(
+        Decoration.line({ class: 'cm-md-live-code-block-fence cm-md-live-code-block-fence--end' }).range(lineFrom),
+      )
+      return
+    }
+
+    const codeBlockClasses = ['cm-md-live-code-block-line']
+    if (lineMeta.codeBlock.firstBody) {
+      codeBlockClasses.push('cm-md-live-code-block-line--first')
+    }
+    if (lineMeta.codeBlock.lastBody) {
+      codeBlockClasses.push('cm-md-live-code-block-line--last')
+    }
+    decorations.push(Decoration.line({ class: codeBlockClasses.join(' ') }).range(lineFrom))
+    return
+  }
+
+  if (lineMeta?.horizontalRule) {
+    decorations.push(Decoration.line({ class: 'cm-md-live-hr-line' }).range(lineFrom))
+    return
+  }
+
+  if (lineMeta?.frontmatter) {
+    decorations.push(
+      Decoration.line({
+        class: lineMeta.frontmatter.kind === 'body'
+          ? 'cm-md-live-frontmatter-body'
+          : 'cm-md-live-frontmatter-fence',
+        attributes: {
+          'data-frontmatter-format': lineMeta.frontmatter.format,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  if (lineMeta?.setextUnderline) {
+    decorations.push(Decoration.line({ class: 'cm-md-live-setext-underline' }).range(lineFrom))
+    return
+  }
+
+  if (lineMeta?.referenceDefinition) {
+    decorations.push(Decoration.line({ class: 'cm-md-live-reference-line' }).range(lineFrom))
+    return
+  }
+
+  if (lineMeta?.table) {
+    const tableLineClasses = ['cm-md-live-table-line']
+    if (lineMeta.table.kind === 'header') {
+      tableLineClasses.push('cm-md-live-table-line--header')
+    } else if (lineMeta.table.kind === 'body') {
+      tableLineClasses.push('cm-md-live-table-line--body')
+      if ((lineMeta.table.bodyIndex || 0) % 2 === 1) {
+        tableLineClasses.push('cm-md-live-table-line--body-alt')
+      }
+      if (lineMeta.table.lastBody) {
+        tableLineClasses.push('cm-md-live-table-line--body-last')
+      }
+    } else {
+      tableLineClasses.push('cm-md-live-table-line--separator')
+    }
+    decorations.push(
+      Decoration.line({
+        class: tableLineClasses.join(' '),
+        attributes: {
+          style: `--md-table-cols:${lineMeta.table.columns};`,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  if (lineMeta?.paragraph) {
+    const paragraphClasses = ['cm-md-live-paragraph-line']
+    if (lineMeta.paragraph.first) paragraphClasses.push('cm-md-live-paragraph-line--first')
+    if (lineMeta.paragraph.last) paragraphClasses.push('cm-md-live-paragraph-line--last')
+    decorations.push(Decoration.line({ class: paragraphClasses.join(' ') }).range(lineFrom))
+  }
+
+  const headingMatch = lineText.match(/^(\s{0,3})(#{1,6})(\s+)/)
+  if (lineMeta?.setextHeading) {
+    const className = headingLineClassByLevel.get(lineMeta.setextHeading.level)
+    if (className) {
+      decorations.push(Decoration.line({ class: className }).range(lineFrom))
+    }
+  }
+  if (headingMatch) {
+    const level = Math.min(headingMatch[2].length, 6)
+    const className = headingLineClassByLevel.get(level)
+    if (className) {
+      decorations.push(Decoration.line({ class: className }).range(lineFrom))
+    }
+  }
+
+  const calloutMatch = parseCalloutLine(lineText)
+  const quoteMatch = lineText.match(/^(\s{0,3}(?:>\s*)+)/)
+  if (calloutMatch) {
+    const calloutClasses = ['cm-md-live-callout-line', 'cm-md-live-callout-line--header']
+    if (lineMeta?.calloutBlock?.first) calloutClasses.push('cm-md-live-callout-line--first')
+    if (lineMeta?.calloutBlock?.last) calloutClasses.push('cm-md-live-callout-line--last')
+    decorations.push(
+      Decoration.line({
+        class: calloutClasses.join(' '),
+        attributes: {
+          'data-callout-type': calloutMatch.type,
+          style: `--md-quote-depth:${calloutMatch.depth};`,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  if (lineMeta?.calloutBlock && !lineMeta.calloutBlock.header) {
+    const calloutBodyClasses = ['cm-md-live-callout-line', 'cm-md-live-callout-line--body']
+    if (lineMeta.calloutBlock.last) calloutBodyClasses.push('cm-md-live-callout-line--last')
+    decorations.push(
+      Decoration.line({
+        class: calloutBodyClasses.join(' '),
+        attributes: {
+          'data-callout-type': lineMeta.calloutBlock.type,
+          style: `--md-quote-depth:${lineMeta.calloutBlock.depth};`,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  if (quoteMatch) {
+    const quoteClasses = ['cm-md-live-quote-line']
+    if (lineMeta?.quoteBlock?.first) quoteClasses.push('cm-md-live-quote-line--first')
+    if (lineMeta?.quoteBlock?.last) quoteClasses.push('cm-md-live-quote-line--last')
+    decorations.push(
+      Decoration.line({
+        class: quoteClasses.join(' '),
+        attributes: {
+          style: `--md-quote-depth:${countQuoteDepth(quoteMatch[0])};`,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  const taskListMatch = lineText.match(/^(\s*)([-*+]\s+\[([ xX])\]\s+)/)
+  if (taskListMatch) {
+    const taskClasses = ['cm-md-live-task-line']
+    if (taskListMatch[3]?.toLowerCase() === 'x') taskClasses.push('cm-md-live-task-line--checked')
+    if (lineMeta?.listBlock?.first) taskClasses.push('cm-md-live-task-line--first')
+    if (lineMeta?.listBlock?.last) taskClasses.push('cm-md-live-task-line--last')
+    decorations.push(
+      Decoration.line({
+        class: taskClasses.join(' '),
+        attributes: {
+          style: `--md-list-depth:${leadingIndentDepth(lineText)};`,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  const orderedListMatch = lineText.match(/^(\s*)(\d+[.)]\s+)/)
+  if (orderedListMatch) {
+    const orderedClasses = ['cm-md-live-list-line']
+    if (lineMeta?.listBlock?.first) orderedClasses.push('cm-md-live-list-line--first')
+    if (lineMeta?.listBlock?.last) orderedClasses.push('cm-md-live-list-line--last')
+    decorations.push(
+      Decoration.line({
+        class: orderedClasses.join(' '),
+        attributes: {
+          style: `--md-list-depth:${leadingIndentDepth(lineText)};`,
+        },
+      }).range(lineFrom),
+    )
+    return
+  }
+
+  const listMatch = lineText.match(/^(\s*)([-*+]\s+)/)
+  if (listMatch) {
+    const listClasses = ['cm-md-live-list-line']
+    if (lineMeta?.listBlock?.first) listClasses.push('cm-md-live-list-line--first')
+    if (lineMeta?.listBlock?.last) listClasses.push('cm-md-live-list-line--last')
+    decorations.push(
+      Decoration.line({
+        class: listClasses.join(' '),
+        attributes: {
+          style: `--md-list-depth:${leadingIndentDepth(lineText)};`,
+        },
+      }).range(lineFrom),
+    )
+  }
+}
+
 function decorateMarkdownLine(
   decorations: Range<Decoration>[],
   metadata: Map<number, MarkdownLineMeta>,
@@ -772,7 +988,15 @@ function buildDecorations(view: EditorView): DecorationSet {
   for (const { from, to } of view.visibleRanges) {
     let line = view.state.doc.lineAt(from)
     while (line.from <= to) {
-      if (!overlapsActiveLine(line.from, line.to, activeLine.from, activeLine.to)) {
+      if (overlapsActiveLine(line.from, line.to, activeLine.from, activeLine.to)) {
+        decorateActiveMarkdownLine(
+          decorations,
+          metadata,
+          line.number,
+          line.from,
+          line.text,
+        )
+      } else {
         decorateMarkdownLine(
           decorations,
           metadata,

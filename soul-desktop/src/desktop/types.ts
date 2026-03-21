@@ -394,6 +394,18 @@ export interface DesktopRemoteWorkspaceSummary {
   updatedAt: string
 }
 
+export interface DesktopWorkspaceFileQuoteRequest {
+  workspaceId: string
+  filePath: string
+  fileKind: string
+  selectionText: string
+  lineStart: number | null
+  lineEnd: number | null
+  columnStart: number | null
+  columnEnd: number | null
+  language: string | null
+}
+
 export interface DesktopRemoteWorkspacePage {
   items: DesktopRemoteWorkspaceSummary[]
   total: number
@@ -835,7 +847,7 @@ export interface DesktopBridge {
     onUpdate(listener: (payload: DesktopUpdateCheck) => void): () => void
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
-    saveClipboardImage(): Promise<string | null>
+    saveClipboardImage(filename?: string | null): Promise<string | null>
     writeTextFile(
       targetDir: string,
       filename: string,
@@ -899,6 +911,11 @@ export interface DesktopBridge {
     list(workspaceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     read(workspaceId: string, relativePath: string): Promise<DesktopFileContent>
     write(workspaceId: string, relativePath: string, content: string): Promise<{ ok: true }>
+    importLocal(
+      workspaceId: string,
+      localPath: string,
+      targetRelativePath: string,
+    ): Promise<{ ok: true; relativePath: string }>
     mkdir(workspaceId: string, relativePath: string): Promise<{ ok: true }>
     rename(workspaceId: string, fromRelativePath: string, toRelativePath: string): Promise<{ ok: true }>
     delete(workspaceId: string, relativePath: string): Promise<{ ok: true }>

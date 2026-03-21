@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NTooltip, useMessage } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
+  DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
   DESKTOP_WORKSPACE_SESSION_REQUEST,
+  type DesktopWorkspaceChatQuoteRequestDetail,
   type DesktopWorkspaceSessionRequestDetail,
 } from '../commands/command-events'
 import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
@@ -15,7 +17,7 @@ import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
 import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
-import type { DesktopFileEntry } from '../types'
+import type { DesktopFileEntry, DesktopWorkspaceFileQuoteRequest } from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
@@ -23,6 +25,7 @@ import {
   buildRemoteWorkspaceToolActions,
   buildWorkspaceModeActions,
 } from '../workspace/titlebar-actions'
+import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 
 type WorkbenchMode = 'chat' | 'split' | 'file'
 const SPLIT_DIVIDER_WIDTH = 8
@@ -50,6 +53,7 @@ const assistantPanelRef = ref<{
   startNewSession: () => Promise<void> | void
   refresh: () => Promise<void>
   openSession: (sessionId: string | null) => Promise<void> | void
+  insertWorkspaceQuote: (request: DesktopWorkspaceFileQuoteRequest) => Promise<void> | void
 } | null>(null)
 const fileTreeRef = ref<{
   refresh: () => Promise<void>
@@ -297,6 +301,10 @@ function handlePreviewSaved() {
   }
 }
 
+function handlePreviewFilesChanged() {
+  fileTreeRef.value?.refresh().catch(() => {})
+}
+
 async function refreshWorkspaceFilesArea() {
   await Promise.allSettled([
     fileTreeRef.value?.refresh() ?? Promise.resolve(),
@@ -306,6 +314,19 @@ async function refreshWorkspaceFilesArea() {
 
 async function saveWorkspaceFileArea() {
   await previewPaneRef.value?.save?.()
+}
+
+async function handleWorkspaceFileQuote(request: DesktopWorkspaceFileQuoteRequest) {
+  if (!request.selectionText.trim()) return
+  if (activeMode.value === 'file') {
+    await navigateToMode('split')
+    await nextTick()
+  }
+  if (!assistantPanelRef.value?.insertWorkspaceQuote) {
+    message.error('当前工作区对话尚未准备好，无法插入文件引用')
+    return
+  }
+  await assistantPanelRef.value.insertWorkspaceQuote(request)
 }
 
 function refreshRemoteFiles() {
@@ -370,6 +391,23 @@ function handleWorkspaceSessionRequest(event: Event) {
   const detail = (event as CustomEvent<DesktopWorkspaceSessionRequestDetail>).detail
   if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
   void assistantPanelRef.value?.openSession(detail.sessionId || detail.sessionKey || null)
+}
+
+function handleWorkspaceChatQuoteRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopWorkspaceChatQuoteRequestDetail>).detail
+  if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
+  void handleWorkspaceFileQuote(detail)
+}
+
+function handleFileReferenceQuote(entry: DesktopFileEntry) {
+  if (!workspace.value || entry.isDir) return
+  void handleWorkspaceFileQuote(
+    createWorkspaceFileReferenceRequest(
+      workspace.value.workspaceId,
+      entry.relativePath,
+      entry.previewKind || inferPreviewKind(entry.name),
+    ),
+  )
 }
 
 function updateSplitRatioFromClientX(clientX: number) {
@@ -619,6 +657,7 @@ onMounted(() => {
   ])
 
   window.addEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
+  window.addEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
 })
 
 onBeforeUnmount(() => {
@@ -631,6 +670,7 @@ onBeforeUnmount(() => {
   unregisterCommands?.()
   unregisterCommands = null
   window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
+  window.removeEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
 })
 </script>
 
@@ -708,9 +748,11 @@ onBeforeUnmount(() => {
               :selected-path="context.selectedPath.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
               @selected="handleSelected"
+              @quote-file="handleFileReferenceQuote"
             />
             <DesktopRemotePreviewPane
               ref="previewPaneRef"
+              :workspace-id="workspace.workspaceId"
               :instance-id="workspace.remoteInstanceId || ''"
               :entry="context.selectedEntry.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
@@ -721,6 +763,8 @@ onBeforeUnmount(() => {
               :on-upload-files="uploadRemoteFiles"
               :on-delete-selected="deleteSelectedEntry"
               @open-file="openFileFromCollaborate"
+              @quote-selection="handleWorkspaceFileQuote"
+              @files-changed="handlePreviewFilesChanged"
               @saved="handlePreviewSaved"
             />
           </div>
@@ -736,14 +780,18 @@ onBeforeUnmount(() => {
               :selected-path="context.selectedPath.value"
               :expanded-paths="context.activeExpandedPaths.value"
               @selected="handleSelected"
+              @quote-file="handleFileReferenceQuote"
               @expanded-change="context.updateExpandedKeys"
             />
             <DesktopPreviewPane
               ref="previewPaneRef"
               :adapter="adapter"
+              :workspace-id="workspace.workspaceId"
               :entry="context.selectedEntry.value"
               :workspace-state="context.workspaceState.value"
               :confirm-before-discarding="context.settings.value?.workspace.confirmBeforeDiscardingChanges"
+              @files-changed="handlePreviewFilesChanged"
+              @quote-selection="handleWorkspaceFileQuote"
               @saved="handlePreviewSaved"
               @state-change="context.updatePreviewState"
               @active-path-change="context.updateSelectedFile"

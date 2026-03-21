@@ -24,10 +24,15 @@ import type {
   DesktopSessionMode,
   DesktopSensitiveAction,
   DesktopSettings,
+  DesktopWorkspaceFileQuoteRequest,
   DesktopWorkspace,
 } from '../types'
 import { buildModelOptions, getFirstAvailableModelId, resolveModelConfig } from '../utils/model-catalog'
 import { deriveRunState } from '../utils/runtime-state.mjs'
+import {
+  formatWorkspaceFileQuote,
+  formatWorkspaceFileQuotePreview,
+} from '../utils/workspace-file-quote'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 
 const props = defineProps<{
@@ -56,6 +61,13 @@ const selectedMode = ref<DesktopSessionMode>('ask')
 const selectedModelId = ref('')
 const contextRefs = ref<string[]>([])
 const composer = ref('')
+type PendingWorkspaceQuote = {
+  key: string
+  request: DesktopWorkspaceFileQuoteRequest
+  title: string
+  detail: string
+}
+const pendingWorkspaceQuotes = ref<PendingWorkspaceQuote[]>([])
 const loading = ref(false)
 const creatingSession = ref(false)
 const sending = ref(false)
@@ -115,7 +127,7 @@ const canSubmit = computed(
   () =>
     !!props.workspace &&
     !!selectedModelId.value &&
-    !!composer.value.trim() &&
+    (!!composer.value.trim() || pendingWorkspaceQuotes.value.length > 0) &&
     !sending.value &&
     !canCancelRun.value,
 )
@@ -148,6 +160,52 @@ function formatEventLabel(event: DesktopRuntimeEvent) {
   const title = String(event.payload.title || '')
   const detail = String(event.payload.detail || event.payload.summary || '')
   return [title || event.type, detail].filter(Boolean).join(' · ')
+}
+
+function insertWorkspaceQuote(request: DesktopWorkspaceFileQuoteRequest) {
+  const normalizedText = String(request.selectionText || '').trimEnd()
+  const normalizedRequest: DesktopWorkspaceFileQuoteRequest = {
+    ...request,
+    selectionText: normalizedText,
+  }
+  const key = [
+    normalizedRequest.filePath,
+    normalizedRequest.lineStart ?? '',
+    normalizedRequest.columnStart ?? '',
+    normalizedRequest.lineEnd ?? '',
+    normalizedRequest.columnEnd ?? '',
+    normalizedText,
+  ].join('::')
+  if (pendingWorkspaceQuotes.value.some((item) => item.key === key)) {
+    focusComposer()
+    message.info('该文件引用已在输入框中')
+    return
+  }
+  const preview = formatWorkspaceFileQuotePreview(normalizedRequest)
+  pendingWorkspaceQuotes.value = [
+    ...pendingWorkspaceQuotes.value,
+    {
+      key,
+      request: normalizedRequest,
+      title: preview.title,
+      detail: preview.detail,
+    },
+  ]
+  focusComposer()
+  message.success('已添加文件引用')
+}
+
+function removeWorkspaceQuote(targetKey: string) {
+  pendingWorkspaceQuotes.value = pendingWorkspaceQuotes.value.filter((item) => item.key !== targetKey)
+}
+
+function buildComposerPayload() {
+  const base = composer.value.trim()
+  const quoteText = pendingWorkspaceQuotes.value
+    .map((item) => formatWorkspaceFileQuote(item.request))
+    .filter(Boolean)
+    .join('\n\n')
+  return [base, quoteText].filter(Boolean).join('\n\n').trim()
 }
 
 function patchCurrentRun(patch: Partial<DesktopRun>) {
@@ -286,7 +344,8 @@ async function testModel() {
 }
 
 async function submitRun() {
-  if (!props.workspace || !selectedModelId.value || !composer.value.trim()) return
+  const payload = buildComposerPayload()
+  if (!props.workspace || !selectedModelId.value || !payload) return
   sending.value = true
   liveAssistantMessage.value = ''
   liveEvents.value = []
@@ -297,13 +356,14 @@ async function submitRun() {
       workspaceId: props.workspace.workspaceId,
       sessionId: currentSession.value?.sessionId || null,
       mode: selectedMode.value,
-      message: composer.value.trim(),
+      message: payload,
       modelId: selectedModelId.value,
       contextRefs: contextRefs.value,
       workspace: props.workspace,
     })
     currentSessionId.value = session.sessionId
     composer.value = ''
+    pendingWorkspaceQuotes.value = []
     await loadSessions()
     await loadSessionDetail(session.sessionId)
   } catch (error) {
@@ -497,6 +557,7 @@ defineExpose({
   startNewSession: createSession,
   refresh: refreshAll,
   openSession,
+  insertWorkspaceQuote,
 })
 </script>
 
@@ -736,9 +797,37 @@ defineExpose({
         </div>
 
         <div class="desktop-local-chat-composer border-t border-[var(--desktop-border)] px-2.5 py-2">
+          <div v-if="pendingWorkspaceQuotes.length" class="mb-2 flex flex-col gap-1.5">
+            <div
+              v-for="quote in pendingWorkspaceQuotes"
+              :key="quote.key"
+              class="desktop-local-chat-quote-item flex items-start gap-2 rounded-[12px] px-2.5 py-2"
+            >
+              <div class="desktop-local-chat-quote-icon mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full">
+                <DesktopIcon name="quote" :size="12" />
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">
+                  {{ quote.title }}
+                </div>
+                <div v-if="quote.detail" class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]">
+                  {{ quote.detail }}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="desktop-local-chat-quote-remove inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                aria-label="移除引用"
+                @click="removeWorkspaceQuote(quote.key)"
+              >
+                <DesktopIcon name="close" :size="11" />
+              </button>
+            </div>
+          </div>
           <div ref="composerFieldRef">
             <NInput
               v-model:value="composer"
+              class="desktop-local-chat-composer-input"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 1 }"
               :placeholder="composerPlaceholder"
@@ -878,6 +967,41 @@ defineExpose({
 
 .desktop-local-chat-composer {
   background: var(--desktop-panel);
+}
+
+.desktop-local-chat-quote-item {
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, var(--desktop-panel));
+}
+
+.desktop-local-chat-quote-icon {
+  background: color-mix(in srgb, var(--desktop-brand) 12%, white);
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-local-chat-quote-remove {
+  color: var(--desktop-soft);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.desktop-local-chat-quote-remove:hover {
+  background: var(--desktop-highlight);
+  color: var(--desktop-text);
+}
+
+.desktop-local-chat-composer-input:deep(.n-input),
+.desktop-local-chat-composer-input:deep(.n-input-wrapper),
+.desktop-local-chat-composer-input:deep(.n-input__textarea),
+.desktop-local-chat-composer-input:deep(.n-input__textarea-el) {
+  overflow: hidden;
+}
+
+.desktop-local-chat-composer-input:deep(textarea) {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  resize: none;
 }
 
 :deep(.n-tabs-nav) {

@@ -161,6 +161,22 @@ export async function writeWorkspaceFileToDisk(localRootPath, relativePath, cont
   return { ok: true, absolutePath: target }
 }
 
+export async function importLocalFileToWorkspace(localRootPath, localPath, targetRelativePath) {
+  const sourcePath = path.resolve(String(localPath || ''))
+  if (!sourcePath) {
+    throw new Error('导入源文件无效')
+  }
+  const targetRelative = sanitizeRelativePath(targetRelativePath) || path.basename(sourcePath)
+  const target = resolveWorkspacePath(localRootPath, targetRelative)
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  await fs.copyFile(sourcePath, target)
+  return {
+    ok: true,
+    absolutePath: target,
+    relativePath: targetRelative,
+  }
+}
+
 export async function mkdirWorkspacePathOnDisk(localRootPath, relativePath) {
   const target = resolveWorkspacePath(localRootPath, relativePath)
   await fs.mkdir(target, { recursive: true })

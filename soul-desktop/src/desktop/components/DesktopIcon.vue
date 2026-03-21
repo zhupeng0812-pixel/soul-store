@@ -217,6 +217,125 @@ const paths = computed(() => {
       return ['M19.95 11a8 8 0 1 0 -.5 4m.5 5v-5h-5']
     case 'rotate-right':
       return ['M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5']
+    case 'format-bold':
+      return [
+        'M7 5h6a3.5 3.5 0 1 1 0 7H7z',
+        'M7 12h7a3.5 3.5 0 1 1 0 7H7z',
+        'M7 5v14',
+      ]
+    case 'format-underline':
+      return [
+        'M7 4v7a5 5 0 0 0 10 0V4',
+        'M5 20h14',
+      ]
+    case 'format-italic':
+      return [
+        'M11 4h8',
+        'M5 20h8',
+        'M14 4L10 20',
+      ]
+    case 'format-strike':
+      return [
+        'M5 12h14',
+        'M8 6h8',
+        'M8 18h8',
+      ]
+    case 'format-heading':
+      return [
+        'M4 5v14',
+        'M10 5v14',
+        'M4 12h6',
+        'M16 5v14',
+        'M20 5v14',
+        'M16 12h4',
+      ]
+    case 'format-superscript':
+      return [
+        'm4 18 6-6',
+        'm10 18-6-6',
+        'M14 8h5',
+        'M17 5v6',
+      ]
+    case 'format-subscript':
+      return [
+        'm4 12 6 6',
+        'm10 12-6 6',
+        'M14 19h5',
+        'M17 13v6',
+      ]
+    case 'list-unordered':
+      return [
+        'M4 5h2v2H4z',
+        'M4 11h2v2H4z',
+        'M4 17h2v2H4z',
+        'M9 6h11',
+        'M9 12h11',
+        'M9 18h11',
+      ]
+    case 'list-ordered':
+      return [
+        'M4 6h2',
+        'M4 12h2',
+        'M4 18h2',
+        'M3.5 9h3',
+        'M3.5 15h3',
+        'M9 6h11',
+        'M9 12h11',
+        'M9 18h11',
+      ]
+    case 'list-task':
+      return [
+        'm4 6 1.5 1.5L8 5',
+        'm4 12 1.5 1.5L8 11',
+        'm4 18 1.5 1.5L8 17',
+        'M10 6h10',
+        'M10 12h10',
+        'M10 18h10',
+      ]
+    case 'code-inline':
+      return [
+        'm8 8-4 4 4 4',
+        'm16 8 4 4-4 4',
+        'M13 6l-2 12',
+      ]
+    case 'code-block':
+      return [
+        'M4 7h16v10H4z',
+        'm8 10-2 2 2 2',
+        'M13 14h3',
+      ]
+    case 'link':
+      return [
+        'M10 13a4 4 0 0 1 0-6l2-2a4 4 0 0 1 6 6l-1 1',
+        'M14 11a4 4 0 0 1 0 6l-2 2a4 4 0 0 1-6-6l1-1',
+        'M9 12h6',
+      ]
+    case 'image':
+      return [
+        'M4 6h16v12H4z',
+        'M8 10h1',
+        'M6 16l4-4 3 3 3-4 2 5',
+      ]
+    case 'table':
+      return [
+        'M4 6h16v12H4z',
+        'M4 10h16',
+        'M4 14h16',
+        'M10 6v12',
+        'M16 6v12',
+      ]
+    case 'divider':
+      return [
+        'M4 12h16',
+        'M7 8h10',
+        'M7 16h10',
+      ]
+    case 'save':
+      return [
+        'M5 5h11l3 3v11H5z',
+        'M8 5v5h6',
+        'M8 19v-6h8',
+      ]
     case 'maximize':
       return ['M5 5h14v14H5z']
     case 'close':

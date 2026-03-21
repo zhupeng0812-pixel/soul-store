@@ -304,19 +304,19 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="desktop-panel-strong  shrink-0 overflow-hidden">
-      <div class="grid gap-3 px-4 py-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.9fr)] xl:items-start" style="display:flex;width: 100%;justify-content: space-between;" >
+    <section class="desktop-panel-strong shrink-0 overflow-hidden">
+      <div class="home-hero-layout px-4 py-4">
         <div class="min-w-0 flex-1">
           <div class="inline-flex rounded-full bg-[var(--desktop-brand-soft)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-brand-strong)]">
             Soul Desktop
           </div>
-          <h1 class="mt-3 max-w-[18ch] text-[24px] font-semibold tracking-[-0.04em] text-slate-900">
+          <h1 class="home-hero-title mt-3 max-w-[18ch] text-[24px] font-semibold tracking-[-0.04em] text-slate-900">
             让远程工作区成为桌面端的唯一主入口
           </h1>
-          <p class="mt-2 max-w-2xl text-[12px] leading-6 text-[var(--desktop-muted)]">
+          <p class="home-hero-copy mt-2 max-w-2xl text-[12px] leading-6 text-[var(--desktop-muted)]">
             首页只保留恢复、跳转和最近工作区摘要，不再占用大面积介绍区。常用入口、最近状态和主工作区统一收进这一屏。
           </p>
-          <div class="mt-3 flex flex-wrap gap-2">
+          <div class="home-hero-actions mt-3 flex flex-wrap gap-2">
             <NButton size="small" type="primary" strong class="desktop-elevated-button" @click="router.push('/desktop/workspaces')">
               打开远程工作区
             </NButton>
@@ -353,9 +353,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div
-          class="grid w-full auto-rows-fr gap-2 xl:max-w-[360px]"
-        >
+        <div class="home-side-stack grid w-full auto-rows-fr gap-2">
           <div class="desktop-panel-muted flex h-full flex-col px-3 py-3">
             <div class="desktop-kicker">快速入口</div>
             <div class="mt-2 space-y-1.5 text-sm text-[var(--desktop-muted)]">
@@ -457,6 +455,19 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.home-hero-layout {
+  display: grid;
+  width: 100%;
+  gap: 12px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.45fr) minmax(240px, 360px);
+}
+
+.home-side-stack {
+  max-width: 360px;
+  justify-self: end;
+}
+
 .home-summary-grid {
   display: grid;
   gap: 8px;
@@ -532,6 +543,38 @@ onMounted(() => {
 @media (max-width: 720px) {
   .home-summary-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .home-hero-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .home-side-stack {
+    max-width: none;
+    justify-self: stretch;
+  }
+
+  .home-hero-title {
+    max-width: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .home-hero-title {
+    font-size: 20px;
+    line-height: 1.3;
+  }
+
+  .home-hero-copy {
+    max-width: none;
+    line-height: 1.55;
+  }
+
+  .home-hero-actions {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 </style>

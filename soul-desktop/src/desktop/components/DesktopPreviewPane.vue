@@ -4,14 +4,24 @@ import { NButton, NEmpty, NModal, NSpin, NTabPane, NTabs, NTag, useMessage } fro
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
 import { desktopApi } from '../api/desktop'
 import type { DesktopFileAdapter } from '../files/adapters'
-import type { DesktopEditorTab, DesktopFileContent, DesktopFileEntry, DesktopWorkspaceViewState } from '../types'
+import type {
+  DesktopEditorTab,
+  DesktopFileContent,
+  DesktopFileEntry,
+  DesktopWorkspaceFileQuoteRequest,
+  DesktopWorkspaceViewState,
+} from '../types'
 import {
   renderMarkdownPreviewWithBlocks,
   type MarkdownPreviewRenderResult,
 } from '../utils/markdown-preview'
-import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
+import { buildMarkdownRelativePath, resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import { useMarkdownPreviewSync } from '../utils/markdown-preview-sync'
+import {
+  createWorkspaceFileReferenceRequest,
+  inferWorkspaceFileQuoteLanguage,
+} from '../utils/workspace-file-quote'
 import {
   closeEditorTab,
   createEditorTabsState,
@@ -30,14 +40,17 @@ import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 const props = defineProps<{
   adapter: DesktopFileAdapter
   entry: DesktopFileEntry | null
+  workspaceId?: string | null
   workspaceState?: DesktopWorkspaceViewState | null
   confirmBeforeDiscarding?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'saved'): void
+  (e: 'files-changed'): void
   (e: 'state-change', patch: Partial<DesktopWorkspaceViewState>): void
   (e: 'active-path-change', filePath: string | null): void
+  (e: 'quote-selection', request: DesktopWorkspaceFileQuoteRequest): void
 }>()
 
 const message = useMessage()
@@ -65,7 +78,7 @@ const effectiveKind = computed(() =>
   resolveStructuredTextKind(
     current.value?.kind || activeTab.value?.kind,
     activeTab.value?.filePath || '',
-    props.entry?.previewKind || null,
+    props.entry?.previewKind || undefined,
   ),
 )
 
@@ -229,6 +242,80 @@ function handleEditorOpenLink(target: string) {
   void activateTab(filePath)
 }
 
+function handleEditorQuoteSelection(payload: {
+  text: string
+  lineStart: number | null
+  lineEnd: number | null
+  columnStart: number | null
+  columnEnd: number | null
+}) {
+  if (!props.workspaceId || !activeTab.value) return
+  emit('quote-selection', {
+    workspaceId: props.workspaceId,
+    filePath: activeTab.value.filePath,
+    fileKind: effectiveKind.value || activeTab.value.kind,
+    selectionText: payload.text,
+    lineStart: payload.lineStart,
+    lineEnd: payload.lineEnd,
+    columnStart: payload.columnStart,
+    columnEnd: payload.columnEnd,
+    language: inferWorkspaceFileQuoteLanguage(
+      activeTab.value.filePath,
+      effectiveKind.value || activeTab.value.kind,
+    ),
+  })
+}
+
+function quoteCurrentFile() {
+  if (!props.workspaceId || !activeTab.value) return
+  emit('quote-selection', createWorkspaceFileReferenceRequest(
+    props.workspaceId,
+    activeTab.value.filePath,
+    effectiveKind.value || activeTab.value.kind,
+  ))
+}
+
+function joinWorkspacePath(dirPath: string, fileName: string) {
+  const normalizedDir = String(dirPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const normalizedName = String(fileName || '').replace(/\\/g, '/').replace(/^\/+/, '')
+  return normalizedDir ? `${normalizedDir}/${normalizedName}` : normalizedName
+}
+
+function dirnameForFilePath(filePath: string) {
+  const parts = String(filePath || '').replace(/\\/g, '/').split('/').filter(Boolean)
+  if (parts.length > 0) parts.pop()
+  return parts.join('/')
+}
+
+function inferPastedImageAltText(fileName: string) {
+  return String(fileName || '').replace(/\.[^.]+$/, '') || 'image'
+}
+
+async function handleMarkdownPasteImage(payload: {
+  sourcePath: string
+  sourceName: string
+  filePath: string
+}) {
+  if (!props.workspaceId || !activeTab.value?.filePath) {
+    throw new Error('当前工作区未准备好，无法插入图片')
+  }
+
+  const targetRelativePath = joinWorkspacePath(
+    dirnameForFilePath(activeTab.value.filePath),
+    payload.sourceName,
+  )
+  const imported = await desktopApi.files.importLocal(
+    props.workspaceId,
+    payload.sourcePath,
+    targetRelativePath,
+  )
+  emit('files-changed')
+  return {
+    markdownTarget: buildMarkdownRelativePath(activeTab.value.filePath, imported.relativePath),
+    altText: inferPastedImageAltText(payload.sourceName),
+  }
+}
+
 function requestCloseTab(filePath: string) {
   const target = editorState.tabs.find((tab) => tab.filePath === filePath)
   if (!target) return
@@ -313,6 +400,7 @@ defineExpose({
         <NButton v-if="isPdfPreview" size="small" tertiary @click="pdfViewerVisible = true">全屏阅读</NButton>
         <NButton v-if="isVideoPreview" size="small" tertiary @click="openMediaFullscreen">全屏播放</NButton>
         <NButton v-if="isTextLike" size="small" :loading="saving" @click="saveFile">保存</NButton>
+        <NButton v-if="activeTab" size="small" tertiary @click="quoteCurrentFile">引用到对话</NButton>
         <!-- <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton> -->
         <NButton v-if="current" size="small" tertiary @click="revealExternally">显示位置</NButton>
       </div>
@@ -363,9 +451,12 @@ defineExpose({
               :model-value="activeTab?.draft || ''"
               :file-path="activeTab?.filePath || ''"
               :kind="effectiveKind"
+              :paste-image-handler="handleMarkdownPasteImage"
               @ready="markdownPreviewSync.handleEditorReady"
+              @request-save="saveFile"
               @scroll="markdownPreviewSync.handleEditorScroll"
               @open-link="handleEditorOpenLink"
+              @quote-selection="handleEditorQuoteSelection"
               @update:model-value="handleDraftChange"
             />
           </div>
@@ -376,9 +467,12 @@ defineExpose({
                 :model-value="activeTab?.draft || ''"
                 :file-path="activeTab?.filePath || ''"
                 :kind="effectiveKind"
+                :paste-image-handler="handleMarkdownPasteImage"
                 @ready="markdownPreviewSync.handleEditorReady"
+                @request-save="saveFile"
                 @scroll="markdownPreviewSync.handleEditorScroll"
                 @open-link="handleEditorOpenLink"
+                @quote-selection="handleEditorQuoteSelection"
                 @update:model-value="handleDraftChange"
               />
             </div>

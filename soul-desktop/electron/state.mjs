@@ -19,6 +19,7 @@ import {
   mkdirWorkspacePathOnDisk,
   readWorkspaceFileFromDisk,
   renameWorkspacePathOnDisk,
+  importLocalFileToWorkspace,
   writeWorkspaceFileToDisk,
 } from './workspace-files.mjs'
 
@@ -787,6 +788,17 @@ export async function writeWorkspaceFile(workspaceId, relativePath, content) {
   await writeWorkspaceFileToDisk(workspace.localRootPath, relativePath, content)
   await touchWorkspace(workspaceId)
   return { ok: true }
+}
+
+export async function importWorkspaceLocalFile(workspaceId, localPath, targetRelativePath) {
+  const workspace = await getWorkspace(workspaceId)
+  ensureLocalWorkspace(workspace)
+  const result = await importLocalFileToWorkspace(workspace.localRootPath, localPath, targetRelativePath)
+  await touchWorkspace(workspaceId)
+  return {
+    ok: true,
+    relativePath: result.relativePath,
+  }
 }
 
 export async function mkdirWorkspacePath(workspaceId, relativePath) {

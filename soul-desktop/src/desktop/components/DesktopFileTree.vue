@@ -30,6 +30,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'selected', entry: DesktopFileEntry | null): void
   (e: 'expanded-change', keys: string[]): void
+  (e: 'quote-file', entry: DesktopFileEntry): void
 }>()
 
 const message = useMessage()
@@ -147,6 +148,18 @@ async function selectNode(node: FileTreeNode | null) {
     updatedAt: '',
     previewKind: node.previewKind,
   })
+}
+
+function buildEntryFromNode(node: FileTreeNode): DesktopFileEntry {
+  return {
+    key: node.key,
+    name: String(node.label),
+    relativePath: node.relativePath,
+    isDir: node.isDir,
+    size: 0,
+    updatedAt: '',
+    previewKind: node.previewKind,
+  }
 }
 
 async function loadChildren(node: FileTreeNode) {
@@ -550,6 +563,13 @@ async function requestDeleteFromMenu() {
   await handleDelete(node)
 }
 
+function quoteContextFile() {
+  const node = contextMenuNode.value
+  if (!node || node.isDir) return
+  closeContextMenu()
+  emit('quote-file', buildEntryFromNode(node))
+}
+
 async function handleContextMenuAction(action: string) {
   switch (action) {
     case 'new-file':
@@ -563,6 +583,9 @@ async function handleContextMenuAction(action: string) {
       return
     case 'rename':
       if (contextMenuNode.value) startRename(contextMenuNode.value)
+      return
+    case 'quote':
+      quoteContextFile()
       return
     case 'delete':
       await requestDeleteFromMenu()
@@ -720,6 +743,14 @@ defineExpose({
 
       <template v-if="contextMenuNode">
         <div class="file-tree-context-divider" />
+        <button
+          v-if="!contextMenuNode.isDir"
+          type="button"
+          class="file-tree-context-item"
+          @click="handleContextMenuAction('quote')"
+        >
+          引用到对话
+        </button>
         <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('rename')">
           重命名
         </button>

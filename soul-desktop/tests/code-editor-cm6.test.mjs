@@ -51,6 +51,158 @@ test('markdown preview sync uses the shared editor controller instead of CM5 edi
   assert.doesNotMatch(source, /from 'codemirror'/)
 })
 
+test('markdown editor exposes a persistent icon toolbar, save hook, and image paste handler for local and remote previews', async () => {
+  const editorSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopCodeEditor.vue', import.meta.url),
+    'utf8',
+  )
+  const localPreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopPreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const remotePreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(editorSource, /desktop-markdown-toolbar/)
+  assert.match(editorSource, /props\.kind === 'markdown' && !props\.readonly/)
+  assert.match(editorSource, /emit\('request-save'\)/)
+  assert.match(editorSource, /DesktopIcon :name="action\.icon"/)
+  assert.match(editorSource, /aria-label="action\.title"/)
+  assert.match(editorSource, /icon: 'format-bold'/)
+  assert.match(editorSource, /icon: 'save'/)
+  assert.match(editorSource, /wrapSelection\('\*\*', '\*\*', '粗体'\)/)
+  assert.match(editorSource, /replaceSelectedLines/)
+  assert.match(editorSource, /pasteImageHandler/)
+  assert.match(editorSource, /desktopApi\.app\.saveClipboardImage/)
+  assert.match(editorSource, /insertMarkdownImage\(/)
+  assert.match(editorSource, /clipboardIncludesImageData/)
+  assert.match(editorSource, /undo\(view\)/)
+  assert.match(editorSource, /redo\(view\)/)
+  assert.match(localPreviewSource, /@request-save="saveFile"/)
+  assert.match(localPreviewSource, /:paste-image-handler="handleMarkdownPasteImage"/)
+  assert.match(localPreviewSource, /desktopApi\.files\.importLocal/)
+  assert.match(remotePreviewSource, /@request-save="saveFile"/)
+  assert.match(remotePreviewSource, /:paste-image-handler="handleMarkdownPasteImage"/)
+  assert.match(remotePreviewSource, /desktopApi\.cloud\.uploadFiles/)
+})
+
+test('workspace file quote flow is wired from CM6 editor to workbench assistant composer', async () => {
+  const editorSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopCodeEditor.vue', import.meta.url),
+    'utf8',
+  )
+  const localPreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopPreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const remotePreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const workbenchSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+  const remoteAssistantSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+  const localAssistantSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+  const quoteUtilSource = await fs.readFile(
+    new URL('../src/desktop/utils/workspace-file-quote.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(editorSource, /quote-selection/)
+  assert.match(editorSource, /createQuoteSelectionExtension/)
+  assert.match(editorSource, /引用选中内容到对话/)
+  assert.match(editorSource, /emit\('quote-selection', quoteSelection\.value\)/)
+  assert.match(localPreviewSource, /handleEditorQuoteSelection/)
+  assert.match(localPreviewSource, /inferWorkspaceFileQuoteLanguage/)
+  assert.match(localPreviewSource, /@quote-selection="handleEditorQuoteSelection"/)
+  assert.match(remotePreviewSource, /handleEditorQuoteSelection/)
+  assert.match(remotePreviewSource, /inferWorkspaceFileQuoteLanguage/)
+  assert.match(remotePreviewSource, /@quote-selection="handleEditorQuoteSelection"/)
+  assert.match(workbenchSource, /handleWorkspaceFileQuote/)
+  assert.match(workbenchSource, /insertWorkspaceQuote/)
+  assert.match(workbenchSource, /@quote-selection="handleWorkspaceFileQuote"/)
+  assert.match(remoteAssistantSource, /function insertWorkspaceQuote/)
+  assert.match(remoteAssistantSource, /formatWorkspaceFileQuote/)
+  assert.match(remoteAssistantSource, /formatWorkspaceFileQuotePreview/)
+  assert.match(remoteAssistantSource, /pendingWorkspaceQuotes/)
+  assert.match(remoteAssistantSource, /buildComposerPayload/)
+  assert.match(remoteAssistantSource, /已添加文件引用/)
+  assert.match(localAssistantSource, /function insertWorkspaceQuote/)
+  assert.match(localAssistantSource, /formatWorkspaceFileQuote/)
+  assert.match(localAssistantSource, /formatWorkspaceFileQuotePreview/)
+  assert.match(localAssistantSource, /pendingWorkspaceQuotes/)
+  assert.match(localAssistantSource, /buildComposerPayload/)
+  assert.match(quoteUtilSource, /formatWorkspaceFileQuote/)
+  assert.match(quoteUtilSource, /formatWorkspaceFileQuotePreview/)
+  assert.match(quoteUtilSource, /inferWorkspaceFileQuoteLanguage/)
+  assert.match(quoteUtilSource, /describeWorkspaceFileQuoteSubject/)
+  assert.match(quoteUtilSource, /Word 文档/)
+  assert.match(quoteUtilSource, /Excel 表格/)
+  assert.match(quoteUtilSource, /引用\$\{subject\} \\`/)
+})
+
+test('workspace file reference fallback is wired from file tree and preview panes into split chat', async () => {
+  const localPreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopPreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const remotePreviewSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+  const localTreeSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopFileTree.vue', import.meta.url),
+    'utf8',
+  )
+  const remoteTreeSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteFileTree.vue', import.meta.url),
+    'utf8',
+  )
+  const workbenchSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+  const filesViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceFilesView.vue', import.meta.url),
+    'utf8',
+  )
+  const commandEventsSource = await fs.readFile(
+    new URL('../src/desktop/commands/command-events.ts', import.meta.url),
+    'utf8',
+  )
+  const quoteUtilSource = await fs.readFile(
+    new URL('../src/desktop/utils/workspace-file-quote.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(quoteUtilSource, /createWorkspaceFileReferenceRequest/)
+  assert.match(localPreviewSource, /quoteCurrentFile/)
+  assert.match(localPreviewSource, /引用到对话/)
+  assert.match(remotePreviewSource, /quoteCurrentFile/)
+  assert.match(remotePreviewSource, /引用到对话/)
+  assert.match(localTreeSource, /quote-file/)
+  assert.match(localTreeSource, /handleContextMenuAction\('quote'\)/)
+  assert.match(remoteTreeSource, /quote-file/)
+  assert.match(remoteTreeSource, /handleContextMenuAction\('quote'\)/)
+  assert.match(workbenchSource, /DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST/)
+  assert.match(workbenchSource, /handleWorkspaceChatQuoteRequest/)
+  assert.match(workbenchSource, /handleFileReferenceQuote/)
+  assert.match(filesViewSource, /dispatchDesktopCommandEvent\(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST/)
+  assert.match(filesViewSource, /@quote-selection="dispatchQuoteToWorkbench"/)
+  assert.match(commandEventsSource, /DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST/)
+  assert.match(commandEventsSource, /DesktopWorkspaceChatQuoteRequestDetail/)
+})
+
 test('markdown live preview extension is driven by CM6 decorations', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/editor/markdown-live-preview.ts', import.meta.url),
@@ -96,6 +248,8 @@ test('markdown live preview extension is driven by CM6 decorations', async () =>
   assert.match(source, /collectReferenceDefinitions/)
   assert.match(source, /parseCalloutLine/)
   assert.match(source, /resolveMarkdownLinkAtOffset/)
+  assert.match(source, /function decorateActiveMarkdownLine/)
+  assert.match(source, /decorateActiveMarkdownLine\(/)
   assert.match(source, /Decoration\.replace/)
   assert.match(source, /Decoration\.line/)
   assert.match(source, /Decoration\.set\(decorations, true\)/)

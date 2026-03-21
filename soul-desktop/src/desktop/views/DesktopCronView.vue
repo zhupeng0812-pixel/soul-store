@@ -514,12 +514,12 @@ watch(
                 <table class="cron-table min-w-full border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr class="text-left text-[11px] uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                      <th class="px-3 py-2 font-medium">任务</th>
-                      <th class="px-3 py-2 font-medium">Schedule</th>
-                      <th class="px-3 py-2 font-medium">Next Run</th>
-                      <th class="px-3 py-2 font-medium">最近结果</th>
-                      <th class="px-3 py-2 font-medium">来源</th>
-                      <th class="px-3 py-2 font-medium text-right">操作</th>
+                      <th class="px-2.5 py-1.5 font-medium">任务</th>
+                      <th class="px-2.5 py-1.5 font-medium">Schedule</th>
+                      <th class="px-2.5 py-1.5 font-medium">Next Run</th>
+                      <th class="px-2.5 py-1.5 font-medium">最近结果</th>
+                      <th class="px-2.5 py-1.5 font-medium">来源</th>
+                      <th class="px-2.5 py-1.5 font-medium text-right">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -530,27 +530,27 @@ watch(
                       :class="selectedJob?.id === job.id ? 'bg-[var(--desktop-brand-soft)]/60' : ''"
                       @click="selectJob(job.id)"
                     >
-                      <td class="px-3 py-2.5 align-top">
+                      <td class="px-2.5 py-2 align-top">
                         <div class="font-medium text-stone-900">{{ job.name }}</div>
-                        <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ job.description || job.id }}</div>
-                        <div class="mt-1.5 flex flex-wrap gap-1.5">
+                        <div class="mt-0.5 text-xs text-[var(--desktop-muted)]">{{ job.description || job.id }}</div>
+                        <div class="mt-1 flex flex-wrap gap-1">
                           <NTag size="small" :type="jobStateType(job)" :bordered="false">{{ jobStateLabel(job) }}</NTag>
                           <NTag v-if="job.timezone" size="small" :bordered="false">{{ job.timezone }}</NTag>
                         </div>
                       </td>
-                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatSchedule(job) }}</td>
-                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatTime(job.nextRunAt) }}</td>
-                      <td class="px-3 py-2.5 align-top">
+                      <td class="px-2.5 py-2 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatSchedule(job) }}</td>
+                      <td class="px-2.5 py-2 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatTime(job.nextRunAt) }}</td>
+                      <td class="px-2.5 py-2 align-top">
                         <div class="text-[13px] text-stone-900">{{ job.lastRunStatus || '—' }}</div>
-                        <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ formatTime(job.lastRunAt) }}</div>
-                        <div v-if="job.lastRunError" class="mt-1 max-w-[220px] truncate text-xs text-rose-700">{{ job.lastRunError }}</div>
+                        <div class="mt-0.5 text-xs text-[var(--desktop-muted)]">{{ formatTime(job.lastRunAt) }}</div>
+                        <div v-if="job.lastRunError" class="mt-0.5 max-w-[220px] truncate text-xs text-rose-700">{{ job.lastRunError }}</div>
                       </td>
-                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">
+                      <td class="px-2.5 py-2 align-top text-[12px] text-[var(--desktop-muted)]">
                         <div>{{ job.sourceSessionKey || job.sourceSessionId || '—' }}</div>
-                        <div v-if="job.agentId" class="mt-1 text-xs">{{ job.agentId }}</div>
+                        <div v-if="job.agentId" class="mt-0.5 text-xs">{{ job.agentId }}</div>
                       </td>
-                      <td class="px-3 py-2.5 align-top">
-                        <div class="flex justify-end gap-2">
+                      <td class="px-2.5 py-2 align-top">
+                        <div class="flex justify-end gap-1.5">
                           <NButton size="tiny" tertiary @click.stop="runJob(job)" :loading="runningJobId === job.id">立即运行</NButton>
                           <NButton size="tiny" tertiary @click.stop="toggleJob(job)">{{ job.enabled === false ? '启用' : '暂停' }}</NButton>
                           <NButton size="tiny" tertiary @click.stop="deletingJob = job">删除</NButton>
@@ -575,23 +575,23 @@ watch(
                 <table class="cron-table min-w-full border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr class="text-left text-[11px] uppercase tracking-[0.18em] text-[var(--desktop-soft)]">
-                      <th class="px-3 py-2 font-medium">任务</th>
-                      <th class="px-3 py-2 font-medium">触发时间</th>
-                      <th class="px-3 py-2 font-medium">状态</th>
-                      <th class="px-3 py-2 font-medium">耗时</th>
-                      <th class="px-3 py-2 font-medium">错误</th>
+                      <th class="px-2.5 py-1.5 font-medium">任务</th>
+                      <th class="px-2.5 py-1.5 font-medium">触发时间</th>
+                      <th class="px-2.5 py-1.5 font-medium">状态</th>
+                      <th class="px-2.5 py-1.5 font-medium">耗时</th>
+                      <th class="px-2.5 py-1.5 font-medium">错误</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="run in filteredRuns" :key="run.id" class="cron-table-row">
-                      <td class="px-3 py-2.5 align-top">
+                      <td class="px-2.5 py-2 align-top">
                         <div class="font-medium text-stone-900">{{ run.jobName || run.jobId || run.id }}</div>
-                        <div class="mt-1 text-xs text-[var(--desktop-muted)]">{{ run.jobId || '—' }}</div>
+                        <div class="mt-0.5 text-xs text-[var(--desktop-muted)]">{{ run.jobId || '—' }}</div>
                       </td>
-                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatTime(run.triggeredAt || run.startedAt) }}</td>
-                      <td class="px-3 py-2.5 align-top"><NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag></td>
-                      <td class="px-3 py-2.5 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatDuration(run.durationMs) }}</td>
-                      <td class="px-3 py-2.5 align-top text-[12px] text-rose-700">{{ run.errorMessage || '—' }}</td>
+                      <td class="px-2.5 py-2 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatTime(run.triggeredAt || run.startedAt) }}</td>
+                      <td class="px-2.5 py-2 align-top"><NTag size="small" :type="runStateType(run)" :bordered="false">{{ run.status || 'unknown' }}</NTag></td>
+                      <td class="px-2.5 py-2 align-top text-[12px] text-[var(--desktop-muted)]">{{ formatDuration(run.durationMs) }}</td>
+                      <td class="px-2.5 py-2 align-top text-[12px] text-rose-700">{{ run.errorMessage || '—' }}</td>
                     </tr>
                   </tbody>
                 </table>

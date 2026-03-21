@@ -23,6 +23,7 @@ import type {
   DesktopRemoteInstanceModelBinding,
   DesktopMessage,
   DesktopSession,
+  DesktopWorkspaceFileQuoteRequest,
   DesktopWorkspace,
 } from '../types'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
@@ -65,6 +66,10 @@ import {
   toActualRemoteWorkspacePath,
   toDisplayRemoteWorkspacePath,
 } from '../utils/remote-files.mjs'
+import {
+  formatWorkspaceFileQuote,
+  formatWorkspaceFileQuotePreview,
+} from '../utils/workspace-file-quote'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 
 const props = withDefaults(defineProps<{
@@ -136,6 +141,13 @@ interface ComposerAttachment {
   path: string
   size: number
   mimeType?: string | null
+}
+
+interface PendingWorkspaceQuote {
+  key: string
+  request: DesktopWorkspaceFileQuoteRequest
+  title: string
+  detail: string
 }
 
 interface FailedRemoteMessage {
@@ -251,6 +263,7 @@ const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
 const pendingReplySessionKey = ref<string | null>(null)
 const composer = ref('')
+const pendingWorkspaceQuotes = ref<PendingWorkspaceQuote[]>([])
 const renameSessionVisible = ref(false)
 const renameSessionTitle = ref('')
 const deleteSessionVisible = ref(false)
@@ -522,6 +535,9 @@ const composerStatusText = computed(() => {
   const parts = []
   if (pendingAttachments.value.length) {
     parts.push(`已附加 ${pendingAttachments.value.length} 项`)
+  }
+  if (pendingWorkspaceQuotes.value.length) {
+    parts.push(`已引用 ${pendingWorkspaceQuotes.value.length} 项`)
   }
   const mentionedPaths = extractMentionedRemotePaths(composer.value)
   if (mentionedPaths.length) {
@@ -1002,6 +1018,61 @@ function handleQuoteMessage(item: DesktopMessage) {
     scheduleComposerSuggestionRefresh(cursor)
   })
   message.success('已插入引用')
+}
+
+function insertWorkspaceQuote(request: DesktopWorkspaceFileQuoteRequest) {
+  const normalizedText = String(request.selectionText || '').trimEnd()
+  const normalizedRequest: DesktopWorkspaceFileQuoteRequest = {
+    ...request,
+    selectionText: normalizedText,
+  }
+  const key = [
+    normalizedRequest.filePath,
+    normalizedRequest.lineStart ?? '',
+    normalizedRequest.columnStart ?? '',
+    normalizedRequest.lineEnd ?? '',
+    normalizedRequest.columnEnd ?? '',
+    normalizedText,
+  ].join('::')
+  if (pendingWorkspaceQuotes.value.some((item) => item.key === key)) {
+    focusComposer()
+    message.info('该文件引用已在输入框中')
+    return
+  }
+  const preview = formatWorkspaceFileQuotePreview(normalizedRequest)
+  pendingWorkspaceQuotes.value = [
+    ...pendingWorkspaceQuotes.value,
+    {
+      key,
+      request: normalizedRequest,
+      title: preview.title,
+      detail: preview.detail,
+    },
+  ]
+  closeSlashSuggestions()
+  closeHashSuggestions()
+  closeMentionSuggestions()
+  nextTick(() => {
+    const textarea = getComposerTextarea()
+    if (!textarea) return
+    textarea.focus()
+    const cursor = textarea.value.length
+    textarea.setSelectionRange(cursor, cursor)
+    scheduleComposerSuggestionRefresh(cursor)
+  })
+  message.success('已添加文件引用')
+}
+
+function removeWorkspaceQuote(targetKey: string) {
+  pendingWorkspaceQuotes.value = pendingWorkspaceQuotes.value.filter((item) => item.key !== targetKey)
+}
+
+function buildComposerPayload(base: string) {
+  const quoteText = pendingWorkspaceQuotes.value
+    .map((item) => formatWorkspaceFileQuote(item.request))
+    .filter(Boolean)
+    .join('\n\n')
+  return [base, quoteText].filter(Boolean).join('\n\n').trim()
 }
 
 function clearShareSelection() {
@@ -2649,10 +2720,16 @@ async function sendMessage(options?: {
     message.warning('上一条远程消息还在处理中，请等待当前回复返回')
     return false
   }
-  const content = options?.retryContent ?? composer.value.trim()
+  const baseContent = options?.retryContent ?? composer.value.trim()
+  const content = buildComposerPayload(baseContent)
+  const hasPendingQuotes = !options?.retryContent && pendingWorkspaceQuotes.value.length > 0
   const slashMode = content.startsWith('/')
   const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
+  if (slashMode && hasPendingQuotes) {
+    message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
+    return false
+  }
   if (slashMode && pendingRetryAttachments.length) {
     message.warning('Slash 命令不能和附件一起发送，请先移除附件')
     return false
@@ -2705,6 +2782,7 @@ async function sendMessage(options?: {
     } else if (!options?.preserveComposerState) {
       composer.value = ''
       pendingAttachments.value = []
+      pendingWorkspaceQuotes.value = []
     }
     if (slashSelectedModel) {
       currentModelFullName.value = slashSelectedModel
@@ -2826,7 +2904,7 @@ function startNewSession() {
 
 async function submitCurrentMessage() {
   if (sending.value || awaitingRemoteReply.value) return
-  if (!composer.value.trim() && pendingAttachments.value.length === 0) return
+  if (!composer.value.trim() && pendingAttachments.value.length === 0 && pendingWorkspaceQuotes.value.length === 0) return
   await sendMessage()
 }
 
@@ -3417,6 +3495,7 @@ defineExpose({
   startNewSession,
   refresh,
   openSession,
+  insertWorkspaceQuote,
 })
 </script>
 
@@ -3829,6 +3908,33 @@ defineExpose({
           >
             这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
           </NAlert>
+          <div v-if="pendingWorkspaceQuotes.length" class="mb-2 flex flex-col gap-1.5">
+            <div
+              v-for="quote in pendingWorkspaceQuotes"
+              :key="quote.key"
+              class="desktop-remote-chat-quote-item flex items-start gap-2 rounded-[12px] px-2.5 py-2"
+            >
+              <div class="desktop-remote-chat-quote-icon mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full">
+                <DesktopIcon name="quote" :size="12" />
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">
+                  {{ quote.title }}
+                </div>
+                <div v-if="quote.detail" class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]">
+                  {{ quote.detail }}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="desktop-remote-chat-quote-remove inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                aria-label="移除引用"
+                @click="removeWorkspaceQuote(quote.key)"
+              >
+                <DesktopIcon name="close" :size="11" />
+              </button>
+            </div>
+          </div>
           <div v-if="pendingAttachments.length" class="mb-2 flex flex-wrap gap-1">
             <NTag
               v-for="attachment in pendingAttachments"
@@ -4036,6 +4142,7 @@ defineExpose({
 
             <NInput
               v-model:value="composer"
+              class="desktop-remote-chat-composer-input"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 6 }"
               placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
@@ -4148,7 +4255,7 @@ defineExpose({
                 !cloudSession?.loggedIn ||
                 (awaitingRemoteReply
                   ? stoppingRemoteReply
-                  : (!composer.trim() && pendingAttachments.length === 0))
+                  : (!composer.trim() && pendingAttachments.length === 0 && pendingWorkspaceQuotes.length === 0))
               "
               @click="void handleComposerPrimaryAction()"
             >
@@ -4410,6 +4517,41 @@ defineExpose({
 
 .desktop-remote-chat-composer {
   background: var(--desktop-panel);
+}
+
+.desktop-remote-chat-quote-item {
+  border: 1px solid color-mix(in srgb, var(--desktop-brand) 16%, var(--desktop-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, var(--desktop-panel));
+}
+
+.desktop-remote-chat-quote-icon {
+  background: color-mix(in srgb, var(--desktop-brand) 12%, white);
+  color: var(--desktop-brand-strong);
+}
+
+.desktop-remote-chat-quote-remove {
+  color: var(--desktop-soft);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.desktop-remote-chat-quote-remove:hover {
+  background: var(--desktop-highlight);
+  color: var(--desktop-text);
+}
+
+.desktop-remote-chat-composer-input:deep(.n-input),
+.desktop-remote-chat-composer-input:deep(.n-input-wrapper),
+.desktop-remote-chat-composer-input:deep(.n-input__textarea),
+.desktop-remote-chat-composer-input:deep(.n-input__textarea-el) {
+  overflow: hidden;
+}
+
+.desktop-remote-chat-composer-input:deep(textarea) {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  resize: none;
 }
 
 .desktop-remote-chat-model-trigger {

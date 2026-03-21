@@ -42,6 +42,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'selected', entry: DesktopFileEntry | null): void
   (e: 'changed'): void
+  (e: 'quote-file', entry: DesktopFileEntry): void
 }>()
 
 const message = useMessage()
@@ -345,6 +346,18 @@ function resolveNodeProps({ option }: { option: TreeOption }) {
   }
 }
 
+function buildEntryFromNode(node: FileTreeNode): DesktopFileEntry {
+  return {
+    key: node.key,
+    name: String(node.label),
+    relativePath: node.relativePath,
+    isDir: node.isDir,
+    size: node.size,
+    updatedAt: '',
+    previewKind: node.previewKind,
+  }
+}
+
 function closeContextMenu() {
   contextMenuVisible.value = false
   contextMenuNode.value = null
@@ -540,6 +553,13 @@ async function requestDeleteFromMenu() {
   await handleDelete(node)
 }
 
+function quoteContextFile() {
+  const node = contextMenuNode.value
+  if (!node || node.isDir) return
+  closeContextMenu()
+  emit('quote-file', buildEntryFromNode(node))
+}
+
 async function handleContextMenuAction(action: string) {
   switch (action) {
     case 'new-file':
@@ -562,6 +582,9 @@ async function handleContextMenuAction(action: string) {
         closeContextMenu()
         await downloadFile(contextMenuNode.value)
       }
+      return
+    case 'quote':
+      quoteContextFile()
       return
     case 'delete':
       await requestDeleteFromMenu()
@@ -834,6 +857,14 @@ defineExpose({
 
         <template v-if="contextMenuNode">
           <div class="remote-files-context-divider" />
+          <button
+            v-if="!contextMenuNode.isDir"
+            type="button"
+            class="remote-files-context-item"
+            @click="handleContextMenuAction('quote')"
+          >
+            引用到对话
+          </button>
           <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('rename')">
             重命名
           </button>
