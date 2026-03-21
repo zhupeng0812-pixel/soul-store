@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { combinedLightCssVariables } from '@toeverything/theme'
 import BlockSuiteMarkdownEditor from '../BlockSuiteMarkdownEditor.vue'
+import blockSuiteMarkdownEditorSource from '../BlockSuiteMarkdownEditor.vue?raw'
 
 const nativeAppendChild = HTMLElement.prototype.appendChild
 
@@ -333,6 +334,33 @@ describe('BlockSuiteMarkdownEditor', () => {
     wrapper.unmount()
     document.documentElement.style.removeProperty('--affine-background-overlay-panel-color')
     document.documentElement.style.removeProperty('--affine-background-primary-color')
+    appendSpy.mockRestore()
+  })
+
+  it('hides the built-in doc title area', async () => {
+    const appendSpy = vi.spyOn(HTMLElement.prototype, 'appendChild')
+    appendSpy.mockImplementation(function appendChildPatched<T extends Node>(this: HTMLElement, node: T) {
+      if (node instanceof mocked.MockAffineEditorContainer) {
+        node.connectedCallback()
+      }
+      return nativeAppendChild.call(this, node)
+    })
+
+    const wrapper = mount(BlockSuiteMarkdownEditor, {
+      props: {
+        content: 'body',
+        filename: 'USER.md',
+        readonly: false,
+      },
+    })
+
+    await flushPromises()
+
+    expect(blockSuiteMarkdownEditorSource).toContain(".blocksuite-host :deep(doc-title)")
+    expect(blockSuiteMarkdownEditorSource).toContain(".blocksuite-host :deep([data-block-is-title='true'])")
+    expect(blockSuiteMarkdownEditorSource).toContain('display: none;')
+
+    wrapper.unmount()
     appendSpy.mockRestore()
   })
 

@@ -717,6 +717,14 @@ watch(
   width: 100%;
 }
 
+.blocksuite-host :deep(doc-title) {
+  display: none;
+}
+
+.blocksuite-host :deep([data-block-is-title='true']) {
+  display: none;
+}
+
 .blocksuite-host :deep(.affine-default-page-block-container) {
   min-height: 100%;
 }
