@@ -19,6 +19,7 @@
 | `desktop-015` | Markdown 编辑区 Obsidian-like Live Preview | `workbench-and-workspace` | `efficiency` | `in-progress` | [Design](../plans/desktop/desktop-015-markdown-live-preview-design-v1.md) | - |
 | `desktop-016` | 文件选区右键引用到对话 | `workbench-and-workspace` | `efficiency` | `in-progress` | [Design](../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md)<br>[Plan](../plans/desktop/desktop-016-file-selection-quote-to-chat-plan-v1.md) | - |
 | `desktop-017` | 远程工作区 HTML 页面预览服务 | `workbench-and-workspace` | `efficiency` | `design-only` | [Design](../plans/desktop/desktop-017-remote-html-preview-server-design-v1.md) | [T20260321-001](../../.codex/specflow/tasks/T20260321-001-desktop-remote-html-preview/spec.md) |
+| `desktop-018` | BlockSuite / Yjs 文件协同调研 | `workbench-and-workspace` | `efficiency` | `research-only` | [Summary](../summary/desktop-018-blocksuite-collaboration-research-summary-20260322.md) | - |
 
 ## 备注
 
