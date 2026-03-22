@@ -151,10 +151,42 @@ export interface DesktopFileContent {
   content?: string
   dataUrl?: string
   mimeType?: string
+  contentType?: string | null
   absolutePath?: string
+  updatedAt?: string | null
+  versionToken?: string | null
   previewState?: 'ready' | 'too_large'
   previewMessage?: string
 }
+
+export interface DesktopRemoteFileWriteOptions {
+  baseVersionToken?: string | null
+  force?: boolean
+  captureConflict?: boolean
+}
+
+export interface DesktopRemoteFileWriteSuccess {
+  ok: true
+  path?: string
+  size?: number
+  updatedAt?: string | null
+  versionToken?: string | null
+}
+
+export interface DesktopRemoteFileWriteConflict {
+  ok: false
+  conflict: true
+  detail: string
+  errorCode: string
+  currentVersionToken: string | null
+  remoteUpdatedAt: string | null
+  remoteSize: number | null
+  canForce: boolean
+}
+
+export type DesktopRemoteFileWriteResult =
+  | DesktopRemoteFileWriteSuccess
+  | DesktopRemoteFileWriteConflict
 
 export interface DesktopEditorTab {
   filePath: string
@@ -1069,7 +1101,12 @@ export interface DesktopBridge {
     ): Promise<DesktopRemoteRuntimeSkillEntry>
     listFiles(instanceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     readFile(instanceId: string, relativePath: string): Promise<DesktopFileContent>
-    writeFile(instanceId: string, relativePath: string, content: string): Promise<{ ok: true }>
+    writeFile(
+      instanceId: string,
+      relativePath: string,
+      content: string,
+      options?: DesktopRemoteFileWriteOptions,
+    ): Promise<DesktopRemoteFileWriteResult>
     mkdir(instanceId: string, relativePath: string): Promise<{ ok: true }>
     renameFile(instanceId: string, fromRelativePath: string, toRelativePath: string): Promise<{ ok: true }>
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>

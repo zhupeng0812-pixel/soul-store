@@ -784,7 +784,9 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:list-files', (_event, instanceId, relativePath) => listRemoteFiles(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:read-file', (_event, instanceId, relativePath) => readRemoteFile(instanceId, relativePath))
-  ipcMain.handle('desktop:cloud:write-file', (_event, instanceId, relativePath, content) => writeRemoteFile(instanceId, relativePath, content))
+  ipcMain.handle('desktop:cloud:write-file', (_event, instanceId, relativePath, content, options) =>
+    writeRemoteFile(instanceId, relativePath, content, options),
+  )
   ipcMain.handle('desktop:cloud:mkdir', (_event, instanceId, relativePath) => mkdirRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:rename-file', (_event, instanceId, fromRelativePath, toRelativePath) => renameRemoteFile(instanceId, fromRelativePath, toRelativePath))
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))

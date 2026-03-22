@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { NButton, NEmpty, NInput, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
+import { NAlert, NButton, NEmpty, NInput, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
@@ -12,6 +12,7 @@ import DesktopRemoteOfficeEditor from './DesktopRemoteOfficeEditor.vue'
 import type {
   DesktopFileContent,
   DesktopFileEntry,
+  DesktopRemoteFileWriteConflict,
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
 import { shouldBypassSilentRemoteOfficeSaveError } from '../utils/remote-workspace.mjs'
@@ -62,6 +63,10 @@ const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
 const draft = ref('')
 const saving = ref(false)
+const saveConflict = ref<DesktopRemoteFileWriteConflict | null>(null)
+const saveCopyModalVisible = ref(false)
+const saveCopyDraftPath = ref('')
+const saveCopyPending = ref(false)
 const renamingFileName = ref(false)
 const renameFileNameDraft = ref('')
 const renamingFileNamePending = ref(false)
@@ -140,6 +145,11 @@ const isOfficeDocumentSelected = computed(() =>
   ),
 )
 const canRenameCurrentEntry = computed(() => Boolean(props.entry && !props.entry.isDir))
+const saveConflictUpdatedLabel = computed(() => {
+  const value = saveConflict.value?.remoteUpdatedAt
+  if (!value) return '未知'
+  return value.replace('T', ' ').replace('Z', ' UTC')
+})
 
 function handleDraftUpdate(value: string) {
   draft.value = value
@@ -280,16 +290,18 @@ async function loadFile() {
   try {
     current.value = await desktopApi.cloud.readFile(props.instanceId, props.entry.relativePath)
     draft.value = current.value.content || ''
+    saveConflict.value = null
   } catch (error) {
     current.value = null
     draft.value = ''
+    saveConflict.value = null
     message.error(error instanceof Error ? error.message : '读取远程文件失败')
   } finally {
     loading.value = false
   }
 }
 
-async function saveFile(options?: { silent?: boolean }) {
+async function saveFile(options?: { silent?: boolean; force?: boolean }) {
   if (props.entry && isOfficeDocumentSelected.value) {
     try {
       const result = await officeEditorRef.value?.save?.()
@@ -311,12 +323,36 @@ async function saveFile(options?: { silent?: boolean }) {
   if (!props.entry || !isTextLike.value || !isDirty.value) return true
   saving.value = true
   try {
-    await desktopApi.cloud.writeFile(props.instanceId, props.entry.relativePath, draft.value)
+    const result = await desktopApi.cloud.writeFile(
+      props.instanceId,
+      props.entry.relativePath,
+      draft.value,
+      {
+        baseVersionToken:
+          saveConflict.value?.currentVersionToken
+          ?? current.value?.versionToken
+          ?? null,
+        force: Boolean(options?.force),
+        captureConflict: true,
+      },
+    )
+    if (!result.ok) {
+      saveConflict.value = result
+      message.error(
+        options?.silent
+          ? '当前文件在远端已更新，已阻止自动保存'
+          : '远程文件已在其他位置更新，请先处理冲突',
+      )
+      return false
+    }
+    saveConflict.value = null
     current.value = current.value
       ? {
           ...current.value,
           content: draft.value,
-          size: draft.value.length,
+          size: result.size ?? draft.value.length,
+          updatedAt: result.updatedAt ?? current.value.updatedAt ?? null,
+          versionToken: result.versionToken ?? current.value.versionToken ?? null,
         }
       : current.value
     if (!options?.silent) {
@@ -329,6 +365,74 @@ async function saveFile(options?: { silent?: boolean }) {
     return false
   } finally {
     saving.value = false
+  }
+}
+
+function buildConflictCopyPath(relativePath: string) {
+  const index = relativePath.lastIndexOf('/')
+  const dir = index >= 0 ? relativePath.slice(0, index) : ''
+  const fileName = index >= 0 ? relativePath.slice(index + 1) : relativePath
+  const dotIndex = fileName.lastIndexOf('.')
+  const baseName = dotIndex > 0 ? fileName.slice(0, dotIndex) : fileName
+  const ext = dotIndex > 0 ? fileName.slice(dotIndex) : ''
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`
+  const nextName = `${baseName}.conflict-${stamp}${ext}`
+  return dir ? `${dir}/${nextName}` : nextName
+}
+
+async function reloadRemoteVersion() {
+  await loadFile()
+  message.success('已重新加载远端版本')
+}
+
+async function forceSaveConflict() {
+  const saved = await saveFile({ force: true })
+  if (!saved) return
+  message.success('已覆盖保存远端文件')
+}
+
+function openSaveCopyModal() {
+  if (!props.entry?.relativePath) return
+  saveCopyDraftPath.value = buildConflictCopyPath(props.entry.relativePath)
+  saveCopyModalVisible.value = true
+}
+
+function closeSaveCopyModal() {
+  saveCopyModalVisible.value = false
+  saveCopyDraftPath.value = ''
+}
+
+async function saveConflictCopy() {
+  if (!props.entry) return
+  const nextPath = saveCopyDraftPath.value.trim()
+  if (!nextPath) {
+    message.warning('请输入副本文件路径')
+    return
+  }
+  saveCopyPending.value = true
+  try {
+    const result = await desktopApi.cloud.writeFile(
+      props.instanceId,
+      nextPath,
+      draft.value,
+      {
+        baseVersionToken: null,
+        captureConflict: true,
+      },
+    )
+    if (!result.ok) {
+      message.error('副本路径已存在或远端状态已变化，请更换文件名后重试')
+      return
+    }
+    emit('files-changed')
+    closeSaveCopyModal()
+    message.success(`已另存为副本：${nextPath}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '另存副本失败')
+  } finally {
+    saveCopyPending.value = false
   }
 }
 
@@ -433,6 +537,7 @@ onBeforeUnmount(() => {
 defineExpose({
   refresh: loadFile,
   save: saveFile,
+  getConflictState: () => saveConflict.value,
 })
 </script>
 
@@ -652,6 +757,31 @@ defineExpose({
         </NPopconfirm>
       </div>
     </div>
+    <div
+      v-if="saveConflict && isTextLike"
+      class="border-b border-[var(--desktop-border)] px-3 py-2"
+    >
+      <NAlert type="warning" :show-icon="false">
+        <div class="flex flex-col gap-2">
+          <div class="text-[12px] leading-5 text-[var(--desktop-text)]">
+            当前文件在远端已更新，已阻止本地草稿直接覆盖。
+            <span class="text-[var(--desktop-soft)]">远端最近更新时间：{{ saveConflictUpdatedLabel }}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <NPopconfirm @positive-click="() => { void reloadRemoteVersion() }">
+              <template #trigger>
+                <NButton size="tiny" secondary>重新加载远端</NButton>
+              </template>
+              重新加载会替换当前编辑区内容。建议先另存副本，再继续。
+            </NPopconfirm>
+            <NButton size="tiny" type="warning" :loading="saving" @click="() => { void forceSaveConflict() }">
+              覆盖保存
+            </NButton>
+            <NButton size="tiny" secondary @click="openSaveCopyModal">另存副本</NButton>
+          </div>
+        </div>
+      </NAlert>
+    </div>
     <div class="flex-1 min-h-0 overflow-hidden px-2 pb-2 pt-2">
       <NSpin :show="loading" class="h-full min-h-0">
         <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
@@ -747,6 +877,33 @@ defineExpose({
         </div>
       </NSpin>
     </div>
+
+    <NModal
+      :show="saveCopyModalVisible"
+      preset="card"
+      title="另存冲突副本"
+      :style="{ width: '560px', maxWidth: 'calc(100vw - 32px)' }"
+      :mask-closable="!saveCopyPending"
+      @update:show="(value) => { if (!value && !saveCopyPending) closeSaveCopyModal() }"
+    >
+      <div class="flex flex-col gap-3">
+        <div class="text-sm leading-6 text-[var(--desktop-soft)]">
+          将当前本地草稿保存为新的远程文件，避免在处理冲突前丢失修改。
+        </div>
+        <NInput
+          v-model:value="saveCopyDraftPath"
+          :disabled="saveCopyPending"
+          placeholder="输入副本文件路径"
+          @keydown.enter.prevent.stop="void saveConflictCopy()"
+        />
+        <div class="flex justify-end gap-2">
+          <NButton :disabled="saveCopyPending" @click="closeSaveCopyModal">取消</NButton>
+          <NButton type="primary" :loading="saveCopyPending" @click="() => { void saveConflictCopy() }">
+            保存副本
+          </NButton>
+        </div>
+      </div>
+    </NModal>
 
     <NModal
       :show="pdfViewerVisible"

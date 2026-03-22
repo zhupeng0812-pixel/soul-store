@@ -131,7 +131,8 @@ contextBridge.exposeInMainWorld('desktop', {
       ipcRenderer.invoke('desktop:cloud:update-runtime-skill', instanceId, slug, payload),
     listFiles: (instanceId, relativePath = '') => ipcRenderer.invoke('desktop:cloud:list-files', instanceId, relativePath),
     readFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:read-file', instanceId, relativePath),
-    writeFile: (instanceId, relativePath, content) => ipcRenderer.invoke('desktop:cloud:write-file', instanceId, relativePath, content),
+    writeFile: (instanceId, relativePath, content, options) =>
+      ipcRenderer.invoke('desktop:cloud:write-file', instanceId, relativePath, content, options),
     mkdir: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:mkdir', instanceId, relativePath),
     renameFile: (instanceId, fromRelativePath, toRelativePath) => ipcRenderer.invoke('desktop:cloud:rename-file', instanceId, fromRelativePath, toRelativePath),
     deleteFile: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:delete-file', instanceId, relativePath),
