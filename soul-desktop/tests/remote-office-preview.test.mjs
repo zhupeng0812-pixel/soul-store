@@ -68,6 +68,51 @@ test('workspace file views no longer auto-launch desktop ONLYOFFICE on selection
   assert.doesNotMatch(workbenchView, /const session = await desktopApi\.cloud\.openOfficeDocument\(/)
 })
 
+test('remote files view can collapse the Remote Files tree from the editor side', async () => {
+  const routerSource = await fs.readFile(
+    new URL('../src/router/index.ts', import.meta.url),
+    'utf8',
+  )
+  const workbenchView = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+  const previewPane = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(routerSource, /name: 'DesktopWorkspaceFiles'[\s\S]*DesktopWorkspaceWorkbenchView\.vue/)
+  assert.match(workbenchView, /const remoteFileTreeCollapsed = ref\(false\)/)
+  assert.match(workbenchView, /const canToggleRemoteFileTree = computed\(/)
+  assert.match(workbenchView, /const showFileTreePane = computed\(\(\) => activeMode\.value !== 'chat'\)/)
+  assert.match(
+    workbenchView,
+    /const canToggleRemoteFileTree = computed\(\s*\(\) => context\.isRemoteWorkspace\.value && activeMode\.value !== 'chat',\s*\)/,
+  )
+  assert.match(workbenchView, /const remoteFilePaneGridStyle = computed\(\(\) => \(\{/)
+  assert.match(
+    workbenchView,
+    /activeMode\.value === 'split'[\s\S]*'grid-cols-\[184px_minmax\(0,1fr\)\]'[\s\S]*'grid-cols-\[196px_minmax\(0,1fr\)\]'/,
+  )
+  assert.match(workbenchView, /\$\{activeMode\.value === 'split' \? '184px' : '196px'\} minmax\(0,1fr\)/)
+  assert.match(workbenchView, /function toggleRemoteFileTree\(\)/)
+  assert.match(workbenchView, /function runWithVisibleRemoteFileTree\(/)
+  assert.match(workbenchView, /v-if="showFileTreePane && !remoteFileTreeCollapsed"/)
+  assert.match(workbenchView, /:sidebar-collapsed="canToggleRemoteFileTree \? remoteFileTreeCollapsed : false"/)
+  assert.match(workbenchView, /:on-toggle-sidebar="canToggleRemoteFileTree \? toggleRemoteFileTree : undefined"/)
+  assert.match(workbenchView, /if \(mode === 'split' && isRemote\) \{/)
+  assert.match(workbenchView, /remoteFileTreeCollapsed\.value = true/)
+
+  assert.match(previewPane, /sidebarCollapsed\?: boolean/)
+  assert.match(previewPane, /onToggleSidebar\?: \(\) => void/)
+  assert.match(previewPane, /v-if="onToggleSidebar"/)
+  assert.match(previewPane, /desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-\[10px\]/)
+  assert.match(previewPane, /DesktopIcon :name="sidebarCollapsed \? 'sidebar-open' : 'sidebar-close'"/)
+  assert.doesNotMatch(previewPane, /Remote Editor/)
+  assert.doesNotMatch(previewPane, /Remote Preview/)
+})
+
 test('desktop office sync manager supports spreadsheets, csv, and presentations', async () => {
   const source = await fs.readFile(
     new URL('../electron/office-sync-manager.mjs', import.meta.url),

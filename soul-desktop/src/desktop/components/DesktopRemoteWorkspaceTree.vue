@@ -47,10 +47,6 @@ const props = withDefaults(defineProps<{
   collapsed: false,
 })
 
-const emit = defineEmits<{
-  (e: 'toggle-collapse'): void
-}>()
-
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
@@ -928,14 +924,6 @@ onBeforeUnmount(() => {
   >
     <div class="desktop-remote-workspace-tree-header px-2.5 py-2">
       <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="desktop-tree-toolbar-button inline-flex h-9 w-9 items-center justify-center rounded-[10px]"
-          :aria-label="props.collapsed ? '展开工作区侧栏' : '收起工作区侧栏'"
-          @click="emit('toggle-collapse')"
-        >
-          <DesktopIcon :name="props.collapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
-        </button>
         <div
           class="desktop-tree-search-shell min-w-0"
           :class="props.collapsed ? 'desktop-tree-search-shell--compact w-[64px]' : 'flex-1'"
@@ -1116,7 +1104,6 @@ onBeforeUnmount(() => {
         :style="{ left: `${contextMenuX}px`, top: `${contextMenuY}px` }"
         @contextmenu.prevent
       >
-        <div class="workspace-tree-context-kicker">Remote Tasks</div>
         <div v-if="contextMenuLabel" class="workspace-tree-context-label">{{ contextMenuLabel }}</div>
 
         <template v-if="contextMenuTarget?.kind === 'blank'">

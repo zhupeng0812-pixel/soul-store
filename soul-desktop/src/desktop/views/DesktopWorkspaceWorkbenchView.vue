@@ -19,6 +19,7 @@ import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
 import type { DesktopFileEntry, DesktopWorkspaceFileQuoteRequest } from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
+import { useDesktopLayoutChrome } from '../layout/context'
 import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import {
@@ -43,6 +44,7 @@ const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
+const layoutChrome = useDesktopLayoutChrome()
 
 const workspace = computed(() => context.workspace.value)
 const adapter = computed(() =>
@@ -80,7 +82,7 @@ const officeSyncStateByPath = ref<Record<string, {
 const splitRatio = ref(DEFAULT_SPLIT_RATIO)
 const workbenchWidth = ref(0)
 const isDraggingSplit = ref(false)
-const sidebarCollapsedBeforeSplit = ref<boolean | null>(null)
+const remoteFileTreeCollapsed = ref(false)
 
 let unregisterCommands: (() => void) | null = null
 let unsubscribeCloud: (() => void) | null = null
@@ -94,6 +96,7 @@ function resolveWorkbenchMode(): WorkbenchMode {
 const activeMode = computed<WorkbenchMode>(() => resolveWorkbenchMode())
 const showAssistantPane = computed(() => activeMode.value !== 'file')
 const showFilePane = computed(() => activeMode.value !== 'chat')
+const showFileTreePane = computed(() => activeMode.value !== 'chat')
 const isCompactSplit = computed(
   () =>
     activeMode.value === 'split'
@@ -104,7 +107,20 @@ const showSplitDivider = computed(() => activeMode.value === 'split' && !isCompa
 const fileGridColumnsClass = computed(() =>
   activeMode.value === 'split'
     ? 'grid-cols-[184px_minmax(0,1fr)]'
-    : 'grid-cols-[196px_minmax(0,1fr)]',
+    : 'grid-cols-[196px_minmax(0,1fr)]'
+)
+const remoteFilePaneGridStyle = computed(() => ({
+  gridTemplateColumns:
+    showFileTreePane.value && !remoteFileTreeCollapsed.value
+      ? `${activeMode.value === 'split' ? '184px' : '196px'} minmax(0,1fr)`
+      : 'minmax(0,1fr)',
+  gap:
+    showFileTreePane.value && !remoteFileTreeCollapsed.value
+      ? '0.25rem'
+      : '0px',
+}))
+const canToggleRemoteFileTree = computed(
+  () => context.isRemoteWorkspace.value && activeMode.value !== 'chat',
 )
 const selectedOfficeSyncState = computed(() => {
   const relativePath = context.selectedEntry.value?.relativePath || ''
@@ -216,38 +232,6 @@ async function navigateToMode(mode: WorkbenchMode) {
   })
 }
 
-function syncLayoutSidebar(mode: WorkbenchMode) {
-  const executionContext = desktopCommands.getExecutionContext()
-  const collapsed = executionContext.sidebarCollapsed
-
-  if (mode === 'split') {
-    if (sidebarCollapsedBeforeSplit.value === null) {
-      sidebarCollapsedBeforeSplit.value = collapsed
-    }
-    if (!collapsed) {
-      executionContext.toggleSidebar?.()
-    }
-    return
-  }
-
-  if (sidebarCollapsedBeforeSplit.value === null) return
-
-  const expectedCollapsed = sidebarCollapsedBeforeSplit.value
-  if (collapsed !== expectedCollapsed) {
-    executionContext.toggleSidebar?.()
-  }
-  sidebarCollapsedBeforeSplit.value = null
-}
-
-function restoreLayoutSidebar() {
-  if (sidebarCollapsedBeforeSplit.value === null) return
-  const executionContext = desktopCommands.getExecutionContext()
-  if (executionContext.sidebarCollapsed !== sidebarCollapsedBeforeSplit.value) {
-    executionContext.toggleSidebar?.()
-  }
-  sidebarCollapsedBeforeSplit.value = null
-}
-
 function inferPreviewKind(name: string) {
   return guessPreviewKindFromPath(name)
 }
@@ -325,29 +309,53 @@ function refreshRemoteFiles() {
   refreshWorkspaceFilesArea().catch(() => {})
 }
 
+function toggleRemoteFileTree() {
+  if (!canToggleRemoteFileTree.value) return
+  remoteFileTreeCollapsed.value = !remoteFileTreeCollapsed.value
+}
+
+async function runWithVisibleRemoteFileTree(task: () => void | Promise<void>) {
+  if (canToggleRemoteFileTree.value && remoteFileTreeCollapsed.value) {
+    remoteFileTreeCollapsed.value = false
+    await nextTick()
+  }
+  await task()
+}
+
 function focusFileTree() {
-  fileTreeRef.value?.focusTree?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.focusTree?.()
+  })
 }
 
 function createRemoteFile() {
-  fileTreeRef.value?.startCreateFile?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.startCreateFile?.()
+  })
 }
 
 function createRemoteDirectory() {
-  fileTreeRef.value?.startCreateDir?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.startCreateDir?.()
+  })
 }
 
 function renameSelectedEntry() {
-  fileTreeRef.value?.startRenameSelected?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.startRenameSelected?.()
+  })
 }
 
 function deleteSelectedEntry() {
-  fileTreeRef.value?.deleteSelected?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.deleteSelected?.()
+  })
 }
 
 function uploadRemoteFiles() {
-  const uploadTask = fileTreeRef.value?.triggerUpload?.()
-  uploadTask?.catch(() => {})
+  runWithVisibleRemoteFileTree(async () => {
+    await fileTreeRef.value?.triggerUpload?.()
+  }).catch(() => {})
 }
 
 async function reopenSelectedOfficeDocument() {
@@ -450,9 +458,18 @@ useDesktopTitlebarActions(() => {
   ]
 })
 
-watch(activeMode, (mode) => {
-  syncLayoutSidebar(mode)
-}, { immediate: true })
+watch(
+  [activeMode, () => context.isRemoteWorkspace.value],
+  ([mode, isRemote]) => {
+    if (mode === 'split' && isRemote) {
+      remoteFileTreeCollapsed.value = true
+      if (!layoutChrome.sidebarCollapsed.value) {
+        layoutChrome.toggleSidebar()
+      }
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => context.workspaceState.value?.workbenchSplitRatio,
@@ -654,7 +671,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopSplitResize()
-  restoreLayoutSidebar()
   resizeObserver?.disconnect()
   resizeObserver = null
   unsubscribeCloud?.()
@@ -731,10 +747,11 @@ onBeforeUnmount(() => {
         <div :class="filePaneSurfaceClass">
           <div
             v-if="context.isRemoteWorkspace.value"
-            class="grid h-full min-h-0 min-w-0 flex-1 gap-1"
-            :class="fileGridColumnsClass"
+            class="grid h-full min-h-0 min-w-0 flex-1"
+            :style="remoteFilePaneGridStyle"
           >
             <DesktopRemoteFileTree
+              v-if="showFileTreePane && !remoteFileTreeCollapsed"
               ref="fileTreeRef"
               :instance-id="workspace.remoteInstanceId || ''"
               :selected-path="context.selectedPath.value"
@@ -748,7 +765,9 @@ onBeforeUnmount(() => {
               :instance-id="workspace.remoteInstanceId || ''"
               :entry="context.selectedEntry.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+              :sidebar-collapsed="canToggleRemoteFileTree ? remoteFileTreeCollapsed : false"
               :office-sync-state="selectedOfficeSyncState"
+              :on-toggle-sidebar="canToggleRemoteFileTree ? toggleRemoteFileTree : undefined"
               :on-open-office-document="reopenSelectedOfficeDocument"
               :on-refresh-files="refreshRemoteFiles"
               :on-upload-files="uploadRemoteFiles"
@@ -766,6 +785,7 @@ onBeforeUnmount(() => {
             :class="fileGridColumnsClass"
           >
             <DesktopFileTree
+              v-if="showFileTreePane"
               ref="fileTreeRef"
               :adapter="adapter"
               :selected-path="context.selectedPath.value"

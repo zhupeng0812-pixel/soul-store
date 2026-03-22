@@ -1,13 +1,25 @@
-/** @typedef {import('../types').DesktopRemoteInstanceModelBinding} DesktopRemoteInstanceModelBinding */
+/**
+ * @typedef {import('../types').DesktopRemoteInstanceModelBinding | import('../types').DesktopRemoteRuntimeModel} DesktopRemoteModelOption
+ */
+
+const GATEWAY_RUNTIME_PROVIDER_ALIAS = 'platform'
 
 function normalizeModelName(value) {
   return String(value || '').trim()
 }
 
+function resolveRemoteModelGatewayPublishedName(model) {
+  const config = model?.config
+  if (!config || typeof config !== 'object') {
+    return ''
+  }
+  return normalizeModelName(config.gateway_published_name)
+}
+
 /**
- * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
+ * @param {DesktopRemoteModelOption[]} [models=[]]
  * @param {string | null | undefined} currentModelFullName
- * @returns {DesktopRemoteInstanceModelBinding | null}
+ * @returns {DesktopRemoteModelOption | null}
  */
 export function findRemoteModelBinding(models = [], currentModelFullName) {
   const normalizedCurrentModel = normalizeModelName(currentModelFullName)
@@ -21,26 +33,39 @@ export function findRemoteModelBinding(models = [], currentModelFullName) {
 }
 
 /**
- * @param {DesktopRemoteInstanceModelBinding | null | undefined} model
+ * @param {DesktopRemoteModelOption | null | undefined} model
  * @returns {string}
  */
 export function resolveRemoteModelSwitchTarget(model) {
-  return normalizeModelName(model?.fullName)
+  const gatewayPublishedName = resolveRemoteModelGatewayPublishedName(model)
+  if (gatewayPublishedName) {
+    return gatewayPublishedName
+  }
+  const normalizedFullName = normalizeModelName(model?.fullName)
+  const gatewayPrefix = `${GATEWAY_RUNTIME_PROVIDER_ALIAS}/`
+  if (normalizedFullName.toLowerCase().startsWith(gatewayPrefix)) {
+    return normalizedFullName.slice(gatewayPrefix.length)
+  }
+  return normalizedFullName
 }
 
 function resolveRemoteModelRuntimeAlias(model) {
-  const normalizedFullName = normalizeModelName(model?.fullName)
-  const segments = normalizedFullName.split('/').filter(Boolean)
-  if (segments.length <= 1) {
-    return ''
+  const gatewayPublishedName = resolveRemoteModelGatewayPublishedName(model)
+  if (gatewayPublishedName) {
+    return gatewayPublishedName
   }
-  return segments.slice(1).join('/')
+  const normalizedFullName = normalizeModelName(model?.fullName)
+  const gatewayPrefix = `${GATEWAY_RUNTIME_PROVIDER_ALIAS}/`
+  if (normalizedFullName.toLowerCase().startsWith(gatewayPrefix)) {
+    return normalizedFullName.slice(gatewayPrefix.length)
+  }
+  return ''
 }
 
 /**
- * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
+ * @param {DesktopRemoteModelOption[]} [models=[]]
  * @param {string | null | undefined} target
- * @returns {DesktopRemoteInstanceModelBinding | null}
+ * @returns {DesktopRemoteModelOption | null}
  */
 export function findRemoteModelBindingByTarget(models = [], target) {
   const normalizedTarget = normalizeModelName(target).toLowerCase()
@@ -90,7 +115,7 @@ function parseRemoteModelSlashCommand(text) {
 
 /**
  * @param {string | null | undefined} text
- * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
+ * @param {DesktopRemoteModelOption[]} [models=[]]
  * @returns {string | null}
  */
 export function resolveRemoteModelSlashSelection(text, models = []) {
@@ -106,18 +131,21 @@ export function resolveRemoteModelSlashSelection(text, models = []) {
  * @param {string | null | undefined} modelFullName
  * @returns {string}
  */
-export function rewriteRemoteModelSlashCommand(text, modelFullName) {
+export function rewriteRemoteModelSlashCommand(text, modelOrFullName) {
   const parsed = parseRemoteModelSlashCommand(text)
-  const normalizedModelFullName = normalizeModelName(modelFullName)
-  if (!parsed || !normalizedModelFullName) {
+  const switchTarget =
+    typeof modelOrFullName === 'string'
+      ? resolveRemoteModelSwitchTarget({ fullName: modelOrFullName })
+      : resolveRemoteModelSwitchTarget(modelOrFullName)
+  if (!parsed || !switchTarget) {
     return String(text || '')
   }
-  return `/model ${normalizedModelFullName}`
+  return `/model ${switchTarget}`
 }
 
 /**
- * @param {DesktopRemoteInstanceModelBinding[]} [models=[]]
- * @returns {DesktopRemoteInstanceModelBinding | null}
+ * @param {DesktopRemoteModelOption[]} [models=[]]
+ * @returns {DesktopRemoteModelOption | null}
  */
 export function resolveDefaultRemoteModelBinding(models = []) {
   if (!Array.isArray(models) || models.length === 0) {
@@ -128,7 +156,7 @@ export function resolveDefaultRemoteModelBinding(models = []) {
 }
 
 /**
- * @param {DesktopRemoteInstanceModelBinding | null | undefined} model
+ * @param {DesktopRemoteModelOption | null | undefined} model
  * @returns {string}
  */
 export function formatRemoteModelLabel(model) {
@@ -143,7 +171,7 @@ export function formatRemoteModelLabel(model) {
 }
 
 /**
- * @param {DesktopRemoteInstanceModelBinding | null | undefined} model
+ * @param {DesktopRemoteModelOption | null | undefined} model
  * @param {string | null | undefined} currentModelFullName
  * @returns {string | null}
  */
@@ -179,7 +207,7 @@ export function resolveRemoteModelBadgeRank(badge) {
 /**
  * @param {{
  *   currentModelFullName?: string | null,
- *   remoteInstanceModels?: DesktopRemoteInstanceModelBinding[],
+ *   remoteInstanceModels?: DesktopRemoteModelOption[],
  *   loadingModels?: boolean,
  *   remoteModelError?: string,
  *   loggedIn?: boolean,

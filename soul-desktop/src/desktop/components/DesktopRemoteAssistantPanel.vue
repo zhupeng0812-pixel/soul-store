@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NAlert,
@@ -20,7 +20,7 @@ import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
   DesktopFileContent,
-  DesktopRemoteInstanceModelBinding,
+  DesktopRemoteRuntimeModel,
   DesktopMessage,
   DesktopSession,
   DesktopWorkspaceFileQuoteRequest,
@@ -76,6 +76,10 @@ import {
 } from '../utils/workspace-file-quote'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import {
+  DesktopLayoutChromeContextKey,
+  type DesktopLayoutChromeContextValue,
+} from '../layout/context'
 
 const props = withDefaults(defineProps<{
   workspace: DesktopWorkspace
@@ -193,7 +197,7 @@ type RemoteSessionSummary = {
 
 interface RemoteAssistantWorkspaceCache {
   remoteSessions: RemoteSessionSummary[]
-  remoteInstanceModels: DesktopRemoteInstanceModelBinding[]
+  remoteInstanceModels: DesktopRemoteRuntimeModel[]
   localSessions: DesktopSession[]
   sessionModelFullNames: Record<string, string>
   currentSessionKey: string
@@ -212,6 +216,7 @@ function normalizeRemoteModelFullName(value: string | null | undefined) {
   return normalized || null
 }
 
+const layoutChrome = inject<DesktopLayoutChromeContextValue | null>(DesktopLayoutChromeContextKey, null)
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
   (e: 'files-changed'): void
@@ -221,12 +226,13 @@ const emit = defineEmits<{
 const router = useRouter()
 const workspaceContext = useDesktopWorkspaceContext()
 const message = useMessage()
+const sidebarCollapsed = computed(() => layoutChrome?.sidebarCollapsed.value ?? false)
 const marked = new Marked()
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
 const remoteSessions = ref<RemoteSessionSummary[]>([])
-const remoteInstanceModels = ref<DesktopRemoteInstanceModelBinding[]>([])
+const remoteInstanceModels = ref<DesktopRemoteRuntimeModel[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const sessionModelFullNames = ref<Record<string, string>>({})
 const currentSessionKey = ref('')
@@ -448,7 +454,7 @@ const currentModelBinding = computed(() => {
   )
 })
 
-function modelSupportsImageInput(model: DesktopRemoteInstanceModelBinding | null | undefined) {
+function modelSupportsImageInput(model: DesktopRemoteRuntimeModel | null | undefined) {
   const inputModalities = model?.inputModalities
   if (!inputModalities?.length) {
     return true
@@ -483,11 +489,11 @@ const sortedRemoteInstanceModels = computed(() =>
   }),
 )
 
-function getRemoteModelBadgeLabel(model: DesktopRemoteInstanceModelBinding) {
+function getRemoteModelBadgeLabel(model: DesktopRemoteRuntimeModel) {
   return resolveRemoteModelBadge(model, currentModelFullName.value)
 }
 
-function getRemoteModelDisplayName(model: DesktopRemoteInstanceModelBinding | null | undefined) {
+function getRemoteModelDisplayName(model: DesktopRemoteRuntimeModel | null | undefined) {
   const rawLabel = String(model?.displayName || model?.modelName || '').trim()
   if (!rawLabel) {
     return String(model?.modelName || '').trim()
@@ -2123,10 +2129,10 @@ async function loadRemoteInstanceModels() {
   loadingModels.value = true
   remoteModelError.value = ''
   try {
-    const bindings = await desktopApi.cloud.listRemoteInstanceModels(
+    const runtimeCatalog = await desktopApi.cloud.listRemoteRuntimeModels(
       props.workspace.remoteInstanceId,
     )
-    remoteInstanceModels.value = bindings.filter((item) => item.fullName)
+    remoteInstanceModels.value = runtimeCatalog.models.filter((item) => item.fullName)
     const rememberedModel = getRememberedSessionModel(currentSessionKey.value)
     currentModelFullName.value =
       rememberedModel &&
@@ -2722,8 +2728,13 @@ async function sendMessage(options?: {
   const hasPendingQuotes = !options?.retryContent && pendingWorkspaceQuotes.value.length > 0
   const slashMode = content.startsWith('/')
   const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
+  const slashSelectedModelBinding = slashSelectedModel
+    ? remoteInstanceModels.value.find((item) => item.fullName === slashSelectedModel) || {
+        fullName: slashSelectedModel,
+      }
+    : null
   const outboundContent = slashSelectedModel
-    ? rewriteRemoteModelSlashCommand(content, slashSelectedModel)
+    ? rewriteRemoteModelSlashCommand(content, slashSelectedModelBinding)
     : content
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
   if (slashMode && hasPendingQuotes) {
@@ -3149,7 +3160,7 @@ async function exportChatTranscript(format: ChatExportFormat) {
   if (!targetDir) return
 
   const exportedAt = new Date()
-  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Tasks'
+  const workspaceName = props.workspace.shellName || props.workspace.name || '远程工作区'
   const sessionKey = currentSessionKey.value || 'session'
   const filename = buildRemoteChatExportFilename({
     sessionKey,
@@ -3185,7 +3196,7 @@ function handleChatExportSelect(key: string | number) {
 }
 
 function buildSelectedMessagesMarkdown() {
-  const workspaceName = props.workspace.shellName || props.workspace.name || 'Remote Tasks'
+  const workspaceName = props.workspace.shellName || props.workspace.name || '远程工作区'
   const sessionKey = currentSessionKey.value || 'session'
   return exportRemoteChatAsMarkdown(selectedMessages.value, {
     workspaceName,
@@ -3527,7 +3538,15 @@ defineExpose({
     <div class="desktop-remote-chat-toolbar flex items-start border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
-          <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--desktop-soft)]">Remote Tasks</span>
+          <button
+            v-if="layoutChrome"
+            type="button"
+            class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+            :aria-label="sidebarCollapsed ? '展开工作区侧栏' : '收起工作区侧栏'"
+            @click="layoutChrome.toggleSidebar()"
+          >
+            <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
+          </button>
           <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">{{ workspace.shellName || workspace.name }}</span>
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
@@ -4412,6 +4431,18 @@ defineExpose({
 
 .desktop-remote-chat-toolbar {
   background: var(--desktop-panel);
+}
+
+.desktop-remote-chat-toolbar-button {
+  border: 0;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
+  color: var(--desktop-soft);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.desktop-remote-chat-toolbar-button:hover {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  color: var(--desktop-text);
 }
 
 .desktop-remote-chat-sharebar {

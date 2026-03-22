@@ -43,56 +43,94 @@ test('findRemoteModelBinding resolves the explicitly selected model without fall
   assert.equal(findRemoteModelBinding(REMOTE_MODELS, 'openai/missing'), null)
 })
 
-test('resolveRemoteModelSwitchTarget keeps the canonical runtime fullName', () => {
+test('resolveRemoteModelSwitchTarget prefers gateway published names for slash commands', () => {
   assert.equal(
     resolveRemoteModelSwitchTarget(
       {
-        fullName: 'platform/zai/glm-5-turbo',
-        modelName: 'xiaomi/mimo-v2-pro',
+        fullName: 'platform/openrouter/z-ai/glm-5-turbo',
+        modelName: 'glm-5-turbo',
+        config: {
+          gateway_published_name: 'zai/glm-5-turbo',
+        },
       },
     ),
-    'platform/zai/glm-5-turbo',
+    'zai/glm-5-turbo',
+  )
+})
+
+test('resolveRemoteModelSwitchTarget falls back to stripping the gateway runtime prefix', () => {
+  assert.equal(
+    resolveRemoteModelSwitchTarget(
+      {
+        fullName: 'platform/openrouter/z-ai/glm-5-turbo',
+        modelName: 'glm-5-turbo',
+      },
+    ),
+    'openrouter/z-ai/glm-5-turbo',
+  )
+})
+
+test('resolveRemoteModelSwitchTarget keeps direct provider models untouched', () => {
+  assert.equal(
+    resolveRemoteModelSwitchTarget(
+      {
+        fullName: 'openai/gpt-4.1',
+        modelName: 'gpt-4.1',
+      },
+    ),
+    'openai/gpt-4.1',
   )
 })
 
 test('findRemoteModelBindingByTarget matches a gateway alias without the runtime provider prefix', () => {
   const gatewayModels = [
     {
-      fullName: 'platform/zai/glm-5-turbo',
+      fullName: 'platform/openrouter/z-ai/glm-5-turbo',
       modelName: 'glm-5-turbo',
       displayName: 'GLM 5 Turbo',
+      config: {
+        gateway_published_name: 'zai/glm-5-turbo',
+      },
     },
   ]
 
   assert.equal(
     findRemoteModelBindingByTarget(gatewayModels, 'zai/glm-5-turbo')?.fullName,
-    'platform/zai/glm-5-turbo',
+    'platform/openrouter/z-ai/glm-5-turbo',
   )
   assert.equal(
     findRemoteModelBindingByTarget(gatewayModels, 'glm-5-turbo')?.fullName,
-    'platform/zai/glm-5-turbo',
+    'platform/openrouter/z-ai/glm-5-turbo',
   )
 })
 
 test('resolveRemoteModelSlashSelection canonicalizes a /model command target', () => {
   const gatewayModels = [
     {
-      fullName: 'platform/zai/glm-5-turbo',
+      fullName: 'platform/openrouter/z-ai/glm-5-turbo',
       modelName: 'glm-5-turbo',
       displayName: 'GLM 5 Turbo',
+      config: {
+        gateway_published_name: 'zai/glm-5-turbo',
+      },
     },
   ]
 
   assert.equal(
     resolveRemoteModelSlashSelection('/model zai/glm-5-turbo', gatewayModels),
-    'platform/zai/glm-5-turbo',
+    'platform/openrouter/z-ai/glm-5-turbo',
   )
 })
 
-test('rewriteRemoteModelSlashCommand rewrites the outgoing command to the canonical runtime name', () => {
+test('rewriteRemoteModelSlashCommand rewrites the outgoing command to the OpenClaw slash target', () => {
   assert.equal(
-    rewriteRemoteModelSlashCommand('/model zai/glm-5-turbo', 'platform/zai/glm-5-turbo'),
-    '/model platform/zai/glm-5-turbo',
+    rewriteRemoteModelSlashCommand('/model zai/glm-5-turbo', {
+      fullName: 'platform/openrouter/z-ai/glm-5-turbo',
+      config: {
+        gateway_published_name: 'zai/glm-5-turbo',
+      },
+    }),
+    '/model zai/glm-5-turbo',
   )
 })
 

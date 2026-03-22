@@ -53,6 +53,12 @@ const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
 const remoteBridgeOffline = computed(() => remoteWorkspaceSummary.value?.bridgeConnected === false)
 const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
+const showRemoteWorkspaceTree = computed(() => !layoutChrome.sidebarCollapsed.value)
+const remoteWorkspaceLayoutClass = computed(() =>
+  showRemoteWorkspaceTree.value
+    ? 'grid-cols-[auto_minmax(0,1fr)]'
+    : 'grid-cols-[minmax(0,1fr)]',
+)
 
 function ensureCompatibleWorkspaceRoute() {
   if (
@@ -373,13 +379,14 @@ onBeforeUnmount(() => {
     <div v-else class="min-h-0 flex-1 overflow-hidden">
       <div
         v-if="isRemoteWorkspace"
-        class="grid h-full min-h-0 min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-1.5 overflow-hidden"
+        class="grid h-full min-h-0 min-w-0 gap-1.5 overflow-hidden"
+        :class="remoteWorkspaceLayoutClass"
       >
         <DesktopRemoteWorkspaceTree
+          v-if="showRemoteWorkspaceTree"
           :current-workspace-id="workspace.workspaceId"
           :current-session-id="workspaceState?.lastSessionId || null"
           :collapsed="layoutChrome.sidebarCollapsed.value"
-          @toggle-collapse="layoutChrome.toggleSidebar"
         />
         <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
           <router-view />

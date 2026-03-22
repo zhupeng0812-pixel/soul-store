@@ -468,9 +468,31 @@ export interface DesktopRemoteInstanceModelBinding {
   modelName: string
   displayName: string
   fullName: string
+  config: Record<string, unknown>
   inputModalities: string[]
   isDefault: boolean
   sortOrder: number
+}
+
+export interface DesktopRemoteRuntimeModel {
+  id: string
+  fullName: string
+  modelId: string | null
+  providerName: string | null
+  providerDisplayName: string | null
+  modelName: string
+  displayName: string
+  inputModalities: string[]
+  reasoning: boolean
+  isDefault: boolean
+  sortOrder: number
+  config: Record<string, unknown>
+}
+
+export interface DesktopRemoteRuntimeModelsResponse {
+  mode: 'generated' | 'manual'
+  primaryModelFullName: string | null
+  models: DesktopRemoteRuntimeModel[]
 }
 
 export interface DesktopRemoteLogSummary {
@@ -1009,6 +1031,7 @@ export interface DesktopBridge {
       payload: DesktopRemoteChannelSettings,
     ): Promise<DesktopRemoteChannelSettingsResponse>
     getRemoteOpenClawConfig(instanceId: string): Promise<DesktopOpenClawJsonConfigResponse>
+    listRemoteRuntimeModels(instanceId: string): Promise<DesktopRemoteRuntimeModelsResponse>
     updateRemoteOpenClawConfig(
       instanceId: string,
       payload: {

@@ -14,6 +14,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import type { DesktopFileEntry } from '../types'
 import {
   deriveInitialExpandedKeys,
@@ -666,23 +667,16 @@ function renderLabel({ option }: { option: TreeOption }) {
     },
     [
       h(
-        NTooltip,
-        { trigger: 'hover' },
+        DesktopOverflowTooltip,
         {
-          trigger: () =>
-            h(
-              'span',
-              {
-                class: 'block truncate cursor-text',
-                onDblclick: (event: MouseEvent) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  startRename(node)
-                },
-              },
-              String(node.label || ''),
-            ),
-          default: () => String(node.label || ''),
+          tag: 'span',
+          content: String(node.label || ''),
+          class: 'block truncate cursor-text',
+          onDblclick: (event: MouseEvent) => {
+            event.preventDefault()
+            event.stopPropagation()
+            startRename(node)
+          },
         },
       ),
     ],

@@ -23,6 +23,8 @@ from app.schemas.shell import (
     OpenClawInstanceCreate,
     OpenClawInstanceListResponse,
     OpenClawInstanceResponse,
+    OpenClawRuntimeModelResponse,
+    OpenClawRuntimeModelsResponse,
     OpenClawInstanceUpdate,
     PaginatedOpenClawInstanceListResponse,
     PaginatedShellListResponse,
@@ -34,12 +36,14 @@ from app.schemas.shell import (
 )
 from app.services import ecs_service as ecs_svc
 from app.services import deploy_service
+from app.services import model_service as model_svc
 from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_environment_service as env_svc
 from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import shell_service as svc
 from app.services import soul_service as soul_svc
+from app.utils.openclaw_runtime_models import build_openclaw_runtime_model_catalog
 
 router = APIRouter(prefix="/shells", tags=["shells"])
 logger = logging.getLogger(__name__)
@@ -400,6 +404,43 @@ async def get_openclaw_instance(
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
     return instance
+
+
+@router.get("/openclaw/{shell_id}/runtime-models", response_model=OpenClawRuntimeModelsResponse)
+async def get_openclaw_runtime_models(
+    shell_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+
+    bindings = await model_svc.get_instance_models(db, instance.id)
+    bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
+    mode, _, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
+        db,
+        instance,
+        bridge_ws_url,
+    )
+    runtime_catalog = build_openclaw_runtime_model_catalog(
+        effective_config,
+        instance_models=bindings,
+    )
+    return OpenClawRuntimeModelsResponse(
+        mode=mode,
+        primary_model_full_name=runtime_catalog.get("primary_model_full_name"),
+        models=[
+            OpenClawRuntimeModelResponse.model_validate(item)
+            for item in runtime_catalog.get("models", [])
+        ],
+    )
 
 
 @router.put("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)

@@ -2,6 +2,7 @@
 @import "./desktop-markdown.css";
 
 :root {
+  --desktop-font-body: "Sarasa UI SC", "Source Han Sans SC", "Noto Sans CJK SC", "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --desktop-bg: #f3f6f4;
   --desktop-bg-accent: #edf2ef;
   --desktop-bg-orb-1: rgba(24, 160, 88, 0.06);
@@ -226,7 +227,7 @@ body {
   overflow: hidden;
   color: var(--desktop-text);
   background: transparent;
-  font-family: "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--desktop-font-body);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   transition:

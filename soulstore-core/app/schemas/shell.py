@@ -366,3 +366,23 @@ class OpenClawJsonConfigResponse(BaseModel):
     runtime_applied: bool = False
     runtime_apply_action: str | None = None
     runtime_apply_error: str | None = None
+
+
+class OpenClawRuntimeModelResponse(BaseModel):
+    full_name: str
+    model_id: str | None = None
+    provider_name: str | None = None
+    provider_display_name: str | None = None
+    model_name: str
+    display_name: str
+    input_modalities: list[str] = Field(default_factory=lambda: ["text"])
+    reasoning: bool = False
+    is_default: bool = False
+    sort_order: int = 0
+    config: dict = Field(default_factory=dict)
+
+
+class OpenClawRuntimeModelsResponse(BaseModel):
+    mode: Literal["generated", "manual"] = "generated"
+    primary_model_full_name: str | None = None
+    models: list[OpenClawRuntimeModelResponse] = Field(default_factory=list)

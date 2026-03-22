@@ -887,6 +887,7 @@ function mapRemoteInstanceModelBinding(item) {
     modelName: item.model?.model_id || '',
     displayName: item.model?.display_name || item.model?.model_id || 'Unknown model',
     fullName: item.model?.full_name || item.model?.model_id || '',
+    config: item?.config && typeof item.config === 'object' ? item.config : {},
     inputModalities: Array.isArray(item.model?.input_modalities)
       ? item.model.input_modalities
       : ['text'],
@@ -895,17 +896,102 @@ function mapRemoteInstanceModelBinding(item) {
   }
 }
 
+function mapRemoteRuntimeModel(item) {
+  return {
+    id: item?.id || item?.model_id || item?.full_name || '',
+    fullName: item?.full_name || '',
+    modelId: item?.model_id || null,
+    providerName: item?.provider_name || null,
+    providerDisplayName: item?.provider_display_name || null,
+    modelName: item?.model_name || '',
+    displayName: item?.display_name || item?.model_name || item?.full_name || 'Unknown model',
+    inputModalities: Array.isArray(item?.input_modalities) ? item.input_modalities : ['text'],
+    reasoning: Boolean(item?.reasoning),
+    isDefault: Boolean(item?.is_default),
+    sortOrder: Number(item?.sort_order || 0),
+    config: item?.config && typeof item.config === 'object' ? item.config : {},
+  }
+}
+
+function createRuntimeModelCatalogFromBindings(bindings = []) {
+  const models = Array.isArray(bindings)
+    ? bindings
+        .map((item) => ({
+          id: item.id || item.modelId || item.fullName || '',
+          fullName: item.fullName || '',
+          modelId: item.modelId || null,
+          providerName: item.providerName || null,
+          providerDisplayName: item.providerDisplayName || null,
+          modelName: item.modelName || '',
+          displayName: item.displayName || item.modelName || item.fullName || 'Unknown model',
+          inputModalities: Array.isArray(item.inputModalities) ? item.inputModalities : ['text'],
+          reasoning: false,
+          isDefault: Boolean(item.isDefault),
+          sortOrder: Number(item.sortOrder || 0),
+          config: item.config && typeof item.config === 'object' ? item.config : {},
+        }))
+        .filter((item) => item.fullName)
+    : []
+  return {
+    mode: 'generated',
+    primaryModelFullName:
+      models.find((item) => item.isDefault)?.fullName ||
+      models[0]?.fullName ||
+      null,
+    models,
+  }
+}
+
+export async function listRemoteRuntimeModels(instanceId) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/shells/openclaw/${encodeURIComponent(normalizedInstanceId)}/runtime-models`,
+  )
+  const data = await readJsonResponse(response)
+  if (!response.ok) {
+    if (response.status === 404) {
+      const bindings = await listRemoteInstanceModels(normalizedInstanceId)
+      return createRuntimeModelCatalogFromBindings(bindings)
+    }
+    throw new Error(
+      mapHttpError(
+        response.status,
+        data?.detail || data?.message || formatErrorDetail(data),
+      ),
+    )
+  }
+  return {
+    mode: data?.mode === 'manual' ? 'manual' : 'generated',
+    primaryModelFullName:
+      typeof data?.primary_model_full_name === 'string' && data.primary_model_full_name.trim()
+        ? data.primary_model_full_name.trim()
+        : null,
+    models: Array.isArray(data?.models) ? data.models.map((item) => mapRemoteRuntimeModel(item)) : [],
+  }
+}
+
 async function resolveRemoteWorkspaceModelName(instanceId, fallbackModelName = null) {
   try {
-    const bindings = await listRemoteInstanceModels(instanceId)
+    const runtime = await listRemoteRuntimeModels(instanceId)
     return (
-      bindings.find((item) => item.isDefault)?.fullName ||
-      bindings[0]?.fullName ||
+      runtime.models.find((item) => item.isDefault)?.fullName ||
+      runtime.primaryModelFullName ||
+      runtime.models[0]?.fullName ||
       fallbackModelName ||
       null
     )
   } catch {
-    return fallbackModelName || null
+    try {
+      const bindings = await listRemoteInstanceModels(instanceId)
+      return (
+        bindings.find((item) => item.isDefault)?.fullName ||
+        bindings[0]?.fullName ||
+        fallbackModelName ||
+        null
+      )
+    } catch {
+      return fallbackModelName || null
+    }
   }
 }
 
@@ -1223,7 +1309,6 @@ export async function deleteRemoteWorkspace(instanceId) {
 
   return { ok: true }
 }
-
 /*
 function mapRemoteEnvironmentCapability(item) {
   return {
@@ -2149,23 +2234,10 @@ export async function listRemoteInstanceModels(instanceId) {
   const data = await fetchJson(
     `/api/v1/models/instances/${encodeURIComponent(normalizedInstanceId)}/models`,
   )
-  return Array.isArray(data)
-    ? data.map((item) => mapRemoteInstanceModelBinding(item))
-    : []
-}
-
-export async function listRemoteInstanceModels(instanceId) {
-  const normalizedInstanceId = requireInstanceId(instanceId)
-  const data = await fetchJson(
-    `/api/v1/models/instances/${encodeURIComponent(normalizedInstanceId)}/models`,
-  )
-  return Array.isArray(data)
-    ? data.map((item) => mapRemoteInstanceModelBinding(item))
-    : []
+  return Array.isArray(data) ? data.map((item) => mapRemoteInstanceModelBinding(item)) : []
 }
 
 */
-
 export async function getRemoteLogSummary(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const logs = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/logs`)

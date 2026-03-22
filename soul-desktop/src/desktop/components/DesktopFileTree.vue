@@ -2,6 +2,7 @@
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NEmpty, NInput, NModal, NSpin, NTooltip, NTree, useMessage, type TreeOption } from 'naive-ui'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopFileEntry } from '../types'
 import {
@@ -390,23 +391,16 @@ function renderLabel({ option }: { option: TreeOption }) {
   }
 
   return h(
-    NTooltip,
-    { trigger: 'hover' },
+    DesktopOverflowTooltip,
     {
-      trigger: () =>
-        h(
-          'span',
-          {
-            class: 'block truncate',
-            onDblclick: (event: MouseEvent) => {
-              event.preventDefault()
-              event.stopPropagation()
-              startRename(node)
-            },
-          },
-          String(node.label || ''),
-        ),
-      default: () => node.relativePath || String(node.label || ''),
+      tag: 'span',
+      content: String(node.label || ''),
+      class: 'block truncate',
+      onDblclick: (event: MouseEvent) => {
+        event.preventDefault()
+        event.stopPropagation()
+        startRename(node)
+      },
     },
   )
 }

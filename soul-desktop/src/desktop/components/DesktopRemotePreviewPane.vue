@@ -31,6 +31,7 @@ const props = defineProps<{
   instanceId: string
   entry: DesktopFileEntry | null
   bridgeConnected?: boolean
+  sidebarCollapsed?: boolean
   refreshingFiles?: boolean
   uploadingFiles?: boolean
   officeSyncState?: {
@@ -39,6 +40,7 @@ const props = defineProps<{
     syncedAt?: string | null
     error?: string
   } | null
+  onToggleSidebar?: () => void
   onOpenOfficeDocument?: () => void
   onRefreshFiles?: () => void | Promise<void>
   onUploadFiles?: () => void
@@ -92,8 +94,6 @@ const kindTagLabel = computed(() =>
 )
 
 const isMarkdownDocument = computed(() => effectiveKind.value === 'markdown')
-const panelLabel = computed(() => (isTextLike.value ? 'Remote Editor' : 'Remote Preview'))
-
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdfPreviewUrl.value))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
@@ -304,8 +304,17 @@ defineExpose({
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
     <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
-      <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
+      <div class="flex min-w-0 flex-1 items-center gap-1.5">
+        <button
+          v-if="onToggleSidebar"
+          type="button"
+          class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+          :aria-label="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
+          :title="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
+          @click="onToggleSidebar?.()"
+        >
+          <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
+        </button>
         <DesktopOverflowTooltip
           class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
           :content="entry?.name || ''"
@@ -618,6 +627,18 @@ defineExpose({
 </template>
 
 <style scoped>
+:deep(.desktop-remote-chat-toolbar-button) {
+  border: 0;
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
+  color: var(--desktop-soft);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+:deep(.desktop-remote-chat-toolbar-button:hover) {
+  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  color: var(--desktop-text);
+}
+
 :deep(.n-spin-container) {
   display: flex;
   flex: 1;

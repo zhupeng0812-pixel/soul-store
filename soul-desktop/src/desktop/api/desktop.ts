@@ -260,6 +260,8 @@ export const desktopApi = {
     },
     getRemoteOpenClawConfig: (instanceId: string) =>
       requireCloudMethod('getRemoteOpenClawConfig')(instanceId),
+    listRemoteRuntimeModels: (instanceId: string) =>
+      requireCloudMethod('listRemoteRuntimeModels')(instanceId),
     updateRemoteOpenClawConfig: async (
       instanceId: string,
       payload: {

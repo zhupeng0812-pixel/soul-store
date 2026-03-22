@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
 
@@ -51,11 +51,16 @@ const officeSyncStateByPath = ref<Record<string, {
   error?: string
 }>>({})
 let unregisterCommands: (() => void) | null = null
+const remoteFileTreeCollapsed = ref(false)
 
 const selectedOfficeSyncState = computed(() => {
   const relativePath = context.selectedEntry.value?.relativePath || ''
   return officeSyncStateByPath.value[relativePath] || null
 })
+const remoteFilesGridStyle = computed(() => ({
+  gridTemplateColumns: remoteFileTreeCollapsed.value ? 'minmax(0,1fr)' : '224px minmax(0,1fr)',
+  gap: remoteFileTreeCollapsed.value ? '0px' : '0.375rem',
+}))
 
 useDesktopTitlebarActions(() => {
   if (!workspace.value) return []
@@ -156,29 +161,52 @@ function refreshRemoteFiles() {
   refreshWorkspaceFilesArea().catch(() => {})
 }
 
+function toggleRemoteFileTree() {
+  remoteFileTreeCollapsed.value = !remoteFileTreeCollapsed.value
+}
+
+async function runWithVisibleRemoteFileTree(task: () => void | Promise<void>) {
+  if (context.isRemoteWorkspace.value && remoteFileTreeCollapsed.value) {
+    remoteFileTreeCollapsed.value = false
+    await nextTick()
+  }
+  await task()
+}
+
 function focusFileTree() {
-  fileTreeRef.value?.focusTree?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.focusTree?.()
+  })
 }
 
 function createRemoteFile() {
-  fileTreeRef.value?.startCreateFile?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.startCreateFile?.()
+  })
 }
 
 function createRemoteDirectory() {
-  fileTreeRef.value?.startCreateDir?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.startCreateDir?.()
+  })
 }
 
 function renameSelectedEntry() {
-  fileTreeRef.value?.startRenameSelected?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.startRenameSelected?.()
+  })
 }
 
 function deleteSelectedEntry() {
-  fileTreeRef.value?.deleteSelected?.()
+  void runWithVisibleRemoteFileTree(() => {
+    fileTreeRef.value?.deleteSelected?.()
+  })
 }
 
 function uploadRemoteFiles() {
-  const uploadTask = fileTreeRef.value?.triggerUpload?.()
-  uploadTask?.catch(() => {})
+  runWithVisibleRemoteFileTree(async () => {
+    await fileTreeRef.value?.triggerUpload?.()
+  }).catch(() => {})
 }
 
 function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0]>[0]) {
@@ -319,9 +347,11 @@ onBeforeUnmount(() => {
   <div v-if="workspace" class="flex h-full min-h-0 flex-col overflow-hidden">
     <div
       v-if="context.isRemoteWorkspace.value"
-      class="grid min-h-0 flex-1 grid-cols-[224px_minmax(0,1fr)] gap-1.5"
+      class="grid min-h-0 flex-1"
+      :style="remoteFilesGridStyle"
     >
       <DesktopRemoteFileTree
+        v-if="!remoteFileTreeCollapsed"
         ref="fileTreeRef"
         :instance-id="workspace.remoteInstanceId || ''"
         :selected-path="context.selectedPath.value"
@@ -335,7 +365,9 @@ onBeforeUnmount(() => {
         :instance-id="workspace.remoteInstanceId || ''"
         :entry="context.selectedEntry.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+        :sidebar-collapsed="remoteFileTreeCollapsed"
         :office-sync-state="selectedOfficeSyncState"
+        :on-toggle-sidebar="toggleRemoteFileTree"
         :on-open-office-document="
           () => {
             const entry = context.selectedEntry.value

@@ -19,6 +19,9 @@ export interface DesktopThemePresetDefinition {
   logoSrc?: string
 }
 
+const desktopBodyFontFamily =
+  '"Sarasa UI SC", "Source Han Sans SC", "Noto Sans CJK SC", "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif'
+
 const sharedThemeShape: GlobalThemeOverrides = {
   common: {
     borderRadius: '12px',
@@ -53,8 +56,7 @@ const defaultThemeOverrides: Record<DesktopResolvedThemeMode, GlobalThemeOverrid
       cardColor: '#ffffff',
       modalColor: '#ffffff',
       popoverColor: '#ffffff',
-      fontFamily:
-        '"Aptos", "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif',
+      fontFamily: desktopBodyFontFamily,
     },
   },
   dark: {
@@ -70,8 +72,7 @@ const defaultThemeOverrides: Record<DesktopResolvedThemeMode, GlobalThemeOverrid
       cardColor: '#111a27',
       modalColor: '#111a27',
       popoverColor: '#111a27',
-      fontFamily:
-        '"Aptos", "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif',
+      fontFamily: desktopBodyFontFamily,
     },
   },
 }
@@ -95,8 +96,7 @@ const ciqtekThemeOverrides: Record<DesktopResolvedThemeMode, GlobalThemeOverride
       cardColor: '#ffffff',
       modalColor: '#ffffff',
       popoverColor: '#ffffff',
-      fontFamily:
-        '"Aptos Display", "Aptos", "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif',
+      fontFamily: desktopBodyFontFamily,
     },
   },
   dark: {
@@ -117,8 +117,7 @@ const ciqtekThemeOverrides: Record<DesktopResolvedThemeMode, GlobalThemeOverride
       cardColor: '#0d1826',
       modalColor: '#0d1826',
       popoverColor: '#0d1826',
-      fontFamily:
-        '"Aptos Display", "Aptos", "Segoe UI Variable Text", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif',
+      fontFamily: desktopBodyFontFamily,
     },
   },
 }
