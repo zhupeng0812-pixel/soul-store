@@ -118,6 +118,7 @@ import {
   deleteRemoteFile,
   diagnoseRemoteEnvironment,
   exchangeDingtalkDesktopLogin,
+  forceSaveRemoteOfficeDocument,
 } from './cloud-manager.mjs'
 import { exportDesktopHandoff } from './handoff-manager.mjs'
 import {
@@ -797,6 +798,9 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:get-office-config', (_event, instanceId, relativePath) =>
     getRemoteOfficeConfig(instanceId, relativePath),
+  )
+  ipcMain.handle('desktop:cloud:force-save-office-document', (_event, instanceId, relativePath, payload) =>
+    forceSaveRemoteOfficeDocument(instanceId, relativePath, payload),
   )
   ipcMain.handle('desktop:cloud:open-office-document', (_event, instanceId, relativePath) =>
     openRemoteOfficeDocument(instanceId, relativePath),

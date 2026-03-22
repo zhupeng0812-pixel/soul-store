@@ -21,9 +21,11 @@ test('remote office editor loads config before falling back to desktop app', asy
   )
 
   assert.match(source, /desktopApi\.cloud\.getRemoteOfficeConfig\(/)
+  assert.match(source, /desktopApi\.cloud\.forceSaveOfficeDocument\(/)
   assert.match(source, /new docsApi\.DocEditor\(editorHostId, createEditorConfig\(loadToken\)\)/)
   assert.match(source, /ONLYOFFICE 在线编辑/)
   assert.match(source, /用桌面版打开/)
+  assert.match(source, /defineExpose\(\{\s*save,\s*\}\)/)
 })
 
 test('remote office editor renders host before marking online', async () => {
@@ -47,9 +49,21 @@ test('electron main imports remote office config handler directly', async () => 
     new URL('../electron/main.mjs', import.meta.url),
     'utf8',
   )
+  const preloadSource = await fs.readFile(
+    new URL('../electron/preload.mjs', import.meta.url),
+    'utf8',
+  )
+  const desktopApiSource = await fs.readFile(
+    new URL('../src/desktop/api/desktop.ts', import.meta.url),
+    'utf8',
+  )
 
   assert.match(mainSource, /getRemoteOfficeConfig,/)
+  assert.match(mainSource, /forceSaveRemoteOfficeDocument,/)
+  assert.match(mainSource, /desktop:cloud:force-save-office-document/)
   assert.doesNotMatch(mainSource, /cloudManagerModule\.getRemoteOfficeConfig/)
+  assert.match(preloadSource, /forceSaveOfficeDocument: \(instanceId, relativePath, payload\) => ipcRenderer\.invoke\('desktop:cloud:force-save-office-document', instanceId, relativePath, payload\)/)
+  assert.match(desktopApiSource, /requireCloudMethod\('forceSaveOfficeDocument'\)\(instanceId, relativePath, toPlainJson\(payload \|\| \{\}\)\)/)
 })
 
 test('workspace file views no longer auto-launch desktop ONLYOFFICE on selection', async () => {
@@ -101,8 +115,8 @@ test('remote files view can collapse the Remote Files tree from the editor side'
   assert.match(workbenchView, /v-if="showFileTreePane && !remoteFileTreeCollapsed"/)
   assert.match(workbenchView, /:sidebar-collapsed="canToggleRemoteFileTree \? remoteFileTreeCollapsed : false"/)
   assert.match(workbenchView, /:on-toggle-sidebar="canToggleRemoteFileTree \? toggleRemoteFileTree : undefined"/)
-  assert.match(workbenchView, /if \(mode === 'split' && isRemote\) \{/)
-  assert.match(workbenchView, /remoteFileTreeCollapsed\.value = true/)
+  assert.match(workbenchView, /if \(!isRemote\) return/)
+  assert.match(workbenchView, /if \(mode === 'split'\) \{\s*remoteFileTreeCollapsed\.value = true/)
 
   assert.match(previewPane, /sidebarCollapsed\?: boolean/)
   assert.match(previewPane, /onToggleSidebar\?: \(\) => void/)
@@ -111,6 +125,19 @@ test('remote files view can collapse the Remote Files tree from the editor side'
   assert.match(previewPane, /DesktopIcon :name="sidebarCollapsed \? 'sidebar-open' : 'sidebar-close'"/)
   assert.doesNotMatch(previewPane, /Remote Editor/)
   assert.doesNotMatch(previewPane, /Remote Preview/)
+})
+
+test('remote preview pane delegates office save to ONLYOFFICE editor before switching files', async () => {
+  const previewPane = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(previewPane, /const officeEditorRef = ref</)
+  assert.match(previewPane, /if \(props\.entry && isOfficeDocumentSelected\.value\) \{/)
+  assert.match(previewPane, /const result = await officeEditorRef\.value\?\.save\?\.\(\)/)
+  assert.match(previewPane, /if \(isTextLike\.value \|\| isOfficeDocumentSelected\.value\) \{/)
+  assert.match(previewPane, /<DesktopRemoteOfficeEditor[\s\S]*ref="officeEditorRef"/)
 })
 
 test('desktop office sync manager supports spreadsheets, csv, and presentations', async () => {

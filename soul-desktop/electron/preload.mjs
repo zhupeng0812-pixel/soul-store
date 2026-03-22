@@ -140,6 +140,7 @@ contextBridge.exposeInMainWorld('desktop', {
     createRemoteHtmlPreview: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:create-html-preview', instanceId, relativePath),
     disposeRemoteHtmlPreview: (previewId) => ipcRenderer.invoke('desktop:cloud:dispose-html-preview', previewId),
     getRemoteOfficeConfig: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:get-office-config', instanceId, relativePath),
+    forceSaveOfficeDocument: (instanceId, relativePath, payload) => ipcRenderer.invoke('desktop:cloud:force-save-office-document', instanceId, relativePath, payload),
     openOfficeDocument: (instanceId, relativePath) => ipcRenderer.invoke('desktop:cloud:open-office-document', instanceId, relativePath),
     listRemoteInstanceModels: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-models', instanceId),
     listChatSessions: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-chat-sessions', instanceId),

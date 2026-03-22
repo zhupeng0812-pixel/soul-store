@@ -51,6 +51,7 @@
     "@codemirror/view": "^6.40.0",
     "@toeverything/theme": "^1.1.1",
     "highlight.js": "^11.11.1",
+    "lucide-vue-next": "^0.577.0",
     "markdown-it": "^14.1.1",
     "marked": "^17.0.3",
     "naive-ui": "^2.43.2",

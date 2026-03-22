@@ -321,6 +321,11 @@ export const desktopApi = {
       requireCloudMethod('disposeRemoteHtmlPreview')(previewId),
     getRemoteOfficeConfig: (instanceId: string, relativePath: string) =>
       requireCloudMethod('getRemoteOfficeConfig')(instanceId, relativePath),
+    forceSaveOfficeDocument: (
+      instanceId: string,
+      relativePath: string,
+      payload?: { documentKey?: string | null },
+    ) => requireCloudMethod('forceSaveOfficeDocument')(instanceId, relativePath, toPlainJson(payload || {})),
     openOfficeDocument: (instanceId: string, relativePath: string) =>
       requireCloudMethod('openOfficeDocument')(instanceId, relativePath),
     listRemoteInstanceModels: (instanceId: string) =>

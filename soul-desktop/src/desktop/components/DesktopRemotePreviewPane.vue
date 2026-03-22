@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { NButton, NEmpty, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { NButton, NEmpty, NInput, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
@@ -19,6 +19,7 @@ import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.m
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
 import {
   formatTextLanguageLabel,
+  guessPreviewKindFromPath,
   inferTextLanguageId,
   isTextLikePreviewKind,
 } from '../../../shared/file-language.mjs'
@@ -52,6 +53,7 @@ const emit = defineEmits<{
   (e: 'files-changed'): void
   (e: 'open-file', relativePath: string): void
   (e: 'quote-selection', request: DesktopWorkspaceFileQuoteRequest): void
+  (e: 'renamed', entry: DesktopFileEntry): void
 }>()
 
 const message = useMessage()
@@ -59,11 +61,25 @@ const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
 const draft = ref('')
 const saving = ref(false)
+const renamingFileName = ref(false)
+const renameFileNameDraft = ref('')
+const renamingFileNamePending = ref(false)
+const renameInputRef = ref<{
+  focus?: () => void
+  select?: () => void
+} | null>(null)
 const pdfViewerVisible = ref(false)
 const pdfPreviewUrl = ref<string | null>(null)
 const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
+} | null>(null)
+const officeEditorRef = ref<{
+  save?: () => Promise<{
+    ok: true
+    status: 'saved' | 'no_changes'
+    callbackStatus: number | null
+  } | null>
 } | null>(null)
 const htmlPreviewLoading = ref(false)
 const htmlPreviewMode = ref<'rendered' | 'source'>('rendered')
@@ -97,6 +113,13 @@ const isMarkdownDocument = computed(() => effectiveKind.value === 'markdown')
 const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdfPreviewUrl.value))
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
+const isDirty = computed(() =>
+  Boolean(
+    props.entry
+    && isTextLike.value
+    && draft.value !== String(current.value?.content || ''),
+  ),
+)
 const isHtmlPreviewable = computed(() =>
   !props.entry?.isDir
   && !isOfficeDocumentSelected.value
@@ -115,9 +138,90 @@ const isOfficeDocumentSelected = computed(() =>
     String(props.entry?.relativePath || props.entry?.name || ''),
   ),
 )
+const canRenameCurrentEntry = computed(() => Boolean(props.entry && !props.entry.isDir))
 
 function handleDraftUpdate(value: string) {
   draft.value = value
+}
+
+function cancelRenameFileName() {
+  renamingFileName.value = false
+  renameFileNameDraft.value = ''
+}
+
+function focusRenameFileNameInput() {
+  void nextTick(() => {
+    renameInputRef.value?.focus?.()
+    renameInputRef.value?.select?.()
+  })
+}
+
+function startRenameFileName() {
+  if (!canRenameCurrentEntry.value || renamingFileNamePending.value) return
+  renamingFileName.value = true
+  renameFileNameDraft.value = String(props.entry?.name || '')
+  focusRenameFileNameInput()
+}
+
+async function commitRenameFileName(options?: { fromBlur?: boolean }) {
+  if (!props.entry || props.entry.isDir || renamingFileNamePending.value) return false
+
+  const currentName = String(props.entry.name || '').trim()
+  const nextName = renameFileNameDraft.value.trim()
+
+  if (!nextName) {
+    if (!options?.fromBlur) {
+      message.warning('请输入文件名称')
+      focusRenameFileNameInput()
+      return false
+    }
+    cancelRenameFileName()
+    return false
+  }
+
+  if (/[\\/]/.test(nextName)) {
+    message.warning('文件名称不能包含路径分隔符')
+    focusRenameFileNameInput()
+    return false
+  }
+
+  if (nextName === currentName) {
+    cancelRenameFileName()
+    return true
+  }
+
+  if (isTextLike.value || isOfficeDocumentSelected.value) {
+    const saved = await saveFile({ silent: true })
+    if (saved === false) {
+      focusRenameFileNameInput()
+      return false
+    }
+  }
+
+  const currentPath = String(props.entry.relativePath || '')
+  const parentPath = currentPath.includes('/') ? currentPath.slice(0, currentPath.lastIndexOf('/')) : ''
+  const nextRelativePath = parentPath ? `${parentPath}/${nextName}` : nextName
+
+  renamingFileNamePending.value = true
+  try {
+    await desktopApi.cloud.renameFile(props.instanceId, currentPath, nextRelativePath)
+    cancelRenameFileName()
+    emit('renamed', {
+      ...props.entry,
+      key: nextRelativePath,
+      name: nextName,
+      relativePath: nextRelativePath,
+      previewKind: guessPreviewKindFromPath(nextName),
+    })
+    message.success('远程文件已重命名')
+    return true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '重命名失败')
+    focusRenameFileNameInput()
+    return false
+  } finally {
+    renamingFileNamePending.value = false
+  }
 }
 
 function handleEditorOpenLink(target: string) {
@@ -184,15 +288,41 @@ async function loadFile() {
   }
 }
 
-async function saveFile() {
-  if (!props.entry || !isTextLike.value) return
+async function saveFile(options?: { silent?: boolean }) {
+  if (props.entry && isOfficeDocumentSelected.value) {
+    try {
+      const result = await officeEditorRef.value?.save?.()
+      if (!options?.silent && result?.status === 'saved') {
+        message.success('远程文档已保存')
+      }
+      if (result?.status === 'saved') {
+        emit('saved')
+      }
+      return true
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '保存失败')
+      return false
+    }
+  }
+  if (!props.entry || !isTextLike.value || !isDirty.value) return true
   saving.value = true
   try {
     await desktopApi.cloud.writeFile(props.instanceId, props.entry.relativePath, draft.value)
-    message.success('远程文件已保存')
+    current.value = current.value
+      ? {
+          ...current.value,
+          content: draft.value,
+          size: draft.value.length,
+        }
+      : current.value
+    if (!options?.silent) {
+      message.success('远程文件已保存')
+    }
     emit('saved')
+    return true
   } catch (error) {
     message.error(error instanceof Error ? error.message : '保存失败')
+    return false
   } finally {
     saving.value = false
   }
@@ -274,6 +404,7 @@ function resetPdfPreviewUrl() {
 watch(
   () => [props.instanceId, props.entry?.relativePath].join('::'),
   async () => {
+    cancelRenameFileName()
     await loadFile()
     await loadHtmlPreview()
   },
@@ -315,9 +446,24 @@ defineExpose({
         >
           <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
         </button>
+        <NInput
+          v-if="renamingFileName && canRenameCurrentEntry"
+          ref="renameInputRef"
+          v-model:value="renameFileNameDraft"
+          size="small"
+          class="desktop-remote-preview-rename-input shrink-0"
+          :style="{ width: '300px', maxWidth: '100%', flex: '0 0 300px' }"
+          :disabled="renamingFileNamePending"
+          @blur="void commitRenameFileName({ fromBlur: true })"
+          @keydown.enter.prevent.stop="void commitRenameFileName()"
+          @keydown.esc.prevent.stop="cancelRenameFileName()"
+        />
         <DesktopOverflowTooltip
+          v-else
           class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
           :content="entry?.name || ''"
+          title="双击重命名"
+          @dblclick.stop.prevent="startRenameFileName"
         >
           {{ entry?.name || '' }}
         </DesktopOverflowTooltip>
@@ -402,7 +548,14 @@ defineExpose({
         </NTooltip>
         <NTooltip v-if="isTextLike" trigger="hover">
           <template #trigger>
-            <NButton size="small" quaternary circle :loading="saving" aria-label="保存文件" @click="saveFile">
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :loading="saving"
+              aria-label="保存文件"
+              @click="() => { void saveFile() }"
+            >
               <template #icon>
                 <DesktopIcon name="save-file" :size="14" />
               </template>
@@ -503,6 +656,7 @@ defineExpose({
           class="h-full min-h-0"
         >
           <DesktopRemoteOfficeEditor
+            ref="officeEditorRef"
             :instance-id="instanceId"
             :entry="entry"
             :office-sync-state="officeSyncState"
@@ -655,6 +809,12 @@ defineExpose({
   min-width: 0;
   overflow: hidden;
   flex-direction: column;
+}
+
+.desktop-remote-preview-rename-input:deep(.n-input),
+.desktop-remote-preview-rename-input:deep(.n-input-wrapper) {
+  width: 300px;
+  max-width: 100%;
 }
 
 .desktop-pdf-frame {

@@ -69,7 +69,7 @@ const fileTreeRef = ref<{
 } | null>(null)
 const previewPaneRef = ref<{
   refresh: () => Promise<void>
-  save: () => Promise<void>
+  save: (options?: { silent?: boolean }) => Promise<boolean>
 } | null>(null)
 const workbenchRootRef = ref<HTMLElement | null>(null)
 const filePaneRootRef = ref<HTMLElement | null>(null)
@@ -238,6 +238,8 @@ function inferPreviewKind(name: string) {
 
 async function openFileFromCollaborate(relativePath: string) {
   if (!workspace.value) return
+  const saved = await previewPaneRef.value?.save?.({ silent: true })
+  if (saved === false) return
   const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
   if (!normalizedPath) return
   const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
@@ -264,6 +266,8 @@ async function openFileFromCollaborate(relativePath: string) {
 }
 
 async function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
+  const saved = await previewPaneRef.value?.save?.({ silent: true })
+  if (saved === false) return
   context.updateSelectedEntry(entry)
 }
 
@@ -279,6 +283,26 @@ function handlePreviewSaved() {
 
 function handlePreviewFilesChanged() {
   fileTreeRef.value?.refresh().catch(() => {})
+}
+
+function handleRemotePreviewRenamed(entry: DesktopFileEntry) {
+  const previousPath = context.selectedEntry.value?.relativePath || null
+  const existingOpenTabs = context.workspaceState.value?.openTabs || []
+  const nextOpenTabs = previousPath
+    ? Array.from(new Set(existingOpenTabs.map((item) => (item === previousPath ? entry.relativePath : item))))
+    : existingOpenTabs
+  const nextActiveTab = context.workspaceState.value?.activeTab === previousPath
+    ? entry.relativePath
+    : (context.workspaceState.value?.activeTab || null)
+
+  context.updateSelectedEntry(entry)
+  context.persistWorkspaceState({
+    activeTab: nextActiveTab,
+    openTabs: nextOpenTabs,
+  })
+  void nextTick(() => {
+    fileTreeRef.value?.refresh().catch(() => {})
+  })
 }
 
 async function refreshWorkspaceFilesArea() {
@@ -461,11 +485,14 @@ useDesktopTitlebarActions(() => {
 watch(
   [activeMode, () => context.isRemoteWorkspace.value],
   ([mode, isRemote]) => {
-    if (mode === 'split' && isRemote) {
+    if (!isRemote) return
+
+    if (mode === 'split') {
       remoteFileTreeCollapsed.value = true
-      if (!layoutChrome.sidebarCollapsed.value) {
-        layoutChrome.toggleSidebar()
-      }
+    }
+
+    if ((mode === 'split' || mode === 'file') && !layoutChrome.sidebarCollapsed.value) {
+      layoutChrome.toggleSidebar()
     }
   },
   { immediate: true },
@@ -775,6 +802,7 @@ onBeforeUnmount(() => {
               @open-file="openFileFromCollaborate"
               @quote-selection="handleWorkspaceFileQuote"
               @files-changed="handlePreviewFilesChanged"
+              @renamed="handleRemotePreviewRenamed"
               @saved="handlePreviewSaved"
             />
           </div>

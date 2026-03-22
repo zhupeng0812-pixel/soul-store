@@ -2229,6 +2229,32 @@ export async function getRemoteOfficeConfig(instanceId, relativePath) {
   }
 }
 
+export async function forceSaveRemoteOfficeDocument(instanceId, relativePath, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(
+    `/api/v1/openclaw/${normalizedInstanceId}/office/forcesave/${encodePath(relativePath)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        document_key:
+          typeof payload?.documentKey === 'string' && payload.documentKey.trim()
+            ? payload.documentKey.trim()
+            : null,
+      }),
+    },
+  )
+  return {
+    ok: true,
+    status: data?.status === 'no_changes' ? 'no_changes' : 'saved',
+    callbackStatus: Number.isFinite(Number(data?.callbackStatus))
+      ? Number(data.callbackStatus)
+      : null,
+  }
+}
+
 export async function listRemoteInstanceModels(instanceId) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const data = await fetchJson(
@@ -2792,6 +2818,32 @@ export async function getRemoteOfficeConfig(instanceId, relativePath) {
     config: detail?.config && typeof detail.config === 'object' ? detail.config : null,
     fallbackReason: typeof detail?.fallbackReason === 'string' && detail.fallbackReason.trim()
       ? detail.fallbackReason.trim()
+      : null,
+  }
+}
+
+export async function forceSaveRemoteOfficeDocument(instanceId, relativePath, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const data = await fetchJson(
+    `/api/v1/openclaw/${normalizedInstanceId}/office/forcesave/${encodePath(relativePath)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        document_key:
+          typeof payload?.documentKey === 'string' && payload.documentKey.trim()
+            ? payload.documentKey.trim()
+            : null,
+      }),
+    },
+  )
+  return {
+    ok: true,
+    status: data?.status === 'no_changes' ? 'no_changes' : 'saved',
+    callbackStatus: Number.isFinite(Number(data?.callbackStatus))
+      ? Number(data.callbackStatus)
       : null,
   }
 }

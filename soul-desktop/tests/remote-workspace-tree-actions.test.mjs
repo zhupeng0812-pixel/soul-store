@@ -27,5 +27,5 @@ test('remote workspace tree exposes pin action before delete and sorts favorites
   assert.match(treeSource, /\.desktop-tree-workspace__actions \{[\s\S]*gap:\s*2px;/)
   assert.match(treeSource, /\.desktop-tree-workspace__meta \{[\s\S]*width:\s*78px;[\s\S]*min-width:\s*78px;/)
   assert.match(iconNamesSource, /\| 'pin'/)
-  assert.match(iconSource, /case 'pin':/)
+  assert.match(iconSource, /pin:\s*markRaw\(Pin\)/)
 })

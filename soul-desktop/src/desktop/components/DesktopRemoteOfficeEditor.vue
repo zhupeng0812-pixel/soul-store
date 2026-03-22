@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton, NSpin, NTag } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
-import type { DesktopFileEntry } from '../types'
+import type { DesktopFileEntry, DesktopRemoteOfficeForceSaveResult } from '../types'
 
 const props = defineProps<{
   instanceId: string
@@ -263,6 +263,17 @@ function createEditorConfig(loadToken: number) {
   }
 }
 
+function resolveCurrentDocumentKey() {
+  const config = editorConfig.value
+  if (!config || typeof config !== 'object') return null
+  const documentConfig =
+    'document' in config && config.document && typeof config.document === 'object'
+      ? (config.document as Record<string, unknown>)
+      : null
+  const documentKey = typeof documentConfig?.key === 'string' ? documentConfig.key.trim() : ''
+  return documentKey || null
+}
+
 async function mountEditor(loadToken: number) {
   destroyEditor()
   if (!docsBaseUrl.value || !editorConfig.value) return
@@ -340,6 +351,18 @@ async function loadEditor() {
   }
 }
 
+async function save(): Promise<DesktopRemoteOfficeForceSaveResult | null> {
+  if (!props.entry || props.entry.isDir) return null
+  if (!docsBaseUrl.value || !editorConfig.value || !editorReady.value) return null
+  return desktopApi.cloud.forceSaveOfficeDocument(
+    props.instanceId,
+    props.entry.relativePath,
+    {
+      documentKey: resolveCurrentDocumentKey(),
+    },
+  )
+}
+
 watch(
   () => `${props.instanceId}::${props.entry?.relativePath || ''}`,
   () => {
@@ -351,6 +374,10 @@ watch(
 onBeforeUnmount(() => {
   destroyEditor()
   officeLoadTraces.clear()
+})
+
+defineExpose({
+  save,
 })
 </script>
 

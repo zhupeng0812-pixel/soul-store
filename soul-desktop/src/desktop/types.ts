@@ -804,6 +804,12 @@ export interface DesktopRemoteOfficeEditorConfig {
   fallbackReason: string | null
 }
 
+export interface DesktopRemoteOfficeForceSaveResult {
+  ok: true
+  status: 'saved' | 'no_changes'
+  callbackStatus: number | null
+}
+
 export interface DesktopRemoteHtmlPreviewSession {
   ok: true
   previewId: string
@@ -1072,6 +1078,11 @@ export interface DesktopBridge {
     createRemoteHtmlPreview(instanceId: string, relativePath: string): Promise<DesktopRemoteHtmlPreviewSession>
     disposeRemoteHtmlPreview(previewId: string): Promise<{ ok: true }>
     getRemoteOfficeConfig(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeEditorConfig>
+    forceSaveOfficeDocument(
+      instanceId: string,
+      relativePath: string,
+      payload?: { documentKey?: string | null },
+    ): Promise<DesktopRemoteOfficeForceSaveResult>
     openOfficeDocument(instanceId: string, relativePath: string): Promise<DesktopRemoteOfficeSyncSession>
     listRemoteInstanceModels(instanceId: string): Promise<DesktopRemoteInstanceModelBinding[]>
     listChatSessions(instanceId: string): Promise<Array<{

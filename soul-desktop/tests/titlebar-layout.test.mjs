@@ -9,7 +9,8 @@ test('desktop layout exposes a subtle titlebar feedback entry', async () => {
   )
 
   assert.match(source, /建议反馈/)
-  assert.match(source, /wc-btn wc-btn-feedback/)
+  assert.match(source, /desktop-titlebar-stack-button desktop-titlebar-stack-button--default/)
+  assert.match(source, /<DesktopIcon name="feedback" :size="18" \/>/)
   assert.match(source, /desktopApi\.app\.openExternal\(feedbackFormUrl\)/)
   assert.match(
     source,
@@ -28,7 +29,8 @@ test('desktop icon registry includes feedback glyph', async () => {
   )
 
   assert.match(registrySource, /\| 'feedback'/)
-  assert.match(iconSource, /case 'feedback':/)
+  assert.match(iconSource, /from 'lucide-vue-next'/)
+  assert.match(iconSource, /feedback:\s*markRaw\(MessageSquarePlus\)/)
 })
 
 test('workspace titlebar supports layout icons for mode switches', async () => {
@@ -48,26 +50,28 @@ test('workspace titlebar supports layout icons for mode switches', async () => {
     new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
     'utf8',
   )
+  const titlebarActionsSource = await fs.readFile(
+    new URL('../src/desktop/workspace/titlebar-actions.ts', import.meta.url),
+    'utf8',
+  )
 
-  assert.match(layoutSource, /titlebarActionsPlacement === 'right' \? 'justify-end' : 'justify-center'/)
-  assert.match(layoutSource, /titlebarActionsIconOnly/)
-  assert.match(layoutSource, /<NTooltip v-if="action\.iconOnly && action\.icon" trigger="hover">/)
-  assert.match(layoutSource, /class="wc-btn wc-btn-feedback desktop-titlebar-icon-action"/)
-  assert.match(layoutSource, /<DesktopIcon name="command" :size="20" \/>/)
-  assert.match(layoutSource, /<DesktopIcon :name="action\.icon" :size="20" \/>/)
-  assert.match(layoutSource, /<DesktopIcon name="feedback" :size="20" \/>/)
+  assert.match(layoutSource, /centerTitlebarActions/)
+  assert.match(layoutSource, /rightTitlebarActions/)
+  assert.match(layoutSource, /desktop-titlebar-stack-button/)
+  assert.match(layoutSource, /<DesktopIcon name="command" :size="18" \/>/)
+  assert.match(layoutSource, /resolveActionIcon\(action\)/)
+  assert.match(layoutSource, /<DesktopIcon name="feedback" :size="18" \/>/)
   assert.match(layoutSource, /<DesktopIcon name="close" :size="20" \/>/)
-  assert.match(layoutSource, /desktop-titlebar-actions--icon-only/)
   assert.match(layoutSource, /:aria-label="action\.label"/)
   assert.match(registrySource, /\| 'layout-single'/)
   assert.match(registrySource, /\| 'layout-split'/)
   assert.match(registrySource, /\| 'layout-browser'/)
-  assert.match(iconSource, /case 'layout-single':/)
-  assert.match(iconSource, /case 'layout-split':/)
-  assert.match(iconSource, /case 'layout-browser':/)
-  assert.match(workbenchSource, /icon: 'layout-single'/)
-  assert.match(workbenchSource, /iconOnly: true/)
-  assert.match(workbenchSource, /placement: 'right'/)
-  assert.match(workbenchSource, /icon: 'layout-split'/)
-  assert.match(workbenchSource, /icon: 'layout-browser'/)
+  assert.match(iconSource, /'layout-single':\s*markRaw\(PanelTopOpen\)/)
+  assert.match(iconSource, /'layout-split':\s*markRaw\(PanelsLeftBottom\)/)
+  assert.match(iconSource, /'layout-browser':\s*markRaw\(LayoutPanelLeft\)/)
+  assert.match(titlebarActionsSource, /icon: 'layout-single'/)
+  assert.match(titlebarActionsSource, /placement: 'right'/)
+  assert.match(titlebarActionsSource, /icon: 'layout-split'/)
+  assert.match(titlebarActionsSource, /icon: 'layout-browser'/)
+  assert.match(workbenchSource, /buildWorkspaceModeActions/)
 })

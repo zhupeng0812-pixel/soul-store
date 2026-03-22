@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NAlert,
   NButton,
@@ -23,6 +23,7 @@ import {
   getHiddenWorkspaceRootKey,
   normalizeExpandedKeys as normalizeFileTreeExpandedKeys,
 } from '../utils/file-tree.mjs'
+import { resolveViewportContextMenuPosition } from '../utils/context-menu-position.mjs'
 
 interface FileTreeNode extends TreeOption {
   key: string
@@ -67,6 +68,8 @@ const uploading = ref(false)
 const contextMenuVisible = ref(false)
 const contextMenuX = ref(0)
 const contextMenuY = ref(0)
+const contextMenuAnchorX = ref(0)
+const contextMenuAnchorY = ref(0)
 const contextMenuNode = ref<FileTreeNode | null>(null)
 const contextMenuLabel = ref('')
 const treeShellRef = ref<HTMLElement | null>(null)
@@ -96,6 +99,41 @@ const createEntryPlaceholder = computed(() =>
   creatingEntryMode.value === 'directory' ? '输入目录名称' : '输入文件名称',
 )
 const createEntryTargetLabel = computed(() => creatingEntryIn.value || '工作区根目录')
+
+function getContextMenuActionShortcut(action: string) {
+  switch (action) {
+    case 'new-file':
+      return 'Ctrl+Alt+N'
+    case 'new-folder':
+      return 'Ctrl+Alt+Shift+N'
+    case 'rename':
+      return 'F2'
+    case 'delete':
+      return 'Delete'
+    default:
+      return ''
+  }
+}
+
+function isContextMenuActionDisabled(action: string) {
+  switch (action) {
+    case 'new-file':
+    case 'new-folder':
+    case 'upload':
+    case 'refresh':
+      return props.bridgeConnected === false || loading.value || uploading.value
+    case 'quote':
+      return !contextMenuNode.value || contextMenuNode.value.isDir
+    case 'rename':
+      return !contextMenuNode.value
+    case 'download':
+      return !contextMenuNode.value || contextMenuNode.value.isDir
+    case 'delete':
+      return !contextMenuNode.value
+    default:
+      return false
+  }
+}
 
 function entriesToNodes(entries: DesktopFileEntry[]): FileTreeNode[] {
   return entries.map((entry) => ({
@@ -365,13 +403,33 @@ function closeContextMenu() {
   contextMenuLabel.value = ''
 }
 
-function showContextMenu(clientX: number, clientY: number, node: FileTreeNode | null) {
+async function positionContextMenu(anchorX: number, anchorY: number) {
+  await nextTick()
+  if (!contextMenuVisible.value) return
+  const menuRect = contextMenuRef.value?.getBoundingClientRect()
+  if (!menuRect) return
+  const position = resolveViewportContextMenuPosition({
+    anchorX,
+    anchorY,
+    menuWidth: menuRect.width,
+    menuHeight: menuRect.height,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  })
+  contextMenuX.value = position.left
+  contextMenuY.value = position.top
+}
+
+async function showContextMenu(clientX: number, clientY: number, node: FileTreeNode | null) {
   contextMenuNode.value = node
   const targetDirectory = resolveTargetDirectory(node)
   contextMenuLabel.value = node ? targetDirectory || '工作区根目录' : ''
-  contextMenuX.value = Math.min(clientX, window.innerWidth - 220)
-  contextMenuY.value = Math.min(clientY, window.innerHeight - 260)
+  contextMenuAnchorX.value = clientX
+  contextMenuAnchorY.value = clientY
+  contextMenuX.value = clientX
+  contextMenuY.value = clientY
   contextMenuVisible.value = true
+  await positionContextMenu(clientX, clientY)
 }
 
 function openBlankContextMenu(event: MouseEvent) {
@@ -381,7 +439,7 @@ function openBlankContextMenu(event: MouseEvent) {
   if (targetElement?.closest('.n-tree-node')) return
   event.preventDefault()
   event.stopPropagation()
-  showContextMenu(event.clientX, event.clientY, null)
+  void showContextMenu(event.clientX, event.clientY, null)
 }
 
 async function openNodeContextMenu(event: MouseEvent, node: FileTreeNode) {
@@ -389,7 +447,7 @@ async function openNodeContextMenu(event: MouseEvent, node: FileTreeNode) {
   event.preventDefault()
   event.stopPropagation()
   await selectNode(node)
-  showContextMenu(event.clientX, event.clientY, node)
+  await showContextMenu(event.clientX, event.clientY, node)
 }
 
 function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
@@ -562,6 +620,7 @@ function quoteContextFile() {
 }
 
 async function handleContextMenuAction(action: string) {
+  if (isContextMenuActionDisabled(action)) return
   switch (action) {
     case 'new-file':
       startCreateFile(contextMenuNode.value)
@@ -606,6 +665,11 @@ function handleWindowKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     closeContextMenu()
   }
+}
+
+function handleWindowResize() {
+  if (!contextMenuVisible.value) return
+  void positionContextMenu(contextMenuAnchorX.value, contextMenuAnchorY.value)
 }
 
 function renderLabel({ option }: { option: TreeOption }) {
@@ -744,11 +808,13 @@ watch(
 onMounted(() => {
   window.addEventListener('pointerdown', handleWindowPointerDown, true)
   window.addEventListener('keydown', handleWindowKeydown)
+  window.addEventListener('resize', handleWindowResize)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', handleWindowPointerDown, true)
   window.removeEventListener('keydown', handleWindowKeydown)
+  window.removeEventListener('resize', handleWindowResize)
 })
 
 defineExpose({
@@ -770,9 +836,7 @@ defineExpose({
     @contextmenu="openBlankContextMenu($event)"
   >
     <div class="desktop-remote-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">Remote Files</span>
-      </div>
+ 
       <div class="mt-1.5 flex items-center gap-2">
         <NInput
           v-model:value="searchQuery"
@@ -836,17 +900,43 @@ defineExpose({
         <div class="remote-files-context-kicker">Remote Files</div>
         <div v-if="contextMenuLabel" class="remote-files-context-path">{{ contextMenuLabel }}</div>
 
-        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-file')">
-          新建文件
+        <button
+          type="button"
+          class="remote-files-context-item"
+          :disabled="isContextMenuActionDisabled('new-file')"
+          @click="handleContextMenuAction('new-file')"
+        >
+          <span class="remote-files-context-item__label">新建文件</span>
+          <span v-if="getContextMenuActionShortcut('new-file')" class="remote-files-context-item__shortcut">
+            {{ getContextMenuActionShortcut('new-file') }}
+          </span>
         </button>
-        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('new-folder')">
-          新建目录
+        <button
+          type="button"
+          class="remote-files-context-item"
+          :disabled="isContextMenuActionDisabled('new-folder')"
+          @click="handleContextMenuAction('new-folder')"
+        >
+          <span class="remote-files-context-item__label">新建目录</span>
+          <span v-if="getContextMenuActionShortcut('new-folder')" class="remote-files-context-item__shortcut">
+            {{ getContextMenuActionShortcut('new-folder') }}
+          </span>
         </button>
-        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('upload')">
-          上传文件
+        <button
+          type="button"
+          class="remote-files-context-item"
+          :disabled="isContextMenuActionDisabled('upload')"
+          @click="handleContextMenuAction('upload')"
+        >
+          <span class="remote-files-context-item__label">上传文件</span>
         </button>
-        <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('refresh')">
-          刷新
+        <button
+          type="button"
+          class="remote-files-context-item"
+          :disabled="isContextMenuActionDisabled('refresh')"
+          @click="handleContextMenuAction('refresh')"
+        >
+          <span class="remote-files-context-item__label">刷新</span>
         </button>
 
         <template v-if="contextMenuNode">
@@ -855,27 +945,41 @@ defineExpose({
             v-if="!contextMenuNode.isDir"
             type="button"
             class="remote-files-context-item"
+            :disabled="isContextMenuActionDisabled('quote')"
             @click="handleContextMenuAction('quote')"
           >
-            引用到对话
+            <span class="remote-files-context-item__label">引用到对话</span>
           </button>
-          <button type="button" class="remote-files-context-item" @click="handleContextMenuAction('rename')">
-            重命名
+          <button
+            type="button"
+            class="remote-files-context-item"
+            :disabled="isContextMenuActionDisabled('rename')"
+            @click="handleContextMenuAction('rename')"
+          >
+            <span class="remote-files-context-item__label">重命名</span>
+            <span v-if="getContextMenuActionShortcut('rename')" class="remote-files-context-item__shortcut">
+              {{ getContextMenuActionShortcut('rename') }}
+            </span>
           </button>
           <button
             v-if="!contextMenuNode.isDir"
             type="button"
             class="remote-files-context-item"
+            :disabled="isContextMenuActionDisabled('download')"
             @click="handleContextMenuAction('download')"
           >
-            下载
+            <span class="remote-files-context-item__label">下载</span>
           </button>
           <button
             type="button"
             class="remote-files-context-item remote-files-context-item-danger"
+            :disabled="isContextMenuActionDisabled('delete')"
             @click="handleContextMenuAction('delete')"
           >
-            删除
+            <span class="remote-files-context-item__label">删除</span>
+            <span v-if="getContextMenuActionShortcut('delete')" class="remote-files-context-item__shortcut">
+              {{ getContextMenuActionShortcut('delete') }}
+            </span>
           </button>
         </template>
       </div>
@@ -941,11 +1045,16 @@ defineExpose({
   position: fixed;
   z-index: 400;
   min-width: 220px;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  box-sizing: border-box;
   border: 1px solid var(--desktop-border);
   background: var(--desktop-panel-strong);
   border-radius: 12px;
   padding: 8px;
   box-shadow: var(--desktop-shadow-strong);
+  scrollbar-gutter: stable;
 }
 
 .remote-files-context-kicker {
@@ -961,18 +1070,21 @@ defineExpose({
   margin-bottom: 8px;
   font-size: 12px;
   color: var(--desktop-muted);
-  word-break: break-all;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .remote-files-context-item {
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   border: 0;
   background: transparent;
   border-radius: 10px;
   padding: 8px 10px;
+  text-align: left;
   color: var(--desktop-text);
   cursor: pointer;
   transition:
@@ -983,6 +1095,24 @@ defineExpose({
 .remote-files-context-item:hover {
   background: var(--desktop-highlight);
   color: var(--desktop-brand-strong);
+}
+
+.remote-files-context-item:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+
+.remote-files-context-item__label {
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+.remote-files-context-item__shortcut {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--desktop-soft);
+  letter-spacing: 0.02em;
 }
 
 .remote-files-context-item-danger:hover {

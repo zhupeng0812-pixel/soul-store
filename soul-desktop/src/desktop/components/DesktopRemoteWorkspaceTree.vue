@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NInput,
@@ -22,6 +22,7 @@ import {
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
 import { buildWorkspaceSwitchRouteTarget } from '../workspace/use-workspace-switcher'
+import { resolveViewportContextMenuPosition } from '../utils/context-menu-position.mjs'
 
 let cachedRemoteWorkspaces: DesktopWorkspace[] | null = null
 let cachedRemoteWorkspaceTotal = 0
@@ -80,6 +81,8 @@ const deletingWorkspace = ref(false)
 const contextMenuVisible = ref(false)
 const contextMenuX = ref(0)
 const contextMenuY = ref(0)
+const contextMenuAnchorX = ref(0)
+const contextMenuAnchorY = ref(0)
 const contextMenuRef = ref<HTMLElement | null>(null)
 const contextMenuLabel = ref('')
 const contextMenuTarget = ref<{
@@ -104,6 +107,33 @@ const contextMenuSessionTarget = computed(() =>
     ? { workspace: contextMenuTarget.value.workspace, session: contextMenuTarget.value.session }
     : null,
 )
+
+function isContextMenuActionDisabled(action: string) {
+  const target = contextMenuTarget.value
+  switch (action) {
+    case 'refresh-tree':
+      return loading.value || refreshing.value
+    case 'load-more':
+      return !canLoadMoreWorkspaces.value || loadingMoreWorkspaces.value
+    case 'new-session':
+      if (target?.kind === 'workspace') return !target.workspace.remoteInstanceId
+      if (target?.kind === 'blank') return !currentWorkspace.value
+      return true
+    case 'open-workspace':
+    case 'rename-workspace':
+    case 'pin-workspace':
+    case 'delete-workspace':
+      return target?.kind !== 'workspace'
+    case 'refresh-workspace':
+      return target?.kind !== 'workspace' || !target.workspace.remoteInstanceId
+    case 'open-session':
+    case 'rename-session':
+    case 'delete-session':
+      return target?.kind !== 'session'
+    default:
+      return false
+  }
+}
 const normalizedTreeSearch = computed(() => treeSearch.value.trim().toLocaleLowerCase())
 const filteredCurrentWorkspaceSessions = computed(() => {
   const query = normalizedTreeSearch.value
@@ -240,7 +270,24 @@ function closeContextMenu() {
   contextMenuTarget.value = null
 }
 
-function showContextMenu(
+async function positionContextMenu(anchorX: number, anchorY: number) {
+  await nextTick()
+  if (!contextMenuVisible.value) return
+  const menuRect = contextMenuRef.value?.getBoundingClientRect()
+  if (!menuRect) return
+  const position = resolveViewportContextMenuPosition({
+    anchorX,
+    anchorY,
+    menuWidth: menuRect.width,
+    menuHeight: menuRect.height,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  })
+  contextMenuX.value = position.left
+  contextMenuY.value = position.top
+}
+
+async function showContextMenu(
   event: MouseEvent,
   target:
     | { kind: 'blank' }
@@ -256,20 +303,23 @@ function showContextMenu(
       : target.kind === 'session'
         ? getSessionDisplayTitle(target.session)
         : ''
-  contextMenuX.value = Math.min(event.clientX, window.innerWidth - 220)
-  contextMenuY.value = Math.min(event.clientY, window.innerHeight - 280)
+  contextMenuAnchorX.value = event.clientX
+  contextMenuAnchorY.value = event.clientY
+  contextMenuX.value = event.clientX
+  contextMenuY.value = event.clientY
   contextMenuVisible.value = true
+  await positionContextMenu(event.clientX, event.clientY)
 }
 
 function openBlankContextMenu(event: MouseEvent) {
   const targetElement = event.target as HTMLElement | null
   if (targetElement?.closest('input, textarea, button')) return
   if (targetElement?.closest('.desktop-tree-workspace, .desktop-tree-session')) return
-  showContextMenu(event, { kind: 'blank' })
+  void showContextMenu(event, { kind: 'blank' })
 }
 
 function openWorkspaceContextMenu(event: MouseEvent, workspace: DesktopWorkspace) {
-  showContextMenu(event, { kind: 'workspace', workspace })
+  void showContextMenu(event, { kind: 'workspace', workspace })
 }
 
 function openSessionContextMenu(
@@ -277,7 +327,7 @@ function openSessionContextMenu(
   workspace: DesktopWorkspace,
   session: TreeSessionEntry,
 ) {
-  showContextMenu(event, { kind: 'session', workspace, session })
+  void showContextMenu(event, { kind: 'session', workspace, session })
 }
 
 async function toggleWorkspaceFavorite(workspace: DesktopWorkspace) {
@@ -782,6 +832,7 @@ async function confirmDeleteSession() {
 }
 
 async function handleContextMenuAction(action: string) {
+  if (isContextMenuActionDisabled(action)) return
   const target = contextMenuTarget.value
   if (!target) return
   closeContextMenu()
@@ -858,6 +909,11 @@ function handleWindowKeydown(event: KeyboardEvent) {
   }
 }
 
+function handleWindowResize() {
+  if (!contextMenuVisible.value) return
+  void positionContextMenu(contextMenuAnchorX.value, contextMenuAnchorY.value)
+}
+
 async function syncMissingCurrentWorkspaceSession(sessionId: string) {
   const workspace = currentWorkspace.value
   if (!workspace) return
@@ -905,6 +961,7 @@ watch(
 onMounted(() => {
   window.addEventListener('pointerdown', handleWindowPointerDown, true)
   window.addEventListener('keydown', handleWindowKeydown)
+  window.addEventListener('resize', handleWindowResize)
   void loadWorkspaces().then(() => {
     void loadCurrentWorkspaceSessions()
   })
@@ -913,6 +970,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', handleWindowPointerDown, true)
   window.removeEventListener('keydown', handleWindowKeydown)
+  window.removeEventListener('resize', handleWindowResize)
 })
 </script>
 
@@ -1107,66 +1165,110 @@ onBeforeUnmount(() => {
         <div v-if="contextMenuLabel" class="workspace-tree-context-label">{{ contextMenuLabel }}</div>
 
         <template v-if="contextMenuTarget?.kind === 'blank'">
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('refresh-tree')">
-            刷新工作区树
-          </button>
           <button
-            v-if="currentWorkspace"
             type="button"
             class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('refresh-tree')"
+            @click="handleContextMenuAction('refresh-tree')"
+          >
+            <span class="workspace-tree-context-item__label">刷新工作区树</span>
+          </button>
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('new-session')"
             @click="handleContextMenuAction('new-session')"
           >
-            新建任务
+            <span class="workspace-tree-context-item__label">新建任务</span>
           </button>
           <button
-            v-if="canLoadMoreWorkspaces"
             type="button"
             class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('load-more')"
             @click="handleContextMenuAction('load-more')"
           >
-            显示更多工作区
+            <span class="workspace-tree-context-item__label">显示更多工作区</span>
           </button>
         </template>
 
         <template v-else-if="contextMenuWorkspaceTarget">
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('open-workspace')">
-            打开工作区
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('open-workspace')"
+            @click="handleContextMenuAction('open-workspace')"
+          >
+            <span class="workspace-tree-context-item__label">打开工作区</span>
           </button>
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('new-session')">
-            新建任务
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('new-session')"
+            @click="handleContextMenuAction('new-session')"
+          >
+            <span class="workspace-tree-context-item__label">新建任务</span>
           </button>
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('refresh-workspace')">
-            刷新会话
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('refresh-workspace')"
+            @click="handleContextMenuAction('refresh-workspace')"
+          >
+            <span class="workspace-tree-context-item__label">刷新会话</span>
           </button>
           <div class="workspace-tree-context-divider" />
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('rename-workspace')">
-            重命名
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('rename-workspace')"
+            @click="handleContextMenuAction('rename-workspace')"
+          >
+            <span class="workspace-tree-context-item__label">重命名</span>
           </button>
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('pin-workspace')">
-            {{ contextMenuWorkspaceTarget.favorite ? '取消置顶' : '置顶工作区' }}
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('pin-workspace')"
+            @click="handleContextMenuAction('pin-workspace')"
+          >
+            <span class="workspace-tree-context-item__label">
+              {{ contextMenuWorkspaceTarget.favorite ? '取消置顶' : '置顶工作区' }}
+            </span>
           </button>
           <button
             type="button"
             class="workspace-tree-context-item workspace-tree-context-item-danger"
+            :disabled="isContextMenuActionDisabled('delete-workspace')"
             @click="handleContextMenuAction('delete-workspace')"
           >
-            移除工作区
+            <span class="workspace-tree-context-item__label">移除工作区</span>
           </button>
         </template>
 
         <template v-else-if="contextMenuSessionTarget">
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('open-session')">
-            打开任务
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('open-session')"
+            @click="handleContextMenuAction('open-session')"
+          >
+            <span class="workspace-tree-context-item__label">打开任务</span>
           </button>
-          <button type="button" class="workspace-tree-context-item" @click="handleContextMenuAction('rename-session')">
-            重命名
+          <button
+            type="button"
+            class="workspace-tree-context-item"
+            :disabled="isContextMenuActionDisabled('rename-session')"
+            @click="handleContextMenuAction('rename-session')"
+          >
+            <span class="workspace-tree-context-item__label">重命名</span>
           </button>
           <button
             type="button"
             class="workspace-tree-context-item workspace-tree-context-item-danger"
+            :disabled="isContextMenuActionDisabled('delete-session')"
             @click="handleContextMenuAction('delete-session')"
           >
-            删除任务
+            <span class="workspace-tree-context-item__label">删除任务</span>
           </button>
         </template>
       </div>
@@ -1519,11 +1621,16 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 80;
   min-width: 220px;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  box-sizing: border-box;
   border: 1px solid var(--desktop-border);
   border-radius: 12px;
   background: var(--desktop-panel-strong);
   padding: 8px;
   box-shadow: var(--desktop-shadow-strong);
+  scrollbar-gutter: stable;
 }
 
 .workspace-tree-context-kicker {
@@ -1540,7 +1647,8 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--desktop-text);
-  word-break: break-word;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .workspace-tree-context-divider {
@@ -1553,6 +1661,8 @@ onBeforeUnmount(() => {
   display: flex;
   width: 100%;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -1560,10 +1670,21 @@ onBeforeUnmount(() => {
   text-align: left;
   font-size: 13px;
   color: var(--desktop-text);
+  cursor: pointer;
 }
 
 .workspace-tree-context-item:hover {
   background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 74%, white 26%);
+}
+
+.workspace-tree-context-item:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+
+.workspace-tree-context-item__label {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .workspace-tree-context-item-danger {

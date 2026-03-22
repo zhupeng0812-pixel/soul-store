@@ -63,6 +63,55 @@ def test_onlyoffice_document_key_changes_when_document_version_changes():
 
 
 @pytest.mark.asyncio
+async def test_onlyoffice_force_save_waiter_round_trip():
+    request_id = "force-save-round-trip"
+    waiter = openclaw_files._register_onlyoffice_force_save_waiter(request_id)
+
+    try:
+        openclaw_files._resolve_onlyoffice_force_save_waiter(
+            request_id,
+            {
+                "status": "saved",
+                "callbackStatus": 6,
+            },
+        )
+        assert await waiter == {
+            "status": "saved",
+            "callbackStatus": 6,
+        }
+    finally:
+        openclaw_files._discard_onlyoffice_force_save_waiter(request_id)
+
+
+@pytest.mark.asyncio
+async def test_wait_for_onlyoffice_force_save_returns_resolved_waiter_payload():
+    waiter = openclaw_files._register_onlyoffice_force_save_waiter("waiter-payload")
+    try:
+        openclaw_files._resolve_onlyoffice_force_save_waiter(
+            "waiter-payload",
+            {
+                "status": "saved",
+                "callbackStatus": 6,
+            },
+        )
+        result = await openclaw_files._wait_for_onlyoffice_force_save(
+            waiter,
+            db=None,
+            instance=None,
+            host_port=0,
+            container_name="",
+            relative_path="docs/demo.docx",
+            version_hint_before=None,
+        )
+        assert result == {
+            "status": "saved",
+            "callbackStatus": 6,
+        }
+    finally:
+        openclaw_files._discard_onlyoffice_force_save_waiter("waiter-payload")
+
+
+@pytest.mark.asyncio
 async def test_get_office_editor_config_returns_fallback_without_docs_server(
     client_with_auth,
     monkeypatch: pytest.MonkeyPatch,
@@ -354,3 +403,122 @@ async def test_office_callback_downloads_and_writes_remote_document(
     assert captured["relative_path"] == "docs/demo.docx"
     assert captured["body"] == b"updated-docx"
     assert captured["content_type"] == "application/octet-stream"
+
+
+@pytest.mark.asyncio
+async def test_force_save_endpoint_returns_no_changes_when_onlyoffice_reports_no_change(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+
+    async def fake_send(payload: dict[str, object]) -> dict[str, object]:
+        assert payload["c"] == "forcesave"
+        assert payload["key"] == "doc-key"
+        assert payload["userdata"]
+        return {"error": 4}
+
+    monkeypatch.setattr(openclaw_files, "_send_onlyoffice_command", fake_send)
+
+    response = await client_with_auth.post(
+        f"/api/v1/openclaw/{instance_id}/office/forcesave/docs/demo.docx",
+        json={"document_key": "doc-key"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "status": "no_changes",
+        "callbackStatus": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_force_save_endpoint_waits_for_callback_completion(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+
+    async def fake_version_hint(*args, **kwargs):
+        return "size=1024;mtime=1742369696.123456"
+
+    async def fake_send(payload: dict[str, object]) -> dict[str, object]:
+        openclaw_files._resolve_onlyoffice_force_save_waiter(
+            str(payload["userdata"]),
+            {
+                "status": "saved",
+                "callbackStatus": 6,
+            },
+        )
+        return {"error": 0}
+
+    monkeypatch.setattr(openclaw_files, "_resolve_onlyoffice_document_version_hint", fake_version_hint)
+    monkeypatch.setattr(openclaw_files, "_send_onlyoffice_command", fake_send)
+
+    response = await client_with_auth.post(
+        f"/api/v1/openclaw/{instance_id}/office/forcesave/docs/demo.docx",
+        json={"document_key": "doc-key"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "status": "saved",
+        "callbackStatus": 6,
+    }
+
+
+@pytest.mark.asyncio
+async def test_office_callback_resolves_force_save_waiter(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    request_id = "force-save-request"
+    waiter = openclaw_files._register_onlyoffice_force_save_waiter(request_id)
+    captured: dict[str, object] = {}
+
+    async def fake_download(url: str) -> bytes:
+        captured["url"] = url
+        return b"updated-docx"
+
+    async def fake_write(db, *, instance, host_port, container_name, relative_path, body, content_type):
+        captured["relative_path"] = relative_path
+        captured["body"] = body
+        captured["content_type"] = content_type
+
+    monkeypatch.setattr(openclaw_files, "_download_onlyoffice_callback_document", fake_download)
+    monkeypatch.setattr(openclaw_files, "_write_remote_instance_file", fake_write)
+
+    try:
+        access_token = openclaw_files._build_office_access_token(
+            instance_id=instance_id,
+            relative_path="docs/demo.docx",
+            scope="callback",
+        )
+        response = await client_with_auth.post(
+            f"/api/v1/openclaw/{instance_id}/office/callback/docs/demo.docx",
+            params={"access_token": access_token},
+            json={
+                "status": 6,
+                "url": "https://services.example.com/cache/result.docx",
+                "userdata": request_id,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {"error": 0}
+        assert waiter.done()
+        assert waiter.result() == {
+            "status": "saved",
+            "callbackStatus": 6,
+        }
+        assert captured["url"] == "https://services.example.com/cache/result.docx"
+        assert captured["relative_path"] == "docs/demo.docx"
+        assert captured["body"] == b"updated-docx"
+        assert captured["content_type"] == "application/octet-stream"
+    finally:
+        openclaw_files._discard_onlyoffice_force_save_waiter(request_id)

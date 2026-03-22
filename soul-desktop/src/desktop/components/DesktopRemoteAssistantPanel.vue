@@ -3771,7 +3771,7 @@ defineExpose({
               :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="desktop-remote-chat-bubble relative max-w-[94%] rounded-[14px] px-3 py-2 text-[12px] sm:max-w-[84%]"
+                class="desktop-remote-chat-bubble relative max-w-full rounded-[14px] px-3 py-2 text-[12px]"
                 :class="
                   item.role === 'user'
                     ? item.status === 'failed'
@@ -3927,7 +3927,7 @@ defineExpose({
               </div>
             </div>
             <div v-if="liveRemoteReply" class="mb-4">
-              <div class="desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-[94%] rounded-[14px] px-3 py-2 text-[12px] text-[var(--desktop-text)] sm:max-w-[84%]">
+              <div class="desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-[14px] px-3 py-2 text-[12px] text-[var(--desktop-text)]">
                 <div class="prose prose-sm max-w-none" v-html="renderMarkdown(liveRemoteReply)" />
               </div>
             </div>

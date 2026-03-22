@@ -141,8 +141,8 @@ async function loadFile(relativePath: string) {
   }
 }
 
-async function saveFile() {
-  if (!activeTab.value || !isTextLike.value) return
+async function saveFile(options?: { silent?: boolean }) {
+  if (!activeTab.value || !isTextLike.value || !activeTab.value.dirty) return true
   saving.value = true
   try {
     await props.adapter.write(activeTab.value.filePath, activeTab.value.draft)
@@ -157,11 +157,15 @@ async function saveFile() {
         absolutePath: activeTab.value.absolutePath || undefined,
       },
     }
-    message.success('文件已保存')
+    if (!options?.silent) {
+      message.success('文件已保存')
+    }
     emitState()
     emit('saved')
+    return true
   } catch (error) {
     message.error(error instanceof Error ? error.message : '保存失败')
+    return false
   } finally {
     saving.value = false
   }
@@ -196,6 +200,10 @@ async function activateTab(filePath: string | null) {
   if (!filePath) {
     current.value = null
     return
+  }
+  if (activeTab.value?.filePath && activeTab.value.filePath !== filePath && activeTab.value.dirty) {
+    const saved = await saveFile({ silent: true })
+    if (saved === false) return
   }
   setActiveEditorTab(editorState, filePath)
   current.value = fileCache.value[filePath] || null
@@ -375,7 +383,14 @@ defineExpose({
         </NTooltip>
         <NTooltip v-if="isTextLike" trigger="hover">
           <template #trigger>
-            <NButton size="small" quaternary circle :loading="saving" aria-label="保存文件" @click="saveFile">
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :loading="saving"
+              aria-label="保存文件"
+              @click="() => { void saveFile() }"
+            >
               <template #icon>
                 <DesktopIcon name="save" :size="14" />
               </template>

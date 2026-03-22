@@ -26,3 +26,13 @@ test('remote assistant primary action switches to stop while awaiting reply', as
   assert.match(source, /@click="void handleComposerPrimaryAction\(\)"/)
   assert.match(source, /\{\{ awaitingRemoteReply \? \(stoppingRemoteReply \? '停止中' : '停止'\) : '发送' \}\}/)
 })
+
+test('remote assistant chat bubbles can expand to the full message row width', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /desktop-remote-chat-bubble relative max-w-full rounded-\[14px\]/)
+  assert.match(source, /desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-\[14px\]/)
+})

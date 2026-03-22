@@ -1,4 +1,5 @@
 """File relay API: proxy HTTP requests to soul-agent sidecar containers via SSH direct-tcpip."""
+import asyncio
 import hashlib
 import json
 import posixpath
@@ -55,6 +56,9 @@ DEFAULT_OPENCLAW_HOME_CANDIDATES = (
 )
 OPENCLAW_CONFIG_MISSING_SENTINEL = "__SOULSTORE_OPENCLAW_CONFIG_MISSING__"
 ONLYOFFICE_CALLBACK_SAVE_STATUSES = {2, 6}
+ONLYOFFICE_CALLBACK_FAILED_STATUSES = {3, 7}
+ONLYOFFICE_FORCE_SAVE_TIMEOUT_SECONDS = 20.0
+ONLYOFFICE_FORCE_SAVE_POLL_INTERVAL_SECONDS = 0.5
 OFFICE_ACCESS_TOKEN_TYPE = "openclaw_office_access"
 OFFICE_ACCESS_TOKEN_TTL_SECONDS = 30 * 60
 ONLYOFFICE_DOCUMENT_TYPE_BY_EXTENSION = {
@@ -75,10 +79,15 @@ ONLYOFFICE_DOCUMENT_TYPE_BY_EXTENSION = {
     ".dps": "slide",
     ".dpt": "slide",
 }
+ONLYOFFICE_FORCE_SAVE_WAITERS: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
 
 class RenameRequest(BaseModel):
     new_path: str
+
+
+class OfficeForceSaveRequest(BaseModel):
+    document_key: str | None = None
 
 
 def _normalize_office_relative_path(value: str) -> str:
@@ -286,6 +295,127 @@ def _build_onlyoffice_editor_payload(
     if onlyoffice_secret:
         payload["token"] = jwt.encode(payload, onlyoffice_secret, algorithm="HS256")
     return payload
+
+
+def _normalize_onlyoffice_document_key(value: str | None) -> str | None:
+    normalized = str(value or "").strip()
+    return normalized or None
+
+
+def _register_onlyoffice_force_save_waiter(request_id: str) -> asyncio.Future[dict[str, Any]]:
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[dict[str, Any]] = loop.create_future()
+    ONLYOFFICE_FORCE_SAVE_WAITERS[request_id] = future
+    return future
+
+
+def _resolve_onlyoffice_force_save_waiter(request_id: str | None, payload: dict[str, Any]) -> None:
+    normalized_request_id = str(request_id or "").strip()
+    if not normalized_request_id:
+        return
+    future = ONLYOFFICE_FORCE_SAVE_WAITERS.pop(normalized_request_id, None)
+    if future and not future.done():
+        future.set_result(payload)
+
+
+def _discard_onlyoffice_force_save_waiter(request_id: str) -> None:
+    future = ONLYOFFICE_FORCE_SAVE_WAITERS.pop(request_id, None)
+    if future and not future.done():
+        future.cancel()
+
+
+async def _send_onlyoffice_command(payload: dict[str, Any]) -> dict[str, Any]:
+    docs_base_url = _normalize_external_base_url(settings.onlyoffice_docs_base_url)
+    if not docs_base_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ONLYOFFICE Docs 未配置，无法执行在线保存。",
+        )
+
+    request_body: dict[str, Any] = payload
+    onlyoffice_secret = str(settings.onlyoffice_docs_jwt_secret or "").strip()
+    if onlyoffice_secret:
+        request_body = {
+            "token": jwt.encode(payload, onlyoffice_secret, algorithm="HS256"),
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            response = await client.post(f"{docs_base_url}/command", json=request_body)
+            response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="调用 ONLYOFFICE command service 失败",
+        ) from exc
+
+    try:
+        response_payload = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ONLYOFFICE command service 返回了无效响应",
+        ) from exc
+    if not isinstance(response_payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ONLYOFFICE command service 返回了无效响应",
+        )
+    return response_payload
+
+
+async def _wait_for_onlyoffice_force_save(
+    waiter: asyncio.Future[dict[str, Any]],
+    *,
+    db: AsyncSession,
+    instance,
+    host_port: int,
+    container_name: str,
+    relative_path: str,
+    version_hint_before: str | None,
+) -> dict[str, Any]:
+    deadline = asyncio.get_running_loop().time() + ONLYOFFICE_FORCE_SAVE_TIMEOUT_SECONDS
+    while True:
+        if waiter.done():
+            result = waiter.result()
+            if result.get("status") in {"saved", "no_changes"}:
+                return result
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(result.get("detail") or "ONLYOFFICE 保存失败"),
+            )
+
+        if version_hint_before:
+            current_version_hint = await _resolve_onlyoffice_document_version_hint(
+                db,
+                instance=instance,
+                host_port=host_port,
+                container_name=container_name,
+                relative_path=relative_path,
+            )
+            if current_version_hint and current_version_hint != version_hint_before:
+                return {
+                    "status": "saved",
+                    "callbackStatus": None,
+                }
+
+        if asyncio.get_running_loop().time() >= deadline:
+            break
+        await asyncio.sleep(ONLYOFFICE_FORCE_SAVE_POLL_INTERVAL_SECONDS)
+
+    if waiter.done():
+        result = waiter.result()
+        if result.get("status") in {"saved", "no_changes"}:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(result.get("detail") or "ONLYOFFICE 保存失败"),
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+        detail="ONLYOFFICE 保存超时，请稍后重试。",
+    )
 
 
 async def _download_onlyoffice_callback_document(download_url: str) -> bytes:
@@ -1155,6 +1285,91 @@ async def get_instance_office_editor_file(
     return Response(content=body, media_type=content_type, status_code=status_code)
 
 
+@router.post("/{instance_id}/office/forcesave/{path:path}")
+async def force_save_instance_office_document(
+    instance_id: uuid.UUID,
+    path: str,
+    payload: OfficeForceSaveRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    normalized_path = _normalize_office_relative_path(path)
+    if not _resolve_onlyoffice_document_type(normalized_path):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="当前文件不是受支持的在线 Office 文档",
+        )
+
+    docs_base_url = _normalize_external_base_url(settings.onlyoffice_docs_base_url)
+    if not docs_base_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ONLYOFFICE Docs 未配置，无法执行在线保存。",
+        )
+
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, host_port, container_name = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
+    version_hint_before = await _resolve_onlyoffice_document_version_hint(
+        db,
+        instance=instance,
+        host_port=host_port,
+        container_name=container_name,
+        relative_path=normalized_path,
+    )
+    document_key = _normalize_onlyoffice_document_key(payload.document_key if payload else None)
+    if not document_key:
+        document_key = _build_onlyoffice_document_key(
+            instance_id=instance_id,
+            relative_path=normalized_path,
+            version_hint=version_hint_before,
+        )
+
+    request_id = uuid.uuid4().hex
+    waiter = _register_onlyoffice_force_save_waiter(request_id)
+    try:
+        command_response = await _send_onlyoffice_command(
+            {
+                "c": "forcesave",
+                "key": document_key,
+                "userdata": request_id,
+            }
+        )
+        error_code = int(command_response.get("error") or 0)
+        if error_code == 4:
+            return {
+                "ok": True,
+                "status": "no_changes",
+                "callbackStatus": None,
+            }
+        if error_code != 0:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"ONLYOFFICE 强制保存失败，错误码 {error_code}",
+            )
+        result = await _wait_for_onlyoffice_force_save(
+            waiter,
+            db=db,
+            instance=instance,
+            host_port=host_port,
+            container_name=container_name,
+            relative_path=normalized_path,
+            version_hint_before=version_hint_before,
+        )
+        return {
+            "ok": True,
+            "status": "no_changes" if result.get("status") == "no_changes" else "saved",
+            "callbackStatus": result.get("callbackStatus"),
+        }
+    finally:
+        _discard_onlyoffice_force_save_waiter(request_id)
+
+
 @router.post("/{instance_id}/office/callback/{path:path}")
 async def callback_instance_office_editor(
     instance_id: uuid.UUID,
@@ -1171,9 +1386,33 @@ async def callback_instance_office_editor(
         scope="callback",
     )
 
-    payload = await request.json()
+    raw_payload = await request.json()
+    payload = raw_payload if isinstance(raw_payload, dict) else {}
     callback_status = int(payload.get("status") or 0)
     download_url = str(payload.get("url") or "").strip()
+    request_id = str(payload.get("userdata") or "").strip()
+
+    if callback_status in ONLYOFFICE_CALLBACK_FAILED_STATUSES:
+        _resolve_onlyoffice_force_save_waiter(
+            request_id,
+            {
+                "status": "error",
+                "callbackStatus": callback_status,
+                "detail": "ONLYOFFICE 强制保存失败，请稍后重试。",
+            },
+        )
+        return {"error": 0}
+
+    if callback_status == 4:
+        _resolve_onlyoffice_force_save_waiter(
+            request_id,
+            {
+                "status": "no_changes",
+                "callbackStatus": callback_status,
+            },
+        )
+        return {"error": 0}
+
     if callback_status not in ONLYOFFICE_CALLBACK_SAVE_STATUSES or not download_url:
         return {"error": 0}
 
@@ -1196,8 +1435,23 @@ async def callback_instance_office_editor(
             content_type="application/octet-stream",
         )
     except HTTPException:
+        _resolve_onlyoffice_force_save_waiter(
+            request_id,
+            {
+                "status": "error",
+                "callbackStatus": callback_status,
+                "detail": "ONLYOFFICE 回调写入远程文档失败。",
+            },
+        )
         return JSONResponse({"error": 1}, status_code=status.HTTP_200_OK)
 
+    _resolve_onlyoffice_force_save_waiter(
+        request_id,
+        {
+            "status": "saved",
+            "callbackStatus": callback_status,
+        },
+    )
     return {"error": 0}
 
 

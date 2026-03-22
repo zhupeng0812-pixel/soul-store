@@ -155,20 +155,55 @@ function Stop-StaleElectron {
   }
 }
 
-function Ensure-WindowsRollupBinary {
-  $rollupBinaryPath = Join-Path $projectRoot 'node_modules\@rollup\rollup-win32-x64-msvc'
-  if (Test-Path $rollupBinaryPath) {
+function Ensure-WindowsOptionalDependency {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$PackageName,
+    [Parameter(Mandatory = $true)]
+    [string[]]$RequiredPaths,
+    [string]$Label = $PackageName
+  )
+
+  $missingPath = $null
+  foreach ($relativePath in $RequiredPaths) {
+    $fullPath = Join-Path $projectRoot $relativePath
+    if (-not (Test-Path $fullPath)) {
+      $missingPath = $fullPath
+      break
+    }
+  }
+
+  if (-not $missingPath) {
     return
   }
 
-  Write-Step 'Installing missing Windows Rollup optional dependency'
+  Write-Step "Installing missing Windows $Label optional dependency"
   $npmCmd = Resolve-NpmExecutable
   Push-Location $projectRoot
   try {
-    & $npmCmd install @rollup/rollup-win32-x64-msvc --no-save --no-fund --no-audit
+    & $npmCmd install $PackageName --no-save --no-fund --no-audit
   } finally {
     Pop-Location
   }
+}
+
+function Ensure-WindowsRollupBinary {
+  Ensure-WindowsOptionalDependency `
+    -PackageName '@rollup/rollup-win32-x64-msvc' `
+    -RequiredPaths @(
+      'node_modules\@rollup\rollup-win32-x64-msvc\package.json'
+    ) `
+    -Label 'Rollup'
+}
+
+function Ensure-WindowsLightningCssBinary {
+  Ensure-WindowsOptionalDependency `
+    -PackageName 'lightningcss-win32-x64-msvc@1.31.1' `
+    -RequiredPaths @(
+      'node_modules\lightningcss-win32-x64-msvc\package.json',
+      'node_modules\lightningcss-win32-x64-msvc\lightningcss.win32-x64-msvc.node'
+    ) `
+    -Label 'Lightning CSS'
 }
 
 function Start-ViteServer {
@@ -242,6 +277,7 @@ Write-Step "Project root: $projectRoot"
 Write-Step "Logs: $logDir"
 
 Ensure-WindowsRollupBinary
+Ensure-WindowsLightningCssBinary
 Stop-StaleElectron
 
 if (Wait-ForUrls -Urls $devServerChecks -TimeoutSeconds 3) {
