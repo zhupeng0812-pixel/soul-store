@@ -14,6 +14,7 @@ import type {
   DesktopFileEntry,
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
+import { shouldBypassSilentRemoteOfficeSaveError } from '../utils/remote-workspace.mjs'
 import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { resolveStructuredTextKind } from '../utils/file-preview-kind.mjs'
@@ -300,6 +301,9 @@ async function saveFile(options?: { silent?: boolean }) {
       }
       return true
     } catch (error) {
+      if (shouldBypassSilentRemoteOfficeSaveError(error, options)) {
+        return true
+      }
       message.error(error instanceof Error ? error.message : '保存失败')
       return false
     }

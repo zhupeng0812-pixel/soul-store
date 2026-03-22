@@ -180,3 +180,8 @@ export function isFatalRemoteWorkspaceError(errorLike) {
     message.includes('\u7ed1\u5b9a\u8d26\u53f7\u4e0d\u4e00\u81f4')
   )
 }
+
+export function shouldBypassSilentRemoteOfficeSaveError(errorLike, options = {}) {
+  if (!options?.silent) return false
+  return isFatalRemoteWorkspaceError(errorLike)
+}

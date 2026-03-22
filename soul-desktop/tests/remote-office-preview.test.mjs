@@ -28,6 +28,22 @@ test('remote office editor loads config before falling back to desktop app', asy
   assert.match(source, /defineExpose\(\{\s*save,\s*\}\)/)
 })
 
+test('remote office editor downgrades to fallback when manual save loses remote access', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteOfficeEditor.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /normalizeDesktopErrorMessage/)
+  assert.match(source, /isFatalRemoteWorkspaceError/)
+  assert.match(source, /function handleFatalRemoteOfficeSaveError\(/)
+  assert.match(source, /destroyEditor\(\)/)
+  assert.match(source, /editorSurfaceVisible\.value = false/)
+  assert.match(source, /fallbackReason\.value =[\s\S]*已退出在线编辑/)
+  assert.match(source, /async function save\(\): Promise<DesktopRemoteOfficeForceSaveResult \| null> \{/)
+  assert.match(source, /catch \(error\) \{\s*if \(isFatalRemoteWorkspaceError\(error\)\) \{\s*handleFatalRemoteOfficeSaveError\(error\)\s*return null\s*\}\s*throw error\s*\}/)
+})
+
 test('remote office editor renders host before marking online', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteOfficeEditor.vue', import.meta.url),
@@ -136,6 +152,8 @@ test('remote preview pane delegates office save to ONLYOFFICE editor before swit
   assert.match(previewPane, /const officeEditorRef = ref</)
   assert.match(previewPane, /if \(props\.entry && isOfficeDocumentSelected\.value\) \{/)
   assert.match(previewPane, /const result = await officeEditorRef\.value\?\.save\?\.\(\)/)
+  assert.match(previewPane, /shouldBypassSilentRemoteOfficeSaveError\(/)
+  assert.match(previewPane, /if \(shouldBypassSilentRemoteOfficeSaveError\(error, options\)\) \{\s*return true\s*\}/)
   assert.match(previewPane, /if \(isTextLike\.value \|\| isOfficeDocumentSelected\.value\) \{/)
   assert.match(previewPane, /<DesktopRemoteOfficeEditor[\s\S]*ref="officeEditorRef"/)
 })

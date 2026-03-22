@@ -4,6 +4,10 @@ import { NButton, NSpin, NTag } from 'naive-ui'
 
 import { desktopApi } from '../api/desktop'
 import type { DesktopFileEntry, DesktopRemoteOfficeForceSaveResult } from '../types'
+import {
+  isFatalRemoteWorkspaceError,
+  normalizeDesktopErrorMessage,
+} from '../utils/remote-workspace.mjs'
 
 const props = defineProps<{
   instanceId: string
@@ -274,6 +278,16 @@ function resolveCurrentDocumentKey() {
   return documentKey || null
 }
 
+function handleFatalRemoteOfficeSaveError(errorLike: unknown) {
+  const detail = normalizeDesktopErrorMessage(errorLike)
+  destroyEditor()
+  editorSurfaceVisible.value = false
+  loading.value = false
+  fallbackReason.value = detail
+    ? `${detail}，已退出在线编辑。请刷新文件列表或切换到对应账号后重试。`
+    : '当前文档已不可用，已退出在线编辑。请刷新文件列表或切换到对应账号后重试。'
+}
+
 async function mountEditor(loadToken: number) {
   destroyEditor()
   if (!docsBaseUrl.value || !editorConfig.value) return
@@ -354,13 +368,21 @@ async function loadEditor() {
 async function save(): Promise<DesktopRemoteOfficeForceSaveResult | null> {
   if (!props.entry || props.entry.isDir) return null
   if (!docsBaseUrl.value || !editorConfig.value || !editorReady.value) return null
-  return desktopApi.cloud.forceSaveOfficeDocument(
-    props.instanceId,
-    props.entry.relativePath,
-    {
-      documentKey: resolveCurrentDocumentKey(),
-    },
-  )
+  try {
+    return await desktopApi.cloud.forceSaveOfficeDocument(
+      props.instanceId,
+      props.entry.relativePath,
+      {
+        documentKey: resolveCurrentDocumentKey(),
+      },
+    )
+  } catch (error) {
+    if (isFatalRemoteWorkspaceError(error)) {
+      handleFatalRemoteOfficeSaveError(error)
+      return null
+    }
+    throw error
+  }
 }
 
 watch(

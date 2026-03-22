@@ -13,6 +13,7 @@ import {
   normalizeRemoteServerOrigin,
   resolveRemoteSessionId,
   resolveRemoteSessionKey,
+  shouldBypassSilentRemoteOfficeSaveError,
   shouldDisplayRemoteRequest,
   unwrapRemoteCollectionItems,
   unwrapRemoteCollectionTotal,
@@ -240,6 +241,37 @@ test('isRecoverableRemoteRequestListError treats missing request history as opti
   )
   assert.equal(
     isRecoverableRemoteRequestListError('\u4f60\u6ca1\u6709\u6743\u9650\u8bbf\u95ee\u8be5\u8fdc\u7a0b\u8d44\u6e90'),
+    false,
+  )
+})
+
+test('shouldBypassSilentRemoteOfficeSaveError only bypasses fatal access errors during silent saves', () => {
+  assert.equal(
+    shouldBypassSilentRemoteOfficeSaveError(
+      "Error invoking remote method 'desktop:cloud:force-save-office-document': Error: \u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1",
+      { silent: true },
+    ),
+    true,
+  )
+  assert.equal(
+    shouldBypassSilentRemoteOfficeSaveError(
+      '\u4f60\u6ca1\u6709\u6743\u9650\u8bbf\u95ee\u8be5\u8fdc\u7a0b\u8d44\u6e90',
+      { silent: true },
+    ),
+    true,
+  )
+  assert.equal(
+    shouldBypassSilentRemoteOfficeSaveError(
+      '\u8fdc\u7a0b\u5b9e\u4f8b\u79bb\u7ebf\u6216\u6865\u63a5\u672a\u8fde\u63a5',
+      { silent: true },
+    ),
+    false,
+  )
+  assert.equal(
+    shouldBypassSilentRemoteOfficeSaveError(
+      '\u8fdc\u7a0b\u8d44\u6e90\u4e0d\u5b58\u5728\u6216\u5f53\u524d\u8d26\u53f7\u4e0d\u53ef\u89c1',
+      { silent: false },
+    ),
     false,
   )
 })
