@@ -136,6 +136,8 @@ test('remote preview pane delegates office save to ONLYOFFICE editor before swit
   assert.match(previewPane, /const officeEditorRef = ref</)
   assert.match(previewPane, /if \(props\.entry && isOfficeDocumentSelected\.value\) \{/)
   assert.match(previewPane, /const result = await officeEditorRef\.value\?\.save\?\.\(\)/)
+  assert.match(previewPane, /shouldBypassSilentRemoteOfficeSaveError\(/)
+  assert.match(previewPane, /if \(shouldBypassSilentRemoteOfficeSaveError\(error, options\)\) \{\s*return true\s*\}/)
   assert.match(previewPane, /if \(isTextLike\.value \|\| isOfficeDocumentSelected\.value\) \{/)
   assert.match(previewPane, /<DesktopRemoteOfficeEditor[\s\S]*ref="officeEditorRef"/)
 })
