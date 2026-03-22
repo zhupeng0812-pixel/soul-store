@@ -891,6 +891,7 @@ export interface DesktopBridge {
     openPath(targetPath: string): Promise<string>
     openExternal(targetUrl: string): Promise<void>
     revealPath(targetPath: string): Promise<void>
+    sendSaveShortcut(): Promise<{ ok: boolean }>
     exportDiagnostics(): Promise<string>
     minimizeWindow(): Promise<{ ok: true }>
     toggleMaximizeWindow(): Promise<{ ok: boolean; isMaximized: boolean }>

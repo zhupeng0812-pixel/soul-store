@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('desktop', {
     openPath: (targetPath) => ipcRenderer.invoke('desktop:app:open-path', targetPath),
     openExternal: (targetUrl) => ipcRenderer.invoke('desktop:app:open-external', targetUrl),
     revealPath: (targetPath) => ipcRenderer.invoke('desktop:app:reveal-path', targetPath),
+    sendSaveShortcut: () => ipcRenderer.invoke('desktop:app:send-save-shortcut'),
     exportDiagnostics: () => ipcRenderer.invoke('desktop:app:export-diagnostics'),
     minimizeWindow: () => ipcRenderer.invoke('desktop:app:window-minimize'),
     toggleMaximizeWindow: () => ipcRenderer.invoke('desktop:app:window-toggle-maximize'),

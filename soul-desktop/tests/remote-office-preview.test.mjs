@@ -22,10 +22,11 @@ test('remote office editor loads config before falling back to desktop app', asy
 
   assert.match(source, /desktopApi\.cloud\.getRemoteOfficeConfig\(/)
   assert.match(source, /desktopApi\.cloud\.forceSaveOfficeDocument\(/)
+  assert.match(source, /desktopApi\.app\.sendSaveShortcut\(/)
   assert.match(source, /new docsApi\.DocEditor\(editorHostId, createEditorConfig\(loadToken\)\)/)
   assert.match(source, /ONLYOFFICE 在线编辑/)
   assert.match(source, /用桌面版打开/)
-  assert.match(source, /defineExpose\(\{\s*save,\s*\}\)/)
+  assert.match(source, /defineExpose\(\{\s*save,\s*triggerSaveShortcut,\s*\}\)/)
 })
 
 test('remote office editor downgrades to fallback when manual save loses remote access', async () => {
@@ -77,9 +78,12 @@ test('electron main imports remote office config handler directly', async () => 
   assert.match(mainSource, /getRemoteOfficeConfig,/)
   assert.match(mainSource, /forceSaveRemoteOfficeDocument,/)
   assert.match(mainSource, /desktop:cloud:force-save-office-document/)
+  assert.match(mainSource, /desktop:app:send-save-shortcut/)
   assert.doesNotMatch(mainSource, /cloudManagerModule\.getRemoteOfficeConfig/)
   assert.match(preloadSource, /forceSaveOfficeDocument: \(instanceId, relativePath, payload\) => ipcRenderer\.invoke\('desktop:cloud:force-save-office-document', instanceId, relativePath, payload\)/)
+  assert.match(preloadSource, /sendSaveShortcut: \(\) => ipcRenderer\.invoke\('desktop:app:send-save-shortcut'\)/)
   assert.match(desktopApiSource, /requireCloudMethod\('forceSaveOfficeDocument'\)\(instanceId, relativePath, toPlainJson\(payload \|\| \{\}\)\)/)
+  assert.match(desktopApiSource, /sendSaveShortcut: \(\) => bridge\(\)\.app\.sendSaveShortcut\(\)/)
 })
 
 test('workspace file views no longer auto-launch desktop ONLYOFFICE on selection', async () => {
@@ -152,9 +156,12 @@ test('remote preview pane delegates office save to ONLYOFFICE editor before swit
   assert.match(previewPane, /const officeEditorRef = ref</)
   assert.match(previewPane, /if \(props\.entry && isOfficeDocumentSelected\.value\) \{/)
   assert.match(previewPane, /const result = await officeEditorRef\.value\?\.save\?\.\(\)/)
+  assert.match(previewPane, /async function handleToolbarSave\(\)/)
+  assert.match(previewPane, /const triggered = await officeEditorRef\.value\?\.triggerSaveShortcut\?\.\(\)/)
   assert.match(previewPane, /shouldBypassSilentRemoteOfficeSaveError\(/)
   assert.match(previewPane, /if \(shouldBypassSilentRemoteOfficeSaveError\(error, options\)\) \{\s*return true\s*\}/)
   assert.match(previewPane, /if \(isTextLike\.value \|\| isOfficeDocumentSelected\.value\) \{/)
+  assert.match(previewPane, /@click="\(\) => \{ void handleToolbarSave\(\) \}"/)
   assert.match(previewPane, /<DesktopRemoteOfficeEditor[\s\S]*ref="officeEditorRef"/)
 })
 

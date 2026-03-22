@@ -385,6 +385,17 @@ async function save(): Promise<DesktopRemoteOfficeForceSaveResult | null> {
   }
 }
 
+async function triggerSaveShortcut(): Promise<boolean> {
+  if (!props.entry || props.entry.isDir || !editorReady.value || !editorSurfaceVisible.value) {
+    return false
+  }
+  await nextTick()
+  const iframe = document.querySelector(`#${editorHostId} iframe`) as HTMLIFrameElement | null
+  iframe?.focus()
+  const result = await desktopApi.app.sendSaveShortcut()
+  return Boolean(result?.ok)
+}
+
 watch(
   () => `${props.instanceId}::${props.entry?.relativePath || ''}`,
   () => {
@@ -400,6 +411,7 @@ onBeforeUnmount(() => {
 
 defineExpose({
   save,
+  triggerSaveShortcut,
 })
 </script>
 

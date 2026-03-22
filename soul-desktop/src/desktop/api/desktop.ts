@@ -56,6 +56,7 @@ export const desktopApi = {
     openPath: (targetPath: string) => bridge().app.openPath(targetPath),
     openExternal: (targetUrl: string) => bridge().app.openExternal(targetUrl),
     revealPath: (targetPath: string) => bridge().app.revealPath(targetPath),
+    sendSaveShortcut: () => bridge().app.sendSaveShortcut(),
     exportDiagnostics: () => bridge().app.exportDiagnostics(),
     minimizeWindow: () => bridge().app.minimizeWindow(),
     toggleMaximizeWindow: () => bridge().app.toggleMaximizeWindow(),

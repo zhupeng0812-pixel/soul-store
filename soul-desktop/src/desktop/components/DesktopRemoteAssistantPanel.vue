@@ -454,6 +454,11 @@ const currentModelBinding = computed(() => {
   )
 })
 
+function isCurrentRemoteModel(model: DesktopRemoteRuntimeModel | null | undefined) {
+  if (!model || !currentModelBinding.value) return false
+  return String(model.fullName || '').trim() === String(currentModelBinding.value.fullName || '').trim()
+}
+
 function modelSupportsImageInput(model: DesktopRemoteRuntimeModel | null | undefined) {
   const inputModalities = model?.inputModalities
   if (!inputModalities?.length) {
@@ -478,8 +483,8 @@ const currentModelIndicator = computed(() => {
 
 const sortedRemoteInstanceModels = computed(() =>
   [...remoteInstanceModels.value].sort((left, right) => {
-    const leftBadge = resolveRemoteModelBadge(left, currentModelFullName.value)
-    const rightBadge = resolveRemoteModelBadge(right, currentModelFullName.value)
+    const leftBadge = getRemoteModelBadgeLabel(left)
+    const rightBadge = getRemoteModelBadgeLabel(right)
     const badgeRankDiff =
       resolveRemoteModelBadgeRank(leftBadge) - resolveRemoteModelBadgeRank(rightBadge)
     if (badgeRankDiff !== 0) return badgeRankDiff
@@ -490,7 +495,14 @@ const sortedRemoteInstanceModels = computed(() =>
 )
 
 function getRemoteModelBadgeLabel(model: DesktopRemoteRuntimeModel) {
-  return resolveRemoteModelBadge(model, currentModelFullName.value)
+  const baseBadge = resolveRemoteModelBadge(model, currentModelFullName.value)
+  if (!isCurrentRemoteModel(model)) {
+    return baseBadge
+  }
+  if (!baseBadge) {
+    return '当前'
+  }
+  return baseBadge.includes('当前') ? baseBadge : `当前 / ${baseBadge}`
 }
 
 function getRemoteModelDisplayName(model: DesktopRemoteRuntimeModel | null | undefined) {
@@ -3547,7 +3559,12 @@ defineExpose({
           >
             <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
           </button>
-          <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">{{ workspace.shellName || workspace.name }}</span>
+          <DesktopOverflowTooltip
+            class="truncate text-[12px] font-semibold text-[var(--desktop-text)]"
+            :content="workspace.shellName || workspace.name"
+          >
+            {{ workspace.shellName || workspace.name }}
+          </DesktopOverflowTooltip>
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
@@ -3671,7 +3688,7 @@ defineExpose({
           </template>
           {{ shareMode ? '退出分享' : '分享' }}
         </NTooltip>
-       
+
             <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
               <NButton
                 size="small"
@@ -4244,9 +4261,9 @@ defineExpose({
                   :aria-expanded="modelPickerVisible"
                   aria-haspopup="dialog"
                 >
-                  <span class="truncate">
+                  <DesktopOverflowTooltip class="truncate" :content="currentModelTriggerLabel">
                     {{ currentModelTriggerLabel }}
-                  </span>
+                  </DesktopOverflowTooltip>
                 </button>
               </template>
 
@@ -4277,7 +4294,7 @@ defineExpose({
                     type="button"
                     class="desktop-remote-chat-model-option flex w-full items-center justify-between gap-2 rounded-[10px] border px-2.5 py-1.5 text-left transition"
                     :class="
-                      getRemoteModelBadgeLabel(model)?.includes('当前')
+                      isCurrentRemoteModel(model)
                         ? 'desktop-remote-chat-model-option-active'
                         : 'desktop-remote-chat-model-option-idle'
                     "
@@ -4287,10 +4304,10 @@ defineExpose({
                       {{ getRemoteModelDisplayName(model) }}
                     </span>
                     <span
-                      v-if="getRemoteModelBadgeLabel(model)?.includes('当前')"
+                      v-if="isCurrentRemoteModel(model)"
                       class="desktop-remote-chat-model-current"
                     >
-                      当前
+                      {{ getRemoteModelBadgeLabel(model) || '当前' }}
                     </span>
                   </button>
                 </div>
@@ -4303,7 +4320,7 @@ defineExpose({
             <NTag v-if="slashCommandNotice" size="small" :bordered="false" type="info">
               {{ slashCommandNotice }}
             </NTag>
-    
+
             <NButton
               type="primary"
               strong
@@ -4367,9 +4384,12 @@ defineExpose({
     >
       <template #header>
         <div class="flex min-w-0 items-center gap-2">
-          <span class="truncate text-sm font-semibold text-[var(--desktop-text)]">
+          <DesktopOverflowTooltip
+            class="truncate text-sm font-semibold text-[var(--desktop-text)]"
+            :content="attachmentPreview.attachment?.name || '附件预览'"
+          >
             {{ attachmentPreview.attachment?.name || '附件预览' }}
-          </span>
+          </DesktopOverflowTooltip>
           <NTag v-if="attachmentPreview.kind" size="small" :bordered="false" type="info">
             {{ attachmentPreview.kind === 'pdf' ? 'PDF 阅读器' : '图片预览' }}
           </NTag>
@@ -4378,7 +4398,9 @@ defineExpose({
 
       <div class="desktop-collab-preview-shell">
         <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
-          <span class="truncate">{{ attachmentPreview.attachment?.path || '' }}</span>
+          <DesktopOverflowTooltip class="truncate" :content="attachmentPreview.attachment?.path || ''">
+            {{ attachmentPreview.attachment?.path || '' }}
+          </DesktopOverflowTooltip>
           <NButton
             v-if="attachmentPreview.attachment"
             size="small"
@@ -4673,8 +4695,9 @@ defineExpose({
 }
 
 .desktop-remote-chat-model-option-active {
-  border-color: var(--desktop-chip-hover-border);
-  background: color-mix(in srgb, var(--desktop-brand-soft) 78%, var(--desktop-panel-strong));
+  border-color: color-mix(in srgb, var(--desktop-brand) 34%, var(--desktop-chip-hover-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 88%, white 12%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 14%, transparent);
 }
 
 .desktop-remote-chat-model-current {

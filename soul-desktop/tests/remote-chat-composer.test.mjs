@@ -36,3 +36,18 @@ test('remote assistant chat bubbles can expand to the full message row width', a
   assert.match(source, /desktop-remote-chat-bubble relative max-w-full rounded-\[14px\]/)
   assert.match(source, /desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-\[14px\]/)
 })
+
+test('remote assistant model picker highlights the effective current model row', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /function isCurrentRemoteModel\(model: DesktopRemoteRuntimeModel \| null \| undefined\)/)
+  assert.match(source, /return String\(model\.fullName \|\| ''\)\.trim\(\) === String\(currentModelBinding\.value\.fullName \|\| ''\)\.trim\(\)/)
+  assert.match(source, /const leftBadge = getRemoteModelBadgeLabel\(left\)/)
+  assert.match(source, /isCurrentRemoteModel\(model\)\s*\?\s*'desktop-remote-chat-model-option-active'/)
+  assert.match(source, /v-if="isCurrentRemoteModel\(model\)"/)
+  assert.match(source, /background: color-mix\(in srgb, var\(--desktop-brand-soft\) 88%, white 12%\);/)
+  assert.match(source, /box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--desktop-brand\) 14%, transparent\);/)
+})

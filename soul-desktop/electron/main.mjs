@@ -374,6 +374,30 @@ function focusMainWindow() {
   existingWindow.focus()
 }
 
+function getActiveDesktopWindow() {
+  return BrowserWindow.getFocusedWindow()
+    ?? (mainWindow && !mainWindow.isDestroyed()
+      ? mainWindow
+      : BrowserWindow.getAllWindows().find((window) => !window.isDestroyed()) ?? null)
+}
+
+function sendSaveShortcutToDesktopWindow() {
+  const window = getActiveDesktopWindow()
+  if (!window) {
+    return { ok: false }
+  }
+
+  const modifierKey = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const modifier = process.platform === 'darwin' ? 'meta' : 'control'
+  window.focus()
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: modifierKey })
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'S', modifiers: [modifier] })
+  window.webContents.sendInputEvent({ type: 'char', keyCode: 's', modifiers: [modifier] })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'S', modifiers: [modifier] })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: modifierKey })
+  return { ok: true }
+}
+
 function registerWindowDiagnostics(window) {
   window.webContents.on('did-start-loading', () => {
     void appendStartupLog('did-start-loading', {
@@ -433,12 +457,31 @@ function registerWindowDiagnostics(window) {
 
 async function loadMainWindow(window) {
   let lastError = null
+  const loadTimeoutMs = isDev ? 20_000 : 8_000
+
+  const isTargetLoaded = (target) => {
+    if (!window || window.isDestroyed()) {
+      return false
+    }
+    const currentUrl = window.webContents.getURL()
+    if (!currentUrl || currentUrl.startsWith('data:text/html')) {
+      return false
+    }
+    return currentUrl === target.value && !window.webContents.isLoadingMainFrame()
+  }
 
   for (let attempt = 1; attempt <= mainWindowLoadRetryLimit; attempt += 1) {
     if (!window || window.isDestroyed()) {
       return
     }
     const target = getMainWindowTarget()
+    if (isTargetLoaded(target)) {
+      await appendStartupLog('load-skip-already-loaded', {
+        attempt,
+        url: window.webContents.getURL(),
+      })
+      return
+    }
     await appendStartupLog('load-attempt', {
       attempt,
       target,
@@ -451,7 +494,7 @@ async function loadMainWindow(window) {
         let pendingFailure = null
         const loadTimeout = setTimeout(() => {
           finish(reject, new Error(`Timed out loading ${target.value}`))
-        }, 8_000)
+        }, loadTimeoutMs)
         const cleanup = () => {
           clearTimeout(loadTimeout)
           if (failTimer) {
@@ -510,6 +553,13 @@ async function loadMainWindow(window) {
       })
       return
     } catch (error) {
+      if (isTargetLoaded(target)) {
+        await appendStartupLog('load-recovered-after-timeout', {
+          attempt,
+          url: window.webContents.getURL(),
+        })
+        return
+      }
       lastError = error
       await appendStartupLog('load-failed', {
         attempt,
@@ -521,6 +571,13 @@ async function loadMainWindow(window) {
     }
   }
 
+  const finalTarget = getMainWindowTarget()
+  if (isTargetLoaded(finalTarget)) {
+    await appendStartupLog('load-recovered-before-failure-page', {
+      url: window.webContents.getURL(),
+    })
+    return
+  }
   await appendStartupLog('load-exhausted', { error: lastError })
   await showStartupFailurePage(window, lastError)
 }
@@ -647,6 +704,7 @@ function registerHandlers() {
     await shell.openExternal(safeUrl)
   })
   ipcMain.handle('desktop:app:reveal-path', async (_event, targetPath) => shell.showItemInFolder(targetPath))
+  ipcMain.handle('desktop:app:send-save-shortcut', () => sendSaveShortcutToDesktopWindow())
   ipcMain.handle('desktop:app:export-diagnostics', () => exportDiagnostics())
   ipcMain.handle('desktop:app:window-minimize', () => {
     mainWindow?.minimize()

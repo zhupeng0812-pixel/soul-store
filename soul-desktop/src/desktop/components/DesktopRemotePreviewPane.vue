@@ -81,6 +81,7 @@ const officeEditorRef = ref<{
     status: 'saved' | 'no_changes'
     callbackStatus: number | null
   } | null>
+  triggerSaveShortcut?: () => Promise<boolean>
 } | null>(null)
 const htmlPreviewLoading = ref(false)
 const htmlPreviewMode = ref<'rendered' | 'source'>('rendered')
@@ -332,6 +333,17 @@ async function saveFile(options?: { silent?: boolean }) {
   }
 }
 
+async function handleToolbarSave() {
+  if (props.entry && isOfficeDocumentSelected.value) {
+    const triggered = await officeEditorRef.value?.triggerSaveShortcut?.()
+    if (!triggered) {
+      message.warning('当前文档尚未准备好，无法触发保存')
+    }
+    return
+  }
+  await saveFile()
+}
+
 async function downloadFile(openAfterDownload = false) {
   if (!props.entry || props.entry.isDir) return
   const targetDir = await desktopApi.app.selectDirectory()
@@ -550,7 +562,7 @@ defineExpose({
           </template>
           用浏览器打开
         </NTooltip>
-        <NTooltip v-if="isTextLike" trigger="hover">
+        <NTooltip v-if="isTextLike || isOfficeDocumentSelected" trigger="hover">
           <template #trigger>
             <NButton
               size="small"
@@ -558,7 +570,7 @@ defineExpose({
               circle
               :loading="saving"
               aria-label="保存文件"
-              @click="() => { void saveFile() }"
+              @click="() => { void handleToolbarSave() }"
             >
               <template #icon>
                 <DesktopIcon name="save-file" :size="14" />
