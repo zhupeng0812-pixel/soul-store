@@ -26,6 +26,10 @@ def test_resolve_onlyoffice_document_type(relative_path: str, expected_document_
     assert openclaw_files._resolve_onlyoffice_document_type(relative_path) == expected_document_type
 
 
+def test_resolve_onlyoffice_document_type_unknown_extension_falls_back_to_none():
+    assert openclaw_files._resolve_onlyoffice_document_type("docs/note.txt") is None
+
+
 def test_onlyoffice_document_key_is_stable_for_same_version():
     instance_id = "9df530f7-cbc4-4f2c-9c4d-1c94d40e9e9d"
     key_one = openclaw_files._build_onlyoffice_document_key(
@@ -144,6 +148,33 @@ async def test_get_office_editor_config_returns_online_payload_for_wps_document(
     assert payload["config"]["documentType"] == "word"
     assert payload["config"]["document"]["title"] == "demo.wps"
     assert payload["config"]["document"]["fileType"] == "wps"
+
+
+@pytest.mark.asyncio
+async def test_get_office_editor_config_returns_online_payload_for_unknown_document_type(
+    client_with_auth,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_base_url", "https://services.example.com/office/")
+    monkeypatch.setattr(openclaw_files.settings, "onlyoffice_docs_jwt_secret", "docs-secret")
+    monkeypatch.setattr(openclaw_files.settings, "server_public_base_url", "https://soul.example.com")
+
+    async def fake_version_hint(*args, **kwargs):
+        return "size=333;mtime=1742369730.000000"
+
+    monkeypatch.setattr(openclaw_files, "_resolve_onlyoffice_document_version_hint", fake_version_hint)
+
+    response = await client_with_auth.get(
+        f"/api/v1/openclaw/{instance_id}/office/config/docs/notes.txt",
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["mode"] == "fallback"
+    assert payload["docsBaseUrl"] is None
+    assert payload["config"] is None
+    assert payload["fallbackReason"] == "当前在线编辑仅支持 Word、表格、演示文档（含 WPS 兼容格式）。"
 
 
 @pytest.mark.asyncio

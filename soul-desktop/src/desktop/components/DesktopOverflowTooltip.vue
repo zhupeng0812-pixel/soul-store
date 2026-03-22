@@ -2,6 +2,20 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
 import { NTooltip } from 'naive-ui'
 
+type Placement =
+  | 'top'
+  | 'top-start'
+  | 'top-end'
+  | 'right'
+  | 'right-start'
+  | 'right-end'
+  | 'bottom'
+  | 'bottom-start'
+  | 'bottom-end'
+  | 'left'
+  | 'left-start'
+  | 'left-end'
+
 defineOptions({
   inheritAttrs: false,
 })
@@ -9,7 +23,7 @@ defineOptions({
 const props = withDefaults(defineProps<{
   content?: string | number | null
   tag?: string
-  placement?: string
+  placement?: Placement
   disabled?: boolean
 }>(), {
   content: '',
