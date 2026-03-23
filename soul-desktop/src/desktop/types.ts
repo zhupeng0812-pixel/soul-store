@@ -116,6 +116,13 @@ export interface DesktopResolvedModelConfig {
   model: DesktopModelConfig
 }
 
+export interface DesktopWorkspaceLayoutPreferences {
+  lastWorkbenchMode: DesktopWorkbenchMode | null
+  collaborateSidebarWidth: number | null
+  fileSidebarWidth: number | null
+  workbenchSplitRatio: number | null
+}
+
 export interface DesktopSettings {
   onboardingCompleted: boolean
   uiScale: number
@@ -131,7 +138,7 @@ export interface DesktopSettings {
     restoreTabsOnLaunch: boolean
     confirmBeforeDiscardingChanges: boolean
     showHiddenFiles?: boolean
-  }
+  } & DesktopWorkspaceLayoutPreferences
   modelProviders: DesktopModelProvider[]
   models: DesktopModelConfig[]
 }
@@ -176,9 +183,6 @@ export interface DesktopWorkspaceViewState {
   activeTab: string | null
   lastSessionId: string | null
   preferredRemoteModel: string | null
-  lastWorkbenchMode?: DesktopWorkbenchMode | null
-  collaborateSidebarWidth?: number | null
-  workbenchSplitRatio?: number | null
   updatedAt: string
 }
 
@@ -1091,6 +1095,7 @@ export interface DesktopBridge {
     listChatSessions(instanceId: string): Promise<Array<{
       sessionKey: string
       title: string | null
+      model: string | null
       messageCount: number
       lastMessageAt: string | null
       firstMessage: string | null
@@ -1115,6 +1120,11 @@ export interface DesktopBridge {
       verboseLevel?: 'off' | 'on' | 'full' | null
       attachments?: Array<{ path: string; name: string; size: number; type: 'image' | 'file'; mimeType?: string | null }>
     }): Promise<{ sessionKey: string; messageId: string }>
+    updateChatSession(
+      instanceId: string,
+      sessionKey: string,
+      patch: { title?: string | null; model?: string | null },
+    ): Promise<{ sessionKey: string; title: string | null; model: string | null }>
     renameChatSession(instanceId: string, sessionKey: string, title: string): Promise<{ ok: true }>
     deleteChatSession(instanceId: string, sessionKey: string): Promise<{ ok: true }>
     startChatStream(instanceId: string, sessionKey: string, channelId: string): Promise<{ ok: true }>

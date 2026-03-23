@@ -109,6 +109,7 @@ function makeSession(sessionKey: string, title: string, messageCount: number): C
     session_key: sessionKey,
     instance_id: 'inst-1',
     owner_id: null,
+    model: null,
     message_count: messageCount,
     last_message_at: '2026-03-12T00:10:00Z',
     first_message: title,

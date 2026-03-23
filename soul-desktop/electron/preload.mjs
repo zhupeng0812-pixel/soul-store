@@ -148,6 +148,8 @@ contextBridge.exposeInMainWorld('desktop', {
     listChatMessages: (instanceId, sessionKey, options) =>
       ipcRenderer.invoke('desktop:cloud:list-chat-messages', instanceId, sessionKey, options),
     sendChatMessage: (payload) => ipcRenderer.invoke('desktop:cloud:send-chat-message', payload),
+    updateChatSession: (instanceId, sessionKey, patch) =>
+      ipcRenderer.invoke('desktop:cloud:update-chat-session', instanceId, sessionKey, patch),
     renameChatSession: (instanceId, sessionKey, title) => ipcRenderer.invoke('desktop:cloud:rename-chat-session', instanceId, sessionKey, title),
     deleteChatSession: (instanceId, sessionKey) => ipcRenderer.invoke('desktop:cloud:delete-chat-session', instanceId, sessionKey),
     startChatStream: (instanceId, sessionKey, channelId) => ipcRenderer.invoke('desktop:cloud:start-chat-stream', instanceId, sessionKey, channelId),

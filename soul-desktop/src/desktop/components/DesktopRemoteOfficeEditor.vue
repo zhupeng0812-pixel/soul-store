@@ -45,6 +45,8 @@ type OfficeLoadTrace = {
 }
 
 const editorHostId = `desktop-remote-office-${Math.random().toString(36).slice(2, 10)}`
+const REMOTE_OFFICE_RETRY_ATTEMPTS = 2
+const REMOTE_OFFICE_RETRY_DELAY_MS = 450
 const loading = ref(false)
 const editorReady = ref(false)
 const editorSurfaceVisible = ref(false)
@@ -74,6 +76,10 @@ const isCsvDocument = computed(() => {
 })
 
 const officeScriptCache = new Map<string, Promise<OfficeDocsApi>>()
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 function getDocsApiFromWindow(): OfficeDocsApi | null {
   const docsApi = (window as typeof window & { DocsAPI?: OfficeDocsApi }).DocsAPI
@@ -288,6 +294,36 @@ function handleFatalRemoteOfficeSaveError(errorLike: unknown) {
     : '当前文档已不可用，已退出在线编辑。请刷新文件列表或切换到对应账号后重试。'
 }
 
+async function runRemoteOfficeRequestWithRetry<T>(
+  kind: 'config' | 'save',
+  relativePath: string,
+  request: () => Promise<T>,
+  options?: { loadToken?: number },
+): Promise<T | null> {
+  for (let attempt = 0; attempt <= REMOTE_OFFICE_RETRY_ATTEMPTS; attempt += 1) {
+    if (options?.loadToken != null && options.loadToken !== loadSequence) {
+      return null
+    }
+    try {
+      return await request()
+    } catch (error) {
+      if (!isFatalRemoteWorkspaceError(error) || attempt >= REMOTE_OFFICE_RETRY_ATTEMPTS) {
+        throw error
+      }
+      console.warn('[desktop-onlyoffice] remote.retry', {
+        kind,
+        instanceId: props.instanceId,
+        relativePath,
+        attempt: attempt + 1,
+        delayMs: REMOTE_OFFICE_RETRY_DELAY_MS,
+        message: normalizeDesktopErrorMessage(error),
+      })
+      await wait(REMOTE_OFFICE_RETRY_DELAY_MS)
+    }
+  }
+  return null
+}
+
 async function mountEditor(loadToken: number) {
   destroyEditor()
   if (!docsBaseUrl.value || !editorConfig.value) return
@@ -334,10 +370,17 @@ async function loadEditor() {
 
   loading.value = true
   try {
-    const response = await desktopApi.cloud.getRemoteOfficeConfig(
-      props.instanceId,
+    const response = await runRemoteOfficeRequestWithRetry(
+      'config',
       props.entry.relativePath,
+      () =>
+        desktopApi.cloud.getRemoteOfficeConfig(
+          props.instanceId,
+          props.entry!.relativePath,
+        ),
+      { loadToken: currentLoadToken },
     )
+    if (!response || currentLoadToken !== loadSequence) return
     markOfficeLoadTrace(currentLoadToken, 'configReadyAt', 'config.ready')
     if (response.mode !== 'online' || !response.docsBaseUrl || !response.config) {
       fallbackReason.value = response.fallbackReason || '当前文档已回退到桌面版 ONLYOFFICE 打开。'
@@ -369,12 +412,17 @@ async function save(): Promise<DesktopRemoteOfficeForceSaveResult | null> {
   if (!props.entry || props.entry.isDir) return null
   if (!docsBaseUrl.value || !editorConfig.value || !editorReady.value) return null
   try {
-    return await desktopApi.cloud.forceSaveOfficeDocument(
-      props.instanceId,
+    return await runRemoteOfficeRequestWithRetry(
+      'save',
       props.entry.relativePath,
-      {
-        documentKey: resolveCurrentDocumentKey(),
-      },
+      () =>
+        desktopApi.cloud.forceSaveOfficeDocument(
+          props.instanceId,
+          props.entry!.relativePath,
+          {
+            documentKey: resolveCurrentDocumentKey(),
+          },
+        ),
     )
   } catch (error) {
     if (isFatalRemoteWorkspaceError(error)) {

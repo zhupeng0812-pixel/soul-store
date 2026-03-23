@@ -2,8 +2,8 @@ import { inject, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 
 import type {
   DesktopFileEntry,
-  DesktopRemoteWorkspaceSummary,
   DesktopSettings,
+  DesktopRemoteWorkspaceSummary,
   DesktopWorkspace,
   DesktopWorkspaceViewState,
 } from '../types'
@@ -28,6 +28,7 @@ export interface DesktopWorkspaceContextValue {
   refreshRemoteWorkspace: () => Promise<void>
   applyRemoteSummary: (summary: DesktopRemoteWorkspaceSummary | null) => void
   persistWorkspaceState: (patch: Partial<DesktopWorkspaceViewState>) => void
+  persistWorkspaceLayout: (patch: Partial<DesktopSettings['workspace']>) => void
   updateSelectedEntry: (entry: DesktopFileEntry | null) => void
   updateSelectedFile: (filePath: string | null) => void
   updateExpandedKeys: (keys: string[]) => void

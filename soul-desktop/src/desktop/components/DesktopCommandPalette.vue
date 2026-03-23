@@ -60,16 +60,6 @@ const modeDescription: Record<DesktopCommandPaletteMode, string> = {
 
 const routeItems = computed<PaletteItem[]>(() => [
   {
-    key: 'route-home',
-    kind: 'route',
-    title: '首页',
-    subtitle: 'Soul Desktop 工作台首页',
-    badge: '页面',
-    action: async () => {
-      await router.push('/desktop/home')
-    },
-  },
-  {
     key: 'route-workspaces',
     kind: 'route',
     title: '工作区',

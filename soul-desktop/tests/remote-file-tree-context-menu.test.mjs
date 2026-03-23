@@ -27,6 +27,7 @@ test('remote file tree repositions context menus after measuring rendered size',
   assert.match(source, /Delete/)
   assert.match(source, /:disabled="isContextMenuActionDisabled\('rename'\)"/)
   assert.match(source, /:disabled="isContextMenuActionDisabled\('delete'\)"/)
+  assert.match(source, /contextMenuNode\.isDir \? '引用文件夹到对话' : '引用到对话'/)
   assert.match(source, /void showContextMenu\(event\.clientX, event\.clientY, null\)/)
   assert.match(source, /await showContextMenu\(event\.clientX, event\.clientY, node\)/)
 })

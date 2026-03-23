@@ -6,13 +6,71 @@ export function normalizeChatModelName(value) {
   return normalizeModelName(value);
 }
 
+function resolveChatModelGatewayPublishedName(model) {
+  const config = model?.config;
+  if (!config || typeof config !== 'object') {
+    return '';
+  }
+  return normalizeModelName(config.gateway_published_name);
+}
+
+function resolveChatModelRuntimeAlias(model) {
+  const gatewayPublishedName = resolveChatModelGatewayPublishedName(model);
+  if (gatewayPublishedName) {
+    return gatewayPublishedName;
+  }
+
+  const normalizedFullName = normalizeModelName(model?.fullName);
+  const gatewayPrefix = 'platform/';
+  if (normalizedFullName.toLowerCase().startsWith(gatewayPrefix)) {
+    return normalizedFullName.slice(gatewayPrefix.length);
+  }
+  return '';
+}
+
 export function findChatModelBinding(models = [], currentModelFullName) {
   const normalizedCurrentModel = normalizeModelName(currentModelFullName);
   if (!normalizedCurrentModel || !Array.isArray(models)) {
     return null;
   }
 
-  return models.find((item) => normalizeModelName(item?.fullName) === normalizedCurrentModel) || null;
+  return findChatModelBindingByTarget(models, normalizedCurrentModel);
+}
+
+export function findChatModelBindingByTarget(models = [], target) {
+  const normalizedTarget = normalizeModelName(target).toLowerCase();
+  if (!normalizedTarget || !Array.isArray(models)) {
+    return null;
+  }
+
+  const fullNameMatch =
+    models.find((item) => normalizeModelName(item?.fullName).toLowerCase() === normalizedTarget) || null;
+  if (fullNameMatch) {
+    return fullNameMatch;
+  }
+
+  const predicates = [
+    (item) => resolveChatModelRuntimeAlias(item).toLowerCase() === normalizedTarget,
+    (item) => normalizeModelName(item?.modelName).toLowerCase() === normalizedTarget,
+    (item) => normalizeModelName(item?.displayName).toLowerCase() === normalizedTarget,
+  ];
+
+  for (const predicate of predicates) {
+    const matches = models.filter(predicate);
+    if (matches.length === 1) {
+      return matches[0];
+    }
+  }
+
+  return null;
+}
+
+export function resolveStoredChatModelFullName(models = [], value) {
+  const normalized = normalizeModelName(value);
+  if (!normalized) {
+    return null;
+  }
+  return findChatModelBindingByTarget(models, normalized)?.fullName || normalized;
 }
 
 export function resolveDefaultChatModelBinding(models = []) {

@@ -7,7 +7,7 @@ import {
 } from '../desktop/workspace/use-workspace-switcher'
 import type { DesktopWorkspace } from '../desktop/types'
 
-const defaultDesktopRoute = '/desktop/home'
+const defaultDesktopRoute = '/desktop/workspaces'
 const defaultDesktopLoginRoute = '/desktop/login'
 
 async function resolveCloudSession() {
@@ -103,8 +103,8 @@ const router = createRouter({
         {
           path: 'home',
           name: 'DesktopHome',
-          component: () => import('../desktop/views/DesktopHomeView.vue'),
-          meta: { title: 'Soul Desktop' },
+          redirect: defaultDesktopRoute,
+          meta: { title: '工作区' },
         },
         {
           path: 'workspaces',

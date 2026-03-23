@@ -357,6 +357,11 @@ export const desktopApi = {
         mimeType?: string | null
       }>
     }) => bridge().cloud.sendChatMessage(toPlainJson(payload)),
+    updateChatSession: (
+      instanceId: string,
+      sessionKey: string,
+      patch: { title?: string | null; model?: string | null },
+    ) => bridge().cloud.updateChatSession(instanceId, sessionKey, toPlainJson(patch)),
     renameChatSession: (instanceId: string, sessionKey: string, title: string) =>
       bridge().cloud.renameChatSession(instanceId, sessionKey, title),
     deleteChatSession: (instanceId: string, sessionKey: string) =>

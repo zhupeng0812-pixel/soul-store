@@ -4,7 +4,7 @@ import type { DesktopTitlebarAction } from '../titlebar'
 import type { DesktopWorkspace } from '../types'
 
 export function buildWorkspaceModeActions(
-  workspace: DesktopWorkspace | null | undefined,
+  workspace: Pick<DesktopWorkspace, 'workspaceId'> | string | null | undefined,
   routeName: string | null | undefined,
   routeMode: string | null | undefined,
   router: Router,
@@ -15,7 +15,12 @@ export function buildWorkspaceModeActions(
 
   const routeNameValue = String(routeName || '')
   const routeModeValue = String(routeMode || '')
-  const basePath = `/desktop/workspaces/${workspace.workspaceId}`
+  const workspaceId =
+    typeof workspace === 'string' ? String(workspace || '').trim() : String(workspace.workspaceId || '').trim()
+  if (!workspaceId) {
+    return []
+  }
+  const basePath = `/desktop/workspaces/${workspaceId}`
 
   return [
     {

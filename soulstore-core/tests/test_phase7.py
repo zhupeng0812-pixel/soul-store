@@ -399,6 +399,45 @@ class TestChatAttachmentAPI:
         )
         assert response.status_code in (200, 404, 422)
 
+    async def test_chat_sessions_response_includes_persisted_model(
+        self,
+        client_with_auth: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        from app.api import chat as chat_api
+
+        instance_id = uuid.uuid4()
+        instance = SimpleNamespace(id=instance_id)
+
+        async def fake_get_instance(*args, **kwargs):
+            return instance
+
+        async def fake_list_sessions(*args, **kwargs):
+            return [
+                {
+                    "session_key": "session-model-bound",
+                    "instance_id": instance_id,
+                    "owner_id": None,
+                    "model": "openrouter/z-ai/glm-5-turbo",
+                    "message_count": 3,
+                    "last_message_at": None,
+                    "first_message": "hi",
+                    "title": "会话 A",
+                    "total_tokens": 123,
+                }
+            ]
+
+        monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.chat_service, "list_sessions", fake_list_sessions)
+
+        response = await client_with_auth.get(
+            "/api/v1/chat/sessions",
+            params={"instance_id": str(instance_id)},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()[0]["model"] == "openrouter/z-ai/glm-5-turbo"
+
     async def test_send_message_with_instance_not_found(self, client_with_auth: AsyncClient):
         """测试向不存在的实例发送消息返回 404"""
         response = await client_with_auth.post("/api/v1/chat/send", json={
@@ -521,6 +560,7 @@ class TestChatAttachmentAPI:
             return [SimpleNamespace(model=bound_model)]
 
         async def fake_ensure_session(*args, **kwargs):
+            captured["ensure_session_kwargs"] = kwargs
             return SimpleNamespace(id=uuid.uuid4())
 
         async def fake_create_message(*args, **kwargs):
@@ -558,6 +598,7 @@ class TestChatAttachmentAPI:
         assert response.status_code == 200, response.text
         assert response.json()["message_id"] == str(message_id)
         assert captured["instance_key"] == str(instance_id)
+        assert captured["ensure_session_kwargs"]["model"] == "anthropic/claude-sonnet-4-20250514"
         assert captured["metadata_json"]["requested_model"] == "anthropic/claude-sonnet-4-20250514"
         assert [frame["method"] for frame in captured["calls"]] == [
             "sessions.patch",
@@ -602,6 +643,7 @@ class TestChatAttachmentAPI:
             ]
 
         async def fake_ensure_session(*args, **kwargs):
+            captured["ensure_session_kwargs"] = kwargs
             return SimpleNamespace(id=uuid.uuid4())
 
         async def fake_create_message(*args, **kwargs):
@@ -635,6 +677,7 @@ class TestChatAttachmentAPI:
         )
 
         assert response.status_code == 200, response.text
+        assert captured["ensure_session_kwargs"]["model"] == "platform/zai/glm-5-turbo"
         assert captured["metadata_json"]["requested_model"] == "platform/zai/glm-5-turbo"
         assert captured["calls"][0]["params"] == {
             "key": response.json()["session_key"],

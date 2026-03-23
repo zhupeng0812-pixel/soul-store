@@ -189,3 +189,34 @@ test('split workbench keeps the resize handle without a persistent center divide
   assert.match(workbenchViewSource, /\.desktop-workbench-divider::before \{[\s\S]*background: transparent;/)
   assert.match(workbenchViewSource, /\.desktop-workbench-divider:hover::after,[\s\S]*background: var\(--desktop-highlight\);/)
 })
+
+test('workspace and file sidebars persist draggable widths', async () => {
+  const workspaceViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),
+    'utf8',
+  )
+  const workbenchViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+  const filesViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceFilesView.vue', import.meta.url),
+    'utf8',
+  )
+  const remoteWorkspaceTreeSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteWorkspaceTree.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(workspaceViewSource, /remoteWorkspaceSidebarWidth/)
+  assert.match(workspaceViewSource, /persistWorkspaceState\(\{ collaborateSidebarWidth: value \}\)/)
+  assert.match(workspaceViewSource, /aria-label="调整工作区侧栏宽度"/)
+  assert.match(workspaceViewSource, /:expanded-width="remoteWorkspaceSidebarWidth"/)
+  assert.match(workbenchViewSource, /fileSidebarWidth/)
+  assert.match(workbenchViewSource, /persistWorkspaceState\(\{ fileSidebarWidth: value \}\)/)
+  assert.match(workbenchViewSource, /aria-label="调整文件树宽度"/)
+  assert.match(filesViewSource, /persistWorkspaceState\(\{ fileSidebarWidth: value \}\)/)
+  assert.match(filesViewSource, /aria-label="调整文件树宽度"/)
+  assert.match(remoteWorkspaceTreeSource, /expandedWidth\?: number \| null/)
+  assert.match(remoteWorkspaceTreeSource, /const treeWidthStyle = computed\(/)
+})

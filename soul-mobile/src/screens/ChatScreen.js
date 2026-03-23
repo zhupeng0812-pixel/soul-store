@@ -29,11 +29,12 @@ import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../contexts/ThemeContext';
 import { IconButton, PillButton, StatusBadge } from '../components/ui/Actions';
 import {
-  sendChatMessage, 
-  listChatMessages, 
+  sendChatMessage,
+  listChatMessages,
   listChatSessions,
   createChatStream,
   deleteChatSession,
+  updateChatSession,
   updateChatSessionTitle,
 } from '../api/chat';
 import { getFileDownloadUrl, uploadShellFile } from '../api/files';
@@ -41,14 +42,15 @@ import { listInstanceModels } from '../api/models';
 import { getOpenClawInstance, getShell } from '../api/shells';
 import { appendSessionsByKey } from '../utils/chatSessions';
 import {
-  buildChatModelSwitchCommand,
   findChatModelBinding,
+  findChatModelBindingByTarget,
   formatChatModelLabel,
   getChatModelDisplayName,
   modelSupportsImageInput,
   normalizeChatModelName,
   resolveChatModelBadge,
   resolveDefaultChatModelBinding,
+  resolveStoredChatModelFullName,
   sortChatModelBindings,
 } from '../utils/chatModels';
 import {
@@ -545,7 +547,7 @@ export default function ChatScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { shellId, shellName, shellType } = route.params || {};
-  
+
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -572,6 +574,7 @@ export default function ChatScreen() {
   const [modelListError, setModelListError] = useState('');
   const [currentModelFullName, setCurrentModelFullName] = useState(null);
   const [sessionModelFullNames, setSessionModelFullNames] = useState({});
+  const [pendingSessionModelOverrides, setPendingSessionModelOverrides] = useState({});
   const [imagePreview, setImagePreview] = useState(null);
   const [isAttachmentMenuVisible, setIsAttachmentMenuVisible] = useState(false);
   const [composerHeight, setComposerHeight] = useState(88);
@@ -588,7 +591,9 @@ export default function ChatScreen() {
   const runtimeReasoningBuffersRef = useRef(new Map());
   const messagesRef = useRef([]);
   const sessionsRef = useRef([]);
+  const remoteInstanceModelsRef = useRef([]);
   const sessionModelFullNamesRef = useRef({});
+  const pendingSessionModelOverridesRef = useRef({});
   const sessionKeyRef = useRef(null);
   const hasInitialScrollRef = useRef(false);
   const messageCountRef = useRef(0);
@@ -600,7 +605,9 @@ export default function ChatScreen() {
   messageCountRef.current = messages.length;
   messagesRef.current = messages;
   sessionsRef.current = sessions;
+  remoteInstanceModelsRef.current = remoteInstanceModels;
   sessionModelFullNamesRef.current = sessionModelFullNames;
+  pendingSessionModelOverridesRef.current = pendingSessionModelOverrides;
   sessionKeyRef.current = sessionKey;
 
   const cleanupStream = useCallback(() => {
@@ -907,17 +914,49 @@ export default function ChatScreen() {
     setIsModelPickerVisible(false);
   }, []);
 
-  const rememberSessionModel = useCallback((targetSessionKey, modelFullName) => {
+  const buildSessionModelMap = useCallback((loadedSessions = []) => {
+    const next = {};
+    for (const session of loadedSessions) {
+      const normalizedSessionKey = String(session?.session_key || '').trim();
+      const normalizedModel = resolveStoredChatModelFullName(
+        remoteInstanceModelsRef.current,
+        session?.model,
+      );
+      if (!normalizedSessionKey || !normalizedModel) {
+        continue;
+      }
+      next[normalizedSessionKey] = normalizedModel;
+    }
+    return next;
+  }, []);
+
+  const rememberSessionModel = useCallback((targetSessionKey, modelFullName, options = {}) => {
     const normalizedSessionKey = String(targetSessionKey || '').trim();
     if (!normalizedSessionKey) {
       return;
     }
 
-    const normalizedModelFullName = normalizeChatModelName(modelFullName);
+    const normalizedModelFullName = resolveStoredChatModelFullName(
+      remoteInstanceModelsRef.current,
+      modelFullName,
+    );
     setSessionModelFullNames((prev) => {
       const next = { ...prev };
       if (normalizedModelFullName) {
         next[normalizedSessionKey] = normalizedModelFullName;
+      } else {
+        delete next[normalizedSessionKey];
+      }
+      return next;
+    });
+    setPendingSessionModelOverrides((prev) => {
+      const next = { ...prev };
+      if (normalizedModelFullName) {
+        if (options?.preserveUntilRemoteSync) {
+          next[normalizedSessionKey] = normalizedModelFullName;
+        } else if (next[normalizedSessionKey] === normalizedModelFullName) {
+          delete next[normalizedSessionKey];
+        }
       } else {
         delete next[normalizedSessionKey];
       }
@@ -940,15 +979,24 @@ export default function ChatScreen() {
       delete next[normalizedSessionKey];
       return next;
     });
+    setPendingSessionModelOverrides((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, normalizedSessionKey)) {
+        return prev;
+      }
+
+      const next = { ...prev };
+      delete next[normalizedSessionKey];
+      return next;
+    });
   }, []);
 
-  const getRememberedSessionModel = useCallback((targetSessionKey) => {
+  const getRememberedSessionModel = useCallback((targetSessionKey, models = remoteInstanceModelsRef.current) => {
     const normalizedSessionKey = String(targetSessionKey || '').trim();
     if (!normalizedSessionKey) {
       return null;
     }
 
-    return normalizeChatModelName(sessionModelFullNamesRef.current[normalizedSessionKey]);
+    return resolveStoredChatModelFullName(models, sessionModelFullNamesRef.current[normalizedSessionKey]);
   }, []);
 
   const loadRemoteInstanceModels = useCallback(async (options = {}) => {
@@ -975,20 +1023,24 @@ export default function ChatScreen() {
       const bindings = await listInstanceModels(shellId);
       const nextModels = bindings.filter((item) => item.fullName);
       const fallbackModel = resolveDefaultChatModelBinding(nextModels)?.fullName || shell?.model_name || null;
-      const rememberedModel = getRememberedSessionModel(sessionKeyRef.current);
+      const rememberedModel = getRememberedSessionModel(sessionKeyRef.current, nextModels);
 
       setRemoteInstanceModels(nextModels);
       setCurrentModelFullName((previous) => {
-        if (rememberedModel && nextModels.some((item) => item.fullName === rememberedModel)) {
+        const resolvedPrevious = resolveStoredChatModelFullName(nextModels, previous);
+        const resolvedShellModel = resolveStoredChatModelFullName(nextModels, shell?.model_name);
+        const resolvedFallback = resolveStoredChatModelFullName(nextModels, fallbackModel);
+
+        if (rememberedModel) {
           return rememberedModel;
         }
-        if (previous && nextModels.some((item) => item.fullName === previous)) {
-          return previous;
+        if (resolvedPrevious) {
+          return resolvedPrevious;
         }
-        if (shell?.model_name && nextModels.some((item) => item.fullName === shell.model_name)) {
-          return shell.model_name;
+        if (resolvedShellModel) {
+          return resolvedShellModel;
         }
-        return fallbackModel;
+        return resolvedFallback;
       });
       return nextModels;
     } catch (error) {
@@ -1044,6 +1096,7 @@ export default function ChatScreen() {
     setIsModelListLoading(false);
     setIsModelSwitching(false);
     setSessionModelFullNames({});
+    setPendingSessionModelOverrides({});
   }, [shellId]);
 
   // 加载 Shell 详情
@@ -1328,7 +1381,31 @@ export default function ChatScreen() {
         ? appendSessionsByKey(sessionsRef.current, nextSessions)
         : nextSessions;
 
+      const nextSessionModelFullNames = buildSessionModelMap(resolvedSessions);
+      const nextPendingOverrides = { ...pendingSessionModelOverridesRef.current };
+      for (const [targetSessionKey, overrideModel] of Object.entries(nextPendingOverrides)) {
+        const remoteModel = resolveStoredChatModelFullName(
+          remoteInstanceModelsRef.current,
+          nextSessionModelFullNames[targetSessionKey],
+        );
+        if (remoteModel === overrideModel) {
+          delete nextPendingOverrides[targetSessionKey];
+          continue;
+        }
+        nextSessionModelFullNames[targetSessionKey] = overrideModel;
+      }
+
       setSessions(resolvedSessions);
+      setSessionModelFullNames(nextSessionModelFullNames);
+      setPendingSessionModelOverrides(nextPendingOverrides);
+      if (sessionKeyRef.current) {
+        setCurrentModelFullName(
+          resolveStoredChatModelFullName(
+            remoteInstanceModelsRef.current,
+            nextSessionModelFullNames[sessionKeyRef.current],
+          ),
+        );
+      }
       setSessionOffset(offset + nextSessions.length);
       setHasMoreSessions(nextSessions.length === SESSION_PAGE_SIZE);
 
@@ -1373,6 +1450,7 @@ export default function ChatScreen() {
     }
   }, [
     activateSession,
+    buildSessionModelMap,
     shellId,
     startNewSession,
   ]);
@@ -1400,18 +1478,20 @@ export default function ChatScreen() {
   ]);
 
   const handleSelectModel = useCallback(async (modelFullName) => {
-    const normalizedModelFullName = normalizeChatModelName(modelFullName);
+    const normalizedModelFullName = resolveStoredChatModelFullName(
+      remoteInstanceModelsRef.current,
+      modelFullName,
+    );
     if (!normalizedModelFullName || isModelSwitching) {
       return;
     }
 
-    const selectedModel = findChatModelBinding(remoteInstanceModels, normalizedModelFullName);
+    const selectedModel = findChatModelBindingByTarget(remoteInstanceModels, normalizedModelFullName);
     const previousSessionKey = sessionKeyRef.current;
-    const previousModelFullName = currentModelFullName;
-    const switchCommand = buildChatModelSwitchCommand(normalizedModelFullName);
-    if (!switchCommand) {
-      return;
-    }
+    const previousModelFullName = resolveStoredChatModelFullName(
+      remoteInstanceModelsRef.current,
+      currentModelFullName,
+    );
 
     setIsModelPickerVisible(false);
 
@@ -1433,25 +1513,22 @@ export default function ChatScreen() {
     setIsModelSwitching(true);
 
     try {
-      await openChatStream(activeSessionKey);
-
-      const sendResult = await sendChatMessage({
-        instance_id: shellId,
-        message: switchCommand,
-        session_key: activeSessionKey,
-        attachments: [],
+      const updateResult = await updateChatSession(shellId, activeSessionKey, {
+        model: normalizedModelFullName,
       });
 
-      const resolvedSessionKey = sendResult.session_key || activeSessionKey;
-      if (resolvedSessionKey !== activeSessionKey) {
-        sessionKeyRef.current = resolvedSessionKey;
-        setSessionKey(resolvedSessionKey);
-        await openChatStream(resolvedSessionKey);
-      }
+      const resolvedSessionKey = updateResult?.session_key || activeSessionKey;
+      const resolvedModel = resolveStoredChatModelFullName(
+        remoteInstanceModelsRef.current,
+        updateResult?.model || normalizedModelFullName,
+      );
+      sessionKeyRef.current = resolvedSessionKey;
+      setSessionKey(resolvedSessionKey);
 
-      rememberSessionModel(resolvedSessionKey, normalizedModelFullName);
-      setCurrentModelFullName(normalizedModelFullName);
-      await syncSessionMessages(resolvedSessionKey);
+      rememberSessionModel(resolvedSessionKey, resolvedModel, {
+        preserveUntilRemoteSync: true,
+      });
+      setCurrentModelFullName(resolvedModel);
       void refreshSessions({ showLoading: false });
 
       Toast.show({
@@ -1480,12 +1557,10 @@ export default function ChatScreen() {
   }, [
     currentModelFullName,
     isModelSwitching,
-    openChatStream,
     refreshSessions,
     remoteInstanceModels,
     rememberSessionModel,
     shellId,
-    syncSessionMessages,
   ]);
 
   const upsertSessionPreview = useCallback((targetSessionKey, contentPreview) => {
@@ -1844,7 +1919,7 @@ export default function ChatScreen() {
       });
       return;
     }
-    
+
     const userMessage = inputText.trim();
     const attachments = [...pendingAttachments];
     const attachmentPayload = attachments.map(({ preview_uri, ...attachment }) => attachment);
@@ -1854,7 +1929,7 @@ export default function ChatScreen() {
     autoScrollEnabledRef.current = true;
     manualScrollLockRef.current = false;
     clearPendingReplyRecovery();
-    
+
     // 添加用户消息到列表
     const optimisticUserMessageId = `user-${Date.now()}`;
     const newUserMessage = {
@@ -1864,11 +1939,11 @@ export default function ChatScreen() {
       created_at: new Date().toISOString(),
       attachments,
     };
-    
+
     setMessages(prev => [...prev, newUserMessage]);
     setIsLoading(true);
     streamingMessageRef.current = '';
-    
+
     try {
       const currentSessionKey = sessionKeyRef.current;
       const activeSessionKey = currentSessionKey || createClientSessionKey();
@@ -1880,7 +1955,7 @@ export default function ChatScreen() {
       await openChatStream(activeSessionKey);
 
       setIsStreaming(true);
-      
+
       // 添加一个空的助手消息用于流式显示
       const assistantMessageId = `assistant-${Date.now()}`;
       setMessages(prev => [...prev, {
@@ -1895,7 +1970,6 @@ export default function ChatScreen() {
         instance_id: shellId,
         message: outboundContent,
         session_key: activeSessionKey,
-        model: currentModelFullName || undefined,
         reasoning_level: DEFAULT_CHAT_REASONING_LEVEL,
         verbose_level: DEFAULT_CHAT_VERBOSE_LEVEL,
         attachments: attachmentPayload,
@@ -1904,11 +1978,10 @@ export default function ChatScreen() {
       const resolvedSessionKey = sendResult.session_key || activeSessionKey;
       sessionKeyRef.current = resolvedSessionKey;
       setSessionKey(resolvedSessionKey);
-      rememberSessionModel(resolvedSessionKey, currentModelFullName);
       upsertSessionPreview(resolvedSessionKey, outboundContent);
       setIsLoading(false);
       schedulePendingReplyRecovery(resolvedSessionKey);
-      
+
     } catch (error) {
       cleanupStream();
       clearPendingReplyRecovery();
@@ -1932,10 +2005,8 @@ export default function ChatScreen() {
     isUploadingAttachment,
     currentModelLabel,
     currentModelSupportsImages,
-    rememberSessionModel,
     openChatStream,
     pendingAttachments,
-    currentModelFullName,
     schedulePendingReplyRecovery,
     shellId,
     shellType,
@@ -2259,8 +2330,8 @@ export default function ChatScreen() {
         </ScrollView>
       ) : null}
       <View style={styles.inputContainer}>
-        <TouchableOpacity 
-          style={styles.attachButton} 
+        <TouchableOpacity
+          style={styles.attachButton}
           onPress={() => setIsAttachmentMenuVisible(!isAttachmentMenuVisible)}
         >
           <Text style={styles.attachButtonText}>+</Text>

@@ -102,6 +102,7 @@ import {
   updateRemoteWorkspace,
   restartRemoteWorkspace,
   renameRemoteChatSession,
+  updateRemoteChatSession,
   renameRemoteFile,
   requestRemoteInstance,
   retryRemoteInstanceRequest,
@@ -869,6 +870,9 @@ function registerHandlers() {
     listRemoteChatMessages(instanceId, sessionKey, options),
   )
   ipcMain.handle('desktop:cloud:send-chat-message', (_event, payload) => sendRemoteChatMessage(payload))
+  ipcMain.handle('desktop:cloud:update-chat-session', (_event, instanceId, sessionKey, patch) =>
+    updateRemoteChatSession(instanceId, sessionKey, patch),
+  )
   ipcMain.handle('desktop:cloud:rename-chat-session', (_event, instanceId, sessionKey, title) => renameRemoteChatSession(instanceId, sessionKey, title))
   ipcMain.handle('desktop:cloud:delete-chat-session', (_event, instanceId, sessionKey) => deleteRemoteChatSession(instanceId, sessionKey))
   ipcMain.handle('desktop:cloud:start-chat-stream', (_event, instanceId, sessionKey, channelId) => startRemoteChatStream(instanceId, sessionKey, channelId))

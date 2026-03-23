@@ -14,7 +14,6 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
-import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import type { DesktopFileEntry } from '../types'
 import {
   deriveInitialExpandedKeys,
@@ -49,14 +48,12 @@ const emit = defineEmits<{
 
 const message = useMessage()
 const loading = ref(false)
-const searchHydrating = ref(false)
 const errorMessage = ref('')
 const treeData = ref<FileTreeNode[]>([])
 const expandedKeys = ref<string[]>([])
 const selectedKeys = ref<string[]>([])
 const loadedKeys = ref(new Set<string>())
 const hiddenRootKey = ref<string | null>(null)
-const treeFullyLoaded = ref(false)
 const searchQuery = ref('')
 const showAllEntries = ref(false)
 const renamingKey = ref<string | null>(null)
@@ -123,7 +120,7 @@ function isContextMenuActionDisabled(action: string) {
     case 'refresh':
       return props.bridgeConnected === false || loading.value || uploading.value
     case 'quote':
-      return !contextMenuNode.value || contextMenuNode.value.isDir
+      return !contextMenuNode.value
     case 'rename':
       return !contextMenuNode.value
     case 'download':
@@ -226,34 +223,17 @@ async function loadChildren(node: FileTreeNode) {
   treeData.value = [...treeData.value]
 }
 
-async function hydrateSearchTree(nodes: FileTreeNode[]) {
-  for (const node of nodes) {
-    if (!node.isDir) continue
-    await loadChildren(node)
-    if (node.children?.length) {
-      await hydrateSearchTree(node.children)
-    }
-  }
-}
-
-async function ensureSearchTreeReady() {
-  if (!normalizedSearchQuery.value || searchHydrating.value || treeFullyLoaded.value) return
-  searchHydrating.value = true
-  try {
-    await hydrateSearchTree(treeData.value)
-    treeFullyLoaded.value = true
-    treeData.value = [...treeData.value]
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '搜索远程文件失败'
-  } finally {
-    searchHydrating.value = false
-  }
-}
-
 async function restoreSelection(targetPath: string | null) {
+  const emitSelection = true
+  await syncSelection(targetPath, emitSelection)
+}
+
+async function syncSelection(targetPath: string | null, emitSelection = false) {
   if (!targetPath || targetPath === hiddenRootKey.value) {
     selectedKeys.value = []
-    emit('selected', null)
+    if (emitSelection) {
+      emit('selected', null)
+    }
     return
   }
   const parts = targetPath.split('/').filter(Boolean)
@@ -271,6 +251,9 @@ async function restoreSelection(targetPath: string | null) {
   }
   selectedKeys.value = [targetPath]
   const node = findNode(treeData.value, targetPath)
+  if (!emitSelection) {
+    return
+  }
   if (node) {
     emit('selected', {
       key: node.key,
@@ -290,7 +273,6 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
     errorMessage.value = ''
     loadedKeys.value = new Set()
     hiddenRootKey.value = null
-    treeFullyLoaded.value = false
     loading.value = false
     return
   }
@@ -301,7 +283,6 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
     treeData.value = []
     loadedKeys.value = new Set()
     hiddenRootKey.value = null
-    treeFullyLoaded.value = false
     renamingKey.value = null
     creatingEntryMode.value = null
     creatingEntryIn.value = null
@@ -309,7 +290,6 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
   }
 
   loading.value = true
-  treeFullyLoaded.value = false
   errorMessage.value = ''
   try {
     const entries = await desktopApi.cloud.listFiles(props.instanceId)
@@ -326,7 +306,6 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
       }
     }
     await restoreSelection(selectionPath)
-    await ensureSearchTreeReady()
   } catch (error) {
     treeData.value = []
     hiddenRootKey.value = null
@@ -614,7 +593,7 @@ async function requestDeleteFromMenu() {
 
 function quoteContextFile() {
   const node = contextMenuNode.value
-  if (!node || node.isDir) return
+  if (!node) return
   closeContextMenu()
   emit('quote-file', buildEntryFromNode(node))
 }
@@ -731,25 +710,21 @@ function renderLabel({ option }: { option: TreeOption }) {
     },
     [
       h(
-        DesktopOverflowTooltip,
+        'span',
         {
-          tag: 'span',
-          content: String(node.label || ''),
           class: 'block truncate cursor-text',
+          title: String(node.label || ''),
           onDblclick: (event: MouseEvent) => {
             event.preventDefault()
             event.stopPropagation()
             startRename(node)
           },
         },
+        String(node.label || ''),
       ),
     ],
   )
 }
-
-watch(normalizedSearchQuery, () => {
-  ensureSearchTreeReady().catch(() => {})
-})
 
 watch(
   () => props.instanceId,
@@ -760,7 +735,6 @@ watch(
     selectedKeys.value = preservedSelection
     loadedKeys.value = new Set()
     hiddenRootKey.value = null
-    treeFullyLoaded.value = false
     searchQuery.value = ''
     showAllEntries.value = false
     renamingKey.value = null
@@ -791,7 +765,6 @@ watch(
       treeData.value = []
       loadedKeys.value = new Set()
       hiddenRootKey.value = null
-      treeFullyLoaded.value = false
       renamingKey.value = null
       creatingEntryMode.value = null
       creatingEntryIn.value = null
@@ -820,6 +793,7 @@ onBeforeUnmount(() => {
 defineExpose({
   refresh: loadRoot,
   focusTree,
+  syncSelection,
   startCreateFile,
   startCreateDir,
   startRenameSelected,
@@ -863,7 +837,7 @@ defineExpose({
       </div>
     </div>
     <div class="desktop-remote-file-tree-body flex-1 overflow-auto px-1.5 py-1.5">
-      <NSpin :show="loading || (searchHydrating && Boolean(normalizedSearchQuery))">
+      <NSpin :show="loading">
         <NAlert v-if="props.bridgeConnected === false" type="warning" :show-icon="false" class="mb-3">
           远程实例离线，文件树暂时不可用。请先点击上方“刷新远程”确认状态，必要时重启实例。
         </NAlert>
@@ -942,13 +916,14 @@ defineExpose({
         <template v-if="contextMenuNode">
           <div class="remote-files-context-divider" />
           <button
-            v-if="!contextMenuNode.isDir"
             type="button"
             class="remote-files-context-item"
             :disabled="isContextMenuActionDisabled('quote')"
             @click="handleContextMenuAction('quote')"
           >
-            <span class="remote-files-context-item__label">引用到对话</span>
+            <span class="remote-files-context-item__label">
+              {{ contextMenuNode.isDir ? '引用文件夹到对话' : '引用到对话' }}
+            </span>
           </button>
           <button
             type="button"

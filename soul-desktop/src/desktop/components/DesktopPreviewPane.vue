@@ -102,6 +102,7 @@ const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdf
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
 const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : isTextLike.value ? 'Editor' : 'Preview'))
+let fileLoadRequestId = 0
 
 function emitState() {
   const serialized = serializeEditorTabsState(editorState)
@@ -114,6 +115,7 @@ function emitState() {
 }
 
 async function loadFile(relativePath: string) {
+  const requestId = ++fileLoadRequestId
   if (!relativePath) {
     current.value = null
     return
@@ -121,41 +123,64 @@ async function loadFile(relativePath: string) {
   loading.value = true
   try {
     const file = await props.adapter.read(relativePath)
+    if (requestId !== fileLoadRequestId) {
+      return
+    }
     fileCache.value = {
       ...fileCache.value,
       [relativePath]: file,
     }
-    current.value = file
     loadEditorTabContent(editorState, relativePath, {
       title: relativePath.split('/').pop() || relativePath,
       kind: file.kind,
       content: file.content || '',
       absolutePath: file.absolutePath || null,
     })
+    if ((props.entry?.relativePath || editorState.activePath || '') === relativePath) {
+      current.value = file
+    }
     emitState()
   } catch (error) {
+    if (requestId !== fileLoadRequestId) {
+      return
+    }
     current.value = null
     message.error(error instanceof Error ? error.message : '读取文件失败')
   } finally {
-    loading.value = false
+    if (requestId === fileLoadRequestId) {
+      loading.value = false
+    }
   }
 }
 
 async function saveFile(options?: { silent?: boolean }) {
   if (!activeTab.value || !isTextLike.value || !activeTab.value.dirty) return true
+  const targetPath = activeTab.value.filePath
+  const contentToSave = activeTab.value.draft
+  const targetKind = current.value?.kind || activeTab.value.kind
+  const targetAbsolutePath = activeTab.value.absolutePath || undefined
   saving.value = true
   try {
-    await props.adapter.write(activeTab.value.filePath, activeTab.value.draft)
-    markEditorTabSaved(editorState, activeTab.value.filePath, activeTab.value.draft)
+    await props.adapter.write(targetPath, contentToSave)
+    markEditorTabSaved(editorState, targetPath, contentToSave)
     fileCache.value = {
       ...fileCache.value,
-      [activeTab.value.filePath]: {
-        ...(fileCache.value[activeTab.value.filePath] || {}),
-        kind: current.value?.kind || activeTab.value.kind,
-        size: activeTab.value.draft.length,
-        content: activeTab.value.draft,
-        absolutePath: activeTab.value.absolutePath || undefined,
+      [targetPath]: {
+        ...(fileCache.value[targetPath] || {}),
+        kind: targetKind,
+        size: contentToSave.length,
+        content: contentToSave,
+        absolutePath: targetAbsolutePath,
       },
+    }
+    if ((props.entry?.relativePath || editorState.activePath || '') === targetPath) {
+      current.value = {
+        ...(current.value || {}),
+        kind: targetKind,
+        size: contentToSave.length,
+        content: contentToSave,
+        absolutePath: targetAbsolutePath,
+      }
     }
     if (!options?.silent) {
       message.success('文件已保存')

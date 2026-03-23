@@ -8,7 +8,7 @@ import { buildWorkspaceDefaultRouteTarget } from '../workspace/use-workspace-swi
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
-type SidebarIconName = 'home' | 'workspaces' | 'primary' | 'cron' | 'settings'
+type SidebarIconName = 'workspaces' | 'primary' | 'cron'
 
 interface SidebarNavItem {
   key: string
@@ -37,17 +37,15 @@ const workspaceUpdatedEvent = 'desktop:workspaces-updated'
 const primaryWorkspaceSeenStorageKey = 'soul-desktop.sidebar.primary-workspace-seen'
 
 const baseNavItems: SidebarNavItem[] = [
-  { key: 'home', label: '\u9996\u9875', path: '/desktop/home', icon: 'home' },
   { key: 'workspaces', label: '\u5de5\u4f5c\u533a', path: '/desktop/workspaces', icon: 'workspaces' },
   { key: 'cron', label: '定时任务', path: '/desktop/cron', icon: 'cron' },
-  { key: 'settings', label: '\u8bbe\u7f6e', path: '/desktop/settings', icon: 'settings' },
 ]
 
 const navItems = computed<SidebarNavItem[]>(() => {
   const items = [...baseNavItems]
   if (primaryWorkspace.value) {
     const primaryWorkspacePath = `/desktop/workspaces/${primaryWorkspace.value.workspaceId}`
-    items.splice(2, 0, {
+    items.splice(1, 0, {
       key: 'primary-workspace',
       label: '\u4e3b\u5de5\u4f5c\u533a',
       path: primaryWorkspacePath,
@@ -74,7 +72,8 @@ function isItemActive(item: SidebarNavItem) {
     return route.path === item.path || route.path.startsWith(`${item.path}/`)
   }
   if (item.key === 'workspaces') {
-    return route.name === 'DesktopWorkspaces'
+    const routeName = route.name ? String(route.name) : ''
+    return routeName === 'DesktopWorkspaces' || routeName.startsWith('DesktopWorkspace')
   }
   return route.path === item.path || route.path.startsWith(`${item.path}/`)
 }

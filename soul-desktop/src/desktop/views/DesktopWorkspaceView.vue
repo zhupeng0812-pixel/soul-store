@@ -29,6 +29,7 @@ import {
   buildWorkspaceDefaultRouteTarget,
   rememberOpenedWorkspace,
 } from '../workspace/use-workspace-switcher'
+import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
 const route = useRoute()
 const router = useRouter()
@@ -51,6 +52,8 @@ const deletingRemoteWorkspace = ref(false)
 let persistTimer: ReturnType<typeof setTimeout> | null = null
 let pendingPersistWorkspaceId: string | null = null
 let pendingPersistState: DesktopWorkspaceViewState | null = null
+let layoutPersistTimer: ReturnType<typeof setTimeout> | null = null
+let pendingPersistWorkspaceLayout: DesktopSettings['workspace'] | null = null
 let loadWorkspaceToken = 0
 let unregisterCommands: (() => void) | null = null
 
@@ -58,15 +61,100 @@ const workspaceId = computed(() => String(route.params.workspaceId || ''))
 const isRemoteWorkspace = computed(() => workspace.value?.workspaceType === 'remote_shell')
 const remoteBridgeOffline = computed(() => remoteWorkspaceSummary.value?.bridgeConnected === false)
 const activeExpandedPaths = computed(() => workspaceState.value?.expandedKeys || [])
+const REMOTE_WORKSPACE_SIDEBAR_DEFAULT_WIDTH = 320
+const REMOTE_WORKSPACE_SIDEBAR_MIN_WIDTH = 240
+const REMOTE_WORKSPACE_SIDEBAR_MAX_WIDTH = 480
+const REMOTE_WORKSPACE_SIDEBAR_MIN_CONTENT_WIDTH = 420
+const REMOTE_WORKSPACE_SIDEBAR_DIVIDER_WIDTH = 8
+const remoteWorkspaceShellRef = ref<HTMLElement | null>(null)
+const remoteWorkspaceSidebarWidth = ref(REMOTE_WORKSPACE_SIDEBAR_DEFAULT_WIDTH)
+const resizingRemoteWorkspaceSidebar = ref(false)
 const showRemoteWorkspaceTree = computed(() => !layoutChrome.sidebarCollapsed.value)
-const remoteWorkspaceLayoutClass = computed(() =>
+const remoteWorkspaceLayoutStyle = computed(() => (
   showRemoteWorkspaceTree.value
-    ? 'grid-cols-[auto_minmax(0,1fr)]'
-    : 'grid-cols-[minmax(0,1fr)]',
-)
+    ? {
+        gridTemplateColumns: `${remoteWorkspaceSidebarWidth.value}px ${REMOTE_WORKSPACE_SIDEBAR_DIVIDER_WIDTH}px minmax(0,1fr)`,
+      }
+    : { gridTemplateColumns: 'minmax(0,1fr)' }
+))
+
+function getRemoteWorkspaceSidebarMaxWidth() {
+  const bounds = remoteWorkspaceShellRef.value?.getBoundingClientRect()
+  if (!bounds) return REMOTE_WORKSPACE_SIDEBAR_MAX_WIDTH
+  return Math.max(
+    REMOTE_WORKSPACE_SIDEBAR_MIN_WIDTH,
+    Math.min(
+      REMOTE_WORKSPACE_SIDEBAR_MAX_WIDTH,
+      bounds.width - REMOTE_WORKSPACE_SIDEBAR_MIN_CONTENT_WIDTH - REMOTE_WORKSPACE_SIDEBAR_DIVIDER_WIDTH,
+    ),
+  )
+}
+
+function clampRemoteWorkspaceSidebarWidth(nextWidth: number) {
+  if (!Number.isFinite(nextWidth)) return REMOTE_WORKSPACE_SIDEBAR_DEFAULT_WIDTH
+  return Math.min(
+    getRemoteWorkspaceSidebarMaxWidth(),
+    Math.max(REMOTE_WORKSPACE_SIDEBAR_MIN_WIDTH, Math.round(nextWidth)),
+  )
+}
+
+function syncCollaborateSidebarWidth(value: number | null | undefined) {
+  remoteWorkspaceSidebarWidth.value = clampRemoteWorkspaceSidebarWidth(
+    typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : REMOTE_WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
+  )
+}
+
+function updateCollaborateSidebarWidthFromClientX(clientX: number) {
+  const bounds = remoteWorkspaceShellRef.value?.getBoundingClientRect()
+  if (!bounds) return
+  const nextWidth = clientX - bounds.left - REMOTE_WORKSPACE_SIDEBAR_DIVIDER_WIDTH / 2
+  remoteWorkspaceSidebarWidth.value = clampRemoteWorkspaceSidebarWidth(nextWidth)
+}
+
+function stopCollaborateSidebarResize() {
+  if (!resizingRemoteWorkspaceSidebar.value) return
+  resizingRemoteWorkspaceSidebar.value = false
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  window.removeEventListener('mousemove', handleCollaborateSidebarResizeMove)
+  window.removeEventListener('mouseup', stopCollaborateSidebarResize)
+}
+
+function handleCollaborateSidebarResizeMove(event: MouseEvent) {
+  if (!resizingRemoteWorkspaceSidebar.value) return
+  event.preventDefault()
+  updateCollaborateSidebarWidthFromClientX(event.clientX)
+}
+
+function startCollaborateSidebarResize(event: MouseEvent) {
+  if (!showRemoteWorkspaceTree.value) return
+  event.preventDefault()
+  resizingRemoteWorkspaceSidebar.value = true
+  updateCollaborateSidebarWidthFromClientX(event.clientX)
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', handleCollaborateSidebarResizeMove)
+  window.addEventListener('mouseup', stopCollaborateSidebarResize)
+}
 
 function normalizeWorkbenchMode(value: unknown): DesktopWorkbenchMode | null {
   return value === 'chat' || value === 'split' || value === 'file' ? value : null
+}
+
+function stripWorkspaceLayoutState(
+  state: DesktopWorkspaceViewState | null | undefined,
+): DesktopWorkspaceViewState | null {
+  if (!state) return null
+  const {
+    lastWorkbenchMode: _ignoredMode,
+    collaborateSidebarWidth: _ignoredCollaborateSidebarWidth,
+    fileSidebarWidth: _ignoredFileSidebarWidth,
+    workbenchSplitRatio: _ignoredWorkbenchSplitRatio,
+    ...rest
+  } = state as DesktopWorkspaceViewState & Record<string, unknown>
+  return rest as DesktopWorkspaceViewState
 }
 
 function resolveExplicitWorkbenchModeFromRoute(): DesktopWorkbenchMode | null {
@@ -89,7 +177,7 @@ function ensureCompatibleWorkspaceRoute() {
   }
 
   if (route.name === 'DesktopWorkspace' && !route.query.mode) {
-    const preferredMode = normalizeWorkbenchMode(workspaceState.value?.lastWorkbenchMode) || 'split'
+    const preferredMode = normalizeWorkbenchMode(settings.value?.workspace.lastWorkbenchMode) || 'chat'
     if (preferredMode === 'file') {
       void router.replace(`/desktop/workspaces/${workspaceId.value}/files`)
       return
@@ -105,10 +193,10 @@ function ensureCompatibleWorkspaceRoute() {
 
 function syncWorkbenchModePreferenceFromRoute() {
   const nextMode = resolveExplicitWorkbenchModeFromRoute()
-  if (!nextMode || workspaceState.value?.lastWorkbenchMode === nextMode) {
+  if (!nextMode || settings.value?.workspace.lastWorkbenchMode === nextMode) {
     return
   }
-  persistWorkspaceState({ lastWorkbenchMode: nextMode })
+  persistWorkspaceLayout({ lastWorkbenchMode: nextMode })
 }
 
 async function flushPendingWorkspaceState() {
@@ -124,19 +212,35 @@ async function flushPendingWorkspaceState() {
   await desktopApi.workspaceView.updateState(workspaceIdToPersist, stateToPersist).catch(() => {})
 }
 
+async function flushPendingWorkspaceLayout() {
+  if (!pendingPersistWorkspaceLayout) return
+  const workspaceLayoutToPersist = pendingPersistWorkspaceLayout
+  pendingPersistWorkspaceLayout = null
+  if (layoutPersistTimer) {
+    clearTimeout(layoutPersistTimer)
+    layoutPersistTimer = null
+  }
+  const nextSettings = await desktopApi.settings
+    .set({ workspace: workspaceLayoutToPersist })
+    .catch(() => null)
+  if (nextSettings) {
+    settings.value = nextSettings
+  }
+}
+
 function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
   if (!workspace.value) return
+  const currentState = stripWorkspaceLayoutState(workspaceState.value)
   const nextState: DesktopWorkspaceViewState = {
     workspaceId: workspace.value.workspaceId,
-    selectedFile: workspaceState.value?.selectedFile || null,
-    expandedKeys: workspaceState.value?.expandedKeys || [],
-    openTabs: workspaceState.value?.openTabs || [],
-    activeTab: workspaceState.value?.activeTab || null,
-    lastSessionId: workspaceState.value?.lastSessionId || null,
-    preferredRemoteModel: workspaceState.value?.preferredRemoteModel || null,
-    lastWorkbenchMode: workspaceState.value?.lastWorkbenchMode || null,
+    selectedFile: currentState?.selectedFile || null,
+    expandedKeys: currentState?.expandedKeys || [],
+    openTabs: currentState?.openTabs || [],
+    activeTab: currentState?.activeTab || null,
+    lastSessionId: currentState?.lastSessionId || null,
+    preferredRemoteModel: currentState?.preferredRemoteModel || null,
     updatedAt: new Date().toISOString(),
-    ...workspaceState.value,
+    ...(currentState || {}),
     ...patch,
   }
   workspaceState.value = nextState
@@ -147,6 +251,25 @@ function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
   }
   persistTimer = setTimeout(() => {
     void flushPendingWorkspaceState()
+  }, 120)
+}
+
+function persistWorkspaceLayout(patch: Partial<DesktopSettings['workspace']>) {
+  if (!settings.value) return
+  const nextWorkspaceSettings: DesktopSettings['workspace'] = {
+    ...settings.value.workspace,
+    ...patch,
+  }
+  settings.value = {
+    ...settings.value,
+    workspace: nextWorkspaceSettings,
+  }
+  pendingPersistWorkspaceLayout = nextWorkspaceSettings
+  if (layoutPersistTimer) {
+    clearTimeout(layoutPersistTimer)
+  }
+  layoutPersistTimer = setTimeout(() => {
+    void flushPendingWorkspaceLayout()
   }, 120)
 }
 
@@ -170,6 +293,25 @@ function updateSelectedEntry(entry: DesktopFileEntry | null) {
     return
   }
   updateSelectedFile(null)
+}
+
+function resolveRestorableFilePath(state: DesktopWorkspaceViewState | null) {
+  return state?.selectedFile || state?.activeTab || state?.openTabs?.[0] || null
+}
+
+function buildRestorableEntry(filePath: string | null): DesktopFileEntry | null {
+  const normalizedPath = String(filePath || '').replace(/^\/+/, '')
+  if (!normalizedPath) return null
+  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
+  return {
+    key: normalizedPath,
+    name,
+    relativePath: normalizedPath,
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: guessPreviewKindFromPath(name),
+  }
 }
 
 async function hydrateRemoteWorkspaceSummary(
@@ -215,7 +357,7 @@ async function loadWorkspace() {
   remoteFatalError.value = null
   remoteWarning.value = null
   try {
-    void flushPendingWorkspaceState()
+    await Promise.allSettled([flushPendingWorkspaceState(), flushPendingWorkspaceLayout()])
     const [nextWorkspace, nextSettings, nextWorkspaceState] = await Promise.all([
       desktopApi.workspaces.get(workspaceId.value),
       desktopApi.settings.get(),
@@ -224,9 +366,12 @@ async function loadWorkspace() {
     if (requestToken !== loadWorkspaceToken) return
     workspace.value = nextWorkspace
     settings.value = nextSettings
-    workspaceState.value = nextWorkspace && nextWorkspaceState ? nextWorkspaceState : null
-    selectedPath.value = nextWorkspaceState?.selectedFile || null
-    selectedEntry.value = null
+    workspaceState.value = nextWorkspace && nextWorkspaceState
+      ? stripWorkspaceLayoutState(nextWorkspaceState)
+      : null
+    const restorableFilePath = resolveRestorableFilePath(nextWorkspaceState)
+    selectedPath.value = restorableFilePath
+    selectedEntry.value = buildRestorableEntry(restorableFilePath)
     ensureCompatibleWorkspaceRoute()
     syncWorkbenchModePreferenceFromRoute()
     if (!workspace.value) {
@@ -286,6 +431,7 @@ const context: DesktopWorkspaceContextValue = {
   refreshRemoteWorkspace,
   applyRemoteSummary,
   persistWorkspaceState,
+  persistWorkspaceLayout,
   updateSelectedEntry,
   updateSelectedFile,
   updateExpandedKeys: (keys) => persistWorkspaceState({ expandedKeys: keys }),
@@ -308,7 +454,7 @@ watch(
     String(route.query.mode || ''),
     workspace.value?.workspaceType,
     workspaceId.value,
-    workspaceState.value?.lastWorkbenchMode,
+    settings.value?.workspace.lastWorkbenchMode,
   ],
   () => {
     ensureCompatibleWorkspaceRoute()
@@ -324,6 +470,23 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  () => settings.value?.workspace.collaborateSidebarWidth,
+  (value) => {
+    if (resizingRemoteWorkspaceSidebar.value) return
+    syncCollaborateSidebarWidth(value)
+  },
+  { immediate: true },
+)
+
+watch(remoteWorkspaceSidebarWidth, (value) => {
+  const storedWidth = settings.value?.workspace.collaborateSidebarWidth
+  if (typeof storedWidth === 'number' && Math.abs(storedWidth - value) < 1) {
+    return
+  }
+  persistWorkspaceLayout({ collaborateSidebarWidth: value })
+})
 
 onMounted(() => {
   loadWorkspace().catch(() => {})
@@ -383,7 +546,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopCollaborateSidebarResize()
   void flushPendingWorkspaceState()
+  void flushPendingWorkspaceLayout()
   unregisterCommands?.()
   unregisterCommands = null
 })
@@ -430,14 +595,24 @@ onBeforeUnmount(() => {
     <div v-else class="min-h-0 flex-1 overflow-hidden">
       <div
         v-if="isRemoteWorkspace"
-        class="grid h-full min-h-0 min-w-0 gap-1.5 overflow-hidden"
-        :class="remoteWorkspaceLayoutClass"
+        ref="remoteWorkspaceShellRef"
+        class="grid h-full min-h-0 min-w-0 overflow-hidden"
+        :style="remoteWorkspaceLayoutStyle"
       >
         <DesktopRemoteWorkspaceTree
           v-if="showRemoteWorkspaceTree"
           :current-workspace-id="workspace.workspaceId"
           :current-session-id="workspaceState?.lastSessionId || null"
           :collapsed="layoutChrome.sidebarCollapsed.value"
+          :expanded-width="remoteWorkspaceSidebarWidth"
+        />
+        <button
+          v-if="showRemoteWorkspaceTree"
+          type="button"
+          class="desktop-workspace-sidebar-divider"
+          :class="{ 'is-dragging': resizingRemoteWorkspaceSidebar }"
+          aria-label="调整工作区侧栏宽度"
+          @mousedown="startCollaborateSidebarResize"
         />
         <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
           <router-view />
@@ -452,3 +627,42 @@ onBeforeUnmount(() => {
     <NEmpty :description="desktopFeedbackCopy.workspace.missing" />
   </div>
 </template>
+
+<style scoped>
+.desktop-workspace-sidebar-divider {
+  position: relative;
+  min-width: 8px;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.desktop-workspace-sidebar-divider::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+}
+
+.desktop-workspace-sidebar-divider::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background 160ms ease;
+}
+
+.desktop-workspace-sidebar-divider:hover::after,
+.desktop-workspace-sidebar-divider.is-dragging::after {
+  background: var(--desktop-highlight);
+}
+</style>

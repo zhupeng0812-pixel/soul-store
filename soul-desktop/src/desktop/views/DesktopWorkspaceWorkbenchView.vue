@@ -24,12 +24,7 @@ import type {
 } from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopLayoutChrome } from '../layout/context'
-import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
-import {
-  buildRemoteWorkspaceToolActions,
-  buildWorkspaceModeActions,
-} from '../workspace/titlebar-actions'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
@@ -42,6 +37,11 @@ const MIN_SPLIT_TOTAL_WIDTH =
 const COMPACT_SPLIT_BUFFER = 80
 const LEGACY_DEFAULT_SPLIT_RATIO = 0.42
 const DEFAULT_SPLIT_RATIO = 1 / 3
+const FILE_SIDEBAR_DEFAULT_WIDTH = 184
+const FILE_SIDEBAR_MIN_WIDTH = 168
+const FILE_SIDEBAR_MAX_WIDTH = 600
+const FILE_SIDEBAR_MIN_CONTENT_WIDTH = 320
+const FILE_SIDEBAR_DIVIDER_WIDTH = 8
 
 const context = useDesktopWorkspaceContext()
 const route = useRoute()
@@ -65,6 +65,7 @@ const assistantPanelRef = ref<{
 const fileTreeRef = ref<{
   refresh: () => Promise<void>
   focusTree?: () => void
+  syncSelection?: (targetPath: string | null) => Promise<void>
   startCreateFile?: () => void
   startCreateDir?: () => void
   startRenameSelected?: () => void
@@ -77,6 +78,7 @@ const previewPaneRef = ref<{
 } | null>(null)
 const workbenchRootRef = ref<HTMLElement | null>(null)
 const filePaneRootRef = ref<HTMLElement | null>(null)
+const filePaneGridRef = ref<HTMLElement | null>(null)
 const officeSyncStateByPath = ref<Record<string, {
   phase: string
   localPath?: string
@@ -86,7 +88,9 @@ const officeSyncStateByPath = ref<Record<string, {
 const splitRatio = ref(DEFAULT_SPLIT_RATIO)
 const workbenchWidth = ref(0)
 const isDraggingSplit = ref(false)
+const isDraggingFileSidebar = ref(false)
 const remoteFileTreeCollapsed = ref(false)
+const fileSidebarWidth = ref(FILE_SIDEBAR_DEFAULT_WIDTH)
 
 let unregisterCommands: (() => void) | null = null
 let unsubscribeCloud: (() => void) | null = null
@@ -101,17 +105,21 @@ function resolveWorkbenchMode(): WorkbenchMode {
   const routeMode = String(route.query.mode || '').trim()
   if (routeMode === 'split') return 'split'
   if (routeMode === 'chat') return 'chat'
-  const storedMode = normalizeWorkbenchMode(context.workspaceState.value?.lastWorkbenchMode)
+  const storedMode = normalizeWorkbenchMode(context.settings.value?.workspace.lastWorkbenchMode)
   if (storedMode === 'chat' || storedMode === 'split') {
     return storedMode
   }
-  return 'split'
+  return 'chat'
 }
 
 const activeMode = computed<WorkbenchMode>(() => resolveWorkbenchMode())
 const showAssistantPane = computed(() => activeMode.value !== 'file')
 const showFilePane = computed(() => activeMode.value !== 'chat')
 const showFileTreePane = computed(() => activeMode.value !== 'chat')
+const showRemoteFileTree = computed(() => showFileTreePane.value && !remoteFileTreeCollapsed.value)
+const showFileSidebarDivider = computed(
+  () => showFileTreePane.value && !isCompactSplit.value && (!context.isRemoteWorkspace.value || showRemoteFileTree.value),
+)
 const isCompactSplit = computed(
   () =>
     activeMode.value === 'split'
@@ -119,20 +127,22 @@ const isCompactSplit = computed(
     && workbenchWidth.value < MIN_SPLIT_TOTAL_WIDTH + COMPACT_SPLIT_BUFFER,
 )
 const showSplitDivider = computed(() => activeMode.value === 'split' && !isCompactSplit.value)
-const fileGridColumnsClass = computed(() =>
-  activeMode.value === 'split'
-    ? 'grid-cols-[184px_minmax(0,1fr)]'
-    : 'grid-cols-[196px_minmax(0,1fr)]'
-)
 const remoteFilePaneGridStyle = computed(() => ({
   gridTemplateColumns:
-    showFileTreePane.value && !remoteFileTreeCollapsed.value
-      ? `${activeMode.value === 'split' ? '184px' : '196px'} minmax(0,1fr)`
+    showRemoteFileTree.value
+      ? showFileSidebarDivider.value
+        ? `${fileSidebarWidth.value}px ${FILE_SIDEBAR_DIVIDER_WIDTH}px minmax(0,1fr)`
+        : `${fileSidebarWidth.value}px minmax(0,1fr)`
       : 'minmax(0,1fr)',
-  gap:
-    showFileTreePane.value && !remoteFileTreeCollapsed.value
-      ? '0.25rem'
-      : '0px',
+  gap: '0px',
+}))
+const localFilePaneGridStyle = computed(() => ({
+  gridTemplateColumns: showFileTreePane.value
+    ? showFileSidebarDivider.value
+      ? `${fileSidebarWidth.value}px ${FILE_SIDEBAR_DIVIDER_WIDTH}px minmax(0,1fr)`
+      : `${fileSidebarWidth.value}px minmax(0,1fr)`
+    : 'minmax(0,1fr)',
+  gap: '0px',
 }))
 const canToggleRemoteFileTree = computed(
   () => context.isRemoteWorkspace.value && activeMode.value !== 'chat',
@@ -212,6 +222,34 @@ function syncSplitRatio(rawRatio: number | null | undefined) {
   )
 }
 
+function getFileSidebarMaxWidth() {
+  const bounds = filePaneGridRef.value?.getBoundingClientRect()
+  if (!bounds) return FILE_SIDEBAR_MAX_WIDTH
+  return Math.max(
+    FILE_SIDEBAR_MIN_WIDTH,
+    Math.min(
+      FILE_SIDEBAR_MAX_WIDTH,
+      bounds.width - FILE_SIDEBAR_MIN_CONTENT_WIDTH - FILE_SIDEBAR_DIVIDER_WIDTH,
+    ),
+  )
+}
+
+function clampFileSidebarWidth(nextWidth: number) {
+  if (!Number.isFinite(nextWidth)) return FILE_SIDEBAR_DEFAULT_WIDTH
+  return Math.min(
+    getFileSidebarMaxWidth(),
+    Math.max(FILE_SIDEBAR_MIN_WIDTH, Math.round(nextWidth)),
+  )
+}
+
+function syncFileSidebarWidth(value: number | null | undefined) {
+  fileSidebarWidth.value = clampFileSidebarWidth(
+    typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : FILE_SIDEBAR_DEFAULT_WIDTH,
+  )
+}
+
 function syncWorkbenchWidth() {
   workbenchWidth.value = workbenchRootRef.value?.getBoundingClientRect().width || 0
 }
@@ -281,8 +319,12 @@ async function openFileFromCollaborate(relativePath: string) {
 }
 
 async function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
+  const previousSelectionPath = context.selectedEntry.value?.relativePath || null
   const saved = await previewPaneRef.value?.save?.({ silent: true })
-  if (saved === false) return
+  if (saved === false) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    return
+  }
   context.updateSelectedEntry(entry)
 }
 
@@ -439,12 +481,12 @@ function handleWorkspaceChatQuoteRequest(event: Event) {
 }
 
 function handleFileReferenceQuote(entry: DesktopFileEntry) {
-  if (!workspace.value || entry.isDir) return
+  if (!workspace.value) return
   void handleWorkspaceFileQuote(
     createWorkspaceFileReferenceRequest(
       workspace.value.workspaceId,
       entry.relativePath,
-      entry.previewKind || inferPreviewKind(entry.name),
+      entry.isDir ? 'directory' : entry.previewKind || inferPreviewKind(entry.name),
     ),
   )
 }
@@ -484,18 +526,38 @@ function startSplitResize(event: MouseEvent) {
   window.addEventListener('mouseup', stopSplitResize)
 }
 
-useDesktopTitlebarActions(() => {
-  if (!workspace.value) return []
-  return [
-    ...buildWorkspaceModeActions(
-      workspace.value,
-      route.name ? String(route.name) : null,
-      String(route.query.mode || ''),
-      router,
-    ),
-    ...buildRemoteWorkspaceToolActions(workspace.value, route.name ? String(route.name) : null, router),
-  ]
-})
+function updateFileSidebarWidthFromClientX(clientX: number) {
+  const bounds = filePaneGridRef.value?.getBoundingClientRect()
+  if (!bounds) return
+  const nextWidth = clientX - bounds.left - FILE_SIDEBAR_DIVIDER_WIDTH / 2
+  fileSidebarWidth.value = clampFileSidebarWidth(nextWidth)
+}
+
+function stopFileSidebarResize() {
+  if (!isDraggingFileSidebar.value) return
+  isDraggingFileSidebar.value = false
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  window.removeEventListener('mousemove', handleFileSidebarResizeMove)
+  window.removeEventListener('mouseup', stopFileSidebarResize)
+}
+
+function handleFileSidebarResizeMove(event: MouseEvent) {
+  if (!isDraggingFileSidebar.value) return
+  event.preventDefault()
+  updateFileSidebarWidthFromClientX(event.clientX)
+}
+
+function startFileSidebarResize(event: MouseEvent) {
+  if (!showFileSidebarDivider.value) return
+  event.preventDefault()
+  isDraggingFileSidebar.value = true
+  updateFileSidebarWidthFromClientX(event.clientX)
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', handleFileSidebarResizeMove)
+  window.addEventListener('mouseup', stopFileSidebarResize)
+}
 
 watch(
   [activeMode, () => context.isRemoteWorkspace.value],
@@ -514,7 +576,7 @@ watch(
 )
 
 watch(
-  () => context.workspaceState.value?.workbenchSplitRatio,
+  () => context.settings.value?.workspace.workbenchSplitRatio,
   (value) => {
     if (isDraggingSplit.value) return
     syncSplitRatio(value)
@@ -526,14 +588,34 @@ watch(workbenchWidth, () => {
   if (!isDraggingSplit.value) {
     splitRatio.value = clampSplitRatio(splitRatio.value)
   }
+  if (!isDraggingFileSidebar.value) {
+    fileSidebarWidth.value = clampFileSidebarWidth(fileSidebarWidth.value)
+  }
 })
 
 watch(splitRatio, (value) => {
-  const storedRatio = context.workspaceState.value?.workbenchSplitRatio
+  const storedRatio = context.settings.value?.workspace.workbenchSplitRatio
   if (typeof storedRatio === 'number' && Math.abs(storedRatio - value) < 0.001) {
     return
   }
-  context.persistWorkspaceState({ workbenchSplitRatio: value })
+  context.persistWorkspaceLayout({ workbenchSplitRatio: value })
+})
+
+watch(
+  () => context.settings.value?.workspace.fileSidebarWidth,
+  (value) => {
+    if (isDraggingFileSidebar.value) return
+    syncFileSidebarWidth(value)
+  },
+  { immediate: true },
+)
+
+watch(fileSidebarWidth, (value) => {
+  const storedWidth = context.settings.value?.workspace.fileSidebarWidth
+  if (typeof storedWidth === 'number' && Math.abs(storedWidth - value) < 1) {
+    return
+  }
+  context.persistWorkspaceLayout({ fileSidebarWidth: value })
 })
 
 onMounted(() => {
@@ -713,6 +795,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopSplitResize()
+  stopFileSidebarResize()
   resizeObserver?.disconnect()
   resizeObserver = null
   unsubscribeCloud?.()
@@ -754,7 +837,6 @@ onBeforeUnmount(() => {
           ref="assistantPanelRef"
           class="h-full min-h-0"
           :workspace="workspace"
-          :current-entry="context.selectedEntry.value"
           :initial-session-id="context.workspaceState.value?.lastSessionId || null"
           @open-file="openFileFromCollaborate"
           @session-changed="context.setLastSessionId"
@@ -789,17 +871,26 @@ onBeforeUnmount(() => {
         <div :class="filePaneSurfaceClass">
           <div
             v-if="context.isRemoteWorkspace.value"
+            ref="filePaneGridRef"
             class="grid h-full min-h-0 min-w-0 flex-1"
             :style="remoteFilePaneGridStyle"
           >
             <DesktopRemoteFileTree
-              v-if="showFileTreePane && !remoteFileTreeCollapsed"
+              v-if="showRemoteFileTree"
               ref="fileTreeRef"
               :instance-id="workspace.remoteInstanceId || ''"
               :selected-path="context.selectedPath.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
               @selected="handleSelected"
               @quote-file="handleFileReferenceQuote"
+            />
+            <button
+              v-if="showRemoteFileTree && !isCompactSplit"
+              type="button"
+              class="desktop-workbench-file-sidebar-divider"
+              :class="{ 'is-dragging': isDraggingFileSidebar }"
+              aria-label="调整文件树宽度"
+              @mousedown="startFileSidebarResize"
             />
             <DesktopRemotePreviewPane
               ref="previewPaneRef"
@@ -824,8 +915,9 @@ onBeforeUnmount(() => {
 
           <div
             v-else-if="adapter"
-            class="grid h-full min-h-0 min-w-0 flex-1 gap-1"
-            :class="fileGridColumnsClass"
+            ref="filePaneGridRef"
+            class="grid h-full min-h-0 min-w-0 flex-1"
+            :style="localFilePaneGridStyle"
           >
             <DesktopFileTree
               v-if="showFileTreePane"
@@ -836,6 +928,14 @@ onBeforeUnmount(() => {
               @selected="handleSelected"
               @quote-file="handleFileReferenceQuote"
               @expanded-change="context.updateExpandedKeys"
+            />
+            <button
+              v-if="showFileTreePane && !isCompactSplit"
+              type="button"
+              class="desktop-workbench-file-sidebar-divider"
+              :class="{ 'is-dragging': isDraggingFileSidebar }"
+              aria-label="调整文件树宽度"
+              @mousedown="startFileSidebarResize"
             />
             <DesktopPreviewPane
               ref="previewPaneRef"
@@ -907,6 +1007,43 @@ onBeforeUnmount(() => {
 
 .desktop-workbench-divider:hover::after,
 .desktop-workbench-divider.is-dragging::after {
+  background: var(--desktop-highlight);
+}
+
+.desktop-workbench-file-sidebar-divider {
+  position: relative;
+  min-width: 8px;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.desktop-workbench-file-sidebar-divider::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+}
+
+.desktop-workbench-file-sidebar-divider::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background 160ms ease;
+}
+
+.desktop-workbench-file-sidebar-divider:hover::after,
+.desktop-workbench-file-sidebar-divider.is-dragging::after {
   background: var(--desktop-highlight);
 }
 

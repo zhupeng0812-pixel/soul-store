@@ -35,6 +35,51 @@ from app.utils.model_names import derive_instance_runtime_model_refs, resolve_in
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
+def _extract_model_switch_target(message: str | None) -> str | None:
+    normalized_message = str(message or "").strip()
+    if not normalized_message.startswith("/model"):
+        return None
+
+    suffix = normalized_message[len("/model") :]
+    if suffix and not suffix[:1].isspace():
+        return None
+
+    target = suffix.strip()
+    return target or None
+
+
+async def _resolve_instance_bound_model_name(
+    db: AsyncSession,
+    instance,
+    requested_model: str | None,
+    *,
+    required: bool,
+) -> str | None:
+    normalized_requested = str(requested_model or "").strip()
+    if not normalized_requested:
+        return None
+
+    instance_models = await model_svc.get_instance_models(db, instance.id)
+    resolved_model = resolve_instance_runtime_model_name(
+        normalized_requested,
+        instance_models,
+        llm_access_mode=getattr(instance, "llm_access_mode", None),
+    )
+    allowed_models = {
+        ref.full_name
+        for ref in derive_instance_runtime_model_refs(
+            instance_models,
+            llm_access_mode=getattr(instance, "llm_access_mode", None),
+        )
+    }
+    if required and allowed_models and not resolved_model:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected model is not enabled for this instance",
+        )
+    return resolved_model
+
+
 def _raise_for_bridge_response(
     response_frame: dict | None,
     *,
@@ -98,28 +143,31 @@ async def send_message(
             detail="Instance bridge is offline",
         )
 
-    resolved_model = body.model
-    if body.model:
-        instance_models = await model_svc.get_instance_models(db, instance.id)
-        resolved_model = resolve_instance_runtime_model_name(
-            body.model,
-            instance_models,
-            llm_access_mode=getattr(instance, "llm_access_mode", None),
-        )
-        allowed_models = {
-            ref.full_name
-            for ref in derive_instance_runtime_model_refs(
-                instance_models,
-                llm_access_mode=getattr(instance, "llm_access_mode", None),
-            )
-        }
-        if allowed_models and not resolved_model:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Selected model is not enabled for this instance",
-            )
-
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
+    explicit_model_target = _extract_model_switch_target(body.message) or body.model
+    persisted_session = await chat_service.get_session(
+        db,
+        instance_id=instance.id,
+        session_key=session_key,
+    )
+    persisted_session_model = getattr(persisted_session, "model", None)
+    resolved_model = None
+
+    if explicit_model_target:
+        resolved_model = await _resolve_instance_bound_model_name(
+            db,
+            instance,
+            explicit_model_target,
+            required=True,
+        )
+    elif persisted_session_model:
+        resolved_model = await _resolve_instance_bound_model_name(
+            db,
+            instance,
+            persisted_session_model,
+            required=False,
+        )
+
     request_id = f"chat-{uuid.uuid4().hex[:8]}"
 
     try:
@@ -141,6 +189,7 @@ async def send_message(
         instance_id=instance.id,
         session_key=session_key,
         owner_id=None,
+        model=resolved_model,
     )
     if not session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
@@ -153,7 +202,7 @@ async def send_message(
     metadata = {}
     if attachments_data:
         metadata["attachments"] = attachments_data
-    if resolved_model:
+    if explicit_model_target and resolved_model:
         metadata["requested_model"] = resolved_model
     if body.thinking:
         metadata["requested_thinking"] = body.thinking
@@ -431,11 +480,41 @@ async def update_session_title(
     )
     if not inst:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    resolved_model = None
+    if body.model:
+        resolved_model = await _resolve_instance_bound_model_name(
+            db,
+            inst,
+            body.model,
+            required=True,
+        )
+        if bridge_pool.is_connected(str(inst.id)):
+            patch_request_id = f"session-{uuid.uuid4().hex[:8]}"
+            patch_frame = {
+                "type": "req",
+                "id": patch_request_id,
+                "method": "sessions.patch",
+                "params": {
+                    "key": session_key,
+                    "model": resolved_model,
+                },
+            }
+            patch_response = await bridge_pool.send_and_wait(
+                str(inst.id),
+                patch_frame,
+                timeout=8.0,
+            )
+            _raise_for_bridge_response(
+                patch_response,
+                timeout_detail="Failed to switch model on instance",
+                rejected_detail="Instance rejected model switch request",
+            )
     result = await chat_service.update_session_title(
         db,
         instance_id=instance_id,
         session_key=session_key,
         title=body.title,
+        model=resolved_model,
     )
     if not result:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")

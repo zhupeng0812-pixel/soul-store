@@ -20,6 +20,12 @@ test('remote office editor loads config before falling back to desktop app', asy
     'utf8',
   )
 
+  assert.match(source, /const REMOTE_OFFICE_RETRY_ATTEMPTS = 2/)
+  assert.match(source, /const REMOTE_OFFICE_RETRY_DELAY_MS = 450/)
+  assert.match(source, /async function runRemoteOfficeRequestWithRetry<[^>]+>\(/)
+  assert.match(source, /console\.warn\('\[desktop-onlyoffice\] remote\.retry'/)
+  assert.match(source, /await wait\(REMOTE_OFFICE_RETRY_DELAY_MS\)/)
+  assert.match(source, /runRemoteOfficeRequestWithRetry\(\s*'config'/)
   assert.match(source, /desktopApi\.cloud\.getRemoteOfficeConfig\(/)
   assert.match(source, /desktopApi\.cloud\.forceSaveOfficeDocument\(/)
   assert.match(source, /desktopApi\.app\.sendSaveShortcut\(/)
@@ -42,6 +48,7 @@ test('remote office editor downgrades to fallback when manual save loses remote 
   assert.match(source, /editorSurfaceVisible\.value = false/)
   assert.match(source, /fallbackReason\.value =[\s\S]*已退出在线编辑/)
   assert.match(source, /async function save\(\): Promise<DesktopRemoteOfficeForceSaveResult \| null> \{/)
+  assert.match(source, /runRemoteOfficeRequestWithRetry\(\s*'save'/)
   assert.match(source, /catch \(error\) \{\s*if \(isFatalRemoteWorkspaceError\(error\)\) \{\s*handleFatalRemoteOfficeSaveError\(error\)\s*return null\s*\}\s*throw error\s*\}/)
 })
 
@@ -125,14 +132,16 @@ test('remote files view can collapse the Remote Files tree from the editor side'
     /const canToggleRemoteFileTree = computed\(\s*\(\) => context\.isRemoteWorkspace\.value && activeMode\.value !== 'chat',\s*\)/,
   )
   assert.match(workbenchView, /const remoteFilePaneGridStyle = computed\(\(\) => \(\{/)
+  assert.match(workbenchView, /const FILE_SIDEBAR_DEFAULT_WIDTH = 184/)
+  assert.match(workbenchView, /const showFileSidebarDivider = computed\(/)
   assert.match(
     workbenchView,
-    /activeMode\.value === 'split'[\s\S]*'grid-cols-\[184px_minmax\(0,1fr\)\]'[\s\S]*'grid-cols-\[196px_minmax\(0,1fr\)\]'/,
+    /showRemoteFileTree\.value[\s\S]*showFileSidebarDivider\.value[\s\S]*`\$\{fileSidebarWidth\.value\}px \$\{FILE_SIDEBAR_DIVIDER_WIDTH\}px minmax\(0,1fr\)`[\s\S]*`\$\{fileSidebarWidth\.value\}px minmax\(0,1fr\)`/,
   )
-  assert.match(workbenchView, /\$\{activeMode\.value === 'split' \? '184px' : '196px'\} minmax\(0,1fr\)/)
   assert.match(workbenchView, /function toggleRemoteFileTree\(\)/)
   assert.match(workbenchView, /function runWithVisibleRemoteFileTree\(/)
-  assert.match(workbenchView, /v-if="showFileTreePane && !remoteFileTreeCollapsed"/)
+  assert.match(workbenchView, /const showRemoteFileTree = computed\(\(\) => showFileTreePane\.value && !remoteFileTreeCollapsed\.value\)/)
+  assert.match(workbenchView, /v-if="showRemoteFileTree"/)
   assert.match(workbenchView, /:sidebar-collapsed="canToggleRemoteFileTree \? remoteFileTreeCollapsed : false"/)
   assert.match(workbenchView, /:on-toggle-sidebar="canToggleRemoteFileTree \? toggleRemoteFileTree : undefined"/)
   assert.match(workbenchView, /if \(!isRemote\) return/)

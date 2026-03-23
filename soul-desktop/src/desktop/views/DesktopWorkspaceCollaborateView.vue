@@ -10,7 +10,6 @@ import {
 import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
 import type { DesktopFileEntry } from '../types'
-import { useDesktopTitlebarActions } from '../titlebar'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
@@ -27,33 +26,6 @@ const assistantPanelRef = ref<{
   openSession: (sessionId: string | null) => Promise<void> | void
 } | null>(null)
 let unregisterCommands: (() => void) | null = null
-
-useDesktopTitlebarActions(() => {
-  if (!workspace.value) return []
-  return [
-    {
-      id: 'workspace-tab-collaborate',
-      label: '协作',
-      icon: 'layout-split',
-      emphasis: 'primary',
-      onClick: () => {
-        if (workspace.value) {
-          router.push(`/desktop/workspaces/${workspace.value.workspaceId}`)
-        }
-      },
-    },
-    {
-      id: 'workspace-tab-files',
-      label: '文件',
-      icon: 'layout-browser',
-      onClick: () => {
-        if (workspace.value) {
-          router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
-        }
-      },
-    },
-  ]
-})
 
 function openFileFromCollaborate(relativePath: string) {
   if (!workspace.value) return
@@ -167,7 +139,6 @@ onBeforeUnmount(() => {
       ref="assistantPanelRef"
       class="min-h-0 flex-1"
       :workspace="workspace"
-      :current-entry="context.selectedEntry.value"
       :initial-session-id="context.workspaceState.value?.lastSessionId || null"
       @open-file="openFileFromCollaborate"
       @session-changed="context.setLastSessionId"

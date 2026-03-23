@@ -807,6 +807,7 @@ export interface ChatSessionResponse {
   session_key: string
   instance_id: string
   owner_id?: string | null
+  model?: string | null
   message_count: number
   last_message_at: string | null
   first_message: string | null

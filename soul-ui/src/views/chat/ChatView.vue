@@ -1000,6 +1000,7 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       const newSession: ChatSessionResponse = {
         session_key: result.session_key,
         instance_id: id,
+        model: null,
         message_count: 1,
         last_message_at: new Date().toISOString(),
         first_message: text?.slice(0, 60) || null,

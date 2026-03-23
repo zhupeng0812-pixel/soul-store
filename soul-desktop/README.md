@@ -15,13 +15,19 @@ cd soul-desktop
 npm install
 ```
 
-常规开发：
+默认启动方式：
 
 ```bash
 npm run desktop:dev
 ```
 
-Windows 下更推荐使用启动脚本，它会等待 Vite 可访问后再拉起 Electron，并把日志写入 `soul-desktop/.logs`：
+`desktop:dev` 现在是平台感知入口，默认使用 `dev` 模式，并按当前系统平台选择启动链路：
+
+- Windows / WSL：自动走 Windows 启动脚本
+- macOS / Linux：自动走本地 `dev` 链路
+- 如果平台上下文不明确，项目规则默认按 Windows 处理
+
+Windows 下的实际启动脚本仍然是：
 
 ```bash
 npm run desktop:dev:windows
@@ -35,7 +41,12 @@ npm run desktop:dev:inspect
 npm run desktop:dev:windows:inspect
 ```
 
-macOS 上 `desktop:dev` 直接可用，不需要额外平台脚本。
+如需绕过平台自动选择，也可以显式指定：
+
+```bash
+npm run desktop:dev:windows
+npm run desktop:dev:generic
+```
 
 ## 页面与主链路
 

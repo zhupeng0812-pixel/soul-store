@@ -89,6 +89,7 @@ const htmlPreviewUrl = ref<string | null>(null)
 const htmlPreviewId = ref<string | null>(null)
 const htmlPreviewError = ref<string | null>(null)
 const htmlPreviewRevision = ref(0)
+let fileLoadRequestId = 0
 const effectiveKind = computed(() =>
   resolveStructuredTextKind(
     current.value?.kind,
@@ -266,6 +267,8 @@ function quoteCurrentFile() {
 }
 
 async function loadFile() {
+  const requestId = ++fileLoadRequestId
+  const targetPath = String(props.entry?.relativePath || '')
   if (!props.entry || props.entry.isDir) {
     current.value = null
     draft.value = ''
@@ -279,14 +282,23 @@ async function loadFile() {
   }
   loading.value = true
   try {
-    current.value = await desktopApi.cloud.readFile(props.instanceId, props.entry.relativePath)
-    draft.value = current.value.content || ''
+    const file = await desktopApi.cloud.readFile(props.instanceId, targetPath)
+    if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
+      return
+    }
+    current.value = file
+    draft.value = file.content || ''
   } catch (error) {
+    if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
+      return
+    }
     current.value = null
     draft.value = ''
     message.error(error instanceof Error ? error.message : '读取远程文件失败')
   } finally {
-    loading.value = false
+    if (requestId === fileLoadRequestId) {
+      loading.value = false
+    }
   }
 }
 
@@ -310,16 +322,20 @@ async function saveFile(options?: { silent?: boolean }) {
     }
   }
   if (!props.entry || !isTextLike.value || !isDirty.value) return true
+  const targetPath = props.entry.relativePath
+  const contentToSave = draft.value
   saving.value = true
   try {
-    await desktopApi.cloud.writeFile(props.instanceId, props.entry.relativePath, draft.value)
-    current.value = current.value
-      ? {
-          ...current.value,
-          content: draft.value,
-          size: draft.value.length,
-        }
-      : current.value
+    await desktopApi.cloud.writeFile(props.instanceId, targetPath, contentToSave)
+    if (String(props.entry?.relativePath || '') === targetPath) {
+      current.value = current.value
+        ? {
+            ...current.value,
+            content: contentToSave,
+            size: contentToSave.length,
+          }
+        : current.value
+    }
     if (!options?.silent) {
       message.success('远程文件已保存')
     }

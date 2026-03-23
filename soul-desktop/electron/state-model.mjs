@@ -109,6 +109,33 @@ function normalizeWorkbenchMode(value) {
     : null
 }
 
+function normalizeWorkspaceLayoutPreferences(input = {}, fallback = {}) {
+  return {
+    lastWorkbenchMode: normalizeWorkbenchMode(input.lastWorkbenchMode ?? fallback.lastWorkbenchMode),
+    collaborateSidebarWidth: asOptionalNumber(
+      input.collaborateSidebarWidth ?? fallback.collaborateSidebarWidth,
+    ),
+    fileSidebarWidth: asOptionalNumber(input.fileSidebarWidth ?? fallback.fileSidebarWidth),
+    workbenchSplitRatio: asOptionalNumber(input.workbenchSplitRatio ?? fallback.workbenchSplitRatio),
+  }
+}
+
+function resolveLegacyWorkspaceLayoutPreferences(workspaceStates, lastOpenedWorkspaceId) {
+  const preferredState = lastOpenedWorkspaceId
+    ? workspaceStates.find((item) => item.workspaceId === lastOpenedWorkspaceId) || null
+    : null
+  const fallbackState =
+    preferredState ||
+    [...workspaceStates]
+      .filter((item) => item?.updatedAt)
+      .sort((left, right) => String(right.updatedAt || '').localeCompare(String(left.updatedAt || '')))[0] ||
+    null
+  if (!fallbackState) {
+    return normalizeWorkspaceLayoutPreferences()
+  }
+  return normalizeWorkspaceLayoutPreferences(fallbackState)
+}
+
 function normalizeWorkspaceViewState(input = {}) {
   return {
     workspaceId: input.workspaceId,
@@ -118,9 +145,6 @@ function normalizeWorkspaceViewState(input = {}) {
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
     preferredRemoteModel: input.preferredRemoteModel || null,
-    lastWorkbenchMode: normalizeWorkbenchMode(input.lastWorkbenchMode),
-    collaborateSidebarWidth: asOptionalNumber(input.collaborateSidebarWidth),
-    workbenchSplitRatio: asOptionalNumber(input.workbenchSplitRatio),
     updatedAt: input.updatedAt || nowIso(),
   }
 }
@@ -149,6 +173,10 @@ export function defaultState() {
         reopenLastWorkspaceOnLaunch: true,
         restoreTabsOnLaunch: true,
         confirmBeforeDiscardingChanges: true,
+        lastWorkbenchMode: null,
+        collaborateSidebarWidth: null,
+        fileSidebarWidth: null,
+        workbenchSplitRatio: null,
       },
       modelProviders: [],
       models: [],
@@ -167,15 +195,19 @@ export function defaultState() {
 export function mergeState(parsed = {}) {
   const defaults = defaultState()
   const legacyCatalog = migrateLegacyModelProfiles(parsed.settings?.modelProfiles)
+  const rawWorkspaceStates = asArray(parsed.workspaceStates).filter((item) => item && item.workspaceId)
+  const workspaceStates = rawWorkspaceStates.map((item) => normalizeWorkspaceViewState(item))
+  const legacyWorkspaceLayout = resolveLegacyWorkspaceLayoutPreferences(
+    rawWorkspaceStates,
+    parsed.meta?.lastOpenedWorkspaceId || null,
+  )
   return {
     ...defaults,
     ...parsed,
     workspaces: normalizePrimaryWorkspaces(
       asArray(parsed.workspaces).map((item) => normalizeWorkspace(item)),
     ),
-    workspaceStates: asArray(parsed.workspaceStates)
-      .filter((item) => item && item.workspaceId)
-      .map((item) => normalizeWorkspaceViewState(item)),
+    workspaceStates,
     sessions: asArray(parsed.sessions),
     messages: asArray(parsed.messages),
     runs: asArray(parsed.runs),
@@ -194,6 +226,7 @@ export function mergeState(parsed = {}) {
       workspace: {
         ...defaults.settings.workspace,
         ...((parsed.settings && parsed.settings.workspace) || {}),
+        ...normalizeWorkspaceLayoutPreferences(parsed.settings?.workspace || {}, legacyWorkspaceLayout),
       },
       modelProviders: asArray(parsed.settings?.modelProviders).length
         ? asArray(parsed.settings?.modelProviders)

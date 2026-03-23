@@ -56,6 +56,7 @@ import {
   exportRemoteChatAsMarkdown,
 } from '../utils/remote-chat-export.mjs'
 import {
+  findRemoteModelBindingByTarget,
   formatRemoteModelLabel,
   resolveRemoteModelBadge,
   resolveRemoteModelBadgeRank,
@@ -189,6 +190,7 @@ type RemoteCloudEvent = Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0
 type RemoteSessionSummary = {
   sessionKey: string
   title: string | null
+  model: string | null
   messageCount: number
   lastMessageAt: string | null
   firstMessage: string | null
@@ -216,6 +218,12 @@ function normalizeRemoteModelFullName(value: string | null | undefined) {
   return normalized || null
 }
 
+function resolveStoredRemoteModelFullName(value: string | null | undefined) {
+  const normalized = normalizeRemoteModelFullName(value)
+  if (!normalized) return null
+  return findRemoteModelBindingByTarget(remoteInstanceModels.value, normalized)?.fullName || normalized
+}
+
 const layoutChrome = inject<DesktopLayoutChromeContextValue | null>(DesktopLayoutChromeContextKey, null)
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
@@ -235,6 +243,7 @@ const remoteSessions = ref<RemoteSessionSummary[]>([])
 const remoteInstanceModels = ref<DesktopRemoteRuntimeModel[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const sessionModelFullNames = ref<Record<string, string>>({})
+const pendingSessionModelOverrides = ref<Record<string, string>>({})
 const currentSessionKey = ref('')
 const draftingNewSession = ref(false)
 const loadedMessageSessionKey = ref('')
@@ -447,7 +456,7 @@ const settledRemoteTraceIds = computed(() => {
 const currentModelBinding = computed(() => {
   if (!remoteInstanceModels.value.length) return null
   return (
-    remoteInstanceModels.value.find((item) => item.fullName === currentModelFullName.value) ||
+    findRemoteModelBindingByTarget(remoteInstanceModels.value, currentModelFullName.value) ||
     remoteInstanceModels.value.find((item) => item.isDefault) ||
     remoteInstanceModels.value[0] ||
     null
@@ -534,6 +543,7 @@ const shouldRefreshRemoteConnectionState = computed(() => {
 })
 
 async function selectRemoteModel(modelFullName: string) {
+  if (!props.workspace.remoteInstanceId) return
   const normalizedModelFullName = String(modelFullName || '').trim()
   if (!normalizedModelFullName) return
   if (pendingWorkspaceQuotes.value.length) {
@@ -546,20 +556,34 @@ async function selectRemoteModel(modelFullName: string) {
   }
   const selectedModel =
     remoteInstanceModels.value.find((item) => item.fullName === normalizedModelFullName) || null
-  const switchTarget = resolveRemoteModelSwitchTarget(selectedModel) || normalizedModelFullName
-  const changed = currentModelFullName.value !== normalizedModelFullName
+  const resolvedModelFullName =
+    resolveStoredRemoteModelFullName(normalizedModelFullName) || normalizedModelFullName
+  const changed =
+    resolveStoredRemoteModelFullName(currentModelFullName.value) !== resolvedModelFullName
   modelPickerVisible.value = false
   if (!changed) {
     nextTick(() => focusComposer())
     return
   }
-  const switched = await sendMessage({
-    retryContent: `/model ${switchTarget}`,
-    retryAttachments: [],
-    preserveComposerState: true,
-  })
-  if (switched) {
+  const targetSessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
+  try {
+    const result = await desktopApi.cloud.updateChatSession(
+      props.workspace.remoteInstanceId,
+      targetSessionKey,
+      { model: resolvedModelFullName },
+    )
+    draftingNewSession.value = false
+    setCurrentSessionKeySilently(result.sessionKey || targetSessionKey)
+    currentModelFullName.value = resolveStoredRemoteModelFullName(
+      result.model || resolvedModelFullName,
+    )
+    rememberSessionModel(result.sessionKey || targetSessionKey, currentModelFullName.value, {
+      preserveUntilRemoteSync: true,
+    })
+    void loadRemoteSessions().catch(() => {})
     message.success(`已切换到 ${getRemoteModelDisplayName(selectedModel) || normalizedModelFullName}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '切换远程模型失败')
   }
   nextTick(() => focusComposer())
 }
@@ -575,9 +599,6 @@ const composerStatusText = computed(() => {
   const mentionedPaths = extractMentionedRemotePaths(composer.value)
   if (mentionedPaths.length) {
     parts.push(`@文件 ${mentionedPaths.length} 项`)
-  }
-  if (props.currentEntry && !props.currentEntry.isDir) {
-    parts.push(`当前文件：${props.currentEntry.name}`)
   }
   return parts.join(' · ')
 })
@@ -666,6 +687,7 @@ function toCachedRemoteSession(session: DesktopSession) {
   return {
     sessionKey: session.backendSessionKey || session.sessionId,
     title: session.title || null,
+    model: null,
     messageCount: 0,
     lastMessageAt: session.updatedAt || session.createdAt || null,
     firstMessage: null,
@@ -741,22 +763,45 @@ function getRememberedSessionModel(sessionKey: string | null | undefined) {
   return normalizeRemoteModelFullName(sessionModelFullNames.value[normalizedSessionKey])
 }
 
-function rememberSessionModel(sessionKey: string | null | undefined, modelFullName: string | null | undefined) {
+function buildSessionModelMap(sessions: RemoteSessionSummary[]) {
+  const next: Record<string, string> = {}
+  for (const session of sessions) {
+    const normalizedSessionKey = String(session.sessionKey || '').trim()
+    const normalizedModel = resolveStoredRemoteModelFullName(session.model)
+    if (!normalizedSessionKey || !normalizedModel) continue
+    next[normalizedSessionKey] = normalizedModel
+  }
+  return next
+}
+
+function rememberSessionModel(
+  sessionKey: string | null | undefined,
+  modelFullName: string | null | undefined,
+  options?: { preserveUntilRemoteSync?: boolean },
+) {
   const normalizedSessionKey = String(sessionKey || '').trim()
   if (!normalizedSessionKey) return
-  const normalizedModelFullName = normalizeRemoteModelFullName(modelFullName)
+  const normalizedModelFullName = resolveStoredRemoteModelFullName(modelFullName)
   const next = { ...sessionModelFullNames.value }
+  const nextOverrides = { ...pendingSessionModelOverrides.value }
   if (normalizedModelFullName) {
     next[normalizedSessionKey] = normalizedModelFullName
+    if (options?.preserveUntilRemoteSync) {
+      nextOverrides[normalizedSessionKey] = normalizedModelFullName
+    } else if (nextOverrides[normalizedSessionKey] === normalizedModelFullName) {
+      delete nextOverrides[normalizedSessionKey]
+    }
   } else {
     delete next[normalizedSessionKey]
+    delete nextOverrides[normalizedSessionKey]
   }
   sessionModelFullNames.value = next
+  pendingSessionModelOverrides.value = nextOverrides
   writeWorkspaceCacheSnapshot()
 }
 
 function syncCurrentModelForSession(sessionKey: string | null | undefined) {
-  currentModelFullName.value = getRememberedSessionModel(sessionKey)
+  currentModelFullName.value = resolveStoredRemoteModelFullName(getRememberedSessionModel(sessionKey))
 }
 
 async function hydrateMessagesFromLocalSession(sessionKey: string) {
@@ -2106,6 +2151,19 @@ async function loadRemoteSessions() {
   remoteSessions.value = await desktopApi.cloud.listChatSessions(
     props.workspace.remoteInstanceId || '',
   )
+  const nextSessionModelFullNames = buildSessionModelMap(remoteSessions.value)
+  const nextPendingOverrides = { ...pendingSessionModelOverrides.value }
+  for (const [sessionKey, overrideModel] of Object.entries(nextPendingOverrides)) {
+    const remoteModel = resolveStoredRemoteModelFullName(nextSessionModelFullNames[sessionKey])
+    if (remoteModel === overrideModel) {
+      delete nextPendingOverrides[sessionKey]
+      continue
+    }
+    nextSessionModelFullNames[sessionKey] = overrideModel
+  }
+  sessionModelFullNames.value = nextSessionModelFullNames
+  pendingSessionModelOverrides.value = nextPendingOverrides
+  syncCurrentModelForSession(currentSessionKey.value)
   localSessions.value = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
     (item) => item.backendSessionKey,
   )
@@ -2143,11 +2201,7 @@ async function loadRemoteInstanceModels() {
     )
     remoteInstanceModels.value = runtimeCatalog.models.filter((item) => item.fullName)
     const rememberedModel = getRememberedSessionModel(currentSessionKey.value)
-    currentModelFullName.value =
-      rememberedModel &&
-      remoteInstanceModels.value.some((item) => item.fullName === rememberedModel)
-        ? rememberedModel
-        : null
+    currentModelFullName.value = resolveStoredRemoteModelFullName(rememberedModel)
     writeWorkspaceCacheSnapshot()
   } catch (error) {
     modelPickerVisible.value = false
@@ -2745,6 +2799,7 @@ async function sendMessage(options?: {
   const outboundContent = slashSelectedModel
     ? rewriteRemoteModelSlashCommand(content, slashSelectedModelBinding)
     : content
+  const requestedSessionModel = normalizeRemoteModelFullName(slashSelectedModel)
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
   if (slashMode && hasPendingQuotes) {
     message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
@@ -2797,7 +2852,7 @@ async function sendMessage(options?: {
       instanceId: props.workspace.remoteInstanceId,
       sessionKey,
       message: outboundContent || '（发送了附件）',
-      model: slashMode ? null : currentModelFullName.value,
+      model: requestedSessionModel,
       reasoningLevel: DEFAULT_REMOTE_REASONING_LEVEL,
       verboseLevel: DEFAULT_REMOTE_VERBOSE_LEVEL,
       attachments,
@@ -2811,12 +2866,14 @@ async function sendMessage(options?: {
       pendingWorkspaceQuotes.value = []
     }
     if (slashSelectedModel) {
-      currentModelFullName.value = slashSelectedModel
+      currentModelFullName.value = resolveStoredRemoteModelFullName(slashSelectedModel)
     }
     draftingNewSession.value = false
     setCurrentSessionKeySilently(result.sessionKey)
-    if (slashSelectedModel) {
-      rememberSessionModel(result.sessionKey, slashSelectedModel)
+    if (requestedSessionModel) {
+      rememberSessionModel(result.sessionKey, requestedSessionModel, {
+        preserveUntilRemoteSync: true,
+      })
     } else {
       writeWorkspaceCacheSnapshot({ currentSessionKey: result.sessionKey })
     }
@@ -3479,6 +3536,7 @@ watch(
     remoteSessions.value = []
     localSessions.value = []
     sessionModelFullNames.value = {}
+    pendingSessionModelOverrides.value = {}
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
     currentModelFullName.value = null

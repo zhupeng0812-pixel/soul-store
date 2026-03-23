@@ -16,7 +16,6 @@ import {
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopArtifact,
-  DesktopFileEntry,
   DesktopMessage,
   DesktopRun,
   DesktopRuntimeEvent,
@@ -38,7 +37,6 @@ import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
 const props = defineProps<{
   workspace: DesktopWorkspace | null
-  currentEntry?: DesktopFileEntry | null
   initialSessionId?: string | null
 }>()
 
@@ -135,7 +133,7 @@ const canSubmit = computed(
 const composerPlaceholder = computed(() => {
   if (selectedMode.value === 'plan') return '描述你的目标，生成可执行计划'
   if (selectedMode.value === 'agent') return '描述要共创的任务，智能体会先给出计划并提出文件改动'
-  return '直接提问，或让智能体基于当前文件上下文回答'
+  return '直接提问，或引用文件片段后继续提问'
 })
 
 function focusComposer() {
@@ -306,14 +304,6 @@ async function confirmDeleteSession() {
   await desktopApi.sessions.delete(currentSession.value.sessionId)
   deleteSessionVisible.value = false
   await refreshAll()
-}
-
-function addCurrentEntry() {
-  const file = props.currentEntry
-  if (!file || file.isDir) return
-  if (!contextRefs.value.includes(file.relativePath)) {
-    contextRefs.value = [...contextRefs.value, file.relativePath]
-  }
 }
 
 function addArtifactRef(artifact: DesktopArtifact) {
@@ -631,9 +621,6 @@ defineExpose({
             </NButton>
           </div>
           <NButton size="small" tertiary :loading="testingModel" :disabled="!selectedModelId" @click="testModel">测试</NButton>
-          <NButton size="small" tertiary :disabled="!currentEntry || currentEntry.isDir" @click="addCurrentEntry">
-            + 文件
-          </NButton>
         </div>
 
         <div v-if="contextRefs.length" class="mt-1.5 flex flex-wrap gap-1">

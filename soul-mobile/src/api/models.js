@@ -13,6 +13,7 @@ function normalizeInstanceModelBinding(item) {
     inputModalities: Array.isArray(item.model?.input_modalities)
       ? item.model.input_modalities
       : ['text'],
+    config: item.config && typeof item.config === 'object' ? item.config : {},
     isDefault: Boolean(item.is_default),
     sortOrder: Number(item.sort_order || 0),
   };

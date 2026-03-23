@@ -14,6 +14,7 @@ export function describeWorkspaceFileQuoteSubject(filePath: string, fileKind: st
   const normalizedKind = String(fileKind || '').trim().toLowerCase()
   const ext = normalizeFileExt(filePath)
 
+  if (normalizedKind === 'directory') return '文件夹'
   if (['doc', 'docx', 'wps', 'wpt'].includes(ext)) return 'Word 文档'
   if (['xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'csv', 'et', 'ett'].includes(ext)) return 'Excel 表格'
   if (['ppt', 'pptx', 'dps', 'dpt'].includes(ext)) return 'PowerPoint 演示文稿'
@@ -32,6 +33,7 @@ export function describeWorkspaceFileQuoteSubject(filePath: string, fileKind: st
 
 export function inferWorkspaceFileQuoteLanguage(filePath: string, fileKind: string) {
   const normalizedKind = String(fileKind || '').trim().toLowerCase()
+  if (normalizedKind === 'directory') return null
   if (normalizedKind === 'markdown') return 'md'
   if (normalizedKind === 'json') return 'json'
   if (normalizedKind === 'csv') return 'csv'
@@ -71,7 +73,11 @@ export function formatWorkspaceFileQuotePreview(request: DesktopWorkspaceFileQuo
   if (!filePath || !String(request.selectionText || '').trim()) {
     return {
       title,
-      detail: filePath ? '当前文件' : '',
+      detail: filePath
+        ? String(request.fileKind || '').trim().toLowerCase() === 'directory'
+          ? '当前文件夹'
+          : '当前文件'
+        : '',
     }
   }
 
@@ -88,6 +94,9 @@ export function formatWorkspaceFileQuote(request: DesktopWorkspaceFileQuoteReque
   const selectionText = String(request.selectionText || '').replace(/\s+$/, '')
   const subject = describeWorkspaceFileQuoteSubject(filePath, request.fileKind)
   if (!filePath || !selectionText) {
+    if (String(request.fileKind || '').trim().toLowerCase() === 'directory') {
+      return filePath ? `请参考文件夹路径 \`${filePath}\`` : ''
+    }
     return filePath ? `请参考${subject} \`${filePath}\`` : ''
   }
   const lineLabel = formatLineLabel(request.lineStart, request.lineEnd)

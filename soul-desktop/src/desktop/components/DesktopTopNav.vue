@@ -37,6 +37,19 @@ const activeKey = computed(() => {
   }
   return 'home'
 })
+
+const routeName = computed(() => (route.name ? String(route.name) : ''))
+const inWorkspaceRoute = computed(() => routeName.value.startsWith('DesktopWorkspace'))
+
+function handleNavClick(item: TopNavItem) {
+  if (item.key === 'workspaces' && inWorkspaceRoute.value) {
+    return
+  }
+  if (activeKey.value === item.key && route.path === item.path) {
+    return
+  }
+  void router.push(item.path)
+}
 </script>
 
 <template>
@@ -49,7 +62,7 @@ const activeKey = computed(() => {
         class="desktop-top-nav-item"
         :aria-current="activeKey === item.key ? 'page' : undefined"
         :class="activeKey === item.key ? 'desktop-top-nav-item--active' : 'desktop-top-nav-item--idle'"
-        @click="router.push(item.path)"
+        @click="handleNavClick(item)"
       >
         <span class="desktop-top-nav-icon" aria-hidden="true">
           <DesktopIcon :name="item.icon" :size="16" />
