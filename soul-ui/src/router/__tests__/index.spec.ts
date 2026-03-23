@@ -15,6 +15,14 @@ describe('router dingtalk callback route', () => {
     expect(resolved.meta.redirectIfAuth).toBeUndefined()
   })
 
+  it('resolves runtime health monitoring route for admins', () => {
+    const resolved = router.resolve('/monitoring/runtime-health')
+
+    expect(resolved.name).toBe('RuntimeHealth')
+    expect(resolved.meta.adminOnly).toBe(true)
+    expect(resolved.meta.title).toBe('数据库运行态')
+  })
+
   it('treats desktop dingtalk bridge callbacks as redirect-safe', () => {
     expect(
       isDingtalkBridgeCallbackQuery({

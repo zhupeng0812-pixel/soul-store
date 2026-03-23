@@ -12,6 +12,7 @@ from app.api.models import router as models_router
 from app.api.openclaw_instance_requests import router as openclaw_instance_requests_router
 from app.api.openclaw_cron import router as openclaw_cron_router
 from app.api.playground import router as playground_router
+from app.api.runtime_health import router as runtime_health_router
 from app.api.system_prompts import router as system_prompts_router
 from app.api.skills import router as skills_router
 from app.api.token_usage import router as token_usage_router
@@ -63,6 +64,7 @@ api.include_router(skills_router)
 api.include_router(token_usage_router)
 api.include_router(model_providers_router)
 api.include_router(health_monitor_router)
+api.include_router(runtime_health_router)
 api.include_router(models_router)
 api.include_router(playground_router)
 api.include_router(system_prompts_router)
