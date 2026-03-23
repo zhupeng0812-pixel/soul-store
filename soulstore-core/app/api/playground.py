@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import is_admin, org_scope
-from app.auth.deps import get_current_user
+from app.auth.deps import get_current_user, get_current_user_stream
 from app.db.database import get_db, async_session
 from app.models.user import User
 from app.schemas.model import (
@@ -417,7 +417,7 @@ async def _run_llm_stream(
 @router.get("/sessions/{session_id}/stream")
 async def stream_session(
     session_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_stream),
 ):
     """SSE endpoint for receiving streaming tokens from the playground session."""
     sid = str(session_id)
