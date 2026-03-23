@@ -91,9 +91,48 @@ test('buildRemoteTraceMarkdown merges process, reasoning, and tools into one blo
   assert.match(markdown, /先整理需求，再输出结果。/)
   assert.match(markdown, /\*\*工具调用\*\*/)
   assert.match(markdown, /`read` · 执行完成/)
+  assert.match(markdown, /关键信息：MEMORY\.md/)
   assert.match(markdown, /结果：loaded/)
   assert.match(markdown, /`grep` · 执行失败/)
   assert.match(markdown, /错误：permission denied/)
+})
+
+test('buildRemoteTraceMarkdown condenses structured args and results to key details', () => {
+  const markdown = buildRemoteTraceMarkdown({
+    statusLabel: '正在生成回复',
+    statusDetail: JSON.stringify({
+      path: 'docs/spec.md',
+      query: 'remote trace',
+      blob: 'x'.repeat(240),
+    }),
+    reasoning: `第一步检查 trace 展示。第二步只保留关键字段。${'补充说明'.repeat(40)}`,
+    tools: [
+      {
+        toolName: 'search',
+        phaseLabel: '执行完成',
+        argsSummary: JSON.stringify({
+          path: 'docs/spec.md',
+          query: 'remote trace',
+          limit: 20,
+          raw: 'y'.repeat(240),
+        }),
+        resultSummary: JSON.stringify({
+          matches: 12,
+          items: ['a.md', 'b.md', 'c.md', 'd.md'],
+          preview: 'z'.repeat(240),
+        }),
+        isError: false,
+      },
+    ],
+  })
+
+  assert.match(markdown, /当前状态：正在生成回复 · path=docs\/spec\.md · query=remote trace · blob=/)
+  assert.doesNotMatch(markdown, /x{80,}/)
+  assert.match(markdown, /关键信息：path=docs\/spec\.md · query=remote trace · limit=20/)
+  assert.doesNotMatch(markdown, /y{80,}/)
+  assert.match(markdown, /结果：matches=12 · items=a\.md, b\.md, c\.md 等 4 项 · preview=/)
+  assert.doesNotMatch(markdown, /z{80,}/)
+  assert.match(markdown, /第一步检查 trace 展示。第二步只保留关键字段。/)
 })
 
 test('trace helpers derive collapsed summary from the merged block', () => {

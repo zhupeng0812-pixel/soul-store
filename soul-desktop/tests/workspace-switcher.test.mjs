@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 
 import {
+  buildWorkspaceChatRouteTarget,
+  buildWorkspaceCollaborateRouteTarget,
+  buildWorkspaceDefaultRouteTarget,
   buildWorkspaceSwitchRouteTarget,
   getAdjacentOpenedWorkspace,
   getOpenedWorkspaceAt,
@@ -22,6 +26,30 @@ function createWorkspace(overrides = {}) {
     ...overrides,
   }
 }
+
+test('workspace collaborate route target opens the split workbench by default', () => {
+  assert.deepEqual(
+    buildWorkspaceCollaborateRouteTarget(createWorkspace({ workspaceId: 'ws-split-default' })),
+    {
+      path: '/desktop/workspaces/ws-split-default',
+      query: { mode: 'split' },
+    },
+  )
+})
+
+test('workspace default and chat route helpers expose restore and explicit chat entries', () => {
+  assert.equal(
+    buildWorkspaceDefaultRouteTarget(createWorkspace({ workspaceId: 'ws-default-route' })),
+    '/desktop/workspaces/ws-default-route',
+  )
+  assert.deepEqual(
+    buildWorkspaceChatRouteTarget(createWorkspace({ workspaceId: 'ws-chat-route' })),
+    {
+      path: '/desktop/workspaces/ws-chat-route',
+      query: { mode: 'chat' },
+    },
+  )
+})
 
 test('workspace switcher keeps a stable open order and updates active/previous pointers', () => {
   resetWorkspaceSwitcherForTests()
@@ -70,7 +98,7 @@ test('workspace switcher removes deleted workspaces from the ring', () => {
   assert.equal(getAdjacentOpenedWorkspace('ws-1', 1)?.workspaceId, 'ws-3')
 })
 
-test('workspace switch route target preserves files, split, and runtime semantics', () => {
+test('workspace switch route target preserves tool pages and restores workbench layouts per workspace', () => {
   const filesRoute = {
     name: 'DesktopWorkspaceFiles',
     query: {},
@@ -83,27 +111,81 @@ test('workspace switch route target preserves files, split, and runtime semantic
     name: 'DesktopWorkspaceRuntime',
     query: {},
   }
+  const defaultRoute = {
+    name: 'DesktopWorkspace',
+    query: {},
+  }
 
   assert.equal(
     buildWorkspaceSwitchRouteTarget(filesRoute, createWorkspace({ workspaceId: 'ws-files' })),
-    '/desktop/workspaces/ws-files/files',
+    '/desktop/workspaces/ws-files',
   )
   assert.deepEqual(
     buildWorkspaceSwitchRouteTarget(splitRoute, createWorkspace({ workspaceId: 'ws-split' })),
-    {
-      path: '/desktop/workspaces/ws-split',
-      query: { mode: 'split' },
-    },
+    '/desktop/workspaces/ws-split',
   )
   assert.equal(
     buildWorkspaceSwitchRouteTarget(runtimeRoute, createWorkspace({ workspaceId: 'ws-runtime' })),
     '/desktop/workspaces/ws-runtime/runtime',
   )
-  assert.equal(
+  assert.deepEqual(
     buildWorkspaceSwitchRouteTarget(
-      runtimeRoute,
-      createWorkspace({ workspaceId: 'ws-remote', workspaceType: 'remote_shell' }),
+      defaultRoute,
+      createWorkspace({ workspaceId: 'ws-default', workspaceType: 'remote_shell' }),
     ),
-    '/desktop/workspaces/ws-remote',
+    '/desktop/workspaces/ws-default',
   )
+})
+
+test('desktop default workspace entry restores the remembered workbench layout', async () => {
+  const routerSource = await fs.readFile(
+    new URL('../src/router/index.ts', import.meta.url),
+    'utf8',
+  )
+  const homeSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopHomeView.vue', import.meta.url),
+    'utf8',
+  )
+  const sidebarSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopSidebar.vue', import.meta.url),
+    'utf8',
+  )
+  const paletteSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopCommandPalette.vue', import.meta.url),
+    'utf8',
+  )
+  const workspaceViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),
+    'utf8',
+  )
+  const workbenchViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(routerSource, /return buildWorkspaceDefaultRouteTarget\(workspace\)/)
+  assert.match(routerSource, /return buildWorkspaceDefaultRouteTarget\(fallbackWorkspace\)/)
+  assert.match(homeSource, /router\.replace\(buildWorkspaceDefaultRouteTarget\(nextPrimaryWorkspace\)\)/)
+  assert.match(homeSource, /router\.push\(buildWorkspaceDefaultRouteTarget\(workspace\)\)/)
+  assert.match(sidebarSource, /target: buildWorkspaceDefaultRouteTarget\(primaryWorkspace\.value\)/)
+  assert.match(sidebarSource, /@click="router\.push\(item\.target \|\| item\.path\)"/)
+  assert.match(paletteSource, /await router\.push\(buildWorkspaceDefaultRouteTarget\(workspace\)\)/)
+  assert.match(paletteSource, /await router\.push\(buildWorkspaceCollaborateRouteTarget\(workspaceId\)\)/)
+  assert.match(workspaceViewSource, /lastWorkbenchMode: workspaceState\.value\?\.lastWorkbenchMode \|\| null/)
+  assert.match(workspaceViewSource, /const preferredMode = normalizeWorkbenchMode\(workspaceState\.value\?\.lastWorkbenchMode\) \|\| 'split'/)
+  assert.match(workspaceViewSource, /query: \{ mode: 'split' \},/)
+  assert.match(workspaceViewSource, /buildWorkspaceChatRouteTarget\(workspaceId\.value\)/)
+  assert.match(workbenchViewSource, /if \(routeMode === 'chat'\) return 'chat'/)
+  assert.match(workbenchViewSource, /const storedMode = normalizeWorkbenchMode\(context\.workspaceState\.value\?\.lastWorkbenchMode\)/)
+  assert.match(workbenchViewSource, /return 'split'/)
+})
+
+test('split workbench keeps the resize handle without a persistent center divider line', async () => {
+  const workbenchViewSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(workbenchViewSource, /\.desktop-workbench-divider::before \{[\s\S]*background: transparent;/)
+  assert.match(workbenchViewSource, /\.desktop-workbench-divider:hover::after,[\s\S]*background: var\(--desktop-highlight\);/)
 })

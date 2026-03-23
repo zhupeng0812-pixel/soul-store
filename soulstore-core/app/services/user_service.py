@@ -69,6 +69,23 @@ async def create_user(
     return user
 
 
+async def ensure_default_role_assignments(
+    db: AsyncSession,
+    builtin_roles: dict[str, Role],
+) -> None:
+    result = await db.execute(select(User))
+    users = list(result.scalars().all())
+    for user in users:
+        if user.type == "superadmin":
+            continue
+        if user.role_ids:
+            continue
+        default_role = builtin_roles.get("org_admin" if user.type == "admin" else "member")
+        if not default_role:
+            continue
+        user.role_ids = [str(default_role.id)]
+
+
 async def get_user(
     db: AsyncSession,
     user_id: uuid.UUID,

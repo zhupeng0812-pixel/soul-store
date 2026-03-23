@@ -662,16 +662,6 @@ const highlightedSlash = computed(
   () => slashSuggestions.value[slashHighlightedIndex.value] || null,
 )
 
-const isSlashCommandMode = computed(() => composer.value.trimStart().startsWith('/'))
-
-const slashCommandNotice = computed(() => {
-  if (!isSlashCommandMode.value) return ''
-  if (pendingAttachments.value.length) {
-    return 'Slash 命令会直接发送到当前远程实例，请先移除附件后再发送。'
-  }
-  return 'Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。'
-})
-
 function toCachedRemoteSession(session: DesktopSession) {
   return {
     sessionKey: session.backendSessionKey || session.sessionId,
@@ -1851,6 +1841,18 @@ function inferAttachmentMimeTypeFromPath(targetPath: string) {
   return IMAGE_ATTACHMENT_MIME_TYPES[getPathExtension(targetPath)] || null
 }
 
+function buildRemoteEntryAttachment(entry: DesktopFileEntry | null | undefined) {
+  if (!entry || entry.isDir || !entry.relativePath) return null
+  const type = entry.previewKind === 'image' ? 'image' : inferAttachmentTypeFromPath(entry.name)
+  return {
+    type,
+    name: entry.name,
+    path: entry.relativePath,
+    size: Number.isFinite(entry.size) ? entry.size : 0,
+    mimeType: type === 'image' ? inferAttachmentMimeTypeFromPath(entry.name) : null,
+  } satisfies ComposerAttachment
+}
+
 function inferAttachmentPreviewKind(attachment: Pick<ComposerAttachment, 'type' | 'path' | 'mimeType'>) {
   const extension = getPathExtension(attachment.path)
   const mimeType = String(attachment.mimeType || '').toLowerCase()
@@ -2077,14 +2079,9 @@ async function resolveMentionAttachments(text: string) {
     try {
       const entries = await ensureMentionDirectoryEntriesRaw(directory)
       const entry = entries.find((item) => item.relativePath === actualPath || item.name === targetName)
-      if (!entry || entry.isDir) continue
-      attachments.push({
-        type: entry.previewKind === 'image' ? 'image' : 'file',
-        name: entry.name,
-        path: entry.relativePath,
-        size: entry.size,
-        mimeType: entry.previewKind === 'image' ? inferAttachmentMimeTypeFromPath(entry.name) : null,
-      })
+      const attachment = buildRemoteEntryAttachment(entry)
+      if (!attachment) continue
+      attachments.push(attachment)
     } catch {
       // Ignore unresolved mention paths so free text remains usable.
     }
@@ -2759,7 +2756,13 @@ async function sendMessage(options?: {
   }
   const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
   const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
-  const attachments = [...pendingRetryAttachments, ...autoMentionAttachments].filter(
+  const currentEntryAttachment =
+    slashMode || options?.retryMessageId ? null : buildRemoteEntryAttachment(props.currentEntry || null)
+  const attachments = [
+    ...pendingRetryAttachments,
+    ...autoMentionAttachments,
+    ...(currentEntryAttachment ? [currentEntryAttachment] : []),
+  ].filter(
     (attachment, index, list) => list.findIndex((item) => item.path === attachment.path) === index,
   )
   const unsupportedAttachments = findUnsupportedAttachments(attachments)
@@ -3688,24 +3691,41 @@ defineExpose({
           </template>
           {{ shareMode ? '退出分享' : '分享' }}
         </NTooltip>
-
-            <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
-              <NButton
-                size="small"
-                quaternary
-                circle
-                :disabled="chatMessages.length === 0"
-                aria-label="导出任务记录"
-              >
-                <template #icon> <NTooltip trigger="hover">
-                  <template #trigger>
-                  <DesktopIcon name="download" :size="14" />
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!cloudSession?.loggedIn"
+              aria-label="新建会话"
+              @click="startNewSession"
+            >
+              <template #icon>
+                <DesktopIcon name="plus" :size="14" />
+              </template>
+            </NButton>
           </template>
-          导出任务记录
+          新建会话
         </NTooltip>
-                </template>
-              </NButton>
-            </NDropdown>
+
+        <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
+          <NButton
+            size="small"
+            quaternary
+            circle
+            :disabled="chatMessages.length === 0"
+            aria-label="导出任务记录"
+          >
+            <template #icon> <NTooltip trigger="hover">
+              <template #trigger>
+                <DesktopIcon name="download" :size="14" />
+              </template>
+              导出任务记录
+            </NTooltip>
+            </template>
+          </NButton>
+        </NDropdown>
         <NTooltip trigger="hover">
           <template #trigger>
             <NButton
@@ -3859,7 +3879,7 @@ defineExpose({
                   </div>
                   <div
                     class="prose prose-sm max-w-none"
-                    :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert' : ''"
+                    :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert prose-user' : ''"
                     v-html="renderMarkdown(item.content)"
                   />
                 </template>
@@ -4219,7 +4239,7 @@ defineExpose({
               class="desktop-remote-chat-composer-input"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 6 }"
-              placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
+              placeholder="输入消息..."
               @keydown="handleComposerKeydown"
               @keyup="handleComposerCursorChange"
               @click="handleComposerCursorChange"
@@ -4256,7 +4276,7 @@ defineExpose({
               <template #trigger>
                 <button
                   type="button"
-                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex min-w-0 max-w-[152px] items-center px-2.5 py-1 text-[12px] font-medium transition"
+                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex w-[270px] max-w-[270px] shrink-0 items-center px-2.5 py-1 text-[12px] font-medium transition"
                   :disabled="!cloudSession?.loggedIn"
                   :aria-expanded="modelPickerVisible"
                   aria-haspopup="dialog"
@@ -4317,9 +4337,6 @@ defineExpose({
               {{ composerStatusText }}
             </div>
             <div v-else class="flex-1" />
-            <NTag v-if="slashCommandNotice" size="small" :bordered="false" type="info">
-              {{ slashCommandNotice }}
-            </NTag>
 
             <NButton
               type="primary"
@@ -4799,6 +4816,61 @@ defineExpose({
   word-break: break-word;
 }
 
+.prose :deep(table) {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--desktop-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-panel-strong) 96%, white 4%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 10px 24px rgba(15, 23, 42, 0.06);
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+.prose :deep(thead) {
+  background: color-mix(in srgb, var(--desktop-border) 38%, white 62%);
+}
+
+.prose :deep(th),
+.prose :deep(td) {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--desktop-border);
+}
+
+.prose :deep(th) {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--desktop-text);
+}
+
+.prose :deep(th + th),
+.prose :deep(td + td) {
+  border-left: 1px solid var(--desktop-border);
+}
+
+.prose :deep(tbody tr:nth-child(2n) td) {
+  background: color-mix(in srgb, var(--desktop-highlight) 72%, white 28%);
+}
+
+.prose :deep(tbody tr:hover td) {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 30%, white 70%);
+}
+
+.prose :deep(tbody tr:last-child td) {
+  border-bottom: 0;
+}
+
 .prose-user :deep(pre) {
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
@@ -4807,6 +4879,37 @@ defineExpose({
 .prose-user :deep(code) {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
+}
+
+.prose-user :deep(table) {
+  border-color: rgba(191, 219, 254, 0.26);
+  background: linear-gradient(180deg, rgba(30, 64, 175, 0.34), rgba(30, 41, 59, 0.26));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 8px 20px rgba(15, 23, 42, 0.16);
+}
+
+.prose-user :deep(thead) {
+  background: rgba(15, 23, 42, 0.24);
+}
+
+.prose-user :deep(th),
+.prose-user :deep(td) {
+  color: #fff;
+  border-bottom-color: rgba(191, 219, 254, 0.18);
+}
+
+.prose-user :deep(th + th),
+.prose-user :deep(td + td) {
+  border-left-color: rgba(191, 219, 254, 0.16);
+}
+
+.prose-user :deep(tbody tr:nth-child(2n) td) {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.prose-user :deep(tbody tr:hover td) {
+  background: rgba(59, 130, 246, 0.18);
 }
 
 .prose-user :deep(.code-copy-btn) {

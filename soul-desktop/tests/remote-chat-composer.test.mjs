@@ -12,6 +12,10 @@ test('remote assistant composer uses a textarea with bounded autosize', async ()
     source,
     /<NInput[\s\S]*?v-model:value="composer"[\s\S]*?type="textarea"[\s\S]*?:autosize="\{ minRows: 1, maxRows: 6 \}"/,
   )
+  assert.match(source, /placeholder="输入消息\.\.\."/)
+  assert.match(source, /desktop-remote-chat-model-trigger inline-flex w-\[270px\] max-w-\[270px\] shrink-0 items-center/)
+  assert.doesNotMatch(source, /const slashCommandNotice = computed\(/)
+  assert.doesNotMatch(source, /Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。/)
 })
 
 test('remote assistant primary action switches to stop while awaiting reply', async () => {
@@ -27,6 +31,17 @@ test('remote assistant primary action switches to stop while awaiting reply', as
   assert.match(source, /\{\{ awaitingRemoteReply \? \(stoppingRemoteReply \? '停止中' : '停止'\) : '发送' \}\}/)
 })
 
+test('remote assistant toolbar adds a new-session button before export', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /aria-label="新建会话"[\s\S]*?@click="startNewSession"/)
+  assert.match(source, /<DesktopIcon name="plus" :size="14" \/>[\s\S]*?新建会话/)
+  assert.match(source, /新建会话[\s\S]*?<NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">/)
+})
+
 test('remote assistant chat bubbles can expand to the full message row width', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
@@ -35,6 +50,20 @@ test('remote assistant chat bubbles can expand to the full message row width', a
 
   assert.match(source, /desktop-remote-chat-bubble relative max-w-full rounded-\[14px\]/)
   assert.match(source, /desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-\[14px\]/)
+})
+
+test('remote assistant markdown tables use bubble-friendly table styling', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /:class="item\.role === 'user' && item\.status !== 'failed' \? 'prose-invert prose-user' : ''"/)
+  assert.match(source, /\.prose :deep\(table\) \{[\s\S]*overflow-x: auto;[\s\S]*border-radius: 12px;/)
+  assert.match(source, /\.prose :deep\(tbody tr:nth-child\(2n\) td\)/)
+  assert.match(source, /\.prose-user :deep\(table\) \{[\s\S]*linear-gradient\(180deg, rgba\(30, 64, 175, 0\.34\), rgba\(30, 41, 59, 0\.26\)\);/)
+  assert.match(source, /\.prose-user :deep\(th\),[\s\S]*\.prose-user :deep\(td\) \{[\s\S]*color: #fff;/)
+  assert.match(source, /\.prose-user :deep\(tbody tr:nth-child\(2n\) td\) \{[\s\S]*background: rgba\(15, 23, 42, 0\.14\);/)
 })
 
 test('remote assistant model picker highlights the effective current model row', async () => {
@@ -50,4 +79,15 @@ test('remote assistant model picker highlights the effective current model row',
   assert.match(source, /v-if="isCurrentRemoteModel\(model\)"/)
   assert.match(source, /background: color-mix\(in srgb, var\(--desktop-brand-soft\) 88%, white 12%\);/)
   assert.match(source, /box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--desktop-brand\) 14%, transparent\);/)
+})
+
+test('remote assistant sends the current file as an attachment for normal messages', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /function buildRemoteEntryAttachment\(entry: DesktopFileEntry \| null \| undefined\)/)
+  assert.match(source, /const currentEntryAttachment =\s*slashMode \|\| options\?\.retryMessageId \? null : buildRemoteEntryAttachment\(props\.currentEntry \|\| null\)/)
+  assert.match(source, /const attachments = \[\s*\.\.\.pendingRetryAttachments,\s*\.\.\.autoMentionAttachments,\s*\.\.\.\(currentEntryAttachment \? \[currentEntryAttachment\] : \[\]\),\s*\]\.filter\(/)
 })

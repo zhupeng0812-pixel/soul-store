@@ -21,7 +21,10 @@ import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
-import { buildWorkspaceSwitchRouteTarget } from '../workspace/use-workspace-switcher'
+import {
+  buildWorkspaceCollaborateRouteTarget,
+  buildWorkspaceSwitchRouteTarget,
+} from '../workspace/use-workspace-switcher'
 import { resolveViewportContextMenuPosition } from '../utils/context-menu-position.mjs'
 
 let cachedRemoteWorkspaces: DesktopWorkspace[] | null = null
@@ -672,7 +675,7 @@ async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSess
     lastSessionId: nextSessionId,
     updatedAt: new Date().toISOString(),
   }).catch(() => {})
-  await router.push(`/desktop/workspaces/${workspaceId}`)
+  await router.push(buildWorkspaceCollaborateRouteTarget(workspaceId))
   window.setTimeout(() => {
     dispatchDesktopCommandEvent<DesktopWorkspaceSessionRequestDetail>(
       DESKTOP_WORKSPACE_SESSION_REQUEST,

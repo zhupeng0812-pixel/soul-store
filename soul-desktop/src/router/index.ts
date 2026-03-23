@@ -1,7 +1,10 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { desktopApi } from '../desktop/api/desktop'
 import DesktopLayout from '../desktop/components/DesktopLayout.vue'
-import { getActiveOpenedWorkspaceId } from '../desktop/workspace/use-workspace-switcher'
+import {
+  buildWorkspaceDefaultRouteTarget,
+  getActiveOpenedWorkspaceId,
+} from '../desktop/workspace/use-workspace-switcher'
 import type { DesktopWorkspace } from '../desktop/types'
 
 const defaultDesktopRoute = '/desktop/home'
@@ -42,7 +45,7 @@ async function resolveDefaultWorkspaceEntry() {
   for (const workspaceId of candidateIds) {
     const workspace = await desktopApi.workspaces.get(workspaceId).catch(() => null)
     if (isRemoteWorkspaceCandidate(workspace)) {
-      return `/desktop/workspaces/${workspace.workspaceId}`
+      return buildWorkspaceDefaultRouteTarget(workspace)
     }
   }
 
@@ -51,7 +54,7 @@ async function resolveDefaultWorkspaceEntry() {
     const fallbackWorkspace =
       recentWorkspaces.find((item) => isRemoteWorkspaceCandidate(item)) || null
     if (fallbackWorkspace) {
-      return `/desktop/workspaces/${fallbackWorkspace.workspaceId}`
+      return buildWorkspaceDefaultRouteTarget(fallbackWorkspace)
     }
   } catch {
     // Keep the management view as the final fallback.
@@ -65,7 +68,10 @@ async function resolveDefaultWorkspaceToolEntry(tool: string) {
   if (target === true) {
     return true
   }
-  return `${target}/${tool.replace(/^\/+/, '')}`
+  if (typeof target === 'string') {
+    return `${target}/${tool.replace(/^\/+/, '')}`
+  }
+  return `${String(target.path || '').replace(/\/+$/, '')}/${tool.replace(/^\/+/, '')}`
 }
 
 const router = createRouter({
@@ -139,7 +145,7 @@ const router = createRouter({
               path: 'cron',
               name: 'DesktopWorkspaceCron',
               component: () => import('../desktop/views/DesktopCronView.vue'),
-              meta: { title: '工作区 Cron 面板' },
+              meta: { title: '工作区定时任务' },
             },
             {
               path: 'skills',
@@ -159,7 +165,7 @@ const router = createRouter({
           path: 'cron',
           name: 'DesktopCron',
           component: () => import('../desktop/views/DesktopCronView.vue'),
-          meta: { title: 'Cron 面板' },
+          meta: { title: '定时任务面板' },
           beforeEnter: async () => resolveDefaultWorkspaceToolEntry('cron'),
         },
         {

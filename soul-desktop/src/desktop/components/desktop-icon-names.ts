@@ -1,5 +1,6 @@
 export type DesktopIconName =
   | 'app'
+  | 'menu'
   | 'command'
   | 'feedback'
   | 'home'

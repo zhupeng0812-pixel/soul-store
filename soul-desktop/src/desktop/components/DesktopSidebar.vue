@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { NTooltip } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import type { DesktopWorkspace } from '../types'
+import { buildWorkspaceDefaultRouteTarget } from '../workspace/use-workspace-switcher'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 
@@ -13,6 +14,7 @@ interface SidebarNavItem {
   key: string
   label: string
   path: string
+  target?: RouteLocationRaw
   icon: SidebarIconName
   workspaceId?: string
 }
@@ -37,17 +39,19 @@ const primaryWorkspaceSeenStorageKey = 'soul-desktop.sidebar.primary-workspace-s
 const baseNavItems: SidebarNavItem[] = [
   { key: 'home', label: '\u9996\u9875', path: '/desktop/home', icon: 'home' },
   { key: 'workspaces', label: '\u5de5\u4f5c\u533a', path: '/desktop/workspaces', icon: 'workspaces' },
-  { key: 'cron', label: 'Cron', path: '/desktop/cron', icon: 'cron' },
+  { key: 'cron', label: '定时任务', path: '/desktop/cron', icon: 'cron' },
   { key: 'settings', label: '\u8bbe\u7f6e', path: '/desktop/settings', icon: 'settings' },
 ]
 
 const navItems = computed<SidebarNavItem[]>(() => {
   const items = [...baseNavItems]
   if (primaryWorkspace.value) {
+    const primaryWorkspacePath = `/desktop/workspaces/${primaryWorkspace.value.workspaceId}`
     items.splice(2, 0, {
       key: 'primary-workspace',
       label: '\u4e3b\u5de5\u4f5c\u533a',
-      path: `/desktop/workspaces/${primaryWorkspace.value.workspaceId}`,
+      path: primaryWorkspacePath,
+      target: buildWorkspaceDefaultRouteTarget(primaryWorkspace.value),
       icon: 'primary',
       workspaceId: primaryWorkspace.value.workspaceId,
     })
@@ -222,7 +226,7 @@ watch(
                 ? 'sidebar-item-active'
                 : 'sidebar-item-idle',
             ]"
-            @click="router.push(item.path)"
+            @click="router.push(item.target || item.path)"
           >
             <span
               class="sidebar-item-icon relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border transition"

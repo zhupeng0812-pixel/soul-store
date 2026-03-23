@@ -102,6 +102,13 @@ function normalizePrimaryWorkspaces(workspaces) {
   })
 }
 
+function normalizeWorkbenchMode(value) {
+  const normalized = String(value || '').trim()
+  return normalized === 'chat' || normalized === 'split' || normalized === 'file'
+    ? normalized
+    : null
+}
+
 function normalizeWorkspaceViewState(input = {}) {
   return {
     workspaceId: input.workspaceId,
@@ -111,6 +118,7 @@ function normalizeWorkspaceViewState(input = {}) {
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
     preferredRemoteModel: input.preferredRemoteModel || null,
+    lastWorkbenchMode: normalizeWorkbenchMode(input.lastWorkbenchMode),
     collaborateSidebarWidth: asOptionalNumber(input.collaborateSidebarWidth),
     workbenchSplitRatio: asOptionalNumber(input.workbenchSplitRatio),
     updatedAt: input.updatedAt || nowIso(),

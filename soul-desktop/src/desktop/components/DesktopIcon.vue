@@ -24,6 +24,7 @@ import {
   List,
   ListOrdered,
   ListTodo,
+  Menu,
   MessageSquarePlus,
   Minus,
   MonitorCog,
@@ -72,6 +73,7 @@ const props = withDefaults(defineProps<{
 
 const iconMap = {
   app: markRaw(LayoutGrid),
+  menu: markRaw(Menu),
   command: markRaw(SquareTerminal),
   feedback: markRaw(MessageSquarePlus),
   home: markRaw(House),

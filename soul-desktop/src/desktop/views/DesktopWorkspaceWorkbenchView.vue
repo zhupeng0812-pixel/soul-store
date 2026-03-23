@@ -17,7 +17,11 @@ import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
 import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
-import type { DesktopFileEntry, DesktopWorkspaceFileQuoteRequest } from '../types'
+import type {
+  DesktopFileEntry,
+  DesktopWorkbenchMode,
+  DesktopWorkspaceFileQuoteRequest,
+} from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
 import { useDesktopLayoutChrome } from '../layout/context'
 import { useDesktopTitlebarActions } from '../titlebar'
@@ -29,7 +33,7 @@ import {
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
-type WorkbenchMode = 'chat' | 'split' | 'file'
+type WorkbenchMode = DesktopWorkbenchMode
 const SPLIT_DIVIDER_WIDTH = 8
 const MIN_SPLIT_ASSISTANT_WIDTH = 500
 const MIN_SPLIT_FILE_WIDTH = 560
@@ -88,9 +92,20 @@ let unregisterCommands: (() => void) | null = null
 let unsubscribeCloud: (() => void) | null = null
 let resizeObserver: ResizeObserver | null = null
 
+function normalizeWorkbenchMode(value: unknown): WorkbenchMode | null {
+  return value === 'chat' || value === 'split' || value === 'file' ? value : null
+}
+
 function resolveWorkbenchMode(): WorkbenchMode {
   if (route.name === 'DesktopWorkspaceFiles') return 'file'
-  return String(route.query.mode || '') === 'split' ? 'split' : 'chat'
+  const routeMode = String(route.query.mode || '').trim()
+  if (routeMode === 'split') return 'split'
+  if (routeMode === 'chat') return 'chat'
+  const storedMode = normalizeWorkbenchMode(context.workspaceState.value?.lastWorkbenchMode)
+  if (storedMode === 'chat' || storedMode === 'split') {
+    return storedMode
+  }
+  return 'split'
 }
 
 const activeMode = computed<WorkbenchMode>(() => resolveWorkbenchMode())
@@ -228,7 +243,7 @@ async function navigateToMode(mode: WorkbenchMode) {
 
   await router.push({
     path: basePath,
-    query: mode === 'split' ? { mode: 'split' } : {},
+    query: { mode },
   })
 }
 
@@ -874,7 +889,7 @@ onBeforeUnmount(() => {
   width: 1px;
   transform: translateX(-50%);
   border-radius: 999px;
-  background: var(--desktop-border);
+  background: transparent;
 }
 
 .desktop-workbench-divider::after {

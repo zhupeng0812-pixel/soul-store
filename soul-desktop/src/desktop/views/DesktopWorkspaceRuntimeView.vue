@@ -25,6 +25,7 @@ import {
   buildRemoteWorkspaceToolActions,
   buildWorkspaceModeActions,
 } from '../workspace/titlebar-actions'
+import { buildWorkspaceDefaultRouteTarget } from '../workspace/use-workspace-switcher'
 
 let cachedRuntimeCloudSession: DesktopCloudSession | null | undefined
 
@@ -148,7 +149,7 @@ async function submitCloneWorkspace() {
   })
   cloneWorkspaceVisible.value = false
   message.success('已克隆为本地临时工作区')
-  router.push(`/desktop/workspaces/${cloned.workspaceId}`)
+  router.push(buildWorkspaceDefaultRouteTarget(cloned))
 }
 
 async function refreshRuntimeStatus() {

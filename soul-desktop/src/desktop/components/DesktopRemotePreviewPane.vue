@@ -573,7 +573,7 @@ defineExpose({
               @click="() => { void handleToolbarSave() }"
             >
               <template #icon>
-                <DesktopIcon name="save-file" :size="14" />
+                <DesktopIcon name="save" :size="14" />
               </template>
             </NButton>
           </template>

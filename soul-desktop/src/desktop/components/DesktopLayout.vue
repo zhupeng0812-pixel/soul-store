@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NTooltip, useMessage } from 'naive-ui'
+import { NDropdown, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import { DesktopLayoutChromeContextKey } from '../layout/context'
@@ -36,6 +36,12 @@ const centerTitlebarActions = computed(() =>
 const rightTitlebarActions = computed(() =>
   titlebarActions.value.filter((action) => action.placement === 'right'),
 )
+type TitlebarMenuOption = {
+  key: string
+  label?: string
+  disabled?: boolean
+  type?: 'divider'
+}
 
 const fallbackActionIcons: Record<string, DesktopIconName> = {
   'cloud-login': 'cloud',
@@ -63,6 +69,55 @@ function openQuickOpen() {
 
 function openShortcutHelp() {
   desktopCommands.openPalette('help')
+}
+
+function formatTitlebarActionMenuLabel(action: DesktopTitlebarAction) {
+  if (action.loading) return `${action.label}（处理中）`
+  if (action.emphasis === 'primary') return `${action.label}（当前）`
+  return action.label
+}
+
+const titlebarMenuOptions = computed<TitlebarMenuOption[]>(() => {
+  const actionOptions = rightTitlebarActions.value.map((action) => ({
+    key: `action:${action.id}`,
+    label: formatTitlebarActionMenuLabel(action),
+    disabled: Boolean(action.disabled || action.loading),
+  }))
+  const toolOptions: TitlebarMenuOption[] = [
+    { key: 'command-palette', label: '命令面板' },
+    { key: 'quick-open', label: '快速打开' },
+    { key: 'shortcut-help', label: '快捷键' },
+    { key: 'feedback', label: '反馈' },
+  ]
+  return actionOptions.length
+    ? [...actionOptions, { key: 'divider-tools', type: 'divider' }, ...toolOptions]
+    : toolOptions
+})
+
+function handleTitlebarMenuSelect(selectedKey: string | number) {
+  const key = String(selectedKey || '')
+  if (key.startsWith('action:')) {
+    const actionId = key.slice('action:'.length)
+    const action = rightTitlebarActions.value.find((item) => item.id === actionId)
+    if (!action || action.disabled || action.loading) return
+    void action.onClick()
+    return
+  }
+  if (key === 'command-palette') {
+    openCommandPalette()
+    return
+  }
+  if (key === 'quick-open') {
+    openQuickOpen()
+    return
+  }
+  if (key === 'shortcut-help') {
+    openShortcutHelp()
+    return
+  }
+  if (key === 'feedback') {
+    void openFeedbackForm()
+  }
 }
 
 async function openFeedbackForm() {
@@ -196,86 +251,18 @@ watch(sidebarCollapsed, (value) => {
         class="desktop-titlebar-right-shell flex shrink-0 items-center"
         style="-webkit-app-region: no-drag"
       >
-        <div
-          v-if="rightTitlebarActions.length"
-          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[560px] items-center overflow-x-auto"
-        >
-          <template v-for="action in rightTitlebarActions" :key="action.id">
-            <button
-              type="button"
-              class="desktop-titlebar-stack-button"
-              :class="[
-                action.emphasis === 'primary'
-                  ? 'desktop-titlebar-stack-button--primary'
-                  : action.emphasis === 'danger'
-                    ? 'desktop-titlebar-stack-button--danger'
-                    : 'desktop-titlebar-stack-button--default',
-                action.loading ? 'desktop-titlebar-stack-button--loading' : '',
-              ]"
-              :aria-label="action.label"
-              :disabled="action.disabled || action.loading"
-              @click="action.onClick"
-            >
-              <span class="desktop-titlebar-stack-button__icon-shell">
-                <span
-                  v-if="action.loading"
-                  class="desktop-titlebar-stack-spinner"
-                  aria-hidden="true"
-                />
-                <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="18" />
-              </span>
-              <span class="desktop-titlebar-stack-button__label">{{ action.label }}</span>
-            </button>
-          </template>
-        </div>
-
-        <div class="desktop-titlebar-tools flex shrink-0 items-center">
+        <NDropdown trigger="click" :options="titlebarMenuOptions" @select="handleTitlebarMenuSelect">
           <button
             type="button"
             class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-            aria-label="命令面板"
-            @click="openCommandPalette"
+            aria-label="标题栏功能菜单"
           >
             <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="command" :size="18" />
+              <DesktopIcon name="menu" :size="18" />
             </span>
-            <span class="desktop-titlebar-stack-button__label">命令面板</span>
+            <span class="desktop-titlebar-stack-button__label">功能</span>
           </button>
-          <button
-            type="button"
-            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-            aria-label="快速打开"
-            @click="openQuickOpen"
-          >
-            <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="quick-open" :size="18" />
-            </span>
-            <span class="desktop-titlebar-stack-button__label">快速打开</span>
-          </button>
-          <button
-            type="button"
-            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-            aria-label="快捷键"
-            @click="openShortcutHelp"
-          >
-            <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="keyboard" :size="18" />
-            </span>
-            <span class="desktop-titlebar-stack-button__label">快捷键</span>
-          </button>
-        </div>
-
-        <button
-          type="button"
-          class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-          aria-label="建议反馈"
-          @click="openFeedbackForm"
-        >
-          <span class="desktop-titlebar-stack-button__icon-shell">
-            <DesktopIcon name="feedback" :size="18" />
-          </span>
-          <span class="desktop-titlebar-stack-button__label">反馈</span>
-        </button>
+        </NDropdown>
 
         <div class="flex shrink-0 items-center gap-1">
           <template v-if="!isMac">

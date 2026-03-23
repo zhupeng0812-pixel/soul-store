@@ -22,20 +22,23 @@ export function buildWorkspaceModeActions(
       id: 'workspace-mode-chat',
       label: '对话',
       icon: 'layout-single',
-      placement: 'right',
+      placement: 'center',
       emphasis:
         routeNameValue === 'DesktopWorkspace' && routeModeValue !== 'split'
           ? 'primary'
           : 'default',
       onClick: () => {
-        void router.push(basePath)
+        void router.push({
+          path: basePath,
+          query: { mode: 'chat' },
+        })
       },
     },
     {
       id: 'workspace-mode-split',
       label: '协作',
       icon: 'layout-split',
-      placement: 'right',
+      placement: 'center',
       emphasis:
         routeNameValue === 'DesktopWorkspace' && routeModeValue === 'split'
           ? 'primary'
@@ -51,7 +54,7 @@ export function buildWorkspaceModeActions(
       id: 'workspace-mode-file',
       label: '文件',
       icon: 'layout-browser',
-      placement: 'right',
+      placement: 'center',
       emphasis: routeNameValue === 'DesktopWorkspaceFiles' ? 'primary' : 'default',
       onClick: () => {
         void router.push(`${basePath}/files`)
@@ -75,7 +78,7 @@ export function buildRemoteWorkspaceToolActions(
   return [
     {
       id: 'workspace-remote-cron',
-      label: 'Cron',
+      label: '定时任务',
       icon: 'cron',
       placement: 'right',
       emphasis: routeNameValue === 'DesktopWorkspaceCron' ? 'primary' : 'default',
@@ -85,7 +88,7 @@ export function buildRemoteWorkspaceToolActions(
     },
     {
       id: 'workspace-remote-runtime',
-      label: 'Runtime',
+      label: '运行时',
       icon: 'runtime',
       placement: 'right',
       emphasis: routeNameValue === 'DesktopWorkspaceRuntime' ? 'primary' : 'default',

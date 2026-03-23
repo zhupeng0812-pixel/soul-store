@@ -2,6 +2,7 @@ import type { UserInfo } from '../types'
 
 export type DesktopWorkspaceType = 'local_temp' | 'local_shell' | 'remote_shell'
 export type DesktopShellBindingType = 'none' | 'local' | 'remote'
+export type DesktopWorkbenchMode = 'chat' | 'split' | 'file'
 export type DesktopSessionMode = 'ask' | 'plan' | 'agent'
 export type DesktopRunOrigin = 'local' | 'remote'
 export type DesktopModelApiType = 'openai_compatible' | 'ollama'
@@ -175,6 +176,7 @@ export interface DesktopWorkspaceViewState {
   activeTab: string | null
   lastSessionId: string | null
   preferredRemoteModel: string | null
+  lastWorkbenchMode?: DesktopWorkbenchMode | null
   collaborateSidebarWidth?: number | null
   workbenchSplitRatio?: number | null
   updatedAt: string

@@ -10,6 +10,7 @@ import { desktopFeedbackCopy } from '../copy/feedback'
 import { useDesktopLayoutChrome } from '../layout/context'
 import type {
   DesktopFileEntry,
+  DesktopWorkbenchMode,
   DesktopRemoteWorkspaceSummary,
   DesktopSettings,
   DesktopWorkspace,
@@ -23,7 +24,11 @@ import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
-import { rememberOpenedWorkspace } from '../workspace/use-workspace-switcher'
+import {
+  buildWorkspaceChatRouteTarget,
+  buildWorkspaceDefaultRouteTarget,
+  rememberOpenedWorkspace,
+} from '../workspace/use-workspace-switcher'
 
 const route = useRoute()
 const router = useRouter()
@@ -60,13 +65,50 @@ const remoteWorkspaceLayoutClass = computed(() =>
     : 'grid-cols-[minmax(0,1fr)]',
 )
 
+function normalizeWorkbenchMode(value: unknown): DesktopWorkbenchMode | null {
+  return value === 'chat' || value === 'split' || value === 'file' ? value : null
+}
+
+function resolveExplicitWorkbenchModeFromRoute(): DesktopWorkbenchMode | null {
+  if (route.name === 'DesktopWorkspaceFiles') {
+    return 'file'
+  }
+  if (route.name !== 'DesktopWorkspace') {
+    return null
+  }
+  return normalizeWorkbenchMode(route.query.mode)
+}
+
 function ensureCompatibleWorkspaceRoute() {
   if (
     (route.name === 'DesktopWorkspaceCron' || route.name === 'DesktopWorkspaceSkills')
     && workspace.value?.workspaceType !== 'remote_shell'
   ) {
-    void router.replace(`/desktop/workspaces/${workspaceId.value}`)
+    void router.replace(buildWorkspaceDefaultRouteTarget(workspaceId.value))
+    return
   }
+
+  if (route.name === 'DesktopWorkspace' && !route.query.mode) {
+    const preferredMode = normalizeWorkbenchMode(workspaceState.value?.lastWorkbenchMode) || 'split'
+    if (preferredMode === 'file') {
+      void router.replace(`/desktop/workspaces/${workspaceId.value}/files`)
+      return
+    }
+    if (preferredMode === 'split') {
+      void router.replace({
+        path: `/desktop/workspaces/${workspaceId.value}`,
+        query: { mode: 'split' },
+      })
+    }
+  }
+}
+
+function syncWorkbenchModePreferenceFromRoute() {
+  const nextMode = resolveExplicitWorkbenchModeFromRoute()
+  if (!nextMode || workspaceState.value?.lastWorkbenchMode === nextMode) {
+    return
+  }
+  persistWorkspaceState({ lastWorkbenchMode: nextMode })
 }
 
 async function flushPendingWorkspaceState() {
@@ -92,6 +134,7 @@ function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
     activeTab: workspaceState.value?.activeTab || null,
     lastSessionId: workspaceState.value?.lastSessionId || null,
     preferredRemoteModel: workspaceState.value?.preferredRemoteModel || null,
+    lastWorkbenchMode: workspaceState.value?.lastWorkbenchMode || null,
     updatedAt: new Date().toISOString(),
     ...workspaceState.value,
     ...patch,
@@ -185,6 +228,7 @@ async function loadWorkspace() {
     selectedPath.value = nextWorkspaceState?.selectedFile || null
     selectedEntry.value = null
     ensureCompatibleWorkspaceRoute()
+    syncWorkbenchModePreferenceFromRoute()
     if (!workspace.value) {
       return
     }
@@ -259,9 +303,16 @@ watch(
 )
 
 watch(
-  () => [route.name, workspace.value?.workspaceType, workspaceId.value],
+  () => [
+    route.name,
+    String(route.query.mode || ''),
+    workspace.value?.workspaceType,
+    workspaceId.value,
+    workspaceState.value?.lastWorkbenchMode,
+  ],
   () => {
     ensureCompatibleWorkspaceRoute()
+    syncWorkbenchModePreferenceFromRoute()
   },
 )
 
@@ -286,7 +337,7 @@ onMounted(() => {
       when: ({ workspaceId: activeWorkspaceId }) => Boolean(activeWorkspaceId),
       run: async () => {
         if (!workspaceId.value) return
-        await router.push(`/desktop/workspaces/${workspaceId.value}`)
+        await router.push(buildWorkspaceChatRouteTarget(workspaceId.value))
       },
     },
     {

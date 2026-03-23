@@ -2260,6 +2260,60 @@ watch(currentSessionKey, (key, prevKey) => {
   word-break: break-word;
 }
 
+.prose :deep(table) {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 10px 24px rgba(15, 23, 42, 0.06);
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+.prose :deep(thead) {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.prose :deep(th),
+.prose :deep(td) {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.prose :deep(th) {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.prose :deep(th + th),
+.prose :deep(td + td) {
+  border-left: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.prose :deep(tbody tr:nth-child(2n) td) {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.prose :deep(tbody tr:hover td) {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.prose :deep(tbody tr:last-child td) {
+  border-bottom: 0;
+}
+
 /* C12: 用户消息中的 Markdown 样式 */
 .prose-user :deep(pre) {
   background: rgba(255, 255, 255, 0.15);
@@ -2268,6 +2322,37 @@ watch(currentSessionKey, (key, prevKey) => {
 .prose-user :deep(code) {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
+}
+
+.prose-user :deep(table) {
+  border-color: rgba(191, 219, 254, 0.26);
+  background: linear-gradient(180deg, rgba(30, 64, 175, 0.34), rgba(30, 41, 59, 0.26));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 8px 20px rgba(15, 23, 42, 0.16);
+}
+
+.prose-user :deep(thead) {
+  background: rgba(15, 23, 42, 0.24);
+}
+
+.prose-user :deep(th),
+.prose-user :deep(td) {
+  color: #fff;
+  border-bottom-color: rgba(191, 219, 254, 0.18);
+}
+
+.prose-user :deep(th + th),
+.prose-user :deep(td + td) {
+  border-left-color: rgba(191, 219, 254, 0.16);
+}
+
+.prose-user :deep(tbody tr:nth-child(2n) td) {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.prose-user :deep(tbody tr:hover td) {
+  background: rgba(59, 130, 246, 0.18);
 }
 .prose-user :deep(.code-copy-btn) {
   color: rgba(255, 255, 255, 0.7);

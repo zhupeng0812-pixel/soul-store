@@ -225,17 +225,42 @@ export function getPreviousOpenedWorkspace(currentWorkspaceId: string | null = n
   )
 }
 
+export function buildWorkspaceDefaultRouteTarget(
+  workspace: Pick<DesktopWorkspace, 'workspaceId'> | string,
+): RouteLocationRaw {
+  const workspaceId =
+    typeof workspace === 'string' ? workspace : String(workspace.workspaceId || '').trim()
+  return `/desktop/workspaces/${workspaceId}`
+}
+
+export function buildWorkspaceChatRouteTarget(
+  workspace: Pick<DesktopWorkspace, 'workspaceId'> | string,
+): RouteLocationRaw {
+  const workspaceId =
+    typeof workspace === 'string' ? workspace : String(workspace.workspaceId || '').trim()
+  return {
+    path: `/desktop/workspaces/${workspaceId}`,
+    query: { mode: 'chat' },
+  }
+}
+
+export function buildWorkspaceCollaborateRouteTarget(
+  workspace: Pick<DesktopWorkspace, 'workspaceId'> | string,
+): RouteLocationRaw {
+  const workspaceId =
+    typeof workspace === 'string' ? workspace : String(workspace.workspaceId || '').trim()
+  return {
+    path: `/desktop/workspaces/${workspaceId}`,
+    query: { mode: 'split' },
+  }
+}
+
 export function buildWorkspaceSwitchRouteTarget(
   currentRoute: RouteLocationNormalizedLoaded | null,
   workspace: Pick<DesktopWorkspace, 'workspaceId' | 'workspaceType'>,
 ): RouteLocationRaw {
   const basePath = `/desktop/workspaces/${workspace.workspaceId}`
   const routeName = currentRoute?.name ? String(currentRoute.name) : ''
-  const currentQuery = currentRoute?.query || {}
-
-  if (routeName === 'DesktopWorkspaceFiles') {
-    return `${basePath}/files`
-  }
 
   if (routeName === 'DesktopWorkspaceCron') {
     return `${basePath}/cron`
@@ -249,14 +274,7 @@ export function buildWorkspaceSwitchRouteTarget(
     return `${basePath}/runtime`
   }
 
-  if (routeName === 'DesktopWorkspace' && currentQuery.mode === 'split') {
-    return {
-      path: basePath,
-      query: { ...currentQuery, mode: 'split' },
-    }
-  }
-
-  return basePath
+  return buildWorkspaceDefaultRouteTarget(workspace)
 }
 
 export function resetWorkspaceSwitcherForTests() {

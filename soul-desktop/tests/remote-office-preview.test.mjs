@@ -162,6 +162,7 @@ test('remote preview pane delegates office save to ONLYOFFICE editor before swit
   assert.match(previewPane, /if \(shouldBypassSilentRemoteOfficeSaveError\(error, options\)\) \{\s*return true\s*\}/)
   assert.match(previewPane, /if \(isTextLike\.value \|\| isOfficeDocumentSelected\.value\) \{/)
   assert.match(previewPane, /@click="\(\) => \{ void handleToolbarSave\(\) \}"/)
+  assert.match(previewPane, /<DesktopIcon name="save" :size="14" \/>/)
   assert.match(previewPane, /<DesktopRemoteOfficeEditor[\s\S]*ref="officeEditorRef"/)
 })
 

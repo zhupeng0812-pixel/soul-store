@@ -541,6 +541,9 @@ onMounted(load)
             placeholder="可多选"
             multiple
           />
+          <div v-if="!roleOptions.length" class="mt-2 text-xs text-slate-500">
+            当前没有可分配角色。系统会按用户类型自动分配默认角色，也可先到“角色权限”页创建角色。
+          </div>
         </NFormItem>
         <NFormItem label="密码" required>
           <NInput v-model:value="createForm.password" type="password" placeholder="初始密码" show-password-on="click" />
