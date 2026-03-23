@@ -148,6 +148,34 @@ wait_for_postgres() {
   die "PostgreSQL 未在 ${wait_seconds}s 内就绪"
 }
 
+query_postgres_setting() {
+  local setting_name="$1"
+  local db_user="${SOUL_DEPLOY_DB_USER:-soulstore}"
+  local db_password="${SOUL_DEPLOY_DB_PASSWORD:-soulstore_dev}"
+  local db_host="${SOUL_DEPLOY_DB_HOST:-127.0.0.1}"
+  local db_port="${SOUL_DEPLOY_DB_PORT:-5432}"
+  local db_name="${SOUL_DEPLOY_DB_NAME:-soulstore}"
+
+  if postgres_compose ps --services --status running 2>/dev/null | grep -qx "postgres"; then
+    postgres_compose exec -T postgres \
+      psql -U "$db_user" -d "$db_name" -Atc "show ${setting_name};" 2>/dev/null || true
+    return
+  fi
+
+  if ! command -v psql >/dev/null 2>&1; then
+    return
+  fi
+
+  PGCONNECT_TIMEOUT=3 \
+  PGPASSWORD="$db_password" \
+  psql \
+    -h "$db_host" \
+    -p "$db_port" \
+    -U "$db_user" \
+    -d "$db_name" \
+    -Atc "show ${setting_name};" 2>/dev/null || true
+}
+
 wait_for_http() {
   local url="$1"
   local wait_seconds="$2"

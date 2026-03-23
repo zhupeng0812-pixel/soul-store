@@ -33,6 +33,12 @@ fi
 if [[ -f "$POSTGRES_ENV_FILE" ]]; then
   echo "postgres:"
   postgres_compose ps postgres || true
+  idle_timeout="$(query_postgres_setting "idle_in_transaction_session_timeout")"
+  if [[ -n "$idle_timeout" ]]; then
+    echo "  idle_in_transaction_session_timeout: $idle_timeout"
+  elif [[ "${SOUL_DEPLOY_START_POSTGRES:-auto}" =~ ^(0|false|no)$ ]]; then
+    echo "  idle_in_transaction_session_timeout: <external postgres, unavailable via current env>"
+  fi
 fi
 
 echo "logs:"

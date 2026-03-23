@@ -12,8 +12,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import org_scope, owner_scope
-from app.auth.deps import get_current_user
-from app.db.database import get_db
+from app.auth.deps import get_current_user, get_current_user_stream
+from app.db.database import async_session, get_db
 from app.models.user import User
 from app.schemas.chat import (
     ChatAttachment,
@@ -329,8 +329,7 @@ async def chat_stream(
     instance_id: uuid.UUID = Query(...),
     session_key: str = Query(...),
     request: Request = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_stream),
 ):
     """SSE 实时推送端点：建立后浏览器可实时收到 AI 回复 token。
 
@@ -339,12 +338,13 @@ async def chat_stream(
     - chat.message — 完整消息（assistant 一次性回复）
     - chat.error   — 错误通知
     """
-    instance = await oc_svc.get_openclaw_instance(
-        db,
-        instance_id,
-        org_id=org_scope(current_user),
-        owner_id=owner_scope(current_user),
-    )
+    async with async_session() as db:
+        instance = await oc_svc.get_openclaw_instance(
+            db,
+            instance_id,
+            org_id=org_scope(current_user),
+            owner_id=owner_scope(current_user),
+        )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
 
