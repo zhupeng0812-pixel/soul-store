@@ -10,6 +10,7 @@ import {
   filterTreeNodes,
   getHiddenWorkspaceRootKey,
   normalizeExpandedKeys as normalizeFileTreeExpandedKeys,
+  resolveTreeMoveDestination,
 } from '../utils/file-tree.mjs'
 
 interface FileTreeNode extends TreeOption {
@@ -49,6 +50,8 @@ const moveVisible = ref(false)
 const movePending = ref(false)
 const moveTargetNode = ref<FileTreeNode | null>(null)
 const moveTargetDirectory = ref('')
+const draggingNodeKey = ref<string | null>(null)
+const dragTargetNodeKey = ref<string | null>(null)
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
 const newEntryName = ref('')
@@ -119,23 +122,6 @@ function normalizeExpandedState(keys: string[]) {
 function getParentPath(path: string) {
   if (!path.includes('/')) return ''
   return path.slice(0, path.lastIndexOf('/'))
-}
-
-function getBaseName(path: string) {
-  if (!path.includes('/')) return path
-  return path.slice(path.lastIndexOf('/') + 1)
-}
-
-function normalizeRelativeDirectoryPath(path: string) {
-  return String(path || '')
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/\/+/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-}
-
-function hasUnsafePathSegments(path: string) {
-  return path.split('/').filter(Boolean).some((segment) => segment === '.' || segment === '..')
 }
 
 function getCurrentNode() {
@@ -308,8 +294,33 @@ function onExpand(keys: Array<string | number>) {
 function resolveNodeProps({ option }: { option: TreeOption }) {
   const node = option as FileTreeNode
   return {
+    class: {
+      'desktop-file-tree-node--dragging': draggingNodeKey.value === node.key,
+      'desktop-file-tree-node--drop-target': dragTargetNodeKey.value === node.key,
+    },
+    draggable:
+      !loading.value
+      && !normalizedSearchQuery.value
+      && !renamingKey.value
+      && !creatingEntryMode.value
+      && !moveVisible.value,
     onContextmenu: (event: MouseEvent) => {
       void openNodeContextMenu(event, node)
+    },
+    onDragstart: (event: DragEvent) => {
+      handleNodeDragStart(event, node)
+    },
+    onDragover: (event: DragEvent) => {
+      handleNodeDragOver(event, node)
+    },
+    onDragleave: (event: DragEvent) => {
+      handleNodeDragLeave(event, node)
+    },
+    onDrop: (event: DragEvent) => {
+      void handleNodeDrop(event, node)
+    },
+    onDragend: () => {
+      resetDragState()
     },
   }
 }
@@ -512,36 +523,134 @@ function resetMoveDialogState() {
   moveTargetDirectory.value = ''
 }
 
+function resetDragState() {
+  draggingNodeKey.value = null
+  dragTargetNodeKey.value = null
+}
+
+function getDraggingNode() {
+  return draggingNodeKey.value ? findNode(treeData.value, draggingNodeKey.value) : null
+}
+
+function resolveMoveRequest(node: FileTreeNode, targetDirectory: string) {
+  return resolveTreeMoveDestination(node.relativePath, node.isDir, targetDirectory)
+}
+
+async function moveNodeToDirectory(node: FileTreeNode, targetDirectory: string) {
+  const move = resolveMoveRequest(node, targetDirectory)
+  if (!move.ok) {
+    message.warning(move.message || '移动失败')
+    return false
+  }
+  if (!move.changed) {
+    return false
+  }
+  await props.adapter.rename(node.relativePath, move.nextPath)
+  await refreshDirectory('', move.nextPath)
+  message.success(node.isDir ? '目录已移动' : '文件已移动')
+  return true
+}
+
 async function commitMove() {
   const node = moveTargetNode.value
   if (!node) return
-  const targetDirectory = normalizeRelativeDirectoryPath(moveTargetDirectory.value)
-  if (hasUnsafePathSegments(targetDirectory)) {
-    message.warning('目标目录不能包含 . 或 ..')
+  const move = resolveMoveRequest(node, moveTargetDirectory.value)
+  if (!move.ok) {
+    message.warning(move.message || '移动失败')
     return
   }
-  if (
-    node.isDir
-    && (targetDirectory === node.relativePath || targetDirectory.startsWith(`${node.relativePath}/`))
-  ) {
-    message.warning('不能移动到当前目录自身或其子目录中')
-    return
-  }
-  const nextPath = targetDirectory ? `${targetDirectory}/${getBaseName(node.relativePath)}` : getBaseName(node.relativePath)
-  if (!nextPath || nextPath === node.relativePath) {
+  if (!move.changed) {
     resetMoveDialogState()
     return
   }
   movePending.value = true
   try {
-    await props.adapter.rename(node.relativePath, nextPath)
-    await refreshDirectory('', nextPath)
-    message.success(node.isDir ? '目录已移动' : '文件已移动')
+    await moveNodeToDirectory(node, move.targetDirectory)
     resetMoveDialogState()
   } catch (error) {
     message.error(error instanceof Error ? error.message : '移动失败')
   } finally {
     movePending.value = false
+  }
+}
+
+function handleNodeDragStart(event: DragEvent, node: FileTreeNode) {
+  if (normalizedSearchQuery.value || loading.value || movePending.value) {
+    event.preventDefault()
+    return
+  }
+  draggingNodeKey.value = node.key
+  dragTargetNodeKey.value = null
+  event.dataTransfer?.setData('text/plain', node.relativePath)
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+function handleNodeDragOver(event: DragEvent, node: FileTreeNode) {
+  const draggingNode = getDraggingNode()
+  if (!draggingNode || !node.isDir || draggingNode.key === node.key) return
+  const move = resolveMoveRequest(draggingNode, node.relativePath)
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  event.stopPropagation()
+  dragTargetNodeKey.value = node.key
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+function handleNodeDragLeave(event: DragEvent, node: FileTreeNode) {
+  if (dragTargetNodeKey.value !== node.key) return
+  const nextTarget = event.relatedTarget as Node | null
+  const currentTarget = event.currentTarget as HTMLElement | null
+  if (nextTarget && currentTarget?.contains(nextTarget)) return
+  dragTargetNodeKey.value = null
+}
+
+async function handleNodeDrop(event: DragEvent, node: FileTreeNode) {
+  const draggingNode = getDraggingNode()
+  resetDragState()
+  if (!draggingNode || !node.isDir || draggingNode.key === node.key) return
+  const move = resolveMoveRequest(draggingNode, node.relativePath)
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  event.stopPropagation()
+  try {
+    await moveNodeToDirectory(draggingNode, move.targetDirectory)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
+  }
+}
+
+function handleTreeBodyDragOver(event: DragEvent) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.n-tree-node')) return
+  const draggingNode = getDraggingNode()
+  if (!draggingNode) return
+  const move = resolveMoveRequest(draggingNode, '')
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  dragTargetNodeKey.value = null
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+async function handleTreeBodyDrop(event: DragEvent) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.n-tree-node')) return
+  const draggingNode = getDraggingNode()
+  resetDragState()
+  if (!draggingNode) return
+  const move = resolveMoveRequest(draggingNode, '')
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  try {
+    await moveNodeToDirectory(draggingNode, move.targetDirectory)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
   }
 }
 
@@ -678,6 +787,7 @@ watch(
     showAllEntries.value = false
     renamingKey.value = null
     resetMoveDialogState()
+    resetDragState()
     creatingEntryMode.value = null
     creatingEntryIn.value = null
     closeContextMenu()
@@ -723,6 +833,8 @@ defineExpose({
     class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden"
     tabindex="0"
     @contextmenu="openBlankContextMenu($event)"
+    @drop="handleTreeBodyDrop"
+    @dragover="handleTreeBodyDragOver"
   >
     <div class="desktop-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center justify-between gap-2">
@@ -956,10 +1068,20 @@ defineExpose({
   color: var(--desktop-danger, #cf223a);
 }
 
+:deep(.n-tree-node.desktop-file-tree-node--dragging > .n-tree-node-content) {
+  opacity: 0.56;
+}
+
+:deep(.n-tree-node.desktop-file-tree-node--drop-target > .n-tree-node-content) {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 76%, white 24%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 24%, transparent);
+}
+
 :deep(.n-tree-node-content) {
   border-radius: 10px;
-  min-height: 28px;
+  min-height: 26px;
   padding-inline: 8px;
+  font-size: 12px;
 }
 
 :deep(.n-tree-node-content:hover) {

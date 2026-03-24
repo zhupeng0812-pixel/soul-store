@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NAlert,
   NButton,
@@ -246,6 +246,7 @@ const emit = defineEmits<{
   (e: 'open-file', relativePath: string): void
 }>()
 
+const route = useRoute()
 const router = useRouter()
 const workspaceContext = useDesktopWorkspaceContext()
 const message = useMessage()
@@ -457,7 +458,7 @@ const shareSelectionCount = computed(() => selectedMessageIds.value.length)
 const expandedRemoteTraceIds = ref<string[]>([])
 const settledRemoteTraceIds = computed(() => {
   const ids = new Set<string>()
-  let assistantSeen = false
+  let assistantSeen = Boolean(String(liveRemoteReply.value || '').trim())
   for (let index = chatMessages.value.length - 1; index >= 0; index -= 1) {
     const item = chatMessages.value[index]
     if (!item) continue
@@ -567,9 +568,7 @@ const pendingQuoteCount = computed(
 const pendingBrowserSnapshotAttachmentCount = computed(() => {
   const uniquePaths = new Set<string>()
   for (const item of pendingBrowserQuotes.value) {
-    const markdownPath = String(item.request.structureMarkdownPath || '').trim()
     const jsonPath = String(item.request.structureJsonPath || '').trim()
-    if (markdownPath) uniquePaths.add(markdownPath)
     if (jsonPath) uniquePaths.add(jsonPath)
   }
   return uniquePaths.size
@@ -1121,9 +1120,19 @@ async function handleMessageViewportClick(event: MouseEvent) {
   }
 
   try {
-    await desktopApi.app.openExternal(targetUrl)
+    workspaceContext.updatePreviewState({
+      filePreviewMode: 'browser',
+      lastBrowserUrl: targetUrl,
+      lastBrowserTitle: null,
+    })
+    if (!(route.name === 'DesktopWorkspace' && String(route.query.mode || '').trim() === 'split')) {
+      await router.push({
+        path: `/desktop/workspaces/${props.workspace.workspaceId}`,
+        query: { mode: 'split' },
+      })
+    }
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '打开外部链接失败')
+    message.error(error instanceof Error ? error.message : '打开内嵌浏览器失败')
   }
 }
 
@@ -1273,7 +1282,6 @@ function buildBrowserQuoteAttachments() {
   const attachments: ComposerAttachment[] = []
   for (const item of pendingBrowserQuotes.value) {
     const snapshotPaths = [
-      item.request.structureMarkdownPath,
       item.request.structureJsonPath,
     ]
     for (const rawPath of snapshotPaths) {
@@ -1287,9 +1295,7 @@ function buildBrowserQuoteAttachments() {
         size: 0,
         mimeType: ext === '.json'
           ? 'application/json'
-          : ext === '.md' || ext === '.markdown'
-            ? 'text/markdown'
-            : 'text/plain',
+          : 'text/plain',
       })
     }
   }
@@ -2402,6 +2408,7 @@ async function loadRemoteMessages(options?: {
   beforeMessageId?: string | null
   afterMessageId?: string | null
   preserveScroll?: boolean
+  forceScrollToBottom?: boolean
 }) {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
     clearRemoteTraceState()
@@ -2463,7 +2470,7 @@ async function loadRemoteMessages(options?: {
   syncSelectedSession()
   writeWorkspaceCacheSnapshot()
   void startStream(sessionKey).catch(() => {})
-  scrollToBottom(true)
+  scrollToBottom(Boolean(options?.forceScrollToBottom))
 }
 
 async function loadOlderMessages() {
@@ -2931,7 +2938,7 @@ async function refresh() {
         loadRemoteInstanceModels(),
       ])
       if (currentSessionKey.value) {
-        await loadRemoteMessages()
+        await loadRemoteMessages({ forceScrollToBottom: true })
       } else {
         chatMessages.value = []
         resetChatPaginationState()
@@ -3711,7 +3718,7 @@ watch(
     const shouldRefreshRestoredSession = hasSessionPendingRemoteRefresh(sessionKey)
     if (restoreMessagesFromWorkspaceCache(sessionKey)) {
       if (shouldRefreshRestoredSession) {
-        void loadRemoteMessages().catch(() => {})
+        void loadRemoteMessages({ forceScrollToBottom: true }).catch(() => {})
       } else if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
         void startStream(sessionKey).catch(() => {})
       }
@@ -3719,13 +3726,13 @@ watch(
     }
     if (await hydrateMessagesFromLocalSession(sessionKey).catch(() => false)) {
       if (shouldRefreshRestoredSession) {
-        void loadRemoteMessages().catch(() => {})
+        void loadRemoteMessages({ forceScrollToBottom: true }).catch(() => {})
       } else if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
         void startStream(sessionKey).catch(() => {})
       }
       return
     }
-    loadRemoteMessages().catch(() => {})
+    loadRemoteMessages({ forceScrollToBottom: true }).catch(() => {})
   },
 )
 
@@ -4133,7 +4140,7 @@ defineExpose({
                       {{ getRemoteTraceDetail(item) }}
                     </DesktopOverflowTooltip>
                   </div>
-                  <span class="shrink-0 text-[10px] font-medium text-[var(--desktop-soft)]">
+                  <span class="desktop-remote-chat-trace-action shrink-0">
                     展开
                   </span>
                 </button>
@@ -4144,7 +4151,7 @@ defineExpose({
                   >
                     <button
                       type="button"
-                      class="desktop-remote-chat-trace-link text-[10px] font-medium"
+                      class="desktop-remote-chat-trace-action desktop-remote-chat-trace-link"
                       @click.stop="toggleRemoteTrace(item.messageId)"
                     >
                       收起
@@ -4908,10 +4915,18 @@ defineExpose({
   color: inherit;
 }
 
-.desktop-remote-chat-trace-link {
+.desktop-remote-chat-trace-action {
+  font-size: 10px;
+  font-weight: 500;
   color: var(--desktop-brand-strong);
 }
 
+.desktop-remote-chat-trace-link {
+  line-height: 1;
+}
+
+.desktop-remote-chat-trace-toggle:hover .desktop-remote-chat-trace-action,
+.desktop-remote-chat-trace-toggle:focus-visible .desktop-remote-chat-trace-action,
 .desktop-remote-chat-trace-link:hover,
 .desktop-remote-chat-trace-link:focus-visible {
   color: var(--desktop-text);
@@ -5138,13 +5153,12 @@ defineExpose({
 }
 
 .prose :deep(table) {
-  display: block;
-  width: max-content;
+  display: table;
+  width: 100%;
   min-width: 100%;
   max-width: 100%;
   margin: 10px 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   border: 1px solid var(--desktop-border);
@@ -5167,11 +5181,13 @@ defineExpose({
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--desktop-border);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
 }
 
 .prose :deep(th) {
   font-weight: 600;
-  white-space: nowrap;
   color: var(--desktop-text);
 }
 

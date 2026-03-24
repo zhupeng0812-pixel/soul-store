@@ -15,6 +15,13 @@ function asOptionalNumber(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+function asOptionalBoolean(value) {
+  if (value === true || value === false) {
+    return value
+  }
+  return null
+}
+
 function normalizeServerOrigin(value) {
   return String(value || '').trim().replace(/\/+$/, '')
 }
@@ -144,6 +151,12 @@ function normalizeWorkspaceViewState(input = {}) {
     openTabs: asArray(input.openTabs).map(String),
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
+    lastWorkbenchMode: normalizeWorkbenchMode(input.lastWorkbenchMode),
+    workspaceSidebarCollapsed: asOptionalBoolean(input.workspaceSidebarCollapsed),
+    fileSidebarCollapsed: asOptionalBoolean(input.fileSidebarCollapsed),
+    collaborateSidebarWidth: asOptionalNumber(input.collaborateSidebarWidth),
+    fileSidebarWidth: asOptionalNumber(input.fileSidebarWidth),
+    workbenchSplitRatio: asOptionalNumber(input.workbenchSplitRatio),
     preferredRemoteModel: input.preferredRemoteModel || null,
     filePreviewMode: input.filePreviewMode === 'browser' ? 'browser' : 'file',
     lastBrowserUrl: input.lastBrowserUrl || null,

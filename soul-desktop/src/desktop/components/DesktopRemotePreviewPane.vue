@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert } from 'naive-ui'
 import { NButton, NCascader, NEmpty, NInput, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage, type CascaderOption } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
@@ -38,7 +38,6 @@ import {
 import {
   buildWorkspaceBrowserSnapshotStem,
   serializeWorkspaceBrowserStructureJson,
-  serializeWorkspaceBrowserStructureMarkdown,
 } from '../utils/workspace-browser-quote'
 const props = defineProps<{
   workspaceId?: string | null
@@ -132,6 +131,7 @@ const fileCascaderVisible = ref(false)
 const fileCascaderLoading = ref(false)
 const fileCascaderOptions = ref<RemoteFileCascaderOption[]>([])
 const hiddenFileCascaderRootKey = ref<string | null>(null)
+const fileCascaderTriggerRef = ref<HTMLElement | null>(null)
 let fileLoadRequestId = 0
 let fileCascaderRequestId = 0
 const FILE_CASCADER_COLUMN_WIDTH = 232
@@ -385,16 +385,7 @@ async function createRemoteBrowserStructureSnapshot(
   }
   await ensureRemoteBrowserSnapshotDirectory(props.instanceId, '.soul/browser')
   const baseStem = buildWorkspaceBrowserSnapshotStem(structure)
-  const markdownPath = `.soul/browser/${baseStem}.md`
   const jsonPath = `.soul/browser/${baseStem}.json`
-  const markdownWrite = await desktopApi.cloud.writeFile(
-    props.instanceId,
-    markdownPath,
-    serializeWorkspaceBrowserStructureMarkdown(structure),
-  )
-  if (!markdownWrite.ok) {
-    throw new Error('页面 Markdown 快照写入失败，请稍后重试')
-  }
   const jsonWrite = await desktopApi.cloud.writeFile(
     props.instanceId,
     jsonPath,
@@ -404,7 +395,6 @@ async function createRemoteBrowserStructureSnapshot(
     throw new Error('页面 JSON 快照写入失败，请稍后重试')
   }
   return {
-    markdownPath,
     jsonPath,
   }
 }
@@ -438,7 +428,6 @@ async function resolveBrowserQuoteRequest(
     const snapshot = await createRemoteBrowserStructureSnapshot(payload)
     return {
       ...baseRequest,
-      structureMarkdownPath: snapshot.markdownPath,
       structureJsonPath: snapshot.jsonPath,
     }
   }
@@ -581,23 +570,23 @@ async function ensureFileCascaderPathLoaded(targetPath: string | null) {
   }
 }
 
-async function handleFileCascaderShowUpdate(show: boolean) {
+function closeFileCascader() {
+  fileCascaderVisible.value = false
+  fileCascaderLoading.value = false
+}
+
+async function openFileCascader() {
   if (!canShowFileCascader.value) {
-    fileCascaderVisible.value = false
-    fileCascaderLoading.value = false
+    closeFileCascader()
     return
   }
-  fileCascaderVisible.value = show
-  if (!show) {
-    fileCascaderLoading.value = false
-    return
-  }
+  fileCascaderVisible.value = true
   fileCascaderLoading.value = true
   try {
     await loadFileCascaderRoot()
     await ensureFileCascaderPathLoaded(currentSelectedFilePath.value)
   } catch (error) {
-    fileCascaderVisible.value = false
+    closeFileCascader()
     message.error(error instanceof Error ? error.message : '加载远程文件失败')
   } finally {
     fileCascaderLoading.value = false
@@ -613,18 +602,30 @@ async function handleFileCascaderUpdate(_value: string | number | null, option: 
     return
   }
   await props.onSelectEntry?.(createFileEntryFromCascaderOption(target))
-  fileCascaderVisible.value = false
+  closeFileCascader()
 }
 
 function handleToolbarToggleSidebar() {
-  fileCascaderVisible.value = false
-  fileCascaderLoading.value = false
+  closeFileCascader()
   props.onToggleSidebar?.()
 }
 
 function handleFileCascaderTriggerClick() {
   if (props.bridgeConnected === false || !canShowFileCascader.value) return
-  void handleFileCascaderShowUpdate(!fileCascaderVisible.value)
+  if (fileCascaderVisible.value) {
+    closeFileCascader()
+    return
+  }
+  void openFileCascader()
+}
+
+function handleWindowPointerDown(event: PointerEvent) {
+  if (!fileCascaderVisible.value) return
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  if (fileCascaderTriggerRef.value?.contains(target)) return
+  if (target.closest('.desktop-remote-preview-cascader-menu')) return
+  closeFileCascader()
 }
 
 async function loadFile() {
@@ -941,7 +942,12 @@ watch(
 
 onBeforeUnmount(() => {
   resetPdfPreviewUrl()
+  window.removeEventListener('pointerdown', handleWindowPointerDown, true)
   void disposeHtmlPreviewSession()
+})
+
+onMounted(() => {
+  window.addEventListener('pointerdown', handleWindowPointerDown, true)
 })
 
 defineExpose({
@@ -985,6 +991,7 @@ defineExpose({
           </button>
           <div
             v-if="canShowFileCascader"
+            ref="fileCascaderTriggerRef"
             class="desktop-remote-preview-cascader-trigger relative shrink-0"
           >
             <button
@@ -993,7 +1000,8 @@ defineExpose({
               aria-label="快速切换文件"
               title="快速切换文件"
               :disabled="bridgeConnected === false"
-              @click="handleFileCascaderTriggerClick"
+              @mousedown.stop
+              @click.stop.prevent="handleFileCascaderTriggerClick"
             >
               <NSpin
                 v-if="fileCascaderLoading"
@@ -1022,7 +1030,6 @@ defineExpose({
               :menu-props="fileCascaderMenuProps"
               :on-load="handleFileCascaderLoad"
               :get-column-style="getFileCascaderColumnStyle"
-              @update:show="(value) => { void handleFileCascaderShowUpdate(value) }"
               @update:value="(value, option) => { void handleFileCascaderUpdate(value, option) }"
             >
               <template #empty>
@@ -1065,13 +1072,13 @@ defineExpose({
         <div class="flex shrink-0 items-center gap-1">
           <NTooltip trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="打开内嵌浏览器" @click="openEmbeddedBrowser">
+              <NButton size="small" quaternary circle aria-label="打开浏览器" @click="openEmbeddedBrowser">
                 <template #icon>
-                  <DesktopIcon name="layout-browser" :size="14" />
+                  <DesktopIcon name="chrome" :size="14" />
                 </template>
               </NButton>
             </template>
-            打开内嵌浏览器
+            打开浏览器
           </NTooltip>
           <NTooltip v-if="isPdfPreview" trigger="hover">
             <template #trigger>
@@ -1470,6 +1477,7 @@ defineExpose({
   width: 32px;
   height: 32px;
   z-index: 0;
+  pointer-events: none;
 }
 
 :deep(.desktop-remote-preview-cascader-anchor .n-base-selection) {
@@ -1552,6 +1560,7 @@ defineExpose({
 :global(.desktop-remote-preview-cascader-menu .n-cascader-option) {
   min-width: 232px;
   padding-right: 18px;
+  font-size: 12px;
 }
 
 :global(.desktop-remote-preview-cascader-menu .n-cascader-submenu-wrapper) {
@@ -1581,6 +1590,8 @@ defineExpose({
 
 :global(.desktop-remote-preview-cascader-menu .n-cascader-option__label) {
   padding-right: 8px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 :deep(.n-spin-container) {

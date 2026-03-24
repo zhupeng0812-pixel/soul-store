@@ -143,7 +143,9 @@ test('file preview panes persist and render embedded browser mode', async () => 
   assert.match(localPreviewSource, /filePreviewMode: previewMode\.value/)
   assert.match(localPreviewSource, /lastBrowserUrl: browserUrl\.value/)
   assert.match(localPreviewSource, /<DesktopEmbeddedBrowserPane[\s\S]*@close="closeEmbeddedBrowser"[\s\S]*@state-change="handleBrowserStateChange"/)
-  assert.match(localPreviewSource, /DesktopIcon name="layout-browser"/)
+  assert.match(localPreviewSource, /aria-label="打开浏览器"/)
+  assert.match(localPreviewSource, /DesktopIcon name="chrome"/)
+  assert.match(localPreviewSource, /打开浏览器/)
 
   assert.match(remotePreviewSource, /import DesktopEmbeddedBrowserPane from '\.\/DesktopEmbeddedBrowserPane\.vue'/)
   assert.match(remotePreviewSource, /workspaceState\?: DesktopWorkspaceViewState \| null/)
@@ -151,7 +153,9 @@ test('file preview panes persist and render embedded browser mode', async () => 
   assert.match(remotePreviewSource, /const previewMode = ref<'file' \| 'browser'>\('file'\)/)
   assert.match(remotePreviewSource, /filePreviewMode: previewMode\.value/)
   assert.match(remotePreviewSource, /<DesktopEmbeddedBrowserPane[\s\S]*@close="closeEmbeddedBrowser"[\s\S]*@state-change="handleBrowserStateChange"/)
-  assert.match(remotePreviewSource, /DesktopIcon name="layout-browser"/)
+  assert.match(remotePreviewSource, /aria-label="打开浏览器"/)
+  assert.match(remotePreviewSource, /DesktopIcon name="chrome"/)
+  assert.match(remotePreviewSource, /打开浏览器/)
 
   assert.match(filesViewSource, /:workspace-state="context\.workspaceState\.value"/)
   assert.match(filesViewSource, /@state-change="context\.updatePreviewState"/)

@@ -679,7 +679,7 @@ async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSess
     lastSessionId: nextSessionId,
     updatedAt: new Date().toISOString(),
   }).catch(() => {})
-  await router.push(buildWorkspaceChatRouteTarget(workspaceId))
+  await router.push(buildWorkspaceSwitchRouteTarget(route, workspace))
   window.setTimeout(() => {
     dispatchDesktopCommandEvent<DesktopWorkspaceSessionRequestDetail>(
       DESKTOP_WORKSPACE_SESSION_REQUEST,
@@ -1031,7 +1031,7 @@ onBeforeUnmount(() => {
         >
           <button
             type="button"
-            class="desktop-tree-workspace group flex w-full items-center rounded-[10px] px-2 py-1.5 text-left transition"
+            class="desktop-tree-workspace group flex w-full items-center rounded-[10px] px-2 py-[5px] text-left transition"
             :class="[
               props.collapsed ? 'gap-0 justify-start' : 'gap-2',
               workspace.workspaceId === props.currentWorkspaceId
@@ -1049,7 +1049,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="min-w-0 flex-1">
               <span
-                class="desktop-tree-workspace__title block truncate text-[13px] font-medium leading-6"
+                class="desktop-tree-workspace__title block truncate text-[12px] font-medium leading-6"
                 :title="workspace.name"
                 @dblclick.stop.prevent="openRenameWorkspaceModal(workspace)"
               >
@@ -1108,7 +1108,7 @@ onBeforeUnmount(() => {
               v-for="session in getVisibleSessions(workspace)"
               :key="session.sessionKey"
               type="button"
-              class="desktop-tree-session group flex w-full items-center gap-2 rounded-[10px] px-2 py-2 text-left transition"
+              class="desktop-tree-session group flex w-full items-center gap-2 rounded-[10px] px-2 py-[7px] text-left transition"
               :class="[
                 session.localSessionId && session.localSessionId === props.currentSessionId
                   ? 'desktop-tree-session--active'
@@ -1120,7 +1120,7 @@ onBeforeUnmount(() => {
               <span class="min-w-0 flex-1">
                 <span
                   class="desktop-tree-session__title block truncate font-medium"
-                  :class="props.collapsed ? 'text-[12px] leading-5' : 'text-[13px] leading-6'"
+                  :class="props.collapsed ? 'text-[12px] leading-5' : 'text-[12px] leading-6'"
                   :title="getSessionDisplayTitle(session)"
                   @dblclick.stop.prevent="openRenameSessionModal(workspace, session)"
                 >

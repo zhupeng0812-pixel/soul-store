@@ -143,18 +143,31 @@ function normalizeWorkbenchMode(value: unknown): DesktopWorkbenchMode | null {
   return value === 'chat' || value === 'split' || value === 'file' ? value : null
 }
 
-function stripWorkspaceLayoutState(
-  state: DesktopWorkspaceViewState | null | undefined,
-): DesktopWorkspaceViewState | null {
-  if (!state) return null
-  const {
-    lastWorkbenchMode: _ignoredMode,
-    collaborateSidebarWidth: _ignoredCollaborateSidebarWidth,
-    fileSidebarWidth: _ignoredFileSidebarWidth,
-    workbenchSplitRatio: _ignoredWorkbenchSplitRatio,
-    ...rest
-  } = state as DesktopWorkspaceViewState & Record<string, unknown>
-  return rest as DesktopWorkspaceViewState
+function resolveStoredWorkbenchMode() {
+  return (
+    normalizeWorkbenchMode(workspaceState.value?.lastWorkbenchMode)
+    || normalizeWorkbenchMode(settings.value?.workspace.lastWorkbenchMode)
+  )
+}
+
+function resolveStoredCollaborateSidebarWidth() {
+  const workspaceWidth = workspaceState.value?.collaborateSidebarWidth
+  if (typeof workspaceWidth === 'number' && Number.isFinite(workspaceWidth)) {
+    return workspaceWidth
+  }
+  return settings.value?.workspace.collaborateSidebarWidth
+}
+
+function createLayoutSnapshotFromCurrentWorkspace() {
+  if (!workspace.value) return null
+  return {
+    lastWorkbenchMode: resolveExplicitWorkbenchModeFromRoute() || resolveStoredWorkbenchMode() || 'chat',
+    workspaceSidebarCollapsed: layoutChrome.sidebarCollapsed.value,
+    fileSidebarCollapsed: workspaceState.value?.fileSidebarCollapsed ?? null,
+    collaborateSidebarWidth: remoteWorkspaceSidebarWidth.value,
+    fileSidebarWidth: workspaceState.value?.fileSidebarWidth ?? null,
+    workbenchSplitRatio: workspaceState.value?.workbenchSplitRatio ?? null,
+  } satisfies Partial<DesktopWorkspaceViewState>
 }
 
 function resolveExplicitWorkbenchModeFromRoute(): DesktopWorkbenchMode | null {
@@ -177,7 +190,7 @@ function ensureCompatibleWorkspaceRoute() {
   }
 
   if (route.name === 'DesktopWorkspace' && !route.query.mode) {
-    const preferredMode = normalizeWorkbenchMode(settings.value?.workspace.lastWorkbenchMode) || 'chat'
+    const preferredMode = resolveStoredWorkbenchMode() || 'chat'
     if (preferredMode === 'file') {
       void router.replace(`/desktop/workspaces/${workspaceId.value}/files`)
       return
@@ -193,10 +206,10 @@ function ensureCompatibleWorkspaceRoute() {
 
 function syncWorkbenchModePreferenceFromRoute() {
   const nextMode = resolveExplicitWorkbenchModeFromRoute()
-  if (!nextMode || settings.value?.workspace.lastWorkbenchMode === nextMode) {
+  if (!nextMode || workspaceState.value?.lastWorkbenchMode === nextMode) {
     return
   }
-  persistWorkspaceLayout({ lastWorkbenchMode: nextMode })
+  persistWorkspaceState({ lastWorkbenchMode: nextMode })
 }
 
 async function flushPendingWorkspaceState() {
@@ -230,7 +243,7 @@ async function flushPendingWorkspaceLayout() {
 
 function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
   if (!workspace.value) return
-  const currentState = stripWorkspaceLayoutState(workspaceState.value)
+  const currentState = workspaceState.value
   const nextState: DesktopWorkspaceViewState = {
     workspaceId: workspace.value.workspaceId,
     selectedFile: currentState?.selectedFile || null,
@@ -238,6 +251,12 @@ function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
     openTabs: currentState?.openTabs || [],
     activeTab: currentState?.activeTab || null,
     lastSessionId: currentState?.lastSessionId || null,
+    lastWorkbenchMode: currentState?.lastWorkbenchMode || null,
+    workspaceSidebarCollapsed: currentState?.workspaceSidebarCollapsed ?? null,
+    fileSidebarCollapsed: currentState?.fileSidebarCollapsed ?? null,
+    collaborateSidebarWidth: currentState?.collaborateSidebarWidth ?? null,
+    fileSidebarWidth: currentState?.fileSidebarWidth ?? null,
+    workbenchSplitRatio: currentState?.workbenchSplitRatio ?? null,
     preferredRemoteModel: currentState?.preferredRemoteModel || null,
     filePreviewMode: currentState?.filePreviewMode || 'file',
     lastBrowserUrl: currentState?.lastBrowserUrl || null,
@@ -355,6 +374,9 @@ async function hydrateRemoteWorkspaceSummary(
 
 async function loadWorkspace() {
   const requestToken = ++loadWorkspaceToken
+  const previousWorkspaceId = workspace.value?.workspaceId || null
+  const switchingWorkspace = Boolean(previousWorkspaceId && previousWorkspaceId !== workspaceId.value)
+  const layoutSnapshot = switchingWorkspace ? createLayoutSnapshotFromCurrentWorkspace() : null
   loading.value = true
   remoteWorkspaceSummary.value = null
   remoteFatalError.value = null
@@ -370,8 +392,18 @@ async function loadWorkspace() {
     workspace.value = nextWorkspace
     settings.value = nextSettings
     workspaceState.value = nextWorkspace && nextWorkspaceState
-      ? stripWorkspaceLayoutState(nextWorkspaceState)
-      : null
+      ? {
+          ...nextWorkspaceState,
+          ...(layoutSnapshot || {}),
+        }
+      : nextWorkspaceState
+    syncCollaborateSidebarWidth(resolveStoredCollaborateSidebarWidth())
+    if (typeof workspaceState.value?.workspaceSidebarCollapsed === 'boolean') {
+      layoutChrome.sidebarCollapsed.value = workspaceState.value.workspaceSidebarCollapsed
+    }
+    if (nextWorkspace && layoutSnapshot) {
+      persistWorkspaceState(layoutSnapshot)
+    }
     const restorableFilePath = resolveRestorableFilePath(nextWorkspaceState)
     selectedPath.value = restorableFilePath
     selectedEntry.value = buildRestorableEntry(restorableFilePath)
@@ -457,7 +489,7 @@ watch(
     String(route.query.mode || ''),
     workspace.value?.workspaceType,
     workspaceId.value,
-    settings.value?.workspace.lastWorkbenchMode,
+    workspaceState.value?.lastWorkbenchMode,
   ],
   () => {
     ensureCompatibleWorkspaceRoute()
@@ -475,21 +507,46 @@ watch(
 )
 
 watch(
-  () => settings.value?.workspace.collaborateSidebarWidth,
+  () => workspaceState.value?.collaborateSidebarWidth,
   (value) => {
     if (resizingRemoteWorkspaceSidebar.value) return
-    syncCollaborateSidebarWidth(value)
+    syncCollaborateSidebarWidth(
+      typeof value === 'number' && Number.isFinite(value)
+        ? value
+        : settings.value?.workspace.collaborateSidebarWidth,
+    )
   },
   { immediate: true },
 )
 
 watch(remoteWorkspaceSidebarWidth, (value) => {
-  const storedWidth = settings.value?.workspace.collaborateSidebarWidth
+  const storedWidth = workspaceState.value?.collaborateSidebarWidth
   if (typeof storedWidth === 'number' && Math.abs(storedWidth - value) < 1) {
     return
   }
-  persistWorkspaceLayout({ collaborateSidebarWidth: value })
+  persistWorkspaceState({ collaborateSidebarWidth: value })
 })
+
+watch(
+  () => [workspace.value?.workspaceId, workspaceState.value?.workspaceSidebarCollapsed] as const,
+  ([currentWorkspaceId, collapsed]) => {
+    if (!currentWorkspaceId || typeof collapsed !== 'boolean') return
+    if (layoutChrome.sidebarCollapsed.value !== collapsed) {
+      layoutChrome.sidebarCollapsed.value = collapsed
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => layoutChrome.sidebarCollapsed.value,
+  (collapsed) => {
+    if (!workspace.value || workspaceState.value?.workspaceSidebarCollapsed === collapsed) {
+      return
+    }
+    persistWorkspaceState({ workspaceSidebarCollapsed: collapsed })
+  },
+)
 
 onMounted(() => {
   loadWorkspace().catch(() => {})

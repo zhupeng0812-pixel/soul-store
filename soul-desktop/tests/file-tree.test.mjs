@@ -8,6 +8,7 @@ import {
   getHiddenWorkspaceRootKey,
   isDefaultHiddenWorkspaceEntry,
   normalizeExpandedKeys,
+  resolveTreeMoveDestination,
 } from '../src/desktop/utils/file-tree.mjs'
 
 test('deriveInitialExpandedKeys expands the sole root directory by default', () => {
@@ -282,4 +283,43 @@ test('filterTreeNodes keeps a matching directory subtree expanded', () => {
   assert.equal(nodes[0].key, 'src')
   assert.equal(nodes[0].children?.[0]?.key, 'src/components')
   assert.deepEqual(expandedKeys, ['src', 'src/components'])
+})
+
+test('resolveTreeMoveDestination normalizes valid move targets', () => {
+  assert.deepEqual(
+    resolveTreeMoveDestination('docs/brief.md', false, 'archive/review'),
+    {
+      ok: true,
+      changed: true,
+      nextPath: 'archive/review/brief.md',
+      targetDirectory: 'archive/review',
+    },
+  )
+
+  assert.deepEqual(
+    resolveTreeMoveDestination('docs', true, ''),
+    {
+      ok: true,
+      changed: false,
+      nextPath: 'docs',
+      targetDirectory: '',
+    },
+  )
+})
+
+test('resolveTreeMoveDestination blocks unsafe and recursive moves', () => {
+  assert.equal(
+    resolveTreeMoveDestination('docs/brief.md', false, '../archive').message,
+    '目标目录不能包含 . 或 ..',
+  )
+
+  assert.equal(
+    resolveTreeMoveDestination('docs', true, 'docs/archive').message,
+    '不能移动到当前目录自身或其子目录中',
+  )
+
+  assert.equal(
+    resolveTreeMoveDestination('docs/brief.md', false, 'docs').changed,
+    false,
+  )
 })

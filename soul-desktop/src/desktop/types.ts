@@ -214,6 +214,12 @@ export interface DesktopWorkspaceViewState {
   openTabs: string[]
   activeTab: string | null
   lastSessionId: string | null
+  lastWorkbenchMode: DesktopWorkbenchMode | null
+  workspaceSidebarCollapsed: boolean | null
+  fileSidebarCollapsed: boolean | null
+  collaborateSidebarWidth: number | null
+  fileSidebarWidth: number | null
+  workbenchSplitRatio: number | null
   preferredRemoteModel: string | null
   filePreviewMode: 'file' | 'browser'
   lastBrowserUrl: string | null

@@ -449,13 +449,13 @@ defineExpose({
         <div class="flex shrink-0 gap-1">
           <NTooltip trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="打开内嵌浏览器" @click="openEmbeddedBrowser">
+              <NButton size="small" quaternary circle aria-label="打开浏览器" @click="openEmbeddedBrowser">
                 <template #icon>
-                  <DesktopIcon name="layout-browser" :size="14" />
+                  <DesktopIcon name="chrome" :size="14" />
                 </template>
               </NButton>
             </template>
-            打开内嵌浏览器
+            打开浏览器
           </NTooltip>
           <NTooltip v-if="isPdfPreview" trigger="hover">
             <template #trigger>

@@ -77,10 +77,10 @@ export function formatWorkspaceBrowserQuotePreview(request: DesktopWorkspaceBrow
   }
 
   if (request.kind === 'page-structure') {
-    const markdownLabel = fileBasename(request.structureMarkdownPath || '')
+    const jsonLabel = fileBasename(request.structureJsonPath || '')
     return {
       title: `网页结构快照 · ${pageLabel}`,
-      detail: markdownLabel || urlLabel || '当前页面',
+      detail: jsonLabel || urlLabel || '当前页面',
     }
   }
 
@@ -121,7 +121,6 @@ export function formatWorkspaceBrowserQuote(request: DesktopWorkspaceBrowserQuot
   }
 
   if (request.kind === 'page-structure') {
-    const markdownLabel = fileBasename(request.structureMarkdownPath || '')
     const jsonLabel = fileBasename(request.structureJsonPath || '')
     const parts = [
       `引用网页结构快照「${pageLabel}」${pageUrl ? `（${pageUrl}）` : ''}：`,
@@ -130,14 +129,11 @@ export function formatWorkspaceBrowserQuote(request: DesktopWorkspaceBrowserQuot
     if (request.summaryText) {
       parts.push(`- 页面摘要：${truncateText(request.summaryText, 220)}`)
     }
-    if (markdownLabel) {
-      parts.push(`- Markdown 快照文件：\`${markdownLabel}\``)
-    }
     if (jsonLabel) {
       parts.push(`- JSON 快照文件：\`${jsonLabel}\``)
     }
-    parts.push('- 对应快照文件会随当前消息一起发送。')
-    parts.push('- 请优先读取以上工作区文件以获取页面结构。')
+    parts.push('- 对应 JSON 快照会随当前消息一起发送。')
+    parts.push('- 请优先读取该工作区文件以获取页面结构。')
     return parts.join('\n')
   }
 
@@ -160,8 +156,8 @@ export function buildWorkspaceBrowserContinuationPrompt(
   const lines = [
     `请基于当前页面继续处理：${pageLabel}${pageUrl ? `（${pageUrl}）` : ''}。`,
   ]
-  if (request.structureMarkdownPath || request.structureJsonPath) {
-    lines.push('我已经附上页面结构快照，请先读取引用的工作区文件了解页面结构。')
+  if (request.structureJsonPath) {
+    lines.push('我已经附上页面结构 JSON 快照，请先读取引用的工作区文件了解页面结构。')
   } else if (request.summaryText) {
     lines.push('我已经附上当前页面摘要，请先参考这些上下文。')
   }

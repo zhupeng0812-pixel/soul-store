@@ -21,6 +21,13 @@ import type {
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import { resolveTreeMoveDestination } from '../utils/file-tree.mjs'
+import {
+  detectMovedDestinationConflict,
+  rewriteMovedFileEntry,
+  rewriteMovedRelativePath,
+  rewriteMovedWorkspaceFileState,
+} from '../utils/remote-file-move.mjs'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
@@ -34,7 +41,7 @@ const adapter = computed(() =>
   workspace.value ? createWorkspaceFileAdapter(workspace.value) : null,
 )
 const fileTreeRef = ref<{
-  refresh: () => Promise<void>
+  refresh: (selectionPath?: string | null) => Promise<void>
   focusTree?: () => void
   syncSelection?: (targetPath: string | null) => Promise<void>
   startCreateFile?: () => void
@@ -230,6 +237,98 @@ function handleRemotePreviewRenamed(entry: DesktopFileEntry) {
   void nextTick(() => {
     fileTreeRef.value?.refresh().catch(() => {})
   })
+}
+
+async function handleRemoteTreeMove(
+  request: {
+    sourcePath: string
+    sourceIsDir: boolean
+    targetDirectory: string
+    trigger: 'drag' | 'menu'
+  },
+  respond: (result: { ok: boolean; nextPath?: string; message?: string }) => void,
+) {
+  const instanceId = workspace.value?.remoteInstanceId || ''
+  if (!instanceId) {
+    respond({ ok: false, message: '当前远程工作区实例不存在' })
+    return
+  }
+  const previousSelectionPath = context.selectedEntry.value?.relativePath || null
+  const saved = await previewPaneRef.value?.save?.({ silent: true })
+  if (saved === false) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    respond({ ok: false, message: '当前文件未保存，已取消移动' })
+    return
+  }
+
+  const move = resolveTreeMoveDestination(
+    request.sourcePath,
+    request.sourceIsDir,
+    request.targetDirectory,
+  )
+  if (!move.ok) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    respond({ ok: false, message: move.message || '移动失败' })
+    return
+  }
+  if (!move.changed) {
+    respond({ ok: false, nextPath: move.nextPath })
+    return
+  }
+
+  try {
+    const targetEntries = await desktopApi.cloud.listFiles(instanceId, move.targetDirectory)
+    const conflictPath = detectMovedDestinationConflict(targetEntries, request.sourcePath, move.nextPath)
+    if (conflictPath) {
+      await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+      respond({
+        ok: false,
+        message: `目标目录已存在同名项：${conflictPath}`,
+      })
+      return
+    }
+    await desktopApi.cloud.renameFile(instanceId, request.sourcePath, move.nextPath)
+
+    const rewrittenSelectionPath =
+      rewriteMovedRelativePath(previousSelectionPath, request.sourcePath, move.nextPath, request.sourceIsDir)
+      || previousSelectionPath
+    const rewrittenEntry = rewriteMovedFileEntry(
+      context.selectedEntry.value,
+      request.sourcePath,
+      move.nextPath,
+      request.sourceIsDir,
+    )
+    const rewrittenState = rewriteMovedWorkspaceFileState(
+      context.workspaceState.value,
+      request.sourcePath,
+      move.nextPath,
+      request.sourceIsDir,
+    )
+
+    if (rewrittenEntry !== context.selectedEntry.value) {
+      context.updateSelectedEntry(rewrittenEntry)
+    } else if (rewrittenState.selectedFile !== context.workspaceState.value?.selectedFile) {
+      context.updateSelectedFile(rewrittenState.selectedFile)
+    }
+
+    context.persistWorkspaceState({
+      activeTab: rewrittenState.activeTab,
+      openTabs: rewrittenState.openTabs,
+    })
+
+    await Promise.allSettled([
+      fileTreeRef.value?.refresh(rewrittenSelectionPath) ?? Promise.resolve(),
+      previewPaneRef.value?.refresh() ?? Promise.resolve(),
+    ])
+    message.success(request.sourceIsDir ? '远程目录已移动' : '远程文件已移动')
+    respond({ ok: true, nextPath: move.nextPath })
+  } catch (error) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    respond({
+      ok: false,
+      message: error instanceof Error ? error.message : '移动失败',
+    })
+  }
 }
 
 async function refreshWorkspaceFilesArea() {
@@ -440,20 +539,24 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => context.settings.value?.workspace.fileSidebarWidth,
+  () => context.workspaceState.value?.fileSidebarWidth,
   (value) => {
     if (resizingFileSidebar.value) return
-    syncFileSidebarWidth(value)
+    syncFileSidebarWidth(
+      typeof value === 'number' && Number.isFinite(value)
+        ? value
+        : context.settings.value?.workspace.fileSidebarWidth,
+    )
   },
   { immediate: true },
 )
 
 watch(fileSidebarWidth, (value) => {
-  const storedWidth = context.settings.value?.workspace.fileSidebarWidth
+  const storedWidth = context.workspaceState.value?.fileSidebarWidth
   if (typeof storedWidth === 'number' && Math.abs(storedWidth - value) < 1) {
     return
   }
-  context.persistWorkspaceLayout({ fileSidebarWidth: value })
+  context.persistWorkspaceState({ fileSidebarWidth: value })
 })
 </script>
 
@@ -471,6 +574,7 @@ watch(fileSidebarWidth, (value) => {
         :instance-id="workspace.remoteInstanceId || ''"
         :selected-path="context.selectedPath.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+        @request-move="handleRemoteTreeMove"
         @selected="handleSelected"
         @quote-file="handleFileReferenceQuote"
       />

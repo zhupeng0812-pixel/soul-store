@@ -116,6 +116,20 @@ test('remote assistant attachment cards constrain long names before the file tag
   assert.match(source, /<DesktopOverflowTooltip[\s\S]*?tag="div"[\s\S]*?class="mt-1 block w-full truncate opacity-70"[\s\S]*?:content="attachment\.path"/)
 })
 
+test('remote assistant opens clicked message links in the embedded browser pane', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /import \{ useRoute, useRouter \} from 'vue-router'/)
+  assert.match(source, /const route = useRoute\(\)/)
+  assert.match(source, /workspaceContext\.updatePreviewState\(\{\s*filePreviewMode: 'browser',\s*lastBrowserUrl: targetUrl,\s*lastBrowserTitle: null,\s*\}\)/)
+  assert.match(source, /if \(!\(route\.name === 'DesktopWorkspace' && String\(route\.query\.mode \|\| ''\)\.trim\(\) === 'split'\)\) \{/)
+  assert.match(source, /await router\.push\(\{\s*path: `\/desktop\/workspaces\/\$\{props\.workspace\.workspaceId\}`,\s*query: \{ mode: 'split' \},\s*\}\)/)
+  assert.doesNotMatch(source, /await desktopApi\.app\.openExternal\(targetUrl\)/)
+})
+
 test('remote assistant model picker highlights the effective current model row', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
@@ -163,6 +177,20 @@ test('remote assistant revalidates sessions that were left while a reply was sti
   assert.match(source, /clearSessionPendingRemoteRefresh\(sessionKey\)/)
 })
 
+test('remote assistant collapses settled runtime traces instead of hiding them once reply content appears', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /let assistantSeen = Boolean\(String\(liveRemoteReply\.value \|\| ''\)\.trim\(\)\)/)
+  assert.match(source, /v-if="isCollapsedRemoteTrace\(item\)"/)
+  assert.match(source, /@click\.stop="toggleRemoteTrace\(item\.messageId\)"/)
+  assert.match(source, /class="desktop-remote-chat-trace-action shrink-0"/)
+  assert.match(source, /class="desktop-remote-chat-trace-action desktop-remote-chat-trace-link"/)
+  assert.match(source, /\.desktop-remote-chat-trace-action \{[\s\S]*font-size: 10px;[\s\S]*font-weight: 500;[\s\S]*color: var\(--desktop-brand-strong\);/)
+})
+
 test('remote assistant only auto-scrolls streaming output while the viewport stays near the bottom', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
@@ -188,8 +216,8 @@ test('remote assistant does not auto-attach the current file when sending normal
   assert.match(source, /function buildRemoteEntryAttachment\(entry: DesktopFileEntry \| null \| undefined\)/)
   assert.doesNotMatch(source, /const currentEntryAttachment =/)
   assert.match(source, /function buildBrowserQuoteAttachments\(\)/)
-  assert.match(source, /structureMarkdownPath,/)
   assert.match(source, /structureJsonPath,/)
+  assert.match(source, /const snapshotPaths = \[\s*item\.request\.structureJsonPath,\s*\]/)
   assert.match(source, /const pendingBrowserSnapshotAttachmentCount = computed\(\(\) => \{/)
   assert.match(source, /页面快照 \$\{pendingBrowserSnapshotAttachmentCount\.value\} 个文件将随消息发送/)
   assert.match(source, /const browserQuoteAttachments = slashMode \? \[\] : buildBrowserQuoteAttachments\(\)/)
