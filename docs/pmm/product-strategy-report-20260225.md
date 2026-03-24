@@ -1,5 +1,15 @@
 # 爆款产品规划报告：SoulStore - 分布式AI灵魂管理平台
 
+## 口径说明（2026-03-24）
+
+这是一份偏早期的战略探索文档，保留其“远期愿景”价值，但不再作为 SoulStore 当前二期规划的直接依据。
+
+当前更应参考的二期方向是：
+
+1. [OpenClaw 与 Desktop 基础核心能力分层讨论](./openclaw-desktop-core-capability-layers-20260324.md)
+2. `OpenClaw + Desktop` 的信息接入、内容处理、分发治理三层能力建设
+3. 先把远程 OpenClaw 能力底座做实，再决定是否进入更强的平台化、多壳化、数字员工化叙事
+
 **报告日期**: 2026-02-25
 **编制人**: evo (OpenClaw AI Assistant)
 **产品代号**: SoulStore
