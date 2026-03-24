@@ -17,5 +17,7 @@ RUN apt-get update \
         zip \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --chown=node:node openclaw-runtime-skills/ /app/skills/
+
 USER node
 WORKDIR /app

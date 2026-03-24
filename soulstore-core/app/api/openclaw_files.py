@@ -35,6 +35,7 @@ from app.schemas.openclaw_runtime import (
     OpenClawRuntimeSkillUpdateRequest,
 )
 from app.services.bridge_connection_pool import bridge_pool
+from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_service as oc_svc
 from app.services import ssh_service
 from app.services.deploy_service import (
@@ -1135,6 +1136,13 @@ async def update_instance_runtime_skill(
         enabled=body.enabled,
         config=body.config,
     )
+    if app_entry.scope == "bundled":
+        config_svc.save_bundled_skill_entry(
+            instance,
+            normalized_slug,
+            enabled=bool(updated_entry.get("enabled")),
+            config=updated_entry.get("config") if isinstance(updated_entry.get("config"), dict) else {},
+        )
     remote_runtime_env = await _read_remote_runtime_env(db, instance)
     remote_path, remote_error = await sync_effective_openclaw_config_to_remote(
         db,

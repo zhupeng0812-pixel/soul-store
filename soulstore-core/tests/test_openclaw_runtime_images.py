@@ -1,8 +1,10 @@
+import json
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 DOCKER_ROOT = PROJECT_ROOT / "docker" / "openclaw"
+RUNTIME_SKILLS_ROOT = PROJECT_ROOT / "openclaw-runtime-skills"
 
 
 def _read(path: Path) -> str:
@@ -13,6 +15,20 @@ def test_openclaw_runtime_directories_exist():
     assert (DOCKER_ROOT / "base").exists()
     assert (DOCKER_ROOT / "devtools").exists()
     assert (DOCKER_ROOT / "browser").exists()
+    assert (RUNTIME_SKILLS_ROOT / "summarize" / "SKILL.md").exists()
+    assert (RUNTIME_SKILLS_ROOT / "summarize" / "_meta.json").exists()
+
+
+def test_summarize_runtime_skill_matches_official_clawhub_bundle():
+    skill_md = _read(RUNTIME_SKILLS_ROOT / "summarize" / "SKILL.md")
+    assert "homepage: https://summarize.sh" in skill_md
+    assert "Summarize URLs or files with the summarize CLI" in skill_md
+    assert "steipete/tap/summarize" in skill_md
+    assert '"requires":{"bins":["summarize"]}' in skill_md
+
+    meta = json.loads(_read(RUNTIME_SKILLS_ROOT / "summarize" / "_meta.json"))
+    assert meta["slug"] == "summarize"
+    assert meta["version"] == "1.0.0"
 
 
 def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
@@ -38,6 +54,7 @@ def test_browser_dockerfile_installs_chromium_and_fonts():
     for package in ("git", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
         assert package in content
     assert "@steipete/summarize@" in content
+    assert "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/" in content
 
 def test_smoke_scripts_exist():
     assert (DOCKER_ROOT / "base" / "smoke.sh").exists()
@@ -48,6 +65,8 @@ def test_smoke_scripts_exist():
 def test_browser_smoke_script_checks_summarize_cli():
     content = _read(DOCKER_ROOT / "browser" / "smoke.sh")
     assert "summarize --help" in content
+    assert "test -d /app/skills/summarize" in content
+    assert "steipete/tap/summarize" in content
 
 
 def test_readme_records_repo_mapping_and_ocr_deferred():

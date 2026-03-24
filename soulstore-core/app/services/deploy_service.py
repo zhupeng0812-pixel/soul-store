@@ -240,6 +240,15 @@ def _build_enabled_instance_skill_entries(
     return entries
 
 
+def _build_bundled_skill_entries(
+    instance: OpenClawInstance,
+) -> dict[str, dict]:
+    entries = config_svc.get_bundled_skill_entries(instance)
+    if "summarize" not in entries:
+        entries["summarize"] = {"enabled": True}
+    return entries
+
+
 def _builtin_provider_env_var(provider_name: str | None) -> str | None:
     return BUILTIN_PROVIDER_ENV_VARS.get((provider_name or "").strip().lower())
 
@@ -1293,7 +1302,8 @@ def generate_openclaw_config(
                 GATEWAY_PROVIDER_ALIAS if gateway_mode else provider
             ] = provider_cfg
 
-    skill_entries = _build_enabled_instance_skill_entries(instance_skills)
+    skill_entries = _build_bundled_skill_entries(instance)
+    skill_entries.update(_build_enabled_instance_skill_entries(instance_skills))
     if skill_entries:
         config["skills"] = {"entries": skill_entries}
     else:

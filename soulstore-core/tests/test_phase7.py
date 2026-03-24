@@ -1048,7 +1048,15 @@ metadata:
         assert response.status_code == 200
         skills = response.json()
         builtin_slugs = {s["slug"] for s in skills if s["is_builtin"]}
-        expected = {"web-browse", "web-search", "browser-automation", "file-operations", "code-execution", "git-operations"}
+        expected = {
+            "web-browse",
+            "web-search",
+            "browser-automation",
+            "file-operations",
+            "code-execution",
+            "git-operations",
+            "summarize",
+        }
         assert expected.issubset(builtin_slugs)
 
     async def test_get_skill_by_id(self, client_with_auth: AsyncClient):
@@ -1063,6 +1071,24 @@ metadata:
         data = resp.json()
         assert data["id"] == builtin["id"]
         assert "skill_content" in data
+
+    async def test_builtin_summarize_skill_matches_official_content(self, client_with_auth: AsyncClient):
+        response = await client_with_auth.get("/api/v1/skills")
+        assert response.status_code == 200
+        skills = response.json()
+        summarize = next(s for s in skills if s["slug"] == "summarize")
+
+        resp = await client_with_auth.get(f"/api/v1/skills/{summarize['id']}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["display_name"] == "Summarize"
+        assert (
+            data["description"]
+            == "Summarize URLs or files with the summarize CLI (web, PDFs, images, audio, YouTube)."
+        )
+        assert data["requires_bins"] == ["summarize"]
+        assert "homepage: https://summarize.sh" in data["skill_content"]
+        assert "steipete/tap/summarize" in data["skill_content"]
 
     async def test_delete_draft_skill(self, client_with_auth: AsyncClient):
         """测试删除 draft 状态的技能"""

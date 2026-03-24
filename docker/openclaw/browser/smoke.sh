@@ -13,4 +13,7 @@ fi
 python3 --version >/dev/null
 rg --version >/dev/null
 summarize --help >/dev/null
+test -d /app/skills/summarize
+test -f /app/skills/summarize/_meta.json
+grep -q 'steipete/tap/summarize' /app/skills/summarize/SKILL.md
 test "$(id -un)" = "node"

@@ -12,6 +12,7 @@ OPENCLAW_SETTINGS_KEY = "openclaw_settings"
 INTERNAL_SETTINGS_KEY = "_internal"
 FORCE_SOUL_FILE_OVERWRITE_KEY = "overwrite_soul_files_on_redeploy"
 MANUAL_SECRET_ENV_KEY = "manual_secret_env"
+BUNDLED_SKILLS_KEY = "bundled_skills"
 OPENCLAW_CHANNEL_KEYS = ("feishu", "dingtalk", "discord")
 
 FEISHU_PLUGIN_ID = "feishu"
@@ -163,6 +164,60 @@ def save_manual_secret_env(
         settings[MANUAL_SECRET_ENV_KEY] = cleaned
     else:
         settings.pop(MANUAL_SECRET_ENV_KEY, None)
+    _save_settings(instance, provision, settings)
+
+
+def get_bundled_skill_entries(instance: OpenClawInstance) -> dict[str, dict[str, Any]]:
+    _, settings = _ensure_settings(instance)
+    raw_entries = settings.get(BUNDLED_SKILLS_KEY)
+    if not isinstance(raw_entries, dict):
+        return {}
+
+    entries: dict[str, dict[str, Any]] = {}
+    for raw_slug, raw_entry in raw_entries.items():
+        slug = str(raw_slug or "").strip()
+        if not slug or not isinstance(raw_entry, dict):
+            continue
+        entry: dict[str, Any] = {
+            "enabled": bool(raw_entry.get("enabled")),
+        }
+        raw_config = raw_entry.get("config")
+        if isinstance(raw_config, dict) and raw_config:
+            entry["config"] = deepcopy(raw_config)
+        entries[slug] = entry
+    return entries
+
+
+def get_bundled_skill_enabled(
+    instance: OpenClawInstance,
+    slug: str,
+    *,
+    default: bool = False,
+) -> bool:
+    entry = get_bundled_skill_entries(instance).get(str(slug or "").strip())
+    if not isinstance(entry, dict):
+        return default
+    return bool(entry.get("enabled"))
+
+
+def save_bundled_skill_entry(
+    instance: OpenClawInstance,
+    slug: str,
+    *,
+    enabled: bool,
+    config: dict[str, Any] | None = None,
+) -> None:
+    normalized_slug = str(slug or "").strip()
+    if not normalized_slug:
+        return
+
+    provision, settings = _ensure_settings(instance)
+    bundled_skills = _copy_mapping(settings.get(BUNDLED_SKILLS_KEY))
+    entry: dict[str, Any] = {"enabled": bool(enabled)}
+    if isinstance(config, dict) and config:
+        entry["config"] = deepcopy(config)
+    bundled_skills[normalized_slug] = entry
+    settings[BUNDLED_SKILLS_KEY] = bundled_skills
     _save_settings(instance, provision, settings)
 
 

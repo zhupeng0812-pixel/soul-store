@@ -3,8 +3,11 @@ import time
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 
 from app.api import openclaw_files
+from app.db.database import async_session
+from app.models.openclaw_instance import OpenClawInstance
 from app.schemas.ecs import SshExecResponse
 from tests.test_skill_release_management import _approve_skill, _create_skill
 
@@ -530,3 +533,96 @@ async def test_update_instance_runtime_skill_enables_local_skill(
     assert captured["config"]["skills"]["entries"]["local-only"]["enabled"] is True
     mismatch = {"reason": "平台安装记录存在，但当前运行时技能目录中不存在该技能目录。"}
     assert "不存在该技能目录" in mismatch["reason"]
+
+
+@pytest.mark.asyncio
+async def test_update_instance_runtime_skill_persists_bundled_skill_state(
+    client_with_auth: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    async def fake_resolve_base_dir(db, ecs_id):
+        return "/opt/soulstore/instances"
+
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+        if "docker exec openclaw-" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "root": "/app/skills",
+                        "root_exists": True,
+                        "entries": [
+                            {
+                                "slug": "summarize",
+                                "path": "/app/skills/summarize",
+                                "updated_at": "2026-03-24T10:00:00.000Z",
+                                "description": "Summarize URLs or files with the summarize CLI (web, PDFs, images, audio, YouTube).",
+                                "scope": "bundled",
+                                "source_root": "/app/skills",
+                            },
+                        ],
+                    }
+                ),
+                stderr="",
+                duration_ms=5,
+            )
+        if "openclaw.json" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "skills": {
+                            "entries": {
+                                "summarize": {
+                                    "enabled": True,
+                                    "config": {},
+                                }
+                            }
+                        }
+                    }
+                ),
+                stderr="",
+                duration_ms=5,
+            )
+        if "runtime.env" in command:
+            return SshExecResponse(
+                exit_code=0,
+                stdout="",
+                stderr="",
+                duration_ms=5,
+            )
+        raise AssertionError(f"unexpected command: {command}")
+
+    async def fake_sync_effective_openclaw_config_to_remote(db, instance, config, **kwargs):
+        return "/opt/soulstore/instances/runtime/config/openclaw.json", None
+
+    monkeypatch.setattr(openclaw_files, "_resolve_base_dir", fake_resolve_base_dir)
+    monkeypatch.setattr(openclaw_files.ssh_service, "execute_command", fake_execute_command)
+    monkeypatch.setattr(
+        openclaw_files,
+        "sync_effective_openclaw_config_to_remote",
+        fake_sync_effective_openclaw_config_to_remote,
+    )
+    monkeypatch.setattr(openclaw_files.bridge_pool, "is_connected", lambda instance_id: False)
+
+    resp = await client_with_auth.patch(
+        f"/api/v1/openclaw/{instance_id}/runtime-skills/summarize",
+        json={"enabled": False},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["enabled"] is False
+    assert (
+        resp.json()["description"]
+        == "Summarize URLs or files with the summarize CLI (web, PDFs, images, audio, YouTube)."
+    )
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == instance_id))
+        ).scalar_one()
+        bundled_skills = (
+            ((reloaded.provision or {}).get("openclaw_settings") or {}).get("bundled_skills") or {}
+        )
+        assert bundled_skills["summarize"]["enabled"] is False

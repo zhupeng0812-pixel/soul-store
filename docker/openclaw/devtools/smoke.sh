@@ -8,4 +8,7 @@ rg --version >/dev/null
 python3 --version >/dev/null
 zip -v >/dev/null
 unzip -v >/dev/null
+test -d /app/skills/summarize
+test -f /app/skills/summarize/_meta.json
+grep -q 'steipete/tap/summarize' /app/skills/summarize/SKILL.md
 test "$(id -un)" = "node"
