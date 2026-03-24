@@ -56,7 +56,9 @@ const loadedKeys = ref(new Set<string>())
 const hiddenRootKey = ref<string | null>(null)
 const searchQuery = ref('')
 const showAllEntries = ref(false)
-const renamingKey = ref<string | null>(null)
+const renameVisible = ref(false)
+const renamePending = ref(false)
+const renameTargetNode = ref<FileTreeNode | null>(null)
 const renameValue = ref('')
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
@@ -88,6 +90,12 @@ const displayExpandedKeys = computed(() =>
 )
 const createEntryTitle = computed(() =>
   creatingEntryMode.value === 'directory' ? '新建目录' : '新建文件',
+)
+const renameDialogTitle = computed(() =>
+  renameTargetNode.value?.isDir ? '重命名目录' : '重命名文件',
+)
+const renamePlaceholder = computed(() =>
+  renameTargetNode.value?.isDir ? '输入目录名称' : '输入文件名称',
 )
 const createEntryActionLabel = computed(() =>
   creatingEntryMode.value === 'directory' ? '创建目录' : '创建文件',
@@ -283,7 +291,7 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
     treeData.value = []
     loadedKeys.value = new Set()
     hiddenRootKey.value = null
-    renamingKey.value = null
+    resetRenameDialogState()
     creatingEntryMode.value = null
     creatingEntryIn.value = null
     return
@@ -431,7 +439,7 @@ async function openNodeContextMenu(event: MouseEvent, node: FileTreeNode) {
 
 function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
   closeContextMenu()
-  renamingKey.value = null
+  resetRenameDialogState()
   creatingEntryMode.value = 'file'
   creatingEntryIn.value = resolveTargetDirectory(node)
   newEntryName.value = ''
@@ -439,7 +447,7 @@ function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
 
 function startCreateDir(node: FileTreeNode | null = getCurrentNode()) {
   closeContextMenu()
-  renamingKey.value = null
+  resetRenameDialogState()
   creatingEntryMode.value = 'directory'
   creatingEntryIn.value = resolveTargetDirectory(node)
   newEntryName.value = ''
@@ -451,39 +459,51 @@ function cancelCreateEntry() {
   newEntryName.value = ''
 }
 
-function startRename(node: FileTreeNode) {
+function openRenameModal(node: FileTreeNode) {
   closeContextMenu()
   creatingEntryMode.value = null
   creatingEntryIn.value = null
-  renamingKey.value = node.key
+  renameTargetNode.value = node
+  renameVisible.value = true
   renameValue.value = String(node.label || '')
 }
 
 function startRenameSelected() {
   const node = getCurrentNode()
   if (!node) return
-  startRename(node)
+  openRenameModal(node)
 }
 
-async function commitRename(node: FileTreeNode) {
+function resetRenameDialogState() {
+  renameVisible.value = false
+  renamePending.value = false
+  renameTargetNode.value = null
+  renameValue.value = ''
+}
+
+async function commitRename() {
+  const node = renameTargetNode.value
+  if (!node) return
   const nextName = renameValue.value.trim()
   if (!nextName || nextName === node.label) {
-    renamingKey.value = null
+    resetRenameDialogState()
     return
   }
   const parentPath = node.relativePath.includes('/')
     ? node.relativePath.slice(0, node.relativePath.lastIndexOf('/'))
     : ''
   const newPath = parentPath ? `${parentPath}/${nextName}` : nextName
+  renamePending.value = true
   try {
     await desktopApi.cloud.renameFile(props.instanceId, node.relativePath, newPath)
-    renamingKey.value = null
-    renameValue.value = ''
     await refreshDirectory(parentPath, newPath)
     emit('changed')
     message.success('远程文件已重命名')
+    resetRenameDialogState()
   } catch (error) {
     message.error(error instanceof Error ? error.message : '重命名失败')
+  } finally {
+    renamePending.value = false
   }
 }
 
@@ -614,7 +634,7 @@ async function handleContextMenuAction(action: string) {
       await refreshContextTarget()
       return
     case 'rename':
-      if (contextMenuNode.value) startRename(contextMenuNode.value)
+      if (contextMenuNode.value) openRenameModal(contextMenuNode.value)
       return
     case 'download':
       if (contextMenuNode.value && !contextMenuNode.value.isDir) {
@@ -653,55 +673,6 @@ function handleWindowResize() {
 
 function renderLabel({ option }: { option: TreeOption }) {
   const node = option as FileTreeNode
-  const isRenaming = renamingKey.value === node.key
-
-  if (isRenaming) {
-    return h('div', { class: 'flex items-center gap-1 w-full' }, [
-      h(NInput, {
-        value: renameValue.value,
-        size: 'tiny',
-        style: 'width: 140px',
-        autofocus: true,
-        onUpdateValue: (value: string) => {
-          renameValue.value = value
-        },
-        onKeydown: (event: KeyboardEvent) => {
-          if (event.key === 'Enter') {
-            event.stopPropagation()
-            commitRename(node)
-          }
-          if (event.key === 'Escape') {
-            event.stopPropagation()
-            renamingKey.value = null
-          }
-        },
-        onClick: (event: MouseEvent) => event.stopPropagation(),
-      }),
-      h(
-        NButton,
-        {
-          size: 'tiny',
-          type: 'primary',
-          onClick: (event: MouseEvent) => {
-            event.stopPropagation()
-            commitRename(node)
-          },
-        },
-        { default: () => '✓' },
-      ),
-      h(
-        NButton,
-        {
-          size: 'tiny',
-          onClick: (event: MouseEvent) => {
-            event.stopPropagation()
-            renamingKey.value = null
-          },
-        },
-        { default: () => '✕' },
-      ),
-    ])
-  }
 
   return h(
     'div',
@@ -717,7 +688,7 @@ function renderLabel({ option }: { option: TreeOption }) {
           onDblclick: (event: MouseEvent) => {
             event.preventDefault()
             event.stopPropagation()
-            startRename(node)
+            openRenameModal(node)
           },
         },
         String(node.label || ''),
@@ -737,7 +708,7 @@ watch(
     hiddenRootKey.value = null
     searchQuery.value = ''
     showAllEntries.value = false
-    renamingKey.value = null
+    resetRenameDialogState()
     creatingEntryMode.value = null
     creatingEntryIn.value = null
     closeContextMenu()
@@ -765,7 +736,7 @@ watch(
       treeData.value = []
       loadedKeys.value = new Set()
       hiddenRootKey.value = null
-      renamingKey.value = null
+      resetRenameDialogState()
       creatingEntryMode.value = null
       creatingEntryIn.value = null
       closeContextMenu()
@@ -959,6 +930,32 @@ defineExpose({
         </template>
       </div>
     </Teleport>
+
+    <NModal
+      v-model:show="renameVisible"
+      preset="card"
+      :title="renameDialogTitle"
+      class="max-w-md"
+      :mask-closable="false"
+      @update:show="(show) => { if (!show) resetRenameDialogState() }"
+    >
+      <NInput
+        v-model:value="renameValue"
+        size="large"
+        autofocus
+        :placeholder="renamePlaceholder"
+        @keydown.enter.prevent="commitRename"
+        @keydown.escape.prevent="resetRenameDialogState"
+      />
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="resetRenameDialogState">取消</NButton>
+          <NButton type="primary" strong :disabled="renamePending" @click="commitRename">
+            {{ renamePending ? '保存中' : '保存' }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
 
     <NModal
       :show="creatingEntryMode !== null"

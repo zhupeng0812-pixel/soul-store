@@ -447,6 +447,11 @@ function handleToolbarToggleSidebar() {
   props.onToggleSidebar?.()
 }
 
+function handleFileCascaderTriggerClick() {
+  if (props.bridgeConnected === false || !canShowFileCascader.value) return
+  void handleFileCascaderShowUpdate(!fileCascaderVisible.value)
+}
+
 async function loadFile() {
   const requestId = ++fileLoadRequestId
   const targetPath = String(props.entry?.relativePath || '')
@@ -672,31 +677,43 @@ defineExpose({
         >
           <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
         </button>
-        <NCascader
+        <div
           v-if="canShowFileCascader"
-          class="desktop-remote-preview-cascader shrink-0"
-          size="small"
-          placement="bottom-start"
-          remote
-          check-strategy="child"
-          :virtual-scroll="false"
-          placeholder=""
-          aria-label="快速切换文件"
-          title="快速切换文件"
-          :options="fileCascaderOptions"
-          :value="currentSelectedFilePath"
-          :disabled="bridgeConnected === false"
-          :show="fileCascaderVisible"
-          :menu-props="fileCascaderMenuProps"
-          :on-load="handleFileCascaderLoad"
-          :get-column-style="getFileCascaderColumnStyle"
-          @update:show="(value) => { void handleFileCascaderShowUpdate(value) }"
-          @update:value="(value, option) => { void handleFileCascaderUpdate(value, option) }"
+          class="desktop-remote-preview-cascader-trigger relative shrink-0"
         >
-          <template #arrow>
-            <DesktopIcon name="list-unordered" class="desktop-remote-preview-cascader__icon" :size="16" />
-          </template>
-        </NCascader>
+          <button
+            type="button"
+            class="desktop-remote-chat-toolbar-button desktop-remote-preview-cascader-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+            aria-label="快速切换文件"
+            title="快速切换文件"
+            :disabled="bridgeConnected === false"
+            @click="handleFileCascaderTriggerClick"
+          >
+            <DesktopIcon
+              name="menu"
+              class="desktop-remote-preview-cascader__icon"
+              :size="16"
+            />
+          </button>
+          <NCascader
+            class="desktop-remote-preview-cascader-anchor"
+            size="small"
+            placement="bottom-start"
+            remote
+            check-strategy="child"
+            :virtual-scroll="false"
+            placeholder=""
+            :options="fileCascaderOptions"
+            :value="currentSelectedFilePath"
+            :disabled="bridgeConnected === false"
+            :show="fileCascaderVisible"
+            :menu-props="fileCascaderMenuProps"
+            :on-load="handleFileCascaderLoad"
+            :get-column-style="getFileCascaderColumnStyle"
+            @update:show="(value) => { void handleFileCascaderShowUpdate(value) }"
+            @update:value="(value, option) => { void handleFileCascaderUpdate(value, option) }"
+          />
+        </div>
         <NInput
           v-if="renamingFileName && canRenameCurrentEntry"
           ref="renameInputRef"
@@ -1046,72 +1063,46 @@ defineExpose({
   color: var(--desktop-text);
 }
 
-:deep(.desktop-remote-preview-cascader) {
+:deep(.desktop-remote-preview-cascader-trigger) {
   width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
 }
 
-:deep(.desktop-remote-preview-cascader .n-base-selection) {
+:deep(.desktop-remote-preview-cascader-button) {
+  width: 32px;
+  height: 32px;
+  position: relative;
+  z-index: 1;
+}
+
+:deep(.desktop-remote-preview-cascader-anchor) {
+  position: absolute;
+  inset: 0;
+  width: 32px;
+  height: 32px;
+  z-index: 0;
+}
+
+:deep(.desktop-remote-preview-cascader-anchor .n-base-selection) {
   width: 32px;
   min-height: 32px;
-  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
-  transition: color 160ms ease;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
-:deep(.desktop-remote-preview-cascader .n-base-selection-label) {
-  min-height: 32px;
+:deep(.desktop-remote-preview-cascader__icon) {
   color: inherit;
 }
 
-:deep(.desktop-remote-preview-cascader .n-base-selection-input),
-:deep(.desktop-remote-preview-cascader .n-base-selection-overlay) {
-  opacity: 0;
-}
-
-:deep(.desktop-remote-preview-cascader .n-base-suffix) {
-  right: 50%;
-  transform: translate(50%, -50%);
-  color: inherit;
-  opacity: 1;
-}
-
-:deep(.desktop-remote-preview-cascader .n-base-suffix__arrow),
-:deep(.desktop-remote-preview-cascader .desktop-remote-preview-cascader__icon) {
-  font-size: 16px;
-  color: inherit;
-  opacity: 1;
-}
-
-:deep(.desktop-remote-preview-cascader .desktop-remote-preview-cascader__icon) {
-  color: color-mix(in srgb, var(--desktop-text) 94%, var(--desktop-soft) 6%);
-}
-
-:deep(.desktop-remote-preview-cascader .n-base-selection__border),
-:deep(.desktop-remote-preview-cascader .n-base-selection__state-border) {
-  border-radius: 10px;
-}
-
-:deep(.desktop-remote-preview-cascader .n-base-selection__border) {
-  border: 0;
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
-}
-
-:deep(.desktop-remote-preview-cascader:hover .n-base-selection__border),
-:deep(.desktop-remote-preview-cascader .n-base-selection--active .n-base-selection__border) {
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
-}
-
-:deep(.desktop-remote-preview-cascader:hover .n-base-selection),
-:deep(.desktop-remote-preview-cascader .n-base-selection--active) {
-  color: var(--desktop-text);
-}
-
-:deep(.desktop-remote-preview-cascader:hover .n-base-suffix__arrow),
-:deep(.desktop-remote-preview-cascader:hover .desktop-remote-preview-cascader__icon),
-:deep(.desktop-remote-preview-cascader .n-base-selection--active .n-base-suffix__arrow),
-:deep(.desktop-remote-preview-cascader .n-base-selection--active .desktop-remote-preview-cascader__icon) {
-  color: var(--desktop-text);
+:deep(.desktop-remote-preview-cascader-anchor .n-base-selection__border),
+:deep(.desktop-remote-preview-cascader-anchor .n-base-selection__state-border),
+:deep(.desktop-remote-preview-cascader-anchor .n-base-suffix),
+:deep(.desktop-remote-preview-cascader-anchor .n-base-selection-label),
+:deep(.desktop-remote-preview-cascader-anchor .n-base-selection-overlay),
+:deep(.desktop-remote-preview-cascader-anchor .n-base-selection-input) {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 :global(.desktop-remote-preview-cascader-menu) {
