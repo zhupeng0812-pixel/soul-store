@@ -2829,6 +2829,7 @@ export async function listRemoteChatSessions(instanceId) {
   return data.map((item) => ({
     sessionKey: item.session_key,
     title: item.title || null,
+    model: item.model || null,
     messageCount: item.message_count || 0,
     lastMessageAt: item.last_message_at || null,
     firstMessage: item.first_message || null,
@@ -2955,18 +2956,38 @@ export async function sendRemoteChatMessage(payload) {
   }
 }
 
-export async function renameRemoteChatSession(instanceId, sessionKey, title) {
+export async function updateRemoteChatSession(instanceId, sessionKey, patch = {}) {
   const normalizedInstanceId = requireInstanceId(instanceId)
-  await fetchJson(
+  const payload = {}
+  if (typeof patch?.title === 'string') {
+    payload.title = patch.title
+  } else if (patch?.title === null) {
+    payload.title = null
+  }
+  if (typeof patch?.model === 'string') {
+    payload.model = patch.model
+  } else if (patch?.model === null) {
+    payload.model = null
+  }
+  const data = await fetchJson(
     `/api/v1/chat/sessions/${encodeURIComponent(sessionKey)}?instance_id=${encodeURIComponent(normalizedInstanceId)}`,
     {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ title }),
+      body: JSON.stringify(payload),
     },
   )
+  return {
+    sessionKey: data?.session_key || sessionKey,
+    title: typeof data?.title === 'string' ? data.title : null,
+    model: typeof data?.model === 'string' ? data.model : null,
+  }
+}
+
+export async function renameRemoteChatSession(instanceId, sessionKey, title) {
+  await updateRemoteChatSession(instanceId, sessionKey, { title })
   return { ok: true }
 }
 

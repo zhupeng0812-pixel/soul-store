@@ -24,6 +24,7 @@ import {
   sendChatMessage,
   listChatMessages,
   listChatSessions,
+  updateChatSession,
   updateChatSessionTitle,
   createChatStream,
 } from '../api/chat';
@@ -33,9 +34,9 @@ import {
   getShellFile,
 } from '../api/files';
 
-import apiClient, { 
-  getAccessToken, 
-  setTokens, 
+import apiClient, {
+  getAccessToken,
+  setTokens,
   clearTokens,
   refreshAccessToken,
 } from '../api/client';
@@ -257,6 +258,7 @@ describe('Shells API', () => {
         displayName: 'Claude Sonnet 4',
         fullName: 'anthropic/claude-sonnet-4',
         inputModalities: ['text', 'image'],
+        config: {},
         isDefault: true,
         sortOrder: 1,
       },
@@ -593,6 +595,11 @@ describe('Chat API', () => {
   test('updateChatSessionTitle should send patch request', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
+      json: jest.fn().mockResolvedValue({
+        session_key: 'session-1',
+        title: '新的标题',
+        model: null,
+      }),
     });
 
     await updateChatSessionTitle('shell-1', 'session-1', '新的标题');
@@ -604,6 +611,34 @@ describe('Chat API', () => {
         body: JSON.stringify({ title: '新的标题' }),
       })
     );
+  });
+
+  test('updateChatSession should send generic patch payload and return response', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({
+        session_key: 'session-1',
+        title: null,
+        model: 'platform/zai/glm-5-turbo',
+      }),
+    });
+
+    const result = await updateChatSession('shell-1', 'session-1', {
+      model: 'platform/zai/glm-5-turbo',
+    });
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/chat/sessions/session-1?instance_id=shell-1'),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ model: 'platform/zai/glm-5-turbo' }),
+      })
+    );
+    expect(result).toEqual({
+      session_key: 'session-1',
+      title: null,
+      model: 'platform/zai/glm-5-turbo',
+    });
   });
 });
 

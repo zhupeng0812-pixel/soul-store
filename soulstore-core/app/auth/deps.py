@@ -7,17 +7,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import collect_user_permissions, is_admin
 from app.auth.jwt import decode_token
-from app.db.database import get_db
+from app.db.database import async_session, get_db
 from app.models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-async def get_current_user(
-    db: AsyncSession = Depends(get_db),
-    token: str | None = Depends(oauth2_scheme),
-    api_key: str | None = Depends(api_key_header),
+async def _resolve_current_user(
+    db: AsyncSession,
+    *,
+    token: str | None,
+    api_key: str | None,
 ) -> User:
     if api_key:
         from app.services.apikey_service import verify_apikey
@@ -83,6 +84,22 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+async def get_current_user(
+    db: AsyncSession = Depends(get_db),
+    token: str | None = Depends(oauth2_scheme),
+    api_key: str | None = Depends(api_key_header),
+) -> User:
+    return await _resolve_current_user(db, token=token, api_key=api_key)
+
+
+async def get_current_user_stream(
+    token: str | None = Depends(oauth2_scheme),
+    api_key: str | None = Depends(api_key_header),
+) -> User:
+    async with async_session() as db:
+        return await _resolve_current_user(db, token=token, api_key=api_key)
 
 
 def require_admin_user(*permissions: str):

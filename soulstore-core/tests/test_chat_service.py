@@ -34,11 +34,13 @@ async def test_list_sessions_paginates_by_last_message_at():
                 instance_id=shell.id,
                 owner_id=admin.id,
                 session_key="session-hot-assistant",
+                model="openai/gpt-4.1",
             ),
             ChatSession(
                 instance_id=shell.id,
                 owner_id=admin.id,
                 session_key="session-mid-user",
+                model="anthropic/claude-sonnet-4",
             ),
             ChatSession(
                 instance_id=shell.id,
@@ -113,3 +115,5 @@ async def test_list_sessions_paginates_by_last_message_at():
 
     assert [session["session_key"] for session in first_page] == ["session-hot-assistant"]
     assert [session["session_key"] for session in second_page] == ["session-mid-user"]
+    assert first_page[0]["model"] == "openai/gpt-4.1"
+    assert second_page[0]["model"] == "anthropic/claude-sonnet-4"

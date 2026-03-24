@@ -156,7 +156,32 @@ set -e
 export DEBIAN_FRONTEND=noninteractive
 {APT_PREPARE_CMD}
 {APT_GET_CMD} update
-{APT_GET_CMD} install -y --no-install-recommends golang-go
+if ! {APT_GET_CMD} install -y --no-install-recommends golang-go; then
+  {APT_GET_CMD} install -y --no-install-recommends ca-certificates curl tar
+  arch="$(dpkg --print-architecture)"
+  case "$arch" in
+    amd64) go_arch="amd64" ;;
+    arm64) go_arch="arm64" ;;
+    *)
+      echo "unsupported go architecture: $arch" >&2
+      exit 1
+      ;;
+  esac
+  go_version="${{SOULSTORE_GO_VERSION:-}}"
+  if [ -z "$go_version" ]; then
+    go_version="$(curl -fsSL https://go.dev/VERSION?m=text | head -n 1 | sed 's/^go//')"
+  fi
+  if [ -z "$go_version" ]; then
+    echo "failed to resolve Go version" >&2
+    exit 1
+  fi
+  curl -fsSL "https://go.dev/dl/go${{go_version}}.linux-${{go_arch}}.tar.gz" -o /tmp/soulstore-go.tgz
+  rm -rf /usr/local/go
+  tar -C /usr/local -xzf /tmp/soulstore-go.tgz
+  rm -f /tmp/soulstore-go.tgz
+  ln -sf /usr/local/go/bin/go /usr/local/bin/go
+  ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+fi
 go version
 """.strip(),
     },

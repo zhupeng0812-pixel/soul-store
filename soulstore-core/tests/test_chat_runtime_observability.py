@@ -54,6 +54,11 @@ async def test_send_message_passes_runtime_observability_controls(monkeypatch):
         "ensure_session",
         AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())),
     )
+    monkeypatch.setattr(
+        chat_api.chat_service,
+        "get_session",
+        AsyncMock(return_value=None),
+    )
     monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         chat_api.chat_service,
@@ -124,6 +129,11 @@ async def test_send_message_releases_reservation_when_runtime_patch_fails(monkey
         chat_api.chat_service,
         "ensure_session",
         AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())),
+    )
+    monkeypatch.setattr(
+        chat_api.chat_service,
+        "get_session",
+        AsyncMock(return_value=None),
     )
     monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
     monkeypatch.setattr(

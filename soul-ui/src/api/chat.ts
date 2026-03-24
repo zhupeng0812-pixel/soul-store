@@ -55,16 +55,29 @@ export async function deleteChatSession(params: {
   )
 }
 
+export async function updateChatSession(params: {
+  instance_id: string
+  session_key: string
+  title?: string | null
+  model?: string | null
+}): Promise<{ session_key: string; title: string | null; model: string | null }> {
+  const { data } = await apiClient.patch<{ session_key: string; title: string | null; model: string | null }>(
+    `/api/v1/chat/sessions/${encodeURIComponent(params.session_key)}`,
+    {
+      title: params.title,
+      model: params.model,
+    },
+    { params: { instance_id: params.instance_id } },
+  )
+  return data
+}
+
 export async function updateChatSessionTitle(params: {
   instance_id: string
   session_key: string
   title: string
 }): Promise<void> {
-  await apiClient.patch(
-    `/api/v1/chat/sessions/${encodeURIComponent(params.session_key)}`,
-    { title: params.title },
-    { params: { instance_id: params.instance_id } },
-  )
+  await updateChatSession(params)
 }
 
 export interface ChatStreamHandlers {

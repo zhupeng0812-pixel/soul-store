@@ -178,8 +178,8 @@ const settingsSections = computed<SettingsSectionItem[]>(() => [
   },
   {
     id: 'runtime',
-    label: 'Runtime / 模型',
-    eyebrow: 'Runtime',
+    label: '模型',
+    eyebrow: 'Model',
     description: 'Provider、模型目录与本地 API Key。',
     summary: providers.value.length ? `${providers.value.length} 个 Provider` : '未配置',
   },

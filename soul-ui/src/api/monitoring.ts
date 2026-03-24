@@ -85,6 +85,29 @@ export interface ReconciliationResult {
   observed_at: string
 }
 
+export interface DatabasePoolSnapshot {
+  implementation: string
+  size: number
+  checked_in: number
+  checked_out: number
+  overflow: number
+  raw_status: string
+}
+
+export interface DatabaseTransactionSnapshot {
+  idle_in_transaction: number
+  oldest_idle_in_transaction_seconds?: number | null
+  idle_in_transaction_session_timeout: string
+}
+
+export interface DatabaseRuntimeHealth {
+  status: string
+  checked_at: string
+  issues: string[]
+  pool: DatabasePoolSnapshot
+  transactions: DatabaseTransactionSnapshot
+}
+
 export interface UserQuotaSummary {
   user_id: string
   org_id: string | null
@@ -170,6 +193,10 @@ export const deleteUserQuota = (userId: string) =>
 
 export const reconcileTokenUsage = (params: ReconcileTokenUsageParams = {}) =>
   apiClient.post<ReconciliationResult[]>('/api/v1/token-usage/reconcile', null, { params })
+    .then(r => r.data)
+
+export const getDatabaseRuntimeHealth = () =>
+  apiClient.get<DatabaseRuntimeHealth>('/api/v1/runtime-health/database')
     .then(r => r.data)
 
 // ─── ECS 监控 ──────────────────────────────────────────────────────────────────

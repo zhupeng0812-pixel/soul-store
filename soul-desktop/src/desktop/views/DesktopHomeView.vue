@@ -6,6 +6,7 @@ import { desktopApi } from '../api/desktop'
 import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import { filterRemoteWorkspacesForSession, normalizeRemoteInstanceId } from '../utils/remote-workspace.mjs'
+import { buildWorkspaceDefaultRouteTarget } from '../workspace/use-workspace-switcher'
 import type { DesktopCloudSession, DesktopLaunchState, DesktopRemoteWorkspaceSummary, DesktopWorkspace } from '../types'
 
 interface DesktopHomeSnapshot {
@@ -206,7 +207,7 @@ function maybeRedirectToPrimaryWorkspace(items: DesktopWorkspace[], nextLaunchSt
     router.currentRoute.value.name === 'DesktopHome' &&
     (nextLaunchState?.previousExitWasClean || !canResume)
   ) {
-    router.replace(`/desktop/workspaces/${nextPrimaryWorkspace.workspaceId}`)
+    router.replace(buildWorkspaceDefaultRouteTarget(nextPrimaryWorkspace))
   }
 }
 
@@ -258,11 +259,11 @@ async function completeOnboarding() {
 
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   if (!summary.workspace.remoteInstanceId) {
-    router.push(`/desktop/workspaces/${summary.workspace.workspaceId}`)
+    router.push(buildWorkspaceDefaultRouteTarget(summary.workspace))
     return
   }
   const workspace = await desktopApi.cloud.openRemoteWorkspace(summary.workspace.remoteInstanceId)
-  router.push(`/desktop/workspaces/${workspace.workspaceId}`)
+  router.push(buildWorkspaceDefaultRouteTarget(workspace))
 }
 
 async function restartRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
@@ -290,12 +291,12 @@ function resumeLastWorkspace() {
   if (resumeRecoveryKey.value) {
     writeDismissedRecoveryKey(resumeRecoveryKey.value)
   }
-  router.push(`/desktop/workspaces/${launchState.value.lastOpenedWorkspaceId}`)
+  router.push(buildWorkspaceDefaultRouteTarget(launchState.value.lastOpenedWorkspaceId))
 }
 
 function openPrimaryWorkspace() {
   if (!primaryWorkspace.value) return
-  router.push(`/desktop/workspaces/${primaryWorkspace.value.workspaceId}`)
+  router.push(buildWorkspaceDefaultRouteTarget(primaryWorkspace.value))
 }
 
 function formatSummaryUpdatedAt(summary: DesktopRemoteWorkspaceSummary) {

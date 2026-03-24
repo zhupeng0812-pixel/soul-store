@@ -56,6 +56,7 @@ import {
   exportRemoteChatAsMarkdown,
 } from '../utils/remote-chat-export.mjs'
 import {
+  findRemoteModelBindingByTarget,
   formatRemoteModelLabel,
   resolveRemoteModelBadge,
   resolveRemoteModelBadgeRank,
@@ -189,6 +190,7 @@ type RemoteCloudEvent = Parameters<Parameters<typeof desktopApi.cloud.onEvent>[0
 type RemoteSessionSummary = {
   sessionKey: string
   title: string | null
+  model: string | null
   messageCount: number
   lastMessageAt: string | null
   firstMessage: string | null
@@ -216,6 +218,12 @@ function normalizeRemoteModelFullName(value: string | null | undefined) {
   return normalized || null
 }
 
+function resolveStoredRemoteModelFullName(value: string | null | undefined) {
+  const normalized = normalizeRemoteModelFullName(value)
+  if (!normalized) return null
+  return findRemoteModelBindingByTarget(remoteInstanceModels.value, normalized)?.fullName || normalized
+}
+
 const layoutChrome = inject<DesktopLayoutChromeContextValue | null>(DesktopLayoutChromeContextKey, null)
 const emit = defineEmits<{
   (e: 'session-changed', sessionId: string | null): void
@@ -235,6 +243,7 @@ const remoteSessions = ref<RemoteSessionSummary[]>([])
 const remoteInstanceModels = ref<DesktopRemoteRuntimeModel[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const sessionModelFullNames = ref<Record<string, string>>({})
+const pendingSessionModelOverrides = ref<Record<string, string>>({})
 const currentSessionKey = ref('')
 const draftingNewSession = ref(false)
 const loadedMessageSessionKey = ref('')
@@ -447,12 +456,17 @@ const settledRemoteTraceIds = computed(() => {
 const currentModelBinding = computed(() => {
   if (!remoteInstanceModels.value.length) return null
   return (
-    remoteInstanceModels.value.find((item) => item.fullName === currentModelFullName.value) ||
+    findRemoteModelBindingByTarget(remoteInstanceModels.value, currentModelFullName.value) ||
     remoteInstanceModels.value.find((item) => item.isDefault) ||
     remoteInstanceModels.value[0] ||
     null
   )
 })
+
+function isCurrentRemoteModel(model: DesktopRemoteRuntimeModel | null | undefined) {
+  if (!model || !currentModelBinding.value) return false
+  return String(model.fullName || '').trim() === String(currentModelBinding.value.fullName || '').trim()
+}
 
 function modelSupportsImageInput(model: DesktopRemoteRuntimeModel | null | undefined) {
   const inputModalities = model?.inputModalities
@@ -478,8 +492,8 @@ const currentModelIndicator = computed(() => {
 
 const sortedRemoteInstanceModels = computed(() =>
   [...remoteInstanceModels.value].sort((left, right) => {
-    const leftBadge = resolveRemoteModelBadge(left, currentModelFullName.value)
-    const rightBadge = resolveRemoteModelBadge(right, currentModelFullName.value)
+    const leftBadge = getRemoteModelBadgeLabel(left)
+    const rightBadge = getRemoteModelBadgeLabel(right)
     const badgeRankDiff =
       resolveRemoteModelBadgeRank(leftBadge) - resolveRemoteModelBadgeRank(rightBadge)
     if (badgeRankDiff !== 0) return badgeRankDiff
@@ -490,7 +504,14 @@ const sortedRemoteInstanceModels = computed(() =>
 )
 
 function getRemoteModelBadgeLabel(model: DesktopRemoteRuntimeModel) {
-  return resolveRemoteModelBadge(model, currentModelFullName.value)
+  const baseBadge = resolveRemoteModelBadge(model, currentModelFullName.value)
+  if (!isCurrentRemoteModel(model)) {
+    return baseBadge
+  }
+  if (!baseBadge) {
+    return '当前'
+  }
+  return baseBadge.includes('当前') ? baseBadge : `当前 / ${baseBadge}`
 }
 
 function getRemoteModelDisplayName(model: DesktopRemoteRuntimeModel | null | undefined) {
@@ -522,6 +543,7 @@ const shouldRefreshRemoteConnectionState = computed(() => {
 })
 
 async function selectRemoteModel(modelFullName: string) {
+  if (!props.workspace.remoteInstanceId) return
   const normalizedModelFullName = String(modelFullName || '').trim()
   if (!normalizedModelFullName) return
   if (pendingWorkspaceQuotes.value.length) {
@@ -534,20 +556,34 @@ async function selectRemoteModel(modelFullName: string) {
   }
   const selectedModel =
     remoteInstanceModels.value.find((item) => item.fullName === normalizedModelFullName) || null
-  const switchTarget = resolveRemoteModelSwitchTarget(selectedModel) || normalizedModelFullName
-  const changed = currentModelFullName.value !== normalizedModelFullName
+  const resolvedModelFullName =
+    resolveStoredRemoteModelFullName(normalizedModelFullName) || normalizedModelFullName
+  const changed =
+    resolveStoredRemoteModelFullName(currentModelFullName.value) !== resolvedModelFullName
   modelPickerVisible.value = false
   if (!changed) {
     nextTick(() => focusComposer())
     return
   }
-  const switched = await sendMessage({
-    retryContent: `/model ${switchTarget}`,
-    retryAttachments: [],
-    preserveComposerState: true,
-  })
-  if (switched) {
+  const targetSessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
+  try {
+    const result = await desktopApi.cloud.updateChatSession(
+      props.workspace.remoteInstanceId,
+      targetSessionKey,
+      { model: resolvedModelFullName },
+    )
+    draftingNewSession.value = false
+    setCurrentSessionKeySilently(result.sessionKey || targetSessionKey)
+    currentModelFullName.value = resolveStoredRemoteModelFullName(
+      result.model || resolvedModelFullName,
+    )
+    rememberSessionModel(result.sessionKey || targetSessionKey, currentModelFullName.value, {
+      preserveUntilRemoteSync: true,
+    })
+    void loadRemoteSessions().catch(() => {})
     message.success(`已切换到 ${getRemoteModelDisplayName(selectedModel) || normalizedModelFullName}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '切换远程模型失败')
   }
   nextTick(() => focusComposer())
 }
@@ -563,9 +599,6 @@ const composerStatusText = computed(() => {
   const mentionedPaths = extractMentionedRemotePaths(composer.value)
   if (mentionedPaths.length) {
     parts.push(`@文件 ${mentionedPaths.length} 项`)
-  }
-  if (props.currentEntry && !props.currentEntry.isDir) {
-    parts.push(`当前文件：${props.currentEntry.name}`)
   }
   return parts.join(' · ')
 })
@@ -650,20 +683,11 @@ const highlightedSlash = computed(
   () => slashSuggestions.value[slashHighlightedIndex.value] || null,
 )
 
-const isSlashCommandMode = computed(() => composer.value.trimStart().startsWith('/'))
-
-const slashCommandNotice = computed(() => {
-  if (!isSlashCommandMode.value) return ''
-  if (pendingAttachments.value.length) {
-    return 'Slash 命令会直接发送到当前远程实例，请先移除附件后再发送。'
-  }
-  return 'Slash 命令会原样发送到当前远程实例，由 OpenClaw 在实例侧执行。'
-})
-
 function toCachedRemoteSession(session: DesktopSession) {
   return {
     sessionKey: session.backendSessionKey || session.sessionId,
     title: session.title || null,
+    model: null,
     messageCount: 0,
     lastMessageAt: session.updatedAt || session.createdAt || null,
     firstMessage: null,
@@ -739,22 +763,45 @@ function getRememberedSessionModel(sessionKey: string | null | undefined) {
   return normalizeRemoteModelFullName(sessionModelFullNames.value[normalizedSessionKey])
 }
 
-function rememberSessionModel(sessionKey: string | null | undefined, modelFullName: string | null | undefined) {
+function buildSessionModelMap(sessions: RemoteSessionSummary[]) {
+  const next: Record<string, string> = {}
+  for (const session of sessions) {
+    const normalizedSessionKey = String(session.sessionKey || '').trim()
+    const normalizedModel = resolveStoredRemoteModelFullName(session.model)
+    if (!normalizedSessionKey || !normalizedModel) continue
+    next[normalizedSessionKey] = normalizedModel
+  }
+  return next
+}
+
+function rememberSessionModel(
+  sessionKey: string | null | undefined,
+  modelFullName: string | null | undefined,
+  options?: { preserveUntilRemoteSync?: boolean },
+) {
   const normalizedSessionKey = String(sessionKey || '').trim()
   if (!normalizedSessionKey) return
-  const normalizedModelFullName = normalizeRemoteModelFullName(modelFullName)
+  const normalizedModelFullName = resolveStoredRemoteModelFullName(modelFullName)
   const next = { ...sessionModelFullNames.value }
+  const nextOverrides = { ...pendingSessionModelOverrides.value }
   if (normalizedModelFullName) {
     next[normalizedSessionKey] = normalizedModelFullName
+    if (options?.preserveUntilRemoteSync) {
+      nextOverrides[normalizedSessionKey] = normalizedModelFullName
+    } else if (nextOverrides[normalizedSessionKey] === normalizedModelFullName) {
+      delete nextOverrides[normalizedSessionKey]
+    }
   } else {
     delete next[normalizedSessionKey]
+    delete nextOverrides[normalizedSessionKey]
   }
   sessionModelFullNames.value = next
+  pendingSessionModelOverrides.value = nextOverrides
   writeWorkspaceCacheSnapshot()
 }
 
 function syncCurrentModelForSession(sessionKey: string | null | undefined) {
-  currentModelFullName.value = getRememberedSessionModel(sessionKey)
+  currentModelFullName.value = resolveStoredRemoteModelFullName(getRememberedSessionModel(sessionKey))
 }
 
 async function hydrateMessagesFromLocalSession(sessionKey: string) {
@@ -1839,6 +1886,18 @@ function inferAttachmentMimeTypeFromPath(targetPath: string) {
   return IMAGE_ATTACHMENT_MIME_TYPES[getPathExtension(targetPath)] || null
 }
 
+function buildRemoteEntryAttachment(entry: DesktopFileEntry | null | undefined) {
+  if (!entry || entry.isDir || !entry.relativePath) return null
+  const type = entry.previewKind === 'image' ? 'image' : inferAttachmentTypeFromPath(entry.name)
+  return {
+    type,
+    name: entry.name,
+    path: entry.relativePath,
+    size: Number.isFinite(entry.size) ? entry.size : 0,
+    mimeType: type === 'image' ? inferAttachmentMimeTypeFromPath(entry.name) : null,
+  } satisfies ComposerAttachment
+}
+
 function inferAttachmentPreviewKind(attachment: Pick<ComposerAttachment, 'type' | 'path' | 'mimeType'>) {
   const extension = getPathExtension(attachment.path)
   const mimeType = String(attachment.mimeType || '').toLowerCase()
@@ -2065,14 +2124,9 @@ async function resolveMentionAttachments(text: string) {
     try {
       const entries = await ensureMentionDirectoryEntriesRaw(directory)
       const entry = entries.find((item) => item.relativePath === actualPath || item.name === targetName)
-      if (!entry || entry.isDir) continue
-      attachments.push({
-        type: entry.previewKind === 'image' ? 'image' : 'file',
-        name: entry.name,
-        path: entry.relativePath,
-        size: entry.size,
-        mimeType: entry.previewKind === 'image' ? inferAttachmentMimeTypeFromPath(entry.name) : null,
-      })
+      const attachment = buildRemoteEntryAttachment(entry)
+      if (!attachment) continue
+      attachments.push(attachment)
     } catch {
       // Ignore unresolved mention paths so free text remains usable.
     }
@@ -2097,6 +2151,19 @@ async function loadRemoteSessions() {
   remoteSessions.value = await desktopApi.cloud.listChatSessions(
     props.workspace.remoteInstanceId || '',
   )
+  const nextSessionModelFullNames = buildSessionModelMap(remoteSessions.value)
+  const nextPendingOverrides = { ...pendingSessionModelOverrides.value }
+  for (const [sessionKey, overrideModel] of Object.entries(nextPendingOverrides)) {
+    const remoteModel = resolveStoredRemoteModelFullName(nextSessionModelFullNames[sessionKey])
+    if (remoteModel === overrideModel) {
+      delete nextPendingOverrides[sessionKey]
+      continue
+    }
+    nextSessionModelFullNames[sessionKey] = overrideModel
+  }
+  sessionModelFullNames.value = nextSessionModelFullNames
+  pendingSessionModelOverrides.value = nextPendingOverrides
+  syncCurrentModelForSession(currentSessionKey.value)
   localSessions.value = (await desktopApi.sessions.list(props.workspace.workspaceId)).filter(
     (item) => item.backendSessionKey,
   )
@@ -2134,11 +2201,7 @@ async function loadRemoteInstanceModels() {
     )
     remoteInstanceModels.value = runtimeCatalog.models.filter((item) => item.fullName)
     const rememberedModel = getRememberedSessionModel(currentSessionKey.value)
-    currentModelFullName.value =
-      rememberedModel &&
-      remoteInstanceModels.value.some((item) => item.fullName === rememberedModel)
-        ? rememberedModel
-        : null
+    currentModelFullName.value = resolveStoredRemoteModelFullName(rememberedModel)
     writeWorkspaceCacheSnapshot()
   } catch (error) {
     modelPickerVisible.value = false
@@ -2736,6 +2799,7 @@ async function sendMessage(options?: {
   const outboundContent = slashSelectedModel
     ? rewriteRemoteModelSlashCommand(content, slashSelectedModelBinding)
     : content
+  const requestedSessionModel = normalizeRemoteModelFullName(slashSelectedModel)
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
   if (slashMode && hasPendingQuotes) {
     message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
@@ -2747,7 +2811,13 @@ async function sendMessage(options?: {
   }
   const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
   const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
-  const attachments = [...pendingRetryAttachments, ...autoMentionAttachments].filter(
+  const currentEntryAttachment =
+    slashMode || options?.retryMessageId ? null : buildRemoteEntryAttachment(props.currentEntry || null)
+  const attachments = [
+    ...pendingRetryAttachments,
+    ...autoMentionAttachments,
+    ...(currentEntryAttachment ? [currentEntryAttachment] : []),
+  ].filter(
     (attachment, index, list) => list.findIndex((item) => item.path === attachment.path) === index,
   )
   const unsupportedAttachments = findUnsupportedAttachments(attachments)
@@ -2782,7 +2852,7 @@ async function sendMessage(options?: {
       instanceId: props.workspace.remoteInstanceId,
       sessionKey,
       message: outboundContent || '（发送了附件）',
-      model: slashMode ? null : currentModelFullName.value,
+      model: requestedSessionModel,
       reasoningLevel: DEFAULT_REMOTE_REASONING_LEVEL,
       verboseLevel: DEFAULT_REMOTE_VERBOSE_LEVEL,
       attachments,
@@ -2796,12 +2866,14 @@ async function sendMessage(options?: {
       pendingWorkspaceQuotes.value = []
     }
     if (slashSelectedModel) {
-      currentModelFullName.value = slashSelectedModel
+      currentModelFullName.value = resolveStoredRemoteModelFullName(slashSelectedModel)
     }
     draftingNewSession.value = false
     setCurrentSessionKeySilently(result.sessionKey)
-    if (slashSelectedModel) {
-      rememberSessionModel(result.sessionKey, slashSelectedModel)
+    if (requestedSessionModel) {
+      rememberSessionModel(result.sessionKey, requestedSessionModel, {
+        preserveUntilRemoteSync: true,
+      })
     } else {
       writeWorkspaceCacheSnapshot({ currentSessionKey: result.sessionKey })
     }
@@ -3464,6 +3536,7 @@ watch(
     remoteSessions.value = []
     localSessions.value = []
     sessionModelFullNames.value = {}
+    pendingSessionModelOverrides.value = {}
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
     currentModelFullName.value = null
@@ -3547,7 +3620,12 @@ defineExpose({
           >
             <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
           </button>
-          <span class="truncate text-[12px] font-semibold text-[var(--desktop-text)]">{{ workspace.shellName || workspace.name }}</span>
+          <DesktopOverflowTooltip
+            class="truncate text-[12px] font-semibold text-[var(--desktop-text)]"
+            :content="workspace.shellName || workspace.name"
+          >
+            {{ workspace.shellName || workspace.name }}
+          </DesktopOverflowTooltip>
           <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
             {{ streamStatus }}
           </NTag>
@@ -3671,24 +3749,41 @@ defineExpose({
           </template>
           {{ shareMode ? '退出分享' : '分享' }}
         </NTooltip>
-       
-            <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
-              <NButton
-                size="small"
-                quaternary
-                circle
-                :disabled="chatMessages.length === 0"
-                aria-label="导出任务记录"
-              >
-                <template #icon> <NTooltip trigger="hover">
-                  <template #trigger>
-                  <DesktopIcon name="download" :size="14" />
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
+              :disabled="!cloudSession?.loggedIn"
+              aria-label="新建会话"
+              @click="startNewSession"
+            >
+              <template #icon>
+                <DesktopIcon name="plus" :size="14" />
+              </template>
+            </NButton>
           </template>
-          导出任务记录
+          新建会话
         </NTooltip>
-                </template>
-              </NButton>
-            </NDropdown>
+
+        <NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">
+          <NButton
+            size="small"
+            quaternary
+            circle
+            :disabled="chatMessages.length === 0"
+            aria-label="导出任务记录"
+          >
+            <template #icon> <NTooltip trigger="hover">
+              <template #trigger>
+                <DesktopIcon name="download" :size="14" />
+              </template>
+              导出任务记录
+            </NTooltip>
+            </template>
+          </NButton>
+        </NDropdown>
         <NTooltip trigger="hover">
           <template #trigger>
             <NButton
@@ -3842,7 +3937,7 @@ defineExpose({
                   </div>
                   <div
                     class="prose prose-sm max-w-none"
-                    :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert' : ''"
+                    :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert prose-user' : ''"
                     v-html="renderMarkdown(item.content)"
                   />
                 </template>
@@ -4202,7 +4297,7 @@ defineExpose({
               class="desktop-remote-chat-composer-input"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 6 }"
-              placeholder="输入消息。支持 / OpenClaw 命令、# 打开工作区文件、@ 工作区文件、上传本地文件、直接粘贴图片，或拖入文件。"
+              placeholder="输入消息..."
               @keydown="handleComposerKeydown"
               @keyup="handleComposerCursorChange"
               @click="handleComposerCursorChange"
@@ -4239,14 +4334,14 @@ defineExpose({
               <template #trigger>
                 <button
                   type="button"
-                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex min-w-0 max-w-[152px] items-center px-2.5 py-1 text-[12px] font-medium transition"
+                  class="desktop-chip desktop-remote-chat-model-trigger inline-flex w-[270px] max-w-[270px] shrink-0 items-center px-2.5 py-1 text-[12px] font-medium transition"
                   :disabled="!cloudSession?.loggedIn"
                   :aria-expanded="modelPickerVisible"
                   aria-haspopup="dialog"
                 >
-                  <span class="truncate">
+                  <DesktopOverflowTooltip class="truncate" :content="currentModelTriggerLabel">
                     {{ currentModelTriggerLabel }}
-                  </span>
+                  </DesktopOverflowTooltip>
                 </button>
               </template>
 
@@ -4277,7 +4372,7 @@ defineExpose({
                     type="button"
                     class="desktop-remote-chat-model-option flex w-full items-center justify-between gap-2 rounded-[10px] border px-2.5 py-1.5 text-left transition"
                     :class="
-                      getRemoteModelBadgeLabel(model)?.includes('当前')
+                      isCurrentRemoteModel(model)
                         ? 'desktop-remote-chat-model-option-active'
                         : 'desktop-remote-chat-model-option-idle'
                     "
@@ -4287,10 +4382,10 @@ defineExpose({
                       {{ getRemoteModelDisplayName(model) }}
                     </span>
                     <span
-                      v-if="getRemoteModelBadgeLabel(model)?.includes('当前')"
+                      v-if="isCurrentRemoteModel(model)"
                       class="desktop-remote-chat-model-current"
                     >
-                      当前
+                      {{ getRemoteModelBadgeLabel(model) || '当前' }}
                     </span>
                   </button>
                 </div>
@@ -4300,10 +4395,7 @@ defineExpose({
               {{ composerStatusText }}
             </div>
             <div v-else class="flex-1" />
-            <NTag v-if="slashCommandNotice" size="small" :bordered="false" type="info">
-              {{ slashCommandNotice }}
-            </NTag>
-    
+
             <NButton
               type="primary"
               strong
@@ -4367,9 +4459,12 @@ defineExpose({
     >
       <template #header>
         <div class="flex min-w-0 items-center gap-2">
-          <span class="truncate text-sm font-semibold text-[var(--desktop-text)]">
+          <DesktopOverflowTooltip
+            class="truncate text-sm font-semibold text-[var(--desktop-text)]"
+            :content="attachmentPreview.attachment?.name || '附件预览'"
+          >
             {{ attachmentPreview.attachment?.name || '附件预览' }}
-          </span>
+          </DesktopOverflowTooltip>
           <NTag v-if="attachmentPreview.kind" size="small" :bordered="false" type="info">
             {{ attachmentPreview.kind === 'pdf' ? 'PDF 阅读器' : '图片预览' }}
           </NTag>
@@ -4378,7 +4473,9 @@ defineExpose({
 
       <div class="desktop-collab-preview-shell">
         <div class="mb-3 flex items-center justify-between gap-3 text-xs text-[var(--desktop-soft)]">
-          <span class="truncate">{{ attachmentPreview.attachment?.path || '' }}</span>
+          <DesktopOverflowTooltip class="truncate" :content="attachmentPreview.attachment?.path || ''">
+            {{ attachmentPreview.attachment?.path || '' }}
+          </DesktopOverflowTooltip>
           <NButton
             v-if="attachmentPreview.attachment"
             size="small"
@@ -4435,13 +4532,15 @@ defineExpose({
 
 .desktop-remote-chat-toolbar-button {
   border: 0;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
-  color: var(--desktop-soft);
-  transition: background-color 160ms ease, color 160ms ease;
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
+  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .desktop-remote-chat-toolbar-button:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
   color: var(--desktop-text);
 }
 
@@ -4673,8 +4772,9 @@ defineExpose({
 }
 
 .desktop-remote-chat-model-option-active {
-  border-color: var(--desktop-chip-hover-border);
-  background: color-mix(in srgb, var(--desktop-brand-soft) 78%, var(--desktop-panel-strong));
+  border-color: color-mix(in srgb, var(--desktop-brand) 34%, var(--desktop-chip-hover-border));
+  background: color-mix(in srgb, var(--desktop-brand-soft) 88%, white 12%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 14%, transparent);
 }
 
 .desktop-remote-chat-model-current {
@@ -4776,6 +4876,61 @@ defineExpose({
   word-break: break-word;
 }
 
+.prose :deep(table) {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--desktop-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-panel-strong) 96%, white 4%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 10px 24px rgba(15, 23, 42, 0.06);
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+.prose :deep(thead) {
+  background: color-mix(in srgb, var(--desktop-border) 38%, white 62%);
+}
+
+.prose :deep(th),
+.prose :deep(td) {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--desktop-border);
+}
+
+.prose :deep(th) {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--desktop-text);
+}
+
+.prose :deep(th + th),
+.prose :deep(td + td) {
+  border-left: 1px solid var(--desktop-border);
+}
+
+.prose :deep(tbody tr:nth-child(2n) td) {
+  background: color-mix(in srgb, var(--desktop-highlight) 72%, white 28%);
+}
+
+.prose :deep(tbody tr:hover td) {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 30%, white 70%);
+}
+
+.prose :deep(tbody tr:last-child td) {
+  border-bottom: 0;
+}
+
 .prose-user :deep(pre) {
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
@@ -4784,6 +4939,37 @@ defineExpose({
 .prose-user :deep(code) {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
+}
+
+.prose-user :deep(table) {
+  border-color: rgba(191, 219, 254, 0.26);
+  background: linear-gradient(180deg, rgba(30, 64, 175, 0.34), rgba(30, 41, 59, 0.26));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 8px 20px rgba(15, 23, 42, 0.16);
+}
+
+.prose-user :deep(thead) {
+  background: rgba(15, 23, 42, 0.24);
+}
+
+.prose-user :deep(th),
+.prose-user :deep(td) {
+  color: #fff;
+  border-bottom-color: rgba(191, 219, 254, 0.18);
+}
+
+.prose-user :deep(th + th),
+.prose-user :deep(td + td) {
+  border-left-color: rgba(191, 219, 254, 0.16);
+}
+
+.prose-user :deep(tbody tr:nth-child(2n) td) {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.prose-user :deep(tbody tr:hover td) {
+  background: rgba(59, 130, 246, 0.18);
 }
 
 .prose-user :deep(.code-copy-btn) {

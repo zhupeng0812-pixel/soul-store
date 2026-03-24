@@ -68,6 +68,7 @@ class ChatSessionResponse(BaseModel):
     session_key: str
     instance_id: uuid.UUID
     owner_id: uuid.UUID | None = None
+    model: str | None = None
     message_count: int
     last_message_at: datetime | None = None
     first_message: str | None = None
@@ -76,4 +77,5 @@ class ChatSessionResponse(BaseModel):
 
 
 class ChatSessionUpdateRequest(BaseModel):
-    title: str
+    title: str | None = None
+    model: str | None = None

@@ -17,7 +17,9 @@ test('workspace file quote utility includes kind-aware labels and reference fall
   assert.ok(source.includes("return 'Markdown 文件'"))
   assert.ok(source.includes("return 'JSON 文件'"))
   assert.ok(source.includes("return 'CSV 文件'"))
+  assert.ok(source.includes("return '文件夹'"))
   assert.match(source, /请参考\$\{subject\} \\`\$\{filePath\}\\`/)
+  assert.match(source, /请参考文件夹路径 \\`\$\{filePath\}\\`/)
   assert.match(source, /\['doc', 'docx', 'wps', 'wpt'\]/)
   assert.match(source, /\['xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'csv', 'et', 'ett'\]/)
   assert.match(source, /\['ppt', 'pptx', 'dps', 'dpt'\]/)
@@ -47,6 +49,7 @@ test('workspace file quote utility exposes compressed preview wording for compos
 
   assert.ok(source.includes('export function formatWorkspaceFileQuotePreview'))
   assert.ok(source.includes('当前文件'))
+  assert.ok(source.includes('当前文件夹'))
   assert.ok(source.includes('${subject} · ${fileBasename(filePath)}'))
   assert.ok(source.includes('${startLabel} 到 ${endLabel}'))
   assert.ok(source.includes('columnStart'))

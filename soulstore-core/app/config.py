@@ -1,3 +1,4 @@
+import os
 import platform as runtime_platform
 from pathlib import Path
 
@@ -14,6 +15,8 @@ _DEFAULT_LOCAL_OPENCLAW_RUNTIME_PLATFORM = (
     and runtime_platform.machine().lower() in {"arm64", "aarch64"}
     else ""
 )
+_DEFAULT_DB_GUARD_ENABLED = not bool(os.environ.get("SOULSTORE_TEST"))
+_DEFAULT_DB_GUARD_INTERVAL_SECONDS = 0 if os.environ.get("SOULSTORE_TEST") else 30
 
 
 class Settings(BaseSettings):
@@ -118,6 +121,12 @@ class Settings(BaseSettings):
     token_quota_default_openclaw_reservation_tokens: int = 4096
     token_reconciliation_interval_seconds: int = 0
     token_reconciliation_tolerance_tokens: int = 0
+
+    # DB guard / runtime health
+    db_guard_enabled: bool = _DEFAULT_DB_GUARD_ENABLED
+    db_guard_interval_seconds: int = _DEFAULT_DB_GUARD_INTERVAL_SECONDS
+    db_guard_idle_in_tx_warn_threshold: int = 1
+    db_guard_checked_out_warn_ratio: float = 0.8
 
     # LiteLLM runtime
     litellm_timeout_seconds: int = 120

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import {
   NButton,
   NForm,
@@ -18,18 +18,13 @@ import { useDesktopCommands } from '../commands/command-context'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopEnvironmentConfigPanel from '../components/DesktopEnvironmentConfigPanel.vue'
 import DesktopRemoteWorkspaceEditModal from '../components/DesktopRemoteWorkspaceEditModal.vue'
-import { useDesktopTitlebarActions } from '../titlebar'
 import type { DesktopCloudSession } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
-import {
-  buildRemoteWorkspaceToolActions,
-  buildWorkspaceModeActions,
-} from '../workspace/titlebar-actions'
+import { buildWorkspaceDefaultRouteTarget } from '../workspace/use-workspace-switcher'
 
 let cachedRuntimeCloudSession: DesktopCloudSession | null | undefined
 
 const context = useDesktopWorkspaceContext()
-const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
@@ -70,29 +65,6 @@ const cloneWorkspaceForm = ref({
   targetRootPath: '',
 })
 let unregisterCommands: (() => void) | null = null
-
-useDesktopTitlebarActions(() => {
-  if (!workspace.value) return []
-
-  if (isRemoteWorkspace.value) {
-    return [
-      ...buildWorkspaceModeActions(
-        workspace.value,
-        route.name ? String(route.name) : null,
-        String(route.query.mode || ''),
-        router,
-      ),
-      ...buildRemoteWorkspaceToolActions(workspace.value, route.name ? String(route.name) : null, router),
-    ]
-  }
-
-  return buildWorkspaceModeActions(
-    workspace.value,
-    route.name ? String(route.name) : null,
-    String(route.query.mode || ''),
-    router,
-  )
-})
 
 function openUpgradeShellModal() {
   if (!workspace.value) return
@@ -148,7 +120,7 @@ async function submitCloneWorkspace() {
   })
   cloneWorkspaceVisible.value = false
   message.success('已克隆为本地临时工作区')
-  router.push(`/desktop/workspaces/${cloned.workspaceId}`)
+  router.push(buildWorkspaceDefaultRouteTarget(cloned))
 }
 
 async function refreshRuntimeStatus() {

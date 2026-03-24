@@ -15,13 +15,15 @@ import {
   type DesktopWorkspaceSessionRequestDetail,
 } from '../commands/command-events'
 import DesktopIcon from './DesktopIcon.vue'
-import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import type { DesktopSession, DesktopWorkspace } from '../types'
 import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
-import { buildWorkspaceSwitchRouteTarget } from '../workspace/use-workspace-switcher'
+import {
+  buildWorkspaceChatRouteTarget,
+  buildWorkspaceSwitchRouteTarget,
+} from '../workspace/use-workspace-switcher'
 import { resolveViewportContextMenuPosition } from '../utils/context-menu-position.mjs'
 
 let cachedRemoteWorkspaces: DesktopWorkspace[] | null = null
@@ -43,9 +45,11 @@ const props = withDefaults(defineProps<{
   currentWorkspaceId: string
   currentSessionId?: string | null
   collapsed?: boolean
+  expandedWidth?: number | null
 }>(), {
   currentSessionId: null,
   collapsed: false,
+  expandedWidth: 320,
 })
 
 const route = useRoute()
@@ -156,6 +160,9 @@ const filteredWorkspaces = computed(() => {
 const canLoadMoreWorkspaces = computed(
   () => loadedRemoteWorkspaceCount.value < remoteWorkspaceTotal.value,
 )
+const treeWidthStyle = computed(() => ({
+  width: `${props.collapsed ? 130 : Math.max(220, Math.round(Number(props.expandedWidth) || 320))}px`,
+}))
 
 function sortRemoteWorkspaces(items: DesktopWorkspace[]) {
   return items.slice().sort((left, right) => {
@@ -672,7 +679,7 @@ async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSess
     lastSessionId: nextSessionId,
     updatedAt: new Date().toISOString(),
   }).catch(() => {})
-  await router.push(`/desktop/workspaces/${workspaceId}`)
+  await router.push(buildWorkspaceChatRouteTarget(workspaceId))
   window.setTimeout(() => {
     dispatchDesktopCommandEvent<DesktopWorkspaceSessionRequestDetail>(
       DESKTOP_WORKSPACE_SESSION_REQUEST,
@@ -977,7 +984,7 @@ onBeforeUnmount(() => {
 <template>
   <aside
     class="desktop-panel-strong desktop-remote-workspace-tree flex h-full min-h-0 shrink-0 flex-col overflow-hidden"
-    :class="props.collapsed ? 'w-[130px]' : 'w-[320px]'"
+    :style="treeWidthStyle"
     @contextmenu="openBlankContextMenu($event)"
   >
     <div class="desktop-remote-workspace-tree-header px-2.5 py-2">
@@ -1041,13 +1048,13 @@ onBeforeUnmount(() => {
               <DesktopIcon name="workspaces" :size="16" />
             </span>
             <span class="min-w-0 flex-1">
-              <DesktopOverflowTooltip
+              <span
                 class="desktop-tree-workspace__title block truncate text-[13px] font-medium leading-6"
-                :content="workspace.name"
+                :title="workspace.name"
                 @dblclick.stop.prevent="openRenameWorkspaceModal(workspace)"
               >
                 {{ workspace.name }}
-              </DesktopOverflowTooltip>
+              </span>
             </span>
             <span v-if="!props.collapsed" class="desktop-tree-workspace__meta shrink-0">
               <span class="desktop-tree-workspace__actions">
@@ -1111,14 +1118,14 @@ onBeforeUnmount(() => {
               @contextmenu.prevent="openSessionContextMenu($event, workspace, session)"
             >
               <span class="min-w-0 flex-1">
-                <DesktopOverflowTooltip
+                <span
                   class="desktop-tree-session__title block truncate font-medium"
-                  :content="getSessionDisplayTitle(session)"
                   :class="props.collapsed ? 'text-[12px] leading-5' : 'text-[13px] leading-6'"
+                  :title="getSessionDisplayTitle(session)"
                   @dblclick.stop.prevent="openRenameSessionModal(workspace, session)"
                 >
                   {{ getSessionDisplayTitle(session) }}
-                </DesktopOverflowTooltip>
+                </span>
               </span>
               <span v-if="!props.collapsed" class="desktop-tree-session__meta shrink-0">
                 <span class="desktop-tree-session__time text-[12px] text-[var(--desktop-soft)]">
@@ -1438,10 +1445,16 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 10px;
   padding: 0 10px 0 32px;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 68%, white 32%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
   color: var(--desktop-text);
   font-size: 13px;
   outline: none;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+}
+
+.desktop-tree-search::placeholder {
+  color: color-mix(in srgb, var(--desktop-text) 24%, var(--desktop-soft) 76%);
 }
 
 .desktop-tree-search--compact {
@@ -1450,17 +1463,20 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-search:focus {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 80%, white 20%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
 }
 
 .desktop-tree-load-more {
   border: 0;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
-  color: var(--desktop-soft);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
+  color: color-mix(in srgb, var(--desktop-text) 78%, var(--desktop-soft) 22%);
 }
 
 .desktop-tree-load-more:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
   color: var(--desktop-text);
 }
 
@@ -1490,7 +1506,8 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-workspace--active {
-  background: #e0e9f4;
+  background: color-mix(in srgb, var(--desktop-highlight) 52%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 68%, var(--desktop-highlight) 32%);
   color: var(--desktop-text);
 }
 
@@ -1500,12 +1517,19 @@ onBeforeUnmount(() => {
 
 .desktop-tree-workspace--idle:hover,
 .desktop-tree-workspace--active:hover {
-  background: #e0e9f4;
+  background: color-mix(in srgb, var(--desktop-highlight) 64%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 62%, var(--desktop-highlight) 38%);
   color: var(--desktop-text);
 }
 
 .desktop-tree-workspace__icon {
   color: var(--desktop-soft);
+}
+
+.desktop-tree-workspace--active .desktop-tree-workspace__icon,
+.desktop-tree-workspace--idle:hover .desktop-tree-workspace__icon,
+.desktop-tree-workspace--active:hover .desktop-tree-workspace__icon {
+  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
 }
 
 .desktop-tree-workspace__title {
@@ -1586,7 +1610,8 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-session--active {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  background: color-mix(in srgb, var(--desktop-highlight) 52%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 68%, var(--desktop-highlight) 32%);
   color: var(--desktop-text);
 }
 
@@ -1595,8 +1620,15 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-session--idle:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 76%, white 24%);
+  background: color-mix(in srgb, var(--desktop-highlight) 64%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 62%, var(--desktop-highlight) 38%);
   color: var(--desktop-text);
+}
+
+.desktop-tree-session--active .desktop-tree-session__time,
+.desktop-tree-session--idle:hover .desktop-tree-session__time,
+.desktop-tree-session--active:hover .desktop-tree-session__time {
+  color: color-mix(in srgb, var(--desktop-text) 78%, var(--desktop-soft) 22%);
 }
 
 .desktop-tree-session:hover .desktop-tree-session__time {

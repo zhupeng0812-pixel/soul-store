@@ -56,6 +56,7 @@ export const desktopApi = {
     openPath: (targetPath: string) => bridge().app.openPath(targetPath),
     openExternal: (targetUrl: string) => bridge().app.openExternal(targetUrl),
     revealPath: (targetPath: string) => bridge().app.revealPath(targetPath),
+    sendSaveShortcut: () => bridge().app.sendSaveShortcut(),
     exportDiagnostics: () => bridge().app.exportDiagnostics(),
     minimizeWindow: () => bridge().app.minimizeWindow(),
     toggleMaximizeWindow: () => bridge().app.toggleMaximizeWindow(),
@@ -361,6 +362,11 @@ export const desktopApi = {
         mimeType?: string | null
       }>
     }) => bridge().cloud.sendChatMessage(toPlainJson(payload)),
+    updateChatSession: (
+      instanceId: string,
+      sessionKey: string,
+      patch: { title?: string | null; model?: string | null },
+    ) => bridge().cloud.updateChatSession(instanceId, sessionKey, toPlainJson(patch)),
     renameChatSession: (instanceId: string, sessionKey: string, title: string) =>
       bridge().cloud.renameChatSession(instanceId, sessionKey, title),
     deleteChatSession: (instanceId: string, sessionKey: string) =>

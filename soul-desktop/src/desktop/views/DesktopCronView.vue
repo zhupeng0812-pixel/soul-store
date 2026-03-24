@@ -16,7 +16,6 @@ import {
 import { desktopApi } from '../api/desktop'
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
-import { useDesktopTitlebarActions } from '../titlebar'
 import type {
   DesktopCloudSession,
   DesktopRemoteCronJob,
@@ -28,10 +27,6 @@ import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
-import {
-  buildRemoteWorkspaceToolActions,
-  buildWorkspaceModeActions,
-} from '../workspace/titlebar-actions'
 
 const route = useRoute()
 const router = useRouter()
@@ -90,22 +85,6 @@ const selectedWorkspace = computed(
       : null)
     || remoteWorkspaces.value.find((item) => item.workspace.remoteInstanceId === selectedInstanceId.value) ||
     null,
-)
-
-useDesktopTitlebarActions(() =>
-  [
-    ...buildWorkspaceModeActions(
-      scopedWorkspace.value,
-      route.name ? String(route.name) : null,
-      String(route.query.mode || ''),
-      router,
-    ),
-    ...buildRemoteWorkspaceToolActions(
-      scopedWorkspace.value,
-      route.name ? String(route.name) : null,
-      router,
-    ),
-  ],
 )
 
 const filteredJobs = computed(() => {

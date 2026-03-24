@@ -1,12 +1,14 @@
 import {
   buildChatModelSwitchCommand,
   findChatModelBinding,
+  findChatModelBindingByTarget,
   formatChatModelLabel,
   getChatModelDisplayName,
   modelSupportsImageInput,
   normalizeChatModelName,
   resolveChatModelBadge,
   resolveDefaultChatModelBinding,
+  resolveStoredChatModelFullName,
   sortChatModelBindings,
 } from '../utils/chatModels';
 
@@ -32,10 +34,24 @@ describe('chatModels', () => {
       isDefault: true,
       sortOrder: 1,
     },
+    {
+      id: 'model-3',
+      providerDisplayName: 'OpenRouter',
+      modelName: 'glm-5-turbo',
+      displayName: 'GLM 5 Turbo',
+      fullName: 'platform/zai/glm-5-turbo',
+      config: { gateway_published_name: 'zai/glm-5-turbo' },
+      inputModalities: ['text'],
+      isDefault: false,
+      sortOrder: 3,
+    },
   ];
 
   test('resolves current and default model bindings', () => {
     expect(findChatModelBinding(models, 'openai/gpt-4.1-mini')?.id).toBe('model-2');
+    expect(findChatModelBinding(models, 'zai/glm-5-turbo')?.id).toBe('model-3');
+    expect(findChatModelBindingByTarget(models, 'glm-5-turbo')?.id).toBe('model-3');
+    expect(resolveStoredChatModelFullName(models, 'zai/glm-5-turbo')).toBe('platform/zai/glm-5-turbo');
     expect(resolveDefaultChatModelBinding(models)?.id).toBe('model-1');
   });
 
@@ -56,6 +72,7 @@ describe('chatModels', () => {
     expect(sortChatModelBindings(models, 'openai/gpt-4.1-mini').map((item) => item.id)).toEqual([
       'model-2',
       'model-1',
+      'model-3',
     ]);
   });
 

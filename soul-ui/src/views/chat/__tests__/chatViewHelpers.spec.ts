@@ -11,6 +11,7 @@ function makeSession(sessionKey: string, lastMessageAt: string | null): ChatSess
     session_key: sessionKey,
     instance_id: 'inst-1',
     owner_id: null,
+    model: null,
     message_count: 1,
     last_message_at: lastMessageAt,
     first_message: sessionKey,

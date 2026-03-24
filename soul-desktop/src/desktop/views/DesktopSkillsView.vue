@@ -22,7 +22,6 @@ import {
 import DesktopConfirmModal from '../components/DesktopConfirmModal.vue'
 import DesktopOverflowTooltip from '../components/DesktopOverflowTooltip.vue'
 import DesktopRuntimeSkillEnableDialog from '../components/DesktopRuntimeSkillEnableDialog.vue'
-import { useDesktopTitlebarActions } from '../titlebar'
 import type {
   DesktopCloudSession,
   DesktopRemoteEnvironmentDiagnosis,
@@ -37,10 +36,6 @@ import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
-import {
-  buildRemoteWorkspaceToolActions,
-  buildWorkspaceModeActions,
-} from '../workspace/titlebar-actions'
 
 type SkillsCenterView = 'catalog' | 'installed'
 
@@ -581,22 +576,6 @@ const unifiedCurrentViewEmptyDescription = computed(() =>
 )
 
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
-
-useDesktopTitlebarActions(() =>
-  [
-    ...buildWorkspaceModeActions(
-      scopedWorkspace.value,
-      route.name ? String(route.name) : null,
-      String(route.query.mode || ''),
-      router,
-    ),
-    ...buildRemoteWorkspaceToolActions(
-      scopedWorkspace.value,
-      route.name ? String(route.name) : null,
-      router,
-    ),
-  ],
-)
 
 function resetRuntimeState() {
   remoteWorkspaces.value = []

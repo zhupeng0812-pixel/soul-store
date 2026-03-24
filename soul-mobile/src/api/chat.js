@@ -65,6 +65,22 @@ export async function listChatSessions(params) {
   return await response.json();
 }
 
+export async function updateChatSession(instanceId, sessionKey, patch) {
+  const encodedSessionKey = encodeURIComponent(sessionKey);
+  const response = await authorizedFetch(
+    `${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patch || {}),
+    },
+  );
+
+  return await response.json();
+}
+
 // 删除会话
 export async function deleteChatSession(instanceId, sessionKey) {
   const encodedSessionKey = encodeURIComponent(sessionKey);
@@ -75,14 +91,7 @@ export async function deleteChatSession(instanceId, sessionKey) {
 
 // 更新会话标题
 export async function updateChatSessionTitle(instanceId, sessionKey, title) {
-  const encodedSessionKey = encodeURIComponent(sessionKey);
-  await authorizedFetch(`${API_BASE_URL}/api/v1/chat/sessions/${encodedSessionKey}?instance_id=${instanceId}`, {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ title }),
-  });
+  await updateChatSession(instanceId, sessionKey, { title });
 }
 
 // SSE 聊天流
@@ -97,7 +106,7 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
     onTool,
     onReasoning,
   } = callbacks;
-  
+
   let aborted = false;
   let request = null;
   let reconnectTimer = null;
@@ -177,7 +186,7 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
       currentEvent = '';
     }
   }
-  
+
   async function connect() {
     if (aborted) return;
 
@@ -267,31 +276,31 @@ export function createChatStream(instanceId, sessionKey, callbacks) {
       }
     } catch (error) {
       if (error.name === 'AbortError') return;
-      
+
       onError?.(error.message ?? '连接失败', { type: 'transport' });
-      
+
       if (!aborted) {
         scheduleReconnect();
       }
     }
   }
-  
+
   function scheduleReconnect() {
     if (aborted || retryCount >= MAX_RETRIES) return;
-    
+
     const delay = Math.min(1000 * Math.pow(2, retryCount), 16000);
     retryCount++;
-    
+
     onReconnecting?.(retryCount);
-    
+
     reconnectTimer = setTimeout(() => {
       if (!aborted) connect();
     }, delay);
   }
-  
+
   // 开始连接
   connect();
-  
+
   // 返回清理函数
   return function cleanup() {
     aborted = true;

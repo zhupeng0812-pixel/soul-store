@@ -100,15 +100,6 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
     },
   },
   {
-    id: 'app.go-home',
-    title: '打开首页',
-    description: '跳转到桌面首页',
-    scope: 'global',
-    run: async ({ navigate }) => {
-      await navigate('/desktop/home')
-    },
-  },
-  {
     id: 'app.go-workspaces',
     title: '打开工作区',
     description: '跳转到最近一次打开的远程工作区',

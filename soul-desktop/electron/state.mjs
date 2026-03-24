@@ -435,6 +435,10 @@ export async function getSettings() {
 export async function updateSettings(patch) {
   return mutateState((state) => {
     const previousServerUrl = state.settings.account?.serverUrl || ''
+    const mergedWorkspaceSettings = {
+      ...(state.settings.workspace || {}),
+      ...((patch && patch.workspace) || {}),
+    }
     state.settings = {
       ...state.settings,
       ...patch,
@@ -443,8 +447,22 @@ export async function updateSettings(patch) {
         ...((patch && patch.account) || {}),
       },
       workspace: {
-        ...(state.settings.workspace || {}),
-        ...((patch && patch.workspace) || {}),
+        ...mergedWorkspaceSettings,
+        lastWorkbenchMode:
+          mergedWorkspaceSettings.lastWorkbenchMode === 'chat'
+          || mergedWorkspaceSettings.lastWorkbenchMode === 'split'
+          || mergedWorkspaceSettings.lastWorkbenchMode === 'file'
+            ? mergedWorkspaceSettings.lastWorkbenchMode
+            : null,
+        collaborateSidebarWidth: Number.isFinite(Number(mergedWorkspaceSettings.collaborateSidebarWidth))
+          ? Number(mergedWorkspaceSettings.collaborateSidebarWidth)
+          : null,
+        fileSidebarWidth: Number.isFinite(Number(mergedWorkspaceSettings.fileSidebarWidth))
+          ? Number(mergedWorkspaceSettings.fileSidebarWidth)
+          : null,
+        workbenchSplitRatio: Number.isFinite(Number(mergedWorkspaceSettings.workbenchSplitRatio))
+          ? Number(mergedWorkspaceSettings.workbenchSplitRatio)
+          : null,
       },
       modelProviders: Array.isArray(patch?.modelProviders)
         ? patch.modelProviders

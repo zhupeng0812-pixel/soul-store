@@ -57,6 +57,7 @@ async def ensure_session(
     session_key: str,
     owner_id: uuid.UUID | None,
     title: str | None = None,
+    model: str | None = None,
 ) -> ChatSession | None:
     existing = await db.execute(
         select(ChatSession).where(
@@ -72,6 +73,8 @@ async def ensure_session(
             session.owner_id = owner_id
         if title is not None:
             session.title = title
+        if model is not None:
+            session.model = model
         if session.deleted_at is not None:
             session.deleted_at = None
         session.updated_at = datetime.now(timezone.utc)
@@ -83,6 +86,7 @@ async def ensure_session(
         owner_id=owner_id,
         session_key=session_key,
         title=title,
+        model=model,
     )
     db.add(session)
     await db.flush()
@@ -183,6 +187,7 @@ async def list_sessions(
             ChatSession.instance_id,
             ChatSession.owner_id,
             ChatSession.title,
+            ChatSession.model,
             summary_subquery.c.message_count,
             summary_subquery.c.last_message_at,
             summary_subquery.c.total_chars,
@@ -231,6 +236,7 @@ async def list_sessions(
                 "last_message_at": record.last_message_at,
                 "first_message": (record.first_message or "")[:60] or None,
                 "title": record.title,
+                "model": record.model,
                 "total_tokens": int((record.total_chars or 0) // 4),
             }
         )
@@ -261,21 +267,23 @@ async def update_session_title(
     db: AsyncSession,
     instance_id: uuid.UUID,
     session_key: str,
-    title: str,
+    title: str | None = None,
+    model: str | None = None,
     owner_id: uuid.UUID | None = None,
 ) -> dict:
-    """更新会话标题（upsert chat_sessions 记录）。"""
+    """更新会话标题或模型（upsert chat_sessions 记录）。"""
     session = await ensure_session(
         db,
         instance_id=instance_id,
         session_key=session_key,
         owner_id=owner_id,
         title=title,
+        model=model,
     )
     if not session:
         return {}
     await db.flush()
-    return {"session_key": session_key, "title": title}
+    return {"session_key": session_key, "title": session.title, "model": session.model}
 
 
 async def save_agent_run(

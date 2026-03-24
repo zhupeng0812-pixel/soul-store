@@ -693,7 +693,7 @@ onBeforeUnmount(() => {
                             </div>
                             <div
                               v-if="recipe.unavailableReason"
-                              class="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900"
+                              class="environment-inline-note environment-inline-note--warning mt-2"
                             >
                               {{ recipe.unavailableReason }}
                             </div>
@@ -719,7 +719,7 @@ onBeforeUnmount(() => {
                               </div>
                               <div
                                 v-if="latestRecipeTask(recipe.recipeKey)?.error"
-                                class="mt-2 rounded-[10px] bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900"
+                                class="environment-inline-note environment-inline-note--error mt-2"
                               >
                                 {{ latestRecipeTask(recipe.recipeKey)?.error }}
                               </div>
@@ -820,7 +820,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div
                       v-if="recipe.unavailableReason"
-                      class="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-900"
+                      class="environment-inline-note environment-inline-note--warning mt-2"
                     >
                       {{ recipe.unavailableReason }}
                     </div>
@@ -846,7 +846,7 @@ onBeforeUnmount(() => {
                       </div>
                       <div
                         v-if="latestRecipeTask(recipe.recipeKey)?.error"
-                        class="mt-2 rounded-[10px] bg-rose-50 px-3 py-2 text-xs leading-6 text-rose-900"
+                        class="environment-inline-note environment-inline-note--error mt-2"
                       >
                         {{ latestRecipeTask(recipe.recipeKey)?.error }}
                       </div>
@@ -907,14 +907,14 @@ onBeforeUnmount(() => {
 .environment-panel--embedded .environment-metric-card,
 .environment-panel--embedded .environment-capability-card,
 .environment-panel--embedded .environment-task-card {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 54%, white 46%);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--desktop-border-strong) 72%, transparent);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
 }
 
 .environment-panel--embedded .environment-chip {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 62%, white 38%);
+  border-color: color-mix(in srgb, var(--desktop-border-strong) 66%, transparent);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 78%, var(--desktop-border-strong) 22%);
 }
 
 .environment-metric-card {
@@ -1049,13 +1049,34 @@ onBeforeUnmount(() => {
 
 .environment-inline-recipe {
   border-radius: 10px;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 40%, white 60%);
+  border: 1px solid color-mix(in srgb, var(--desktop-border-strong) 72%, transparent);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 78%, var(--desktop-border-strong) 22%);
   padding: 10px;
 }
 
 .environment-task-inline {
   font-size: 12px;
   line-height: 1.6;
+}
+
+.environment-inline-note {
+  border-radius: 10px;
+  border: 1px solid transparent;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.environment-inline-note--warning {
+  border-color: color-mix(in srgb, #f59e0b 34%, var(--desktop-border-strong));
+  background: color-mix(in srgb, #f59e0b 12%, var(--desktop-panel-muted-bg));
+  color: color-mix(in srgb, #fde68a 72%, var(--desktop-text) 28%);
+}
+
+.environment-inline-note--error {
+  border-color: color-mix(in srgb, #ef4444 34%, var(--desktop-border-strong));
+  background: color-mix(in srgb, #ef4444 12%, var(--desktop-panel-muted-bg));
+  color: color-mix(in srgb, #fecaca 72%, var(--desktop-text) 28%);
 }
 
 .environment-chip {

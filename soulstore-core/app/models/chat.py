@@ -21,6 +21,7 @@ class ChatSession(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     session_key: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { NTooltip, useMessage } from 'naive-ui'
+import { useRoute, useRouter } from 'vue-router'
+import { NDropdown, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import { DesktopLayoutChromeContextKey } from '../layout/context'
@@ -11,10 +11,16 @@ import {
 } from '../titlebar'
 import type { DesktopIconName } from './desktop-icon-names'
 import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
+import type { DesktopWorkspace } from '../types'
+import {
+  buildRemoteWorkspaceToolActions,
+  buildWorkspaceModeActions,
+} from '../workspace/titlebar-actions'
+import { getActiveOpenedWorkspaceId } from '../workspace/use-workspace-switcher'
 import DesktopIcon from './DesktopIcon.vue'
-import DesktopTopNav from './DesktopTopNav.vue'
 
 const route = useRoute()
+const router = useRouter()
 const desktopCommands = useDesktopCommands()
 const message = useMessage()
 const hideSidebar = computed(() => Boolean(route.meta.hideSidebar))
@@ -23,6 +29,10 @@ const lockMainScroll = computed(() =>
   route.matched.some((record) => Boolean(record.meta.contentOverflowHidden)),
 )
 const titlebarActions = shallowRef<DesktopTitlebarAction[]>([])
+const globalTitlebarWorkspace = ref<DesktopWorkspace | null>(null)
+const globalRemoteToolWorkspace = ref<DesktopWorkspace | null>(null)
+const globalWorkspaceModeWorkspaceId = ref<string | null>(null)
+let globalWorkspaceModeResolveToken = 0
 const sidebarCollapsed = ref(true)
 const sidebarStorageKey = 'soul-desktop.sidebar-collapsed'
 const feedbackFormUrl = normalizeSafeExternalUrl(
@@ -30,12 +40,47 @@ const feedbackFormUrl = normalizeSafeExternalUrl(
 )
 
 const isMac = (window as any).desktop?.env?.platform === 'darwin'
+const globalWorkspaceModeActions = computed(() =>
+  buildWorkspaceModeActions(
+    globalTitlebarWorkspace.value || globalWorkspaceModeWorkspaceId.value,
+    route.name ? String(route.name) : null,
+    String(route.query.mode || ''),
+    router,
+  ),
+)
+const globalRightTitlebarActions = computed(() =>
+  buildRemoteWorkspaceToolActions(
+    globalRemoteToolWorkspace.value,
+    route.name ? String(route.name) : null,
+    router,
+  ),
+)
 const centerTitlebarActions = computed(() =>
-  titlebarActions.value.filter((action) => action.placement !== 'right'),
+  [
+    ...globalWorkspaceModeActions.value,
+    ...titlebarActions.value.filter(
+      (action) =>
+        action.placement !== 'right'
+        && !globalWorkspaceModeActions.value.some((globalAction) => globalAction.id === action.id),
+    ),
+  ],
 )
 const rightTitlebarActions = computed(() =>
-  titlebarActions.value.filter((action) => action.placement === 'right'),
+  [
+    ...globalRightTitlebarActions.value,
+    ...titlebarActions.value.filter(
+      (action) =>
+        action.placement === 'right'
+        && !globalRightTitlebarActions.value.some((globalAction) => globalAction.id === action.id),
+    ),
+  ],
 )
+type TitlebarMenuOption = {
+  key: string
+  label?: string
+  disabled?: boolean
+  type?: 'divider'
+}
 
 const fallbackActionIcons: Record<string, DesktopIconName> = {
   'cloud-login': 'cloud',
@@ -63,6 +108,60 @@ function openQuickOpen() {
 
 function openShortcutHelp() {
   desktopCommands.openPalette('help')
+}
+
+function formatTitlebarActionMenuLabel(action: DesktopTitlebarAction) {
+  if (action.loading) return `${action.label}（处理中）`
+  if (action.emphasis === 'primary') return `${action.label}（当前）`
+  return action.label
+}
+
+const titlebarMenuOptions = computed<TitlebarMenuOption[]>(() => {
+  const actionOptions = rightTitlebarActions.value.map((action) => ({
+    key: `action:${action.id}`,
+    label: formatTitlebarActionMenuLabel(action),
+    disabled: Boolean(action.disabled || action.loading),
+  }))
+  const toolOptions: TitlebarMenuOption[] = [
+    { key: 'command-palette', label: '命令面板' },
+    { key: 'quick-open', label: '快速打开' },
+    { key: 'shortcut-help', label: '快捷键' },
+    { key: 'settings', label: '设置' },
+    { key: 'feedback', label: '反馈' },
+  ]
+  return actionOptions.length
+    ? [...actionOptions, { key: 'divider-tools', type: 'divider' }, ...toolOptions]
+    : toolOptions
+})
+
+function handleTitlebarMenuSelect(selectedKey: string | number) {
+  const key = String(selectedKey || '')
+  if (key.startsWith('action:')) {
+    const actionId = key.slice('action:'.length)
+    const action = rightTitlebarActions.value.find((item) => item.id === actionId)
+    if (!action || action.disabled || action.loading) return
+    void action.onClick()
+    return
+  }
+  if (key === 'command-palette') {
+    openCommandPalette()
+    return
+  }
+  if (key === 'quick-open') {
+    openQuickOpen()
+    return
+  }
+  if (key === 'shortcut-help') {
+    openShortcutHelp()
+    return
+  }
+  if (key === 'settings') {
+    void router.push('/desktop/settings')
+    return
+  }
+  if (key === 'feedback') {
+    void openFeedbackForm()
+  }
 }
 
 async function openFeedbackForm() {
@@ -102,6 +201,103 @@ function resolveActionIcon(action: DesktopTitlebarAction) {
   return action.icon || fallbackActionIcons[action.id] || null
 }
 
+function isRemoteToolWorkspaceCandidate(workspace: DesktopWorkspace | null | undefined) {
+  return Boolean(workspace && workspace.workspaceType === 'remote_shell')
+}
+
+async function resolveGlobalWorkspaceTargets() {
+  const currentToken = ++globalWorkspaceModeResolveToken
+  const candidateIds = new Set<string>()
+  const routeWorkspaceId =
+    typeof route.params.workspaceId === 'string' ? route.params.workspaceId.trim() : ''
+  if (routeWorkspaceId) {
+    candidateIds.add(routeWorkspaceId)
+  }
+  const activeWorkspaceId = getActiveOpenedWorkspaceId()
+  if (activeWorkspaceId) {
+    candidateIds.add(activeWorkspaceId)
+  }
+  try {
+    const launchState = await desktopApi.app.getLaunchState()
+    if (launchState.lastOpenedWorkspaceId) {
+      candidateIds.add(String(launchState.lastOpenedWorkspaceId).trim())
+    }
+  } catch {
+    // Ignore launch state failures and fall back to recent workspaces.
+  }
+
+  let modeWorkspace: DesktopWorkspace | null = null
+  let remoteWorkspace: DesktopWorkspace | null = null
+
+  const considerWorkspace = (workspace: DesktopWorkspace | null | undefined) => {
+    if (!workspace?.workspaceId) return
+    if (!modeWorkspace) {
+      modeWorkspace = workspace
+    }
+    if (!remoteWorkspace && isRemoteToolWorkspaceCandidate(workspace)) {
+      remoteWorkspace = workspace
+    }
+  }
+
+  for (const candidateId of candidateIds) {
+    if (!candidateId) continue
+    const workspace = await desktopApi.workspaces.get(candidateId).catch(() => null)
+    if (currentToken !== globalWorkspaceModeResolveToken) {
+      return
+    }
+    considerWorkspace(workspace)
+    if (modeWorkspace && remoteWorkspace) {
+      break
+    }
+  }
+
+  if (!modeWorkspace || !remoteWorkspace) {
+    try {
+      const recentWorkspaces = await desktopApi.workspaces.listRecent(12)
+      if (currentToken !== globalWorkspaceModeResolveToken) {
+        return
+      }
+      for (const workspace of recentWorkspaces) {
+        considerWorkspace(workspace)
+        if (modeWorkspace && remoteWorkspace) {
+          break
+        }
+      }
+    } catch {
+      // Ignore recent workspace failures and fall back to the full list.
+    }
+  }
+
+  if (!modeWorkspace || !remoteWorkspace) {
+    try {
+      const workspaces = await desktopApi.workspaces.list()
+      if (currentToken !== globalWorkspaceModeResolveToken) {
+        return
+      }
+      for (const workspace of workspaces) {
+        considerWorkspace(workspace)
+        if (modeWorkspace && remoteWorkspace) {
+          break
+        }
+      }
+    } catch {
+      // Ignore workspace listing failures and fall through to null state.
+    }
+  }
+
+  if (currentToken !== globalWorkspaceModeResolveToken) {
+    return
+  }
+
+  globalTitlebarWorkspace.value = modeWorkspace
+  globalRemoteToolWorkspace.value = remoteWorkspace
+  globalWorkspaceModeWorkspaceId.value = modeWorkspace?.workspaceId || null
+}
+
+function refreshGlobalWorkspaceModeWorkspaceId() {
+  void resolveGlobalWorkspaceTargets()
+}
+
 provide(DesktopTitlebarContextKey, {
   actions: titlebarActions,
   setActions: setTitlebarActions,
@@ -119,16 +315,27 @@ onMounted(() => {
     sidebarCollapsed.value = stored === 'true'
   }
   desktopCommands.setSidebarToggle(toggleSidebar)
+  window.addEventListener('desktop:workspaces-updated', refreshGlobalWorkspaceModeWorkspaceId)
+  refreshGlobalWorkspaceModeWorkspaceId()
 })
 
 onBeforeUnmount(() => {
   desktopCommands.setSidebarToggle(null)
+  window.removeEventListener('desktop:workspaces-updated', refreshGlobalWorkspaceModeWorkspaceId)
 })
 
 watch(sidebarCollapsed, (value) => {
   window.localStorage.setItem(sidebarStorageKey, String(value))
   desktopCommands.setSidebarCollapsed(value)
 }, { immediate: true })
+
+watch(
+  () => route.fullPath,
+  () => {
+    refreshGlobalWorkspaceModeWorkspaceId()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -150,7 +357,6 @@ watch(sidebarCollapsed, (value) => {
         <span class="desktop-titlebar-badge">
           Soul
         </span>
-        <DesktopTopNav v-if="!hideSidebar" />
       </div>
 
       <div
@@ -174,6 +380,7 @@ watch(sidebarCollapsed, (value) => {
                 action.loading ? 'desktop-titlebar-stack-button--loading' : '',
               ]"
               :aria-label="action.label"
+              :title="action.label"
               :disabled="action.disabled || action.loading"
               style="-webkit-app-region: no-drag"
               @click="action.onClick"
@@ -186,7 +393,6 @@ watch(sidebarCollapsed, (value) => {
                 />
                 <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="18" />
               </span>
-              <span class="desktop-titlebar-stack-button__label">{{ action.label }}</span>
             </button>
           </template>
         </div>
@@ -196,86 +402,18 @@ watch(sidebarCollapsed, (value) => {
         class="desktop-titlebar-right-shell flex shrink-0 items-center"
         style="-webkit-app-region: no-drag"
       >
-        <div
-          v-if="rightTitlebarActions.length"
-          class="desktop-titlebar-actions desktop-scrollbar flex max-w-[560px] items-center overflow-x-auto"
-        >
-          <template v-for="action in rightTitlebarActions" :key="action.id">
-            <button
-              type="button"
-              class="desktop-titlebar-stack-button"
-              :class="[
-                action.emphasis === 'primary'
-                  ? 'desktop-titlebar-stack-button--primary'
-                  : action.emphasis === 'danger'
-                    ? 'desktop-titlebar-stack-button--danger'
-                    : 'desktop-titlebar-stack-button--default',
-                action.loading ? 'desktop-titlebar-stack-button--loading' : '',
-              ]"
-              :aria-label="action.label"
-              :disabled="action.disabled || action.loading"
-              @click="action.onClick"
-            >
-              <span class="desktop-titlebar-stack-button__icon-shell">
-                <span
-                  v-if="action.loading"
-                  class="desktop-titlebar-stack-spinner"
-                  aria-hidden="true"
-                />
-                <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="18" />
-              </span>
-              <span class="desktop-titlebar-stack-button__label">{{ action.label }}</span>
-            </button>
-          </template>
-        </div>
-
-        <div class="desktop-titlebar-tools flex shrink-0 items-center">
+        <NDropdown trigger="click" :options="titlebarMenuOptions" @select="handleTitlebarMenuSelect">
           <button
             type="button"
             class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-            aria-label="命令面板"
-            @click="openCommandPalette"
+            aria-label="标题栏功能菜单"
+            title="标题栏功能菜单"
           >
             <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="command" :size="18" />
+              <DesktopIcon name="menu" :size="18" />
             </span>
-            <span class="desktop-titlebar-stack-button__label">命令面板</span>
           </button>
-          <button
-            type="button"
-            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-            aria-label="快速打开"
-            @click="openQuickOpen"
-          >
-            <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="quick-open" :size="18" />
-            </span>
-            <span class="desktop-titlebar-stack-button__label">快速打开</span>
-          </button>
-          <button
-            type="button"
-            class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-            aria-label="快捷键"
-            @click="openShortcutHelp"
-          >
-            <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="keyboard" :size="18" />
-            </span>
-            <span class="desktop-titlebar-stack-button__label">快捷键</span>
-          </button>
-        </div>
-
-        <button
-          type="button"
-          class="desktop-titlebar-stack-button desktop-titlebar-stack-button--default"
-          aria-label="建议反馈"
-          @click="openFeedbackForm"
-        >
-          <span class="desktop-titlebar-stack-button__icon-shell">
-            <DesktopIcon name="feedback" :size="18" />
-          </span>
-          <span class="desktop-titlebar-stack-button__label">反馈</span>
-        </button>
+        </NDropdown>
 
         <div class="flex shrink-0 items-center gap-1">
           <template v-if="!isMac">
@@ -390,15 +528,16 @@ watch(sidebarCollapsed, (value) => {
 
 .desktop-titlebar-stack-button {
   display: inline-flex;
-  min-width: 45px;
-  min-height: 50px;
-  flex-direction: column;
+  min-width: 34px;
+  width: 34px;
+  min-height: 34px;
+  height: 34px;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 0;
   border: 1px solid transparent;
   border-radius: 10px;
-  padding: 4px 0;
+  padding: 0;
   background: transparent;
   color: var(--desktop-muted);
   transition:
@@ -438,12 +577,6 @@ watch(sidebarCollapsed, (value) => {
   min-height: 18px;
   align-items: center;
   justify-content: center;
-}
-
-.desktop-titlebar-stack-button__label {
-  font-size: 10px;
-  line-height: 1;
-  white-space: nowrap;
 }
 
 .desktop-titlebar-stack-spinner {

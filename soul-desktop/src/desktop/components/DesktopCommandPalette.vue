@@ -14,6 +14,10 @@ import { formatShortcutLabel } from '../commands/keymap'
 import type { DesktopCommandPaletteMode } from '../commands/command-types'
 import type { DesktopSession, DesktopWorkspace } from '../types'
 import { matchesRemoteWorkspaceSession } from '../utils/remote-workspace.mjs'
+import {
+  buildWorkspaceCollaborateRouteTarget,
+  buildWorkspaceDefaultRouteTarget,
+} from '../workspace/use-workspace-switcher'
 
 type PaletteItemKind = 'command' | 'route' | 'workspace' | 'session' | 'search' | 'help'
 
@@ -55,16 +59,6 @@ const modeDescription: Record<DesktopCommandPaletteMode, string> = {
 }
 
 const routeItems = computed<PaletteItem[]>(() => [
-  {
-    key: 'route-home',
-    kind: 'route',
-    title: '首页',
-    subtitle: 'Soul Desktop 工作台首页',
-    badge: '页面',
-    action: async () => {
-      await router.push('/desktop/home')
-    },
-  },
   {
     key: 'route-workspaces',
     kind: 'route',
@@ -123,7 +117,7 @@ const workspaceItems = computed<PaletteItem[]>(() =>
       : workspace.localRootPath || '本地工作区',
     badge: '工作区',
     action: async () => {
-      await router.push(`/desktop/workspaces/${workspace.workspaceId}`)
+      await router.push(buildWorkspaceDefaultRouteTarget(workspace))
     },
   })),
 )
@@ -142,7 +136,7 @@ const sessionItems = computed<PaletteItem[]>(() =>
         lastSessionId: session.sessionId,
         updatedAt: new Date().toISOString(),
       })
-      await router.push(`/desktop/workspaces/${workspaceId}`)
+      await router.push(buildWorkspaceCollaborateRouteTarget(workspaceId))
       window.setTimeout(() => {
         dispatchDesktopCommandEvent<DesktopWorkspaceSessionRequestDetail>(
           DESKTOP_WORKSPACE_SESSION_REQUEST,

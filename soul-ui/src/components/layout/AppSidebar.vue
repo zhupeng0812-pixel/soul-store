@@ -76,6 +76,7 @@ const iconMap: Record<string, string> = {
   // 数据图 子项
   'graph-topology': '🌐', // 关系图 — 全球网络
   'graph-org-tree': '🌳', // 组织架构 — 树形结构
+  'runtime-health': '🩺', // 数据库运行态 — 监护
 
   // ECS 子项
   'ecs-list': '🖥️',     // ECS 列表 — 显示器
@@ -112,15 +113,24 @@ const menuOptions = computed(() => {
   }
 
   // 3. 数据图
-  if (canAccessGraph(auth.user)) {
+  if (canAccessGraph(auth.user) || canAccessMonitoring(auth.user)) {
+    const graphChildren: Array<{ label: string; key: string; path: string; icon?: () => unknown }> = []
+    if (canAccessGraph(auth.user)) {
+      graphChildren.push(
+        { label: '关系图', key: 'graph-topology', path: '/graph/topology', icon: renderIcon('graph-topology') },
+        { label: '组织架构', key: 'graph-org-tree', path: '/graph/org-tree', icon: renderIcon('graph-org-tree') },
+      )
+    }
+    if (canAccessMonitoring(auth.user)) {
+      graphChildren.push(
+        { label: '数据库运行态', key: 'runtime-health', path: '/monitoring/runtime-health', icon: renderIcon('runtime-health') },
+      )
+    }
     items.push({
       label: '数据图',
       key: 'graph',
       icon: renderIcon('graph'),
-      children: [
-        { label: '关系图', key: 'graph-topology', path: '/graph/topology', icon: renderIcon('graph-topology') },
-        { label: '组织架构', key: 'graph-org-tree', path: '/graph/org-tree', icon: renderIcon('graph-org-tree') },
-      ],
+      children: graphChildren,
     })
   }
 
@@ -252,6 +262,7 @@ const keyToPath: Record<string, string> = {
   'graph-topology': '/graph/topology',
   'graph-org-tree': '/graph/org-tree',
   'token-usage': '/monitoring/tokens',
+  'runtime-health': '/monitoring/runtime-health',
   'ecs-list': '/ecs',
   'ecs-create': '/ecs/create',
   users: '/settings/users',
@@ -287,6 +298,7 @@ const activeKey = computed(() => {
   if (path.startsWith('/settings/llm-gateway')) return 'llm-gateway'
   if (path.startsWith('/playground')) return 'playground'
   if (path.startsWith('/monitoring/tokens')) return 'token-usage'
+  if (path.startsWith('/monitoring/runtime-health')) return 'runtime-health'
   // 数据图
   if (path.startsWith('/graph/topology')) return 'graph-topology'
   if (path.startsWith('/graph/org-tree')) return 'graph-org-tree'

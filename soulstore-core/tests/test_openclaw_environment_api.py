@@ -292,6 +292,10 @@ async def test_build_install_command_disables_apt_sandbox_for_root_exec():
     assert 'Dir::State::lists=/tmp/soulstore-apt/lists' in command
     assert 'mkdir -p /tmp/soulstore-apt/archives/partial /tmp/soulstore-apt/lists/partial' in command
     assert 'golang-go' in command
+    assert 'SOULSTORE_GO_VERSION' in command
+    assert 'https://go.dev/VERSION?m=text' in command
+    assert 'https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz' in command
+    assert 'ln -sf /usr/local/go/bin/go /usr/local/bin/go' in command
 
 
 async def test_create_environment_task_rejects_when_instance_has_active_task(monkeypatch: pytest.MonkeyPatch):

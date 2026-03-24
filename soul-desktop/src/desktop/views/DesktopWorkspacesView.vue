@@ -27,6 +27,7 @@ import {
   normalizeRemoteInstanceId,
   shouldDisplayRemoteRequest,
 } from '../utils/remote-workspace.mjs'
+import { buildWorkspaceDefaultRouteTarget } from '../workspace/use-workspace-switcher'
 import type {
   DesktopCloudSession,
   DesktopRemoteInstanceRequest,
@@ -360,7 +361,7 @@ function handleRemoteRequestCreated(request: DesktopRemoteInstanceRequest) {
 
 async function openRemoteWorkspace(summary: DesktopRemoteWorkspaceSummary) {
   const workspace = await desktopApi.cloud.openRemoteWorkspace(summary.workspace.remoteInstanceId || '')
-  router.push(`/desktop/workspaces/${workspace.workspaceId}`)
+  router.push(buildWorkspaceDefaultRouteTarget(workspace))
 }
 
 async function handleRemoteWorkspaceUpdated(_summary: DesktopRemoteWorkspaceSummary) {

@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.password import hash_password
+from app.constants.builtin_roles import ORG_ADMIN_PERMISSIONS, MEMBER_PERMISSIONS
 from app.config import settings
 from app.db.database import async_session
 from app.models.ecs import EcsInstance, EcsSshCredential
@@ -33,64 +34,11 @@ from app.models.role import Role
 from app.models.soul import Soul
 from app.models.template import SoulTemplate
 from app.models.user import User
+from app.services import role_service, user_service
 from app.utils.crypto import encrypt_credential
 
 DEV_BRIDGE_TOKEN = "localdev-bridge-00000000000000000000000000000000"
 DEV_GATEWAY_TOKEN = "localdev-gateway-0000000000000000000000000000"
-
-ORG_ADMIN_PERMISSIONS = [
-    "user:read",
-    "user:create",
-    "user:update",
-    "user:delete",
-    "role:read",
-    "role:create",
-    "role:update",
-    "role:delete",
-    "soul:read",
-    "soul:create",
-    "soul:update",
-    "soul:delete",
-    "soul:export",
-    "template:read",
-    "template:create",
-    "template:update",
-    "template:delete",
-    "shell:read",
-    "shell:create",
-    "shell:update",
-    "shell:delete",
-    "shell:deploy",
-    "shell:stop",
-    "shell:restart",
-    "shell:logs",
-    "ecs:read",
-    "ecs:create",
-    "ecs:update",
-    "ecs:delete",
-    "ecs:exec",
-    "model:read",
-    "model:write",
-    "monitor:read",
-    "audit:read",
-    "quota:read",
-    "quota:update",
-    "alert:read",
-]
-
-MEMBER_PERMISSIONS = [
-    "soul:read",
-    "soul:create",
-    "soul:update",
-    "soul:delete",
-    "soul:export",
-    "template:read",
-    "template:create",
-    "template:update",
-    "template:delete",
-    "shell:read",
-    "model:read",
-]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE_OPENCLAW_CN_DIR = REPO_ROOT / "templates" / "workspace-openclaw-cn"
@@ -1097,8 +1045,8 @@ async def main() -> None:
             user = await ensure_superadmin(session)
 
             print("[2/6] Builtin roles")
-            builtin_roles = await ensure_builtin_roles(session)
-            await ensure_default_role_assignments(session, builtin_roles)
+            builtin_roles = await role_service.ensure_builtin_roles(session)
+            await user_service.ensure_default_role_assignments(session, builtin_roles)
 
             print("[3/6] Builtin template (default + 8 角色，仅创建一次)")
             tpl = await ensure_builtin_template(session, user.id)
