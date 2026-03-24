@@ -166,35 +166,35 @@ const settingsSections = computed<SettingsSectionItem[]>(() => [
     id: 'account',
     label: '账号与云端',
     eyebrow: 'Cloud',
-    description: '登录状态、组织信息与远程能力入口。',
+    description: '账号、组织与云端状态。',
     summary: cloudSession.value?.loggedIn ? '已连接' : '未登录',
   },
   {
     id: 'workspace',
     label: '本地工作区',
     eyebrow: 'Workspace',
-    description: '主题、onboarding 与本地工作区行为。',
+    description: '主题和工作区行为。',
     summary: themeLabel.value,
   },
   {
     id: 'runtime',
     label: '模型',
     eyebrow: 'Model',
-    description: 'Provider、模型目录与本地 API Key。',
+    description: 'Provider、模型和 API Key。',
     summary: providers.value.length ? `${providers.value.length} 个 Provider` : '未配置',
   },
   {
     id: 'diagnostics',
     label: '诊断与更新',
     eyebrow: 'Ops',
-    description: '诊断导出、状态文件与更新检查。',
+    description: '更新、诊断和状态文件。',
     summary: checkingUpdates.value ? '检查中' : updateInfo.value?.detail || '待检查',
   },
   {
     id: 'about',
     label: '关于',
     eyebrow: 'About',
-    description: '版本、目录路径与桌面环境信息。',
+    description: '版本、目录和环境信息。',
     summary: updateInfo.value?.currentVersion || '0.1.5',
   },
 ])
@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
             设置工作台
           </div>
           <div class="desktop-section-copy mt-1.5">
-            把账号、工作区、Runtime 和诊断信息收口到统一的桌面面板中。
+            统一管理账号、工作区和诊断。
           </div>
         </div>
 
@@ -704,7 +704,7 @@ onBeforeUnmount(() => {
           <section class="desktop-panel-strong flex h-full flex-col p-4">
             <div class="mb-3">
               <div class="desktop-section-title">外观</div>
-              <div class="desktop-section-copy mt-0.5">显示模式和品牌预设都会立即生效，适合通用桌面与企业定制场景。</div>
+              <div class="desktop-section-copy mt-0.5">主题和预设会立即生效。</div>
             </div>
             <div class="settings-theme-grid">
               <button
@@ -765,7 +765,7 @@ onBeforeUnmount(() => {
           <section class="desktop-panel-strong flex h-full flex-col p-4">
             <div class="mb-3">
               <div class="desktop-section-title">工作区面板</div>
-              <div class="desktop-section-copy mt-0.5">创建流程和恢复行为由这里控制</div>
+              <div class="desktop-section-copy mt-0.5">控制启动恢复和关闭提醒。</div>
             </div>
             <NForm label-placement="top" class="flex flex-1 flex-col">
               <div class="grid gap-x-3 sm:grid-cols-2">
@@ -780,7 +780,7 @@ onBeforeUnmount(() => {
                 </NFormItem>
               </div>
               <div class="desktop-panel-muted mt-auto px-3 py-2.5 text-sm leading-7 text-[var(--desktop-muted)]">
-                默认工作区类型的切换已经移到“工作区”页面头部，这里只保留工作区行为设置。
+                默认工作区类型已移到“工作区”页头部。
               </div>
               <div class="mt-3 flex gap-2">
                 <NButton type="primary" strong :loading="loading" @click="saveGeneralSettings">保存工作区设置</NButton>
@@ -796,7 +796,7 @@ onBeforeUnmount(() => {
           <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="desktop-section-title">本地模型目录</div>
-              <div class="desktop-section-copy mt-0.5">按 Provider → Models 管理本地智能体模型</div>
+              <div class="desktop-section-copy mt-0.5">按 Provider 管理模型目录。</div>
             </div>
             <div class="flex flex-wrap gap-2">
               <NButton size="small" tertiary @click="openCreateProvider">新增 Provider</NButton>
@@ -833,7 +833,7 @@ onBeforeUnmount(() => {
                     <div class="flex flex-wrap items-center justify-between gap-3">
                       <div class="min-w-0">
                         <div class="font-medium text-stone-800">{{ provider.baseUrl }}</div>
-                        <div class="mt-0.5 text-xs text-stone-500">API Key 单独保存在本地安全存储中。</div>
+                        <div class="mt-0.5 text-xs text-stone-500">API Key 保存在本地安全存储。</div>
                       </div>
                       <div class="flex flex-wrap gap-2">
                         <NButton
@@ -881,7 +881,7 @@ onBeforeUnmount(() => {
                             <NTag v-if="!model.enabled" size="small" type="warning">已停用</NTag>
                           </div>
                           <div class="mt-1 text-xs leading-5 text-stone-500">
-                            {{ model.description || '暂无描述' }}
+                            {{ model.description || '未填写描述' }}
                           </div>
                           <div class="mt-1 flex flex-wrap gap-3 text-[11px] text-stone-400">
                             <span>temp: {{ model.temperature ?? 0.2 }}</span>
@@ -922,7 +922,7 @@ onBeforeUnmount(() => {
         >
           <div class="mb-3">
             <div class="desktop-section-title">云端账号</div>
-            <div class="desktop-section-copy mt-0.5">远程工作区与远程会话依赖云端登录态</div>
+            <div class="desktop-section-copy mt-0.5">远程能力依赖云端登录。</div>
           </div>
           <div class="flex flex-1 flex-col">
             <template v-if="cloudSession?.loggedIn">
@@ -991,14 +991,14 @@ onBeforeUnmount(() => {
         >
           <div class="mb-3">
             <div class="desktop-section-title">诊断与更新</div>
-            <div class="desktop-section-copy mt-0.5">把更新检查、状态文件和诊断导出集中到一个操作区。</div>
+            <div class="desktop-section-copy mt-0.5">更新、状态文件和诊断导出。</div>
           </div>
           <div class="grid flex-1 gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             <div class="desktop-panel-muted flex flex-col gap-3 px-3 py-3 text-sm text-[var(--desktop-muted)]">
               <div>
                 <div class="text-sm font-semibold text-[var(--desktop-text)]">更新状态</div>
                 <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
-                  当前版本与更新结果会集中显示在这里。
+                  这里显示版本和更新结果。
                 </div>
               </div>
               <div class="space-y-2.5">
@@ -1032,11 +1032,11 @@ onBeforeUnmount(() => {
               <div>
                 <div class="text-sm font-semibold text-[var(--desktop-text)]">诊断导出</div>
                 <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
-                  导出当前桌面环境的诊断信息，便于排障和验收记录。
+                  导出本地诊断信息。
                 </div>
               </div>
               <div class="text-xs leading-6 text-stone-500">
-                导出只会生成本地文件，不会修改现有设置数据。
+                只导出本地文件，不改设置。
               </div>
               <div class="mt-auto flex flex-wrap gap-2">
                 <NButton size="small" type="primary" strong secondary :loading="exporting" @click="exportDiagnostics">
@@ -1081,7 +1081,7 @@ onBeforeUnmount(() => {
             <div class="desktop-panel-muted px-3 py-3">
               <div class="text-sm font-semibold text-[var(--desktop-text)]">帮助入口</div>
               <div class="mt-1 text-xs leading-6 text-[var(--desktop-muted)]">
-                把命令面板、快捷键帮助、快速打开和搜索入口收口到固定位置，减少来回找入口的成本。
+                命令、快捷键和搜索都在这里。
               </div>
               <div class="mt-3 flex flex-wrap gap-2">
                 <NButton size="small" tertiary @click="desktopCommands.openPalette('help')">查看快捷键帮助</NButton>
@@ -1169,7 +1169,7 @@ onBeforeUnmount(() => {
             v-model:value="modelForm.description"
             type="textarea"
             :autosize="{ minRows: 2, maxRows: 4 }"
-            placeholder="描述这个模型适合做什么"
+            placeholder="可选，写用途"
           />
         </NFormItem>
         <div class="grid gap-3 md:grid-cols-2">

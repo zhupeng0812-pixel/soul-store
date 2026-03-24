@@ -61,8 +61,24 @@ test('remote assistant chat bubbles can expand to the full message row width', a
     'utf8',
   )
 
-  assert.match(source, /desktop-remote-chat-bubble relative max-w-full rounded-\[14px\]/)
-  assert.match(source, /desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-\[14px\]/)
+  assert.match(source, /desktop-remote-chat-bubble relative max-w-full rounded-\[14px\] px-3 py-2 text-\[14px\] leading-\[1\.6\]/)
+  assert.match(source, /desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-\[14px\] px-3 py-2 text-\[14px\] leading-\[1\.6\]/)
+})
+
+test('desktop chat panels use 14px message bubbles', async () => {
+  const remoteSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+  const localSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(remoteSource, /desktop-remote-chat-bubble relative max-w-full rounded-\[14px\] px-3 py-2 text-\[14px\] leading-\[1\.6\]/)
+  assert.match(remoteSource, /desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-\[14px\] px-3 py-2 text-\[14px\] leading-\[1\.6\]/)
+  assert.match(localSource, /desktop-local-chat-bubble max-w-\[95%\] rounded-\[14px\] px-3 py-2 text-\[14px\] leading-\[1\.6\]/)
+  assert.match(localSource, /desktop-local-chat-bubble desktop-local-chat-bubble-stream max-w-\[95%\] rounded-\[14px\] px-3 py-2 text-\[14px\] leading-\[1\.6\]/)
 })
 
 test('remote assistant markdown tables use bubble-friendly table styling', async () => {
@@ -77,6 +93,27 @@ test('remote assistant markdown tables use bubble-friendly table styling', async
   assert.match(source, /\.prose-user :deep\(table\) \{[\s\S]*linear-gradient\(180deg, rgba\(30, 64, 175, 0\.34\), rgba\(30, 41, 59, 0\.26\)\);/)
   assert.match(source, /\.prose-user :deep\(th\),[\s\S]*\.prose-user :deep\(td\) \{[\s\S]*color: #fff;/)
   assert.match(source, /\.prose-user :deep\(tbody tr:nth-child\(2n\) td\) \{[\s\S]*background: rgba\(15, 23, 42, 0\.14\);/)
+})
+
+test('remote assistant inline code wraps long quoted paths without affecting fenced code blocks', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /\.prose :deep\(code\) \{[\s\S]*overflow-wrap: anywhere;[\s\S]*word-break: break-word;[\s\S]*white-space: break-spaces;/)
+  assert.match(source, /\.prose :deep\(pre code\) \{[\s\S]*overflow-wrap: normal;[\s\S]*word-break: normal;[\s\S]*white-space: pre;/)
+})
+
+test('remote assistant attachment cards constrain long names before the file tag', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /<div class="min-w-0 flex-1 overflow-hidden">/)
+  assert.match(source, /<DesktopOverflowTooltip[\s\S]*?tag="div"[\s\S]*?class="block w-full truncate font-medium"[\s\S]*?:content="attachment\.name"/)
+  assert.match(source, /<DesktopOverflowTooltip[\s\S]*?tag="div"[\s\S]*?class="mt-1 block w-full truncate opacity-70"[\s\S]*?:content="attachment\.path"/)
 })
 
 test('remote assistant model picker highlights the effective current model row', async () => {
@@ -107,13 +144,54 @@ test('remote assistant model picker highlights the effective current model row',
   assert.match(source, /box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--desktop-brand\) 14%, transparent\);/)
 })
 
-test('remote assistant sends the current file as an attachment for normal messages', async () => {
+test('remote assistant revalidates sessions that were left while a reply was still in flight', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /shouldRefreshRemoteSessionAfterSwitch,/)
+  assert.match(source, /const sessionsPendingRemoteRefresh = ref<Record<string, boolean>>\(\{\}\)/)
+  assert.match(source, /function markSessionPendingRemoteRefresh\(sessionKey: string \| null \| undefined\)/)
+  assert.match(source, /function clearSessionPendingRemoteRefresh\(sessionKey: string \| null \| undefined\)/)
+  assert.match(source, /function hasSessionPendingRemoteRefresh\(sessionKey: string \| null \| undefined\)/)
+  assert.match(source, /if \(shouldRefreshRemoteSessionAfterSwitch\(\{/)
+  assert.match(source, /markSessionPendingRemoteRefresh\(previousSessionKey\)/)
+  assert.match(source, /const shouldRefreshRestoredSession = hasSessionPendingRemoteRefresh\(sessionKey\)/)
+  assert.match(source, /if \(restoreMessagesFromWorkspaceCache\(sessionKey\)\) \{\s*if \(shouldRefreshRestoredSession\) \{\s*void loadRemoteMessages\(\)\.catch\(\(\) => \{\}\)/)
+  assert.match(source, /if \(await hydrateMessagesFromLocalSession\(sessionKey\)\.catch\(\(\) => false\)\) \{\s*if \(shouldRefreshRestoredSession\) \{\s*void loadRemoteMessages\(\)\.catch\(\(\) => \{\}\)/)
+  assert.match(source, /clearSessionPendingRemoteRefresh\(sessionKey\)/)
+})
+
+test('remote assistant only auto-scrolls streaming output while the viewport stays near the bottom', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /isRemoteChatViewportNearBottom,/)
+  assert.match(source, /const shouldAutoScrollMessageViewport = ref\(true\)/)
+  assert.match(source, /const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 96/)
+  assert.match(source, /const shouldScroll =\s*force\s*\|\|\s*shouldAutoScrollMessageViewport\.value\s*\|\|\s*isRemoteChatViewportNearBottom\(/)
+  assert.match(source, /if \(!shouldScroll\) \{\s*return\s*\}/)
+  assert.match(source, /shouldAutoScrollMessageViewport\.value = true/)
+  assert.match(source, /shouldAutoScrollMessageViewport\.value = isRemoteChatViewportNearBottom\(\{/)
+  assert.match(source, /thresholdPx: AUTO_SCROLL_BOTTOM_THRESHOLD_PX/)
+})
+
+test('remote assistant does not auto-attach the current file when sending normal messages', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
     'utf8',
   )
 
   assert.match(source, /function buildRemoteEntryAttachment\(entry: DesktopFileEntry \| null \| undefined\)/)
-  assert.match(source, /const currentEntryAttachment =\s*slashMode \|\| options\?\.retryMessageId \? null : buildRemoteEntryAttachment\(props\.currentEntry \|\| null\)/)
-  assert.match(source, /const attachments = \[\s*\.\.\.pendingRetryAttachments,\s*\.\.\.autoMentionAttachments,\s*\.\.\.\(currentEntryAttachment \? \[currentEntryAttachment\] : \[\]\),\s*\]\.filter\(/)
+  assert.doesNotMatch(source, /const currentEntryAttachment =/)
+  assert.match(source, /function buildBrowserQuoteAttachments\(\)/)
+  assert.match(source, /structureMarkdownPath,/)
+  assert.match(source, /structureJsonPath,/)
+  assert.match(source, /const pendingBrowserSnapshotAttachmentCount = computed\(\(\) => \{/)
+  assert.match(source, /页面快照 \$\{pendingBrowserSnapshotAttachmentCount\.value\} 个文件将随消息发送/)
+  assert.match(source, /const browserQuoteAttachments = slashMode \? \[\] : buildBrowserQuoteAttachments\(\)/)
+  assert.match(source, /const attachments = \[\s*\.\.\.pendingRetryAttachments,\s*\.\.\.browserQuoteAttachments,\s*\.\.\.autoMentionAttachments,\s*\]\.filter\(/)
 })

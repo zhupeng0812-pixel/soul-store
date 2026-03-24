@@ -33,6 +33,8 @@ export type DesktopIconName =
   | 'layout-single'
   | 'layout-split'
   | 'layout-browser'
+  | 'arrow-left'
+  | 'arrow-right'
   | 'minus'
   | 'fit-screen'
   | 'rotate-left'

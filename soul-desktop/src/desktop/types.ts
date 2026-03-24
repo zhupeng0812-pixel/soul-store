@@ -215,6 +215,9 @@ export interface DesktopWorkspaceViewState {
   activeTab: string | null
   lastSessionId: string | null
   preferredRemoteModel: string | null
+  filePreviewMode: 'file' | 'browser'
+  lastBrowserUrl: string | null
+  lastBrowserTitle: string | null
   updatedAt: string
 }
 
@@ -442,6 +445,89 @@ export interface DesktopWorkspaceFileQuoteRequest {
   columnStart: number | null
   columnEnd: number | null
   language: string | null
+}
+
+export type DesktopWorkspaceBrowserQuoteKind =
+  | 'selection'
+  | 'link'
+  | 'page-summary'
+  | 'page-structure'
+
+export interface DesktopEmbeddedBrowserHeadingSnapshot {
+  level: number
+  text: string
+  id: string | null
+}
+
+export interface DesktopEmbeddedBrowserLinkSnapshot {
+  text: string
+  url: string
+}
+
+export interface DesktopEmbeddedBrowserButtonSnapshot {
+  text: string
+  type: string | null
+}
+
+export interface DesktopEmbeddedBrowserFormControlSnapshot {
+  tagName: string
+  type: string | null
+  name: string | null
+  label: string | null
+  placeholder: string | null
+}
+
+export interface DesktopEmbeddedBrowserFormSnapshot {
+  action: string | null
+  method: string | null
+  controls: DesktopEmbeddedBrowserFormControlSnapshot[]
+}
+
+export interface DesktopEmbeddedBrowserTableSnapshot {
+  caption: string | null
+  headers: string[]
+  rowCount: number
+  columnCount: number
+  sampleRows: string[][]
+}
+
+export interface DesktopEmbeddedBrowserPageStructureSnapshot {
+  title: string
+  url: string
+  capturedAt: string
+  summaryText: string
+  excerptBlocks: string[]
+  headings: DesktopEmbeddedBrowserHeadingSnapshot[]
+  links: DesktopEmbeddedBrowserLinkSnapshot[]
+  buttons: DesktopEmbeddedBrowserButtonSnapshot[]
+  forms: DesktopEmbeddedBrowserFormSnapshot[]
+  tables: DesktopEmbeddedBrowserTableSnapshot[]
+}
+
+export interface DesktopEmbeddedBrowserQuotePayload {
+  kind: DesktopWorkspaceBrowserQuoteKind
+  pageUrl: string
+  pageTitle: string
+  selectionText?: string
+  linkUrl?: string | null
+  linkText?: string | null
+  contextText?: string | null
+  summaryText?: string | null
+  structure?: DesktopEmbeddedBrowserPageStructureSnapshot | null
+}
+
+export interface DesktopWorkspaceBrowserQuoteRequest {
+  workspaceId: string
+  kind: DesktopWorkspaceBrowserQuoteKind
+  pageUrl: string
+  pageTitle: string
+  selectionText?: string
+  linkUrl?: string | null
+  linkText?: string | null
+  contextText?: string | null
+  summaryText?: string | null
+  structureMarkdownPath?: string | null
+  structureJsonPath?: string | null
 }
 
 export interface DesktopRemoteWorkspacePage {

@@ -341,7 +341,7 @@ watch(
 <template>
   <div class="desktop-shell flex h-screen flex-col overflow-hidden bg-transparent text-[var(--desktop-text)]">
     <div
-      class="titlebar flex h-[var(--desktop-titlebar-height)] shrink-0 items-center border-b border-[var(--desktop-border)] px-3.5"
+      class="titlebar flex h-[var(--desktop-titlebar-height)] shrink-0 items-center border-b border-[var(--desktop-border)] px-3"
       style="-webkit-app-region: drag"
     >
       <div
@@ -351,16 +351,7 @@ watch(
       />
 
       <div
-        class="desktop-titlebar-leading flex min-w-0 flex-[0_0_auto] items-center gap-2"
-        style="-webkit-app-region: no-drag"
-      >
-        <span class="desktop-titlebar-badge">
-          Soul
-        </span>
-      </div>
-
-      <div
-        class="desktop-titlebar-actions-shell mx-1 flex min-w-0 flex-1 items-center justify-center"
+        class="desktop-titlebar-actions-shell mx-0.5 flex min-w-0 flex-1 items-center justify-center"
         style="-webkit-app-region: drag"
       >
         <div
@@ -391,7 +382,7 @@ watch(
                   class="desktop-titlebar-stack-spinner"
                   aria-hidden="true"
                 />
-                <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="18" />
+                <DesktopIcon v-else-if="resolveActionIcon(action)" :name="resolveActionIcon(action)!" :size="17" />
               </span>
             </button>
           </template>
@@ -410,7 +401,7 @@ watch(
             title="标题栏功能菜单"
           >
             <span class="desktop-titlebar-stack-button__icon-shell">
-              <DesktopIcon name="menu" :size="18" />
+              <DesktopIcon name="menu" :size="17" />
             </span>
           </button>
         </NDropdown>
@@ -419,8 +410,8 @@ watch(
           <template v-if="!isMac">
             <NTooltip trigger="hover">
               <template #trigger>
-                <button type="button" class="wc-btn ml-2" aria-label="Minimize" @click="minimizeWindow">
-                  <DesktopIcon name="minus" :size="20" />
+                <button type="button" class="wc-btn ml-1.5" aria-label="Minimize" @click="minimizeWindow">
+                  <DesktopIcon name="minus" :size="18" />
                 </button>
               </template>
               Minimize
@@ -429,11 +420,11 @@ watch(
               <template #trigger>
                 <button
                   type="button"
-                  class="wc-btn ml-2"
+                  class="wc-btn ml-1.5"
                   aria-label="Maximize or Restore"
                   @click="toggleMaximizeWindow"
                 >
-                  <DesktopIcon name="maximize" :size="20" />
+                  <DesktopIcon name="maximize" :size="18" />
                 </button>
               </template>
               Maximize or Restore
@@ -442,11 +433,11 @@ watch(
               <template #trigger>
                 <button
                   type="button"
-                  class="wc-btn wc-btn-close ml-2"
+                  class="wc-btn wc-btn-close ml-1.5"
                   aria-label="Close"
                   @click="closeWindow"
                 >
-                  <DesktopIcon name="close" :size="20" />
+                  <DesktopIcon name="close" :size="18" />
                 </button>
               </template>
               Close
@@ -483,27 +474,6 @@ watch(
   box-shadow: inset 0 -1px 0 var(--desktop-titlebar-border);
 }
 
-.desktop-titlebar-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-  min-height: 28px;
-  padding: 4px 10px;
-  border: 1px solid var(--desktop-chip-border);
-  border-radius: 10px;
-  background: var(--desktop-chip-bg);
-  color: var(--desktop-brand-strong);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.desktop-titlebar-leading {
-  max-width: min(520px, 46vw);
-}
-
 .desktop-titlebar-actions {
   gap: 5px;
   border: none;
@@ -528,10 +498,10 @@ watch(
 
 .desktop-titlebar-stack-button {
   display: inline-flex;
-  min-width: 34px;
-  width: 34px;
-  min-height: 34px;
-  height: 34px;
+  min-width: 30px;
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
   align-items: center;
   justify-content: center;
   gap: 0;
@@ -603,8 +573,8 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--desktop-border);
   border-radius: 8px;
   color: var(--desktop-muted);

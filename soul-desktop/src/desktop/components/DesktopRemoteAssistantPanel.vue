@@ -23,6 +23,7 @@ import type {
   DesktopRemoteRuntimeModel,
   DesktopMessage,
   DesktopSession,
+  DesktopWorkspaceBrowserQuoteRequest,
   DesktopWorkspaceFileQuoteRequest,
   DesktopWorkspace,
 } from '../types'
@@ -36,8 +37,10 @@ import {
   resolveRemoteSessionKey,
 } from '../utils/remote-workspace.mjs'
 import {
+  isRemoteChatViewportNearBottom,
   resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
+  shouldRefreshRemoteSessionAfterSwitch,
 } from '../utils/remote-chat.mjs'
 import {
   buildRemoteTraceMarkdown,
@@ -75,6 +78,11 @@ import {
   formatWorkspaceFileQuote,
   formatWorkspaceFileQuotePreview,
 } from '../utils/workspace-file-quote'
+import {
+  buildWorkspaceBrowserContinuationPrompt,
+  formatWorkspaceBrowserQuote,
+  formatWorkspaceBrowserQuotePreview,
+} from '../utils/workspace-browser-quote'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import {
@@ -156,6 +164,13 @@ interface ComposerAttachment {
 interface PendingWorkspaceQuote {
   key: string
   request: DesktopWorkspaceFileQuoteRequest
+  title: string
+  detail: string
+}
+
+interface PendingBrowserQuote {
+  key: string
+  request: DesktopWorkspaceBrowserQuoteRequest
   title: string
   detail: string
 }
@@ -244,6 +259,7 @@ const remoteInstanceModels = ref<DesktopRemoteRuntimeModel[]>([])
 const localSessions = ref<DesktopSession[]>([])
 const sessionModelFullNames = ref<Record<string, string>>({})
 const pendingSessionModelOverrides = ref<Record<string, string>>({})
+const sessionsPendingRemoteRefresh = ref<Record<string, boolean>>({})
 const currentSessionKey = ref('')
 const draftingNewSession = ref(false)
 const loadedMessageSessionKey = ref('')
@@ -284,6 +300,7 @@ const pendingReplyMessageId = ref<string | null>(null)
 const pendingReplySessionKey = ref<string | null>(null)
 const composer = ref('')
 const pendingWorkspaceQuotes = ref<PendingWorkspaceQuote[]>([])
+const pendingBrowserQuotes = ref<PendingBrowserQuote[]>([])
 const renameSessionVisible = ref(false)
 const renameSessionTitle = ref('')
 const deleteSessionVisible = ref(false)
@@ -293,6 +310,7 @@ const loadingMore = ref(false)
 const hasMoreMessages = ref(true)
 const messageViewportRef = ref<HTMLElement | null>(null)
 const messageEndRef = ref<HTMLElement | null>(null)
+const shouldAutoScrollMessageViewport = ref(true)
 const composerFieldRef = ref<HTMLElement | null>(null)
 const mentionListRef = ref<HTMLElement | null>(null)
 const hashListRef = ref<HTMLElement | null>(null)
@@ -351,6 +369,7 @@ const chatExportOptions = [
   { label: '导出 JSON', key: 'json' },
 ]
 const PAGE_SIZE = 50
+const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 96
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
 const PDF_ATTACHMENT_EXTENSIONS = new Set(['.pdf'])
 const IMAGE_ATTACHMENT_MIME_TYPES: Record<string, string> = {
@@ -542,12 +561,26 @@ const shouldRefreshRemoteConnectionState = computed(() => {
   )
 })
 
+const pendingQuoteCount = computed(
+  () => pendingWorkspaceQuotes.value.length + pendingBrowserQuotes.value.length,
+)
+const pendingBrowserSnapshotAttachmentCount = computed(() => {
+  const uniquePaths = new Set<string>()
+  for (const item of pendingBrowserQuotes.value) {
+    const markdownPath = String(item.request.structureMarkdownPath || '').trim()
+    const jsonPath = String(item.request.structureJsonPath || '').trim()
+    if (markdownPath) uniquePaths.add(markdownPath)
+    if (jsonPath) uniquePaths.add(jsonPath)
+  }
+  return uniquePaths.size
+})
+
 async function selectRemoteModel(modelFullName: string) {
   if (!props.workspace.remoteInstanceId) return
   const normalizedModelFullName = String(modelFullName || '').trim()
   if (!normalizedModelFullName) return
-  if (pendingWorkspaceQuotes.value.length) {
-    message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
+  if (pendingQuoteCount.value) {
+    message.warning('Slash 命令不能和引用一起发送，请先移除当前引用')
     return
   }
   if (pendingAttachments.value.length) {
@@ -593,8 +626,11 @@ const composerStatusText = computed(() => {
   if (pendingAttachments.value.length) {
     parts.push(`已附加 ${pendingAttachments.value.length} 项`)
   }
-  if (pendingWorkspaceQuotes.value.length) {
-    parts.push(`已引用 ${pendingWorkspaceQuotes.value.length} 项`)
+  if (pendingQuoteCount.value) {
+    parts.push(`已引用 ${pendingQuoteCount.value} 项`)
+  }
+  if (pendingBrowserSnapshotAttachmentCount.value) {
+    parts.push(`页面快照 ${pendingBrowserSnapshotAttachmentCount.value} 个文件将随消息发送`)
   }
   const mentionedPaths = extractMentionedRemotePaths(composer.value)
   if (mentionedPaths.length) {
@@ -755,6 +791,28 @@ function restoreMessagesFromWorkspaceCache(sessionKey: string) {
   syncSelectedSession()
   scrollToBottom(true)
   return true
+}
+
+function markSessionPendingRemoteRefresh(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return
+  sessionsPendingRemoteRefresh.value = {
+    ...sessionsPendingRemoteRefresh.value,
+    [normalizedSessionKey]: true,
+  }
+}
+
+function clearSessionPendingRemoteRefresh(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey || !sessionsPendingRemoteRefresh.value[normalizedSessionKey]) return
+  const next = { ...sessionsPendingRemoteRefresh.value }
+  delete next[normalizedSessionKey]
+  sessionsPendingRemoteRefresh.value = next
+}
+
+function hasSessionPendingRemoteRefresh(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  return Boolean(normalizedSessionKey && sessionsPendingRemoteRefresh.value[normalizedSessionKey])
 }
 
 function getRememberedSessionModel(sessionKey: string | null | undefined) {
@@ -986,8 +1044,21 @@ function toggleRemoteTrace(messageId: string) {
 
 function scrollToBottom(force = false) {
   nextTick(() => {
-    messageEndRef.value?.scrollIntoView({ block: 'end', behavior: force ? 'auto' : 'smooth' })
     const viewport = messageViewportRef.value
+    const shouldScroll =
+      force
+      || shouldAutoScrollMessageViewport.value
+      || isRemoteChatViewportNearBottom({
+        scrollTop: viewport?.scrollTop ?? 0,
+        clientHeight: viewport?.clientHeight ?? 0,
+        scrollHeight: viewport?.scrollHeight ?? 0,
+        thresholdPx: AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
+      })
+    if (!shouldScroll) {
+      return
+    }
+    shouldAutoScrollMessageViewport.value = true
+    messageEndRef.value?.scrollIntoView({ block: 'end', behavior: force ? 'auto' : 'smooth' })
     if (viewport) {
       viewport.scrollTo({
         top: viewport.scrollHeight,
@@ -1135,12 +1206,125 @@ function removeWorkspaceQuote(targetKey: string) {
   pendingWorkspaceQuotes.value = pendingWorkspaceQuotes.value.filter((item) => item.key !== targetKey)
 }
 
+function insertBrowserQuote(
+  request: DesktopWorkspaceBrowserQuoteRequest,
+  options?: { silent?: boolean },
+) {
+  const normalizedRequest: DesktopWorkspaceBrowserQuoteRequest = {
+    ...request,
+    pageUrl: String(request.pageUrl || '').trim(),
+    pageTitle: String(request.pageTitle || '').trim(),
+    selectionText: String(request.selectionText || '').trimEnd(),
+    linkUrl: request.linkUrl ? String(request.linkUrl).trim() : null,
+    linkText: request.linkText ? String(request.linkText).trim() : null,
+    contextText: request.contextText ? String(request.contextText).trim() : null,
+    summaryText: request.summaryText ? String(request.summaryText).trim() : null,
+    structureMarkdownPath: request.structureMarkdownPath ? String(request.structureMarkdownPath).trim() : null,
+    structureJsonPath: request.structureJsonPath ? String(request.structureJsonPath).trim() : null,
+  }
+  const key = [
+    normalizedRequest.kind,
+    normalizedRequest.pageUrl,
+    normalizedRequest.selectionText ?? '',
+    normalizedRequest.linkUrl ?? '',
+    normalizedRequest.summaryText ?? '',
+    normalizedRequest.structureMarkdownPath ?? '',
+    normalizedRequest.structureJsonPath ?? '',
+  ].join('::')
+  if (pendingBrowserQuotes.value.some((item) => item.key === key)) {
+    focusComposer()
+    if (!options?.silent) {
+      message.info('该页面引用已在输入框中')
+    }
+    return false
+  }
+  const preview = formatWorkspaceBrowserQuotePreview(normalizedRequest)
+  pendingBrowserQuotes.value = [
+    ...pendingBrowserQuotes.value,
+    {
+      key,
+      request: normalizedRequest,
+      title: preview.title,
+      detail: preview.detail,
+    },
+  ]
+  closeSlashSuggestions()
+  closeHashSuggestions()
+  closeMentionSuggestions()
+  nextTick(() => {
+    const textarea = getComposerTextarea()
+    if (!textarea) return
+    textarea.focus()
+    const cursor = textarea.value.length
+    textarea.setSelectionRange(cursor, cursor)
+    scheduleComposerSuggestionRefresh(cursor)
+  })
+  if (!options?.silent) {
+    message.success('已添加页面引用')
+  }
+  return true
+}
+
+function removeBrowserQuote(targetKey: string) {
+  pendingBrowserQuotes.value = pendingBrowserQuotes.value.filter((item) => item.key !== targetKey)
+}
+
+function buildBrowserQuoteAttachments() {
+  const attachments: ComposerAttachment[] = []
+  for (const item of pendingBrowserQuotes.value) {
+    const snapshotPaths = [
+      item.request.structureMarkdownPath,
+      item.request.structureJsonPath,
+    ]
+    for (const rawPath of snapshotPaths) {
+      const path = String(rawPath || '').trim()
+      if (!path) continue
+      const ext = getPathExtension(path)
+      attachments.push({
+        type: 'file',
+        name: getPathBasename(path),
+        path,
+        size: 0,
+        mimeType: ext === '.json'
+          ? 'application/json'
+          : ext === '.md' || ext === '.markdown'
+            ? 'text/markdown'
+            : 'text/plain',
+      })
+    }
+  }
+  return attachments
+}
+
+function continueFromBrowserRequest(request: DesktopWorkspaceBrowserQuoteRequest) {
+  insertBrowserQuote(request, { silent: true })
+  if (!composer.value.trim()) {
+    composer.value = buildWorkspaceBrowserContinuationPrompt(request)
+  }
+  closeSlashSuggestions()
+  closeHashSuggestions()
+  closeMentionSuggestions()
+  nextTick(() => {
+    const textarea = getComposerTextarea()
+    if (!textarea) return
+    textarea.focus()
+    const cursor = textarea.value.length
+    textarea.setSelectionRange(cursor, cursor)
+    scheduleComposerSuggestionRefresh(cursor)
+  })
+  message.success('已把当前页面带入对话')
+}
+
 function buildComposerPayload(base: string) {
-  const quoteText = pendingWorkspaceQuotes.value
+  const fileQuoteText = pendingWorkspaceQuotes.value
     .map((item) => formatWorkspaceFileQuote(item.request))
     .filter(Boolean)
     .join('\n\n')
-  return [base, quoteText].filter(Boolean).join('\n\n').trim()
+  const browserQuoteText = pendingBrowserQuotes.value
+    .map((item) => formatWorkspaceBrowserQuote(item.request))
+    .filter(Boolean)
+    .join('\n\n')
+  return [base, fileQuoteText, browserQuoteText].filter(Boolean).join('\n\n').trim()
 }
 
 function clearShareSelection() {
@@ -2224,6 +2408,7 @@ async function loadRemoteMessages(options?: {
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
     resetChatPaginationState()
+    shouldAutoScrollMessageViewport.value = true
     syncSelectedSession()
     return
   }
@@ -2273,6 +2458,7 @@ async function loadRemoteMessages(options?: {
   })
   hasMoreMessages.value = messages.length === PAGE_SIZE
   loadedMessageSessionKey.value = sessionKey
+  clearSessionPendingRemoteRefresh(sessionKey)
   localSessions.value = sessions
   syncSelectedSession()
   writeWorkspaceCacheSnapshot()
@@ -2297,7 +2483,14 @@ async function loadOlderMessages() {
 
 function handleMessageViewportScroll(event: Event) {
   const target = event.target as HTMLElement | null
-  if (!target || loading.value || loadingMore.value || !hasMoreMessages.value) return
+  if (!target) return
+  shouldAutoScrollMessageViewport.value = isRemoteChatViewportNearBottom({
+    scrollTop: target.scrollTop,
+    clientHeight: target.clientHeight,
+    scrollHeight: target.scrollHeight,
+    thresholdPx: AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
+  })
+  if (loading.value || loadingMore.value || !hasMoreMessages.value) return
   if (target.scrollTop < 60) {
     void loadOlderMessages()
   }
@@ -2788,7 +2981,7 @@ async function sendMessage(options?: {
   }
   const baseContent = options?.retryContent ?? composer.value.trim()
   const content = buildComposerPayload(baseContent)
-  const hasPendingQuotes = !options?.retryContent && pendingWorkspaceQuotes.value.length > 0
+  const hasPendingQuotes = !options?.retryContent && pendingQuoteCount.value > 0
   const slashMode = content.startsWith('/')
   const slashSelectedModel = slashMode ? resolveSlashModelSelection(content) : null
   const slashSelectedModelBinding = slashSelectedModel
@@ -2802,7 +2995,7 @@ async function sendMessage(options?: {
   const requestedSessionModel = normalizeRemoteModelFullName(slashSelectedModel)
   const pendingRetryAttachments = options?.retryAttachments ?? pendingAttachments.value
   if (slashMode && hasPendingQuotes) {
-    message.warning('Slash 命令不能和文件引用一起发送，请先移除文件引用')
+    message.warning('Slash 命令不能和引用一起发送，请先移除当前引用')
     return false
   }
   if (slashMode && pendingRetryAttachments.length) {
@@ -2811,12 +3004,11 @@ async function sendMessage(options?: {
   }
   const sessionKey = currentSessionKey.value || `session-${crypto.randomUUID().slice(0, 12)}`
   const autoMentionAttachments = slashMode ? [] : await resolveMentionAttachments(content)
-  const currentEntryAttachment =
-    slashMode || options?.retryMessageId ? null : buildRemoteEntryAttachment(props.currentEntry || null)
+  const browserQuoteAttachments = slashMode ? [] : buildBrowserQuoteAttachments()
   const attachments = [
     ...pendingRetryAttachments,
+    ...browserQuoteAttachments,
     ...autoMentionAttachments,
-    ...(currentEntryAttachment ? [currentEntryAttachment] : []),
   ].filter(
     (attachment, index, list) => list.findIndex((item) => item.path === attachment.path) === index,
   )
@@ -2864,6 +3056,7 @@ async function sendMessage(options?: {
       composer.value = ''
       pendingAttachments.value = []
       pendingWorkspaceQuotes.value = []
+      pendingBrowserQuotes.value = []
     }
     if (slashSelectedModel) {
       currentModelFullName.value = resolveStoredRemoteModelFullName(slashSelectedModel)
@@ -2987,7 +3180,7 @@ function startNewSession() {
 
 async function submitCurrentMessage() {
   if (sending.value || awaitingRemoteReply.value) return
-  if (!composer.value.trim() && pendingAttachments.value.length === 0 && pendingWorkspaceQuotes.value.length === 0) return
+  if (!composer.value.trim() && pendingAttachments.value.length === 0 && pendingQuoteCount.value === 0) return
   await sendMessage()
 }
 
@@ -3433,6 +3626,18 @@ watch(
 watch(
   () => currentSessionKey.value,
   async (sessionKey, previousSessionKey) => {
+    if (shouldRefreshRemoteSessionAfterSwitch({
+      previousSessionKey,
+      nextSessionKey: sessionKey,
+      pendingReplySessionKey: pendingReplySessionKey.value,
+      activeStreamSessionKey: activeStreamSessionKey.value,
+      awaitingRemoteReply: awaitingRemoteReply.value,
+      sending: sending.value,
+      liveRemoteReply: liveRemoteReply.value,
+      streamStatus: streamStatus.value,
+    })) {
+      markSessionPendingRemoteRefresh(previousSessionKey)
+    }
     if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
       writeWorkspaceCacheSnapshot({
         currentSessionKey: previousSessionKey || '',
@@ -3456,6 +3661,7 @@ watch(
         clearShareSelection()
         liveRemoteReply.value = ''
         streamStatus.value = 'idle'
+        shouldAutoScrollMessageViewport.value = true
         desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
         writeWorkspaceCacheSnapshot({
           currentSessionKey: '',
@@ -3483,6 +3689,7 @@ watch(
       clearShareSelection()
       liveRemoteReply.value = ''
       streamStatus.value = 'idle'
+      shouldAutoScrollMessageViewport.value = true
       desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
       writeWorkspaceCacheSnapshot({
         currentSessionKey: '',
@@ -3501,14 +3708,19 @@ watch(
     liveRemoteReply.value = ''
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     streamStatus.value = 'idle'
+    const shouldRefreshRestoredSession = hasSessionPendingRemoteRefresh(sessionKey)
     if (restoreMessagesFromWorkspaceCache(sessionKey)) {
-      if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
+      if (shouldRefreshRestoredSession) {
+        void loadRemoteMessages().catch(() => {})
+      } else if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
         void startStream(sessionKey).catch(() => {})
       }
       return
     }
     if (await hydrateMessagesFromLocalSession(sessionKey).catch(() => false)) {
-      if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
+      if (shouldRefreshRestoredSession) {
+        void loadRemoteMessages().catch(() => {})
+      } else if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
         void startStream(sessionKey).catch(() => {})
       }
       return
@@ -3537,6 +3749,7 @@ watch(
     localSessions.value = []
     sessionModelFullNames.value = {}
     pendingSessionModelOverrides.value = {}
+    sessionsPendingRemoteRefresh.value = {}
     chatMessages.value = []
     loadedMessageSessionKey.value = ''
     currentModelFullName.value = null
@@ -3603,6 +3816,8 @@ defineExpose({
   refresh,
   openSession,
   insertWorkspaceQuote,
+  insertBrowserQuote,
+  continueFromBrowserRequest,
 })
 </script>
 
@@ -3866,7 +4081,7 @@ defineExpose({
               :class="item.role === 'user' ? 'flex justify-end' : ''"
             >
               <div
-                class="desktop-remote-chat-bubble relative max-w-full rounded-[14px] px-3 py-2 text-[12px]"
+                class="desktop-remote-chat-bubble relative max-w-full rounded-[14px] px-3 py-2 text-[14px] leading-[1.6]"
                 :class="
                   item.role === 'user'
                     ? item.status === 'failed'
@@ -3953,11 +4168,19 @@ defineExpose({
                     @click="shareMode ? toggleMessageSelection(item.messageId) : void handleAttachmentClick(attachment)"
                   >
                     <div class="flex items-center justify-between gap-3">
-                      <div class="min-w-0 flex-1">
-                        <DesktopOverflowTooltip class="truncate font-medium" :content="attachment.name">
+                      <div class="min-w-0 flex-1 overflow-hidden">
+                        <DesktopOverflowTooltip
+                          tag="div"
+                          class="block w-full truncate font-medium"
+                          :content="attachment.name"
+                        >
                           {{ attachment.name }}
                         </DesktopOverflowTooltip>
-                        <DesktopOverflowTooltip class="mt-1 truncate opacity-70" :content="attachment.path">
+                        <DesktopOverflowTooltip
+                          tag="div"
+                          class="mt-1 block w-full truncate opacity-70"
+                          :content="attachment.path"
+                        >
                           {{ attachment.path }}
                         </DesktopOverflowTooltip>
                       </div>
@@ -4022,7 +4245,7 @@ defineExpose({
               </div>
             </div>
             <div v-if="liveRemoteReply" class="mb-4">
-              <div class="desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-[14px] px-3 py-2 text-[12px] text-[var(--desktop-text)]">
+              <div class="desktop-remote-chat-bubble desktop-remote-chat-bubble-stream max-w-full rounded-[14px] px-3 py-2 text-[14px] leading-[1.6] text-[var(--desktop-text)]">
                 <div class="prose prose-sm max-w-none" v-html="renderMarkdown(liveRemoteReply)" />
               </div>
             </div>
@@ -4053,7 +4276,7 @@ defineExpose({
           >
             这台远程实例还没有绑定模型，当前聊天将回退到服务端默认模型。
           </NAlert>
-          <div v-if="pendingWorkspaceQuotes.length" class="mb-2 flex flex-col gap-1.5">
+          <div v-if="pendingWorkspaceQuotes.length || pendingBrowserQuotes.length" class="mb-2 flex flex-col gap-1.5">
             <div
               v-for="quote in pendingWorkspaceQuotes"
               :key="quote.key"
@@ -4082,6 +4305,38 @@ defineExpose({
                 class="desktop-remote-chat-quote-remove inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
                 aria-label="移除引用"
                 @click="removeWorkspaceQuote(quote.key)"
+              >
+                <DesktopIcon name="close" :size="11" />
+              </button>
+            </div>
+            <div
+              v-for="quote in pendingBrowserQuotes"
+              :key="quote.key"
+              class="desktop-remote-chat-quote-item flex items-start gap-2 rounded-[12px] px-2.5 py-2"
+            >
+              <div class="desktop-remote-chat-quote-icon mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full">
+                <DesktopIcon :name="quote.request.kind === 'link' ? 'link' : 'layout-browser'" :size="12" />
+              </div>
+              <div class="min-w-0 flex-1">
+                <DesktopOverflowTooltip
+                  class="truncate text-[12px] font-semibold text-[var(--desktop-text)]"
+                  :content="quote.title"
+                >
+                  {{ quote.title }}
+                </DesktopOverflowTooltip>
+                <DesktopOverflowTooltip
+                  v-if="quote.detail"
+                  class="mt-0.5 truncate text-[11px] text-[var(--desktop-soft)]"
+                  :content="quote.detail"
+                >
+                  {{ quote.detail }}
+                </DesktopOverflowTooltip>
+              </div>
+              <button
+                type="button"
+                class="desktop-remote-chat-quote-remove inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                aria-label="移除页面引用"
+                @click="removeBrowserQuote(quote.key)"
               >
                 <DesktopIcon name="close" :size="11" />
               </button>
@@ -4404,7 +4659,7 @@ defineExpose({
                 !cloudSession?.loggedIn ||
                 (awaitingRemoteReply
                   ? stoppingRemoteReply
-                  : (!composer.trim() && pendingAttachments.length === 0 && pendingWorkspaceQuotes.length === 0))
+                  : (!composer.trim() && pendingAttachments.length === 0 && pendingQuoteCount === 0))
               "
               @click="void handleComposerPrimaryAction()"
             >
@@ -4860,6 +5115,9 @@ defineExpose({
   background: transparent;
   padding: 0;
   font-size: inherit;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: pre;
 }
 
 .prose :deep(code) {
@@ -4867,6 +5125,9 @@ defineExpose({
   background: rgba(0, 0, 0, 0.06);
   padding: 2px 5px;
   border-radius: 4px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: break-spaces;
 }
 
 .prose :deep(p),

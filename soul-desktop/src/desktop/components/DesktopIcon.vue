@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, markRaw } from 'vue'
 import {
+  ArrowLeft,
+  ArrowRight,
   Bold,
   Clock3,
   Cloud,
@@ -106,6 +108,8 @@ const iconMap = {
   'layout-single': markRaw(PanelTopOpen),
   'layout-split': markRaw(PanelsLeftBottom),
   'layout-browser': markRaw(LayoutPanelLeft),
+  'arrow-left': markRaw(ArrowLeft),
+  'arrow-right': markRaw(ArrowRight),
   minus: markRaw(Minus),
   'fit-screen': markRaw(Scan),
   'rotate-left': markRaw(RotateCcw),

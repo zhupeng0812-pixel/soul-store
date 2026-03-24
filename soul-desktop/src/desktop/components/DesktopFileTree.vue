@@ -45,6 +45,10 @@ const searchQuery = ref('')
 const showAllEntries = ref(false)
 const renamingKey = ref<string | null>(null)
 const renameValue = ref('')
+const moveVisible = ref(false)
+const movePending = ref(false)
+const moveTargetNode = ref<FileTreeNode | null>(null)
+const moveTargetDirectory = ref('')
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
 const newEntryName = ref('')
@@ -73,6 +77,10 @@ const displayExpandedKeys = computed(() =>
 const createEntryTitle = computed(() =>
   creatingEntryMode.value === 'directory' ? '新建目录' : '新建文件',
 )
+const moveDialogTitle = computed(() =>
+  moveTargetNode.value?.isDir ? '移动目录' : '移动文件',
+)
+const moveTargetName = computed(() => String(moveTargetNode.value?.label || ''))
 const createEntryActionLabel = computed(() =>
   creatingEntryMode.value === 'directory' ? '创建目录' : '创建文件',
 )
@@ -111,6 +119,23 @@ function normalizeExpandedState(keys: string[]) {
 function getParentPath(path: string) {
   if (!path.includes('/')) return ''
   return path.slice(0, path.lastIndexOf('/'))
+}
+
+function getBaseName(path: string) {
+  if (!path.includes('/')) return path
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+function normalizeRelativeDirectoryPath(path: string) {
+  return String(path || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+}
+
+function hasUnsafePathSegments(path: string) {
+  return path.split('/').filter(Boolean).some((segment) => segment === '.' || segment === '..')
 }
 
 function getCurrentNode() {
@@ -415,6 +440,7 @@ async function onSelect(keys: Array<string | number>) {
 function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
   closeContextMenu()
   renamingKey.value = null
+  resetMoveDialogState()
   creatingEntryMode.value = 'file'
   creatingEntryIn.value = resolveTargetDirectory(node)
   newEntryName.value = ''
@@ -423,6 +449,7 @@ function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
 function startCreateDir(node: FileTreeNode | null = getCurrentNode()) {
   closeContextMenu()
   renamingKey.value = null
+  resetMoveDialogState()
   creatingEntryMode.value = 'directory'
   creatingEntryIn.value = resolveTargetDirectory(node)
   newEntryName.value = ''
@@ -436,10 +463,21 @@ function cancelCreateEntry() {
 
 function startRename(node: FileTreeNode) {
   closeContextMenu()
+  resetMoveDialogState()
   creatingEntryMode.value = null
   creatingEntryIn.value = null
   renamingKey.value = node.key
   renameValue.value = String(node.label || '')
+}
+
+function openMoveModal(node: FileTreeNode) {
+  closeContextMenu()
+  renamingKey.value = null
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
+  moveTargetNode.value = node
+  moveVisible.value = true
+  moveTargetDirectory.value = resolveTargetDirectory(node)
 }
 
 function startRenameSelected() {
@@ -464,6 +502,46 @@ async function commitRename(node: FileTreeNode) {
     message.success('文件已重命名')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '重命名失败')
+  }
+}
+
+function resetMoveDialogState() {
+  moveVisible.value = false
+  movePending.value = false
+  moveTargetNode.value = null
+  moveTargetDirectory.value = ''
+}
+
+async function commitMove() {
+  const node = moveTargetNode.value
+  if (!node) return
+  const targetDirectory = normalizeRelativeDirectoryPath(moveTargetDirectory.value)
+  if (hasUnsafePathSegments(targetDirectory)) {
+    message.warning('目标目录不能包含 . 或 ..')
+    return
+  }
+  if (
+    node.isDir
+    && (targetDirectory === node.relativePath || targetDirectory.startsWith(`${node.relativePath}/`))
+  ) {
+    message.warning('不能移动到当前目录自身或其子目录中')
+    return
+  }
+  const nextPath = targetDirectory ? `${targetDirectory}/${getBaseName(node.relativePath)}` : getBaseName(node.relativePath)
+  if (!nextPath || nextPath === node.relativePath) {
+    resetMoveDialogState()
+    return
+  }
+  movePending.value = true
+  try {
+    await props.adapter.rename(node.relativePath, nextPath)
+    await refreshDirectory('', nextPath)
+    message.success(node.isDir ? '目录已移动' : '文件已移动')
+    resetMoveDialogState()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
+  } finally {
+    movePending.value = false
   }
 }
 
@@ -560,6 +638,9 @@ async function handleContextMenuAction(action: string) {
     case 'rename':
       if (contextMenuNode.value) startRename(contextMenuNode.value)
       return
+    case 'move':
+      if (contextMenuNode.value) openMoveModal(contextMenuNode.value)
+      return
     case 'quote':
       quoteContextFile()
       return
@@ -596,6 +677,7 @@ watch(
     searchQuery.value = ''
     showAllEntries.value = false
     renamingKey.value = null
+    resetMoveDialogState()
     creatingEntryMode.value = null
     creatingEntryIn.value = null
     closeContextMenu()
@@ -721,6 +803,9 @@ defineExpose({
         <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('rename')">
           重命名
         </button>
+        <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('move')">
+          移动到…
+        </button>
         <button
           type="button"
           class="file-tree-context-item file-tree-context-item-danger"
@@ -730,6 +815,37 @@ defineExpose({
         </button>
       </template>
     </div>
+
+    <NModal
+      v-model:show="moveVisible"
+      preset="card"
+      :style="{ width: '420px', maxWidth: 'calc(100vw - 32px)' }"
+      :title="moveDialogTitle"
+      @update:show="(show) => { if (!show) resetMoveDialogState() }"
+    >
+      <div class="desktop-panel-muted px-3 py-2.5 text-[12px] text-[var(--desktop-muted)]">
+        当前项：{{ moveTargetName || '未选择文件' }}
+      </div>
+      <div class="mt-3 flex flex-col gap-2">
+        <div class="text-[12px] text-[var(--desktop-muted)]">目标目录留空表示移动到工作区根目录。</div>
+        <NInput
+          v-model:value="moveTargetDirectory"
+          size="large"
+          autofocus
+          placeholder="输入目标目录，例如 docs/archive"
+          @keyup.enter="commitMove"
+          @keyup.escape="resetMoveDialogState"
+        />
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="resetMoveDialogState">取消</NButton>
+          <NButton type="primary" strong :disabled="movePending" @click="commitMove">
+            {{ movePending ? '移动中' : '移动' }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
 
     <NModal
       :show="creatingEntryMode !== null"

@@ -145,6 +145,9 @@ function normalizeWorkspaceViewState(input = {}) {
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
     preferredRemoteModel: input.preferredRemoteModel || null,
+    filePreviewMode: input.filePreviewMode === 'browser' ? 'browser' : 'file',
+    lastBrowserUrl: input.lastBrowserUrl || null,
+    lastBrowserTitle: input.lastBrowserTitle || null,
     updatedAt: input.updatedAt || nowIso(),
   }
 }

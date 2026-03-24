@@ -1838,16 +1838,6 @@ export async function listRemoteRuntimeSkills(instanceId) {
   }
 }
 
-export async function listRemoteFiles(instanceId, relativePath = '') {
-  const normalizedInstanceId = requireInstanceId(instanceId)
-  const encoded = encodePath(relativePath)
-  const endpoint = encoded
-    ? `/api/v1/openclaw/${normalizedInstanceId}/files/${encoded}`
-    : `/api/v1/openclaw/${normalizedInstanceId}/files/`
-  const data = await fetchJson(endpoint)
-  return normalizeRemoteFileEntries(data, relativePath)
-}
-
 function normalizeRemoteFileVersionToken(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
@@ -2010,12 +2000,14 @@ async function writeRemoteFileImpl(instanceId, relativePath, content, options = 
   }
 }
 
-export async function readRemoteFile(instanceId, relativePath) {
-  return readRemoteFileImpl(instanceId, relativePath)
-}
-
-export async function writeRemoteFile(instanceId, relativePath, content, options) {
-  return writeRemoteFileImpl(instanceId, relativePath, content, options)
+export async function listRemoteFiles(instanceId, relativePath = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const encoded = encodePath(relativePath)
+  const endpoint = encoded
+    ? `/api/v1/openclaw/${normalizedInstanceId}/files/${encoded}`
+    : `/api/v1/openclaw/${normalizedInstanceId}/files/`
+  const data = await fetchJson(endpoint)
+  return normalizeRemoteFileEntries(data, relativePath)
 }
 
 export async function renameRemoteFile(instanceId, fromRelativePath, toRelativePath) {
@@ -2631,6 +2623,168 @@ export async function listRemoteRuntimeSkills(instanceId) {
           .map((item) => mapRemoteRuntimeSkillMismatch(item))
           .filter((item) => item.slug && item.platformInstall)
       : [],
+  }
+}
+
+function normalizeRemoteFileVersionToken(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function normalizeRemoteFileTimestamp(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function mapRemoteTextFilePayload(data, relativePath, fallbackContentType = null) {
+  const content = typeof data?.content === 'string' ? data.content : ''
+  const size = Number.isFinite(Number(data?.size)) ? Number(data.size) : content.length
+  return {
+    kind: guessPreviewKindFromPath(relativePath),
+    size,
+    content,
+    contentType:
+      typeof data?.content_type === 'string' && data.content_type.trim()
+        ? data.content_type
+        : fallbackContentType,
+    updatedAt: normalizeRemoteFileTimestamp(data?.updated_at),
+    versionToken: normalizeRemoteFileVersionToken(data?.version_token),
+  }
+}
+
+function mapRemoteFileConflictResult(detail) {
+  const errorCode =
+    typeof detail?.error_code === 'string' && detail.error_code.trim()
+      ? detail.error_code.trim()
+      : null
+  if (errorCode !== 'remote_file_conflict') {
+    return null
+  }
+  return {
+    ok: false,
+    conflict: true,
+    detail:
+      typeof detail?.detail === 'string' && detail.detail.trim()
+        ? detail.detail.trim()
+        : '远程文件已发生变更',
+    errorCode,
+    currentVersionToken: normalizeRemoteFileVersionToken(detail?.current_version_token),
+    remoteUpdatedAt: normalizeRemoteFileTimestamp(detail?.remote_updated_at),
+    remoteSize: Number.isFinite(Number(detail?.remote_size)) ? Number(detail.remote_size) : null,
+    canForce: detail?.can_force !== false,
+  }
+}
+
+function isJsonContentType(contentType) {
+  return /\bapplication\/json\b/i.test(String(contentType || ''))
+}
+
+async function readRemoteFileImpl(instanceId, relativePath) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}?include_meta=true`,
+  )
+  if (!response.ok) {
+    const detail = await readJsonResponse(response)
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  const contentType = response.headers.get('content-type') || 'text/plain'
+  if (isJsonContentType(contentType)) {
+    const detail = await readJsonResponse(response)
+    if (detail && typeof detail === 'object' && typeof detail.content === 'string') {
+      return mapRemoteTextFilePayload(detail, relativePath, contentType)
+    }
+  }
+  const previewKind = guessPreviewKindFromPath(relativePath)
+  const resolvedBinaryKind = resolveBinaryPreviewKind(previewKind, contentType)
+
+  if (resolvedBinaryKind) {
+    const declaredSize = Number(response.headers.get('content-length') || 0)
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      declaredSize > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, declaredSize, relativePath, contentType)
+    }
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (
+      (resolvedBinaryKind === 'audio' || resolvedBinaryKind === 'video') &&
+      buffer.length > MEDIA_PREVIEW_LIMITS[resolvedBinaryKind]
+    ) {
+      return createTooLargePreview(resolvedBinaryKind, buffer.length, relativePath, contentType)
+    }
+    const mimeType = inferBinaryPreviewMimeType(relativePath, resolvedBinaryKind, contentType)
+    return {
+      kind: resolvedBinaryKind,
+      size: buffer.length,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      previewState: 'ready',
+    }
+  }
+  const text = await response.text()
+  return {
+    kind: previewKind,
+    size: text.length,
+    content: text,
+    contentType,
+    updatedAt: null,
+    versionToken: null,
+  }
+}
+
+async function writeRemoteFileImpl(instanceId, relativePath, content, options = undefined) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const shouldUseStructuredWrite = Boolean(
+    options && (
+      Object.prototype.hasOwnProperty.call(options, 'baseVersionToken')
+      || Object.prototype.hasOwnProperty.call(options, 'force')
+      || Object.prototype.hasOwnProperty.call(options, 'captureConflict')
+    ),
+  )
+  const response = await authorizedFetch(
+    `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(relativePath)}`,
+    shouldUseStructuredWrite
+      ? {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            content,
+            base_version_token: normalizeRemoteFileVersionToken(options?.baseVersionToken),
+            force: Boolean(options?.force),
+          }),
+        }
+      : {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'text/plain',
+          },
+          body: content,
+        },
+  )
+  const detail = await readJsonResponse(response)
+  if (!response.ok) {
+    const conflictResult = mapRemoteFileConflictResult(detail)
+    if (conflictResult && options?.captureConflict) {
+      return conflictResult
+    }
+    throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+  }
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_write_file',
+    summary: '远程文件已写入',
+    target: relativePath,
+    status: 'completed',
+  })
+  return {
+    ok: true,
+    path: typeof detail?.path === 'string' && detail.path.trim() ? detail.path : relativePath,
+    size: Number.isFinite(Number(detail?.size)) ? Number(detail.size) : undefined,
+    updatedAt: normalizeRemoteFileTimestamp(detail?.updated_at),
+    versionToken: normalizeRemoteFileVersionToken(detail?.version_token),
   }
 }
 

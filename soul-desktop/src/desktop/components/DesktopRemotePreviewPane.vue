@@ -6,15 +6,19 @@ import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
+import DesktopEmbeddedBrowserPane from './DesktopEmbeddedBrowserPane.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import DesktopRemoteOfficeEditor from './DesktopRemoteOfficeEditor.vue'
 import type {
+  DesktopEmbeddedBrowserQuotePayload,
   DesktopFileContent,
   DesktopFileEntry,
   DesktopRemoteFileWriteConflict,
+  DesktopWorkspaceBrowserQuoteRequest,
   DesktopWorkspaceFileQuoteRequest,
+  DesktopWorkspaceViewState,
 } from '../types'
 import { filterDefaultWorkspaceEntries, getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
 import { shouldBypassSilentRemoteOfficeSaveError } from '../utils/remote-workspace.mjs'
@@ -31,10 +35,16 @@ import {
   createWorkspaceFileReferenceRequest,
   inferWorkspaceFileQuoteLanguage,
 } from '../utils/workspace-file-quote'
+import {
+  buildWorkspaceBrowserSnapshotStem,
+  serializeWorkspaceBrowserStructureJson,
+  serializeWorkspaceBrowserStructureMarkdown,
+} from '../utils/workspace-browser-quote'
 const props = defineProps<{
   workspaceId?: string | null
   instanceId: string
   entry: DesktopFileEntry | null
+  workspaceState?: DesktopWorkspaceViewState | null
   selectedPath?: string | null
   bridgeConnected?: boolean
   sidebarCollapsed?: boolean
@@ -59,7 +69,10 @@ const emit = defineEmits<{
   (e: 'files-changed'): void
   (e: 'open-file', relativePath: string): void
   (e: 'quote-selection', request: DesktopWorkspaceFileQuoteRequest): void
+  (e: 'quote-browser', request: DesktopWorkspaceBrowserQuoteRequest): void
+  (e: 'continue-browser', request: DesktopWorkspaceBrowserQuoteRequest): void
   (e: 'renamed', entry: DesktopFileEntry): void
+  (e: 'state-change', patch: Partial<DesktopWorkspaceViewState>): void
 }>()
 
 interface RemoteFileCascaderOption extends CascaderOption {
@@ -95,6 +108,9 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
+const browserPaneRef = ref<{
+  refresh?: () => void
+} | null>(null)
 const officeEditorRef = ref<{
   save?: () => Promise<{
     ok: true
@@ -109,7 +125,11 @@ const htmlPreviewUrl = ref<string | null>(null)
 const htmlPreviewId = ref<string | null>(null)
 const htmlPreviewError = ref<string | null>(null)
 const htmlPreviewRevision = ref(0)
+const previewMode = ref<'file' | 'browser'>('file')
+const browserUrl = ref<string | null>(null)
+const browserTitle = ref<string | null>(null)
 const fileCascaderVisible = ref(false)
+const fileCascaderLoading = ref(false)
 const fileCascaderOptions = ref<RemoteFileCascaderOption[]>([])
 const hiddenFileCascaderRootKey = ref<string | null>(null)
 let fileLoadRequestId = 0
@@ -180,6 +200,38 @@ const saveConflictUpdatedLabel = computed(() => {
 })
 const currentSelectedFilePath = computed(() => props.selectedPath || props.entry?.relativePath || null)
 const canShowFileCascader = computed(() => Boolean(props.onSelectEntry && props.sidebarCollapsed))
+const isBrowserMode = computed(() => previewMode.value === 'browser')
+
+function normalizePreviewMode(value: unknown): 'file' | 'browser' {
+  return value === 'browser' ? 'browser' : 'file'
+}
+
+function emitBrowserState() {
+  emit('state-change', {
+    filePreviewMode: previewMode.value,
+    lastBrowserUrl: browserUrl.value,
+    lastBrowserTitle: browserTitle.value,
+  })
+}
+
+function openEmbeddedBrowser() {
+  previewMode.value = 'browser'
+  emitBrowserState()
+}
+
+function closeEmbeddedBrowser() {
+  previewMode.value = 'file'
+  emitBrowserState()
+}
+
+function handleBrowserStateChange(patch: {
+  lastBrowserUrl: string | null
+  lastBrowserTitle: string | null
+}) {
+  browserUrl.value = patch.lastBrowserUrl
+  browserTitle.value = patch.lastBrowserTitle
+  emitBrowserState()
+}
 
 function handleDraftUpdate(value: string) {
   draft.value = value
@@ -304,6 +356,112 @@ function quoteCurrentFile() {
   ))
 }
 
+function isRemoteDirectoryAlreadyExistsError(error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error || '')
+  return /already exists|已存在|exist/i.test(detail)
+}
+
+async function ensureRemoteBrowserSnapshotDirectory(instanceId: string, relativePath: string) {
+  const segments = String(relativePath || '').split('/').filter(Boolean)
+  let currentPath = ''
+  for (const segment of segments) {
+    currentPath = currentPath ? `${currentPath}/${segment}` : segment
+    try {
+      await desktopApi.cloud.mkdir(instanceId, currentPath)
+    } catch (error) {
+      if (!isRemoteDirectoryAlreadyExistsError(error)) {
+        throw error
+      }
+    }
+  }
+}
+
+async function createRemoteBrowserStructureSnapshot(
+  payload: DesktopEmbeddedBrowserQuotePayload,
+) {
+  const structure = payload.structure
+  if (!structure) {
+    throw new Error('当前页面结构尚未提取完成')
+  }
+  await ensureRemoteBrowserSnapshotDirectory(props.instanceId, '.soul/browser')
+  const baseStem = buildWorkspaceBrowserSnapshotStem(structure)
+  const markdownPath = `.soul/browser/${baseStem}.md`
+  const jsonPath = `.soul/browser/${baseStem}.json`
+  const markdownWrite = await desktopApi.cloud.writeFile(
+    props.instanceId,
+    markdownPath,
+    serializeWorkspaceBrowserStructureMarkdown(structure),
+  )
+  if (!markdownWrite.ok) {
+    throw new Error('页面 Markdown 快照写入失败，请稍后重试')
+  }
+  const jsonWrite = await desktopApi.cloud.writeFile(
+    props.instanceId,
+    jsonPath,
+    serializeWorkspaceBrowserStructureJson(structure),
+  )
+  if (!jsonWrite.ok) {
+    throw new Error('页面 JSON 快照写入失败，请稍后重试')
+  }
+  return {
+    markdownPath,
+    jsonPath,
+  }
+}
+
+async function resolveBrowserQuoteRequest(
+  payload: DesktopEmbeddedBrowserQuotePayload,
+): Promise<DesktopWorkspaceBrowserQuoteRequest> {
+  if (!props.workspaceId) {
+    throw new Error('当前工作区尚未准备好，无法引用页面')
+  }
+
+  const baseRequest: DesktopWorkspaceBrowserQuoteRequest = {
+    workspaceId: props.workspaceId,
+    kind: payload.kind,
+    pageUrl: String(payload.pageUrl || '').trim(),
+    pageTitle: String(payload.pageTitle || '').trim(),
+    selectionText: payload.selectionText || '',
+    linkUrl: payload.linkUrl || null,
+    linkText: payload.linkText || null,
+    contextText: payload.contextText || null,
+    summaryText: payload.summaryText || payload.structure?.summaryText || null,
+    structureMarkdownPath: null,
+    structureJsonPath: null,
+  }
+
+  if (!baseRequest.pageUrl) {
+    throw new Error('当前页面地址无效，无法引用')
+  }
+
+  if (payload.kind === 'page-structure') {
+    const snapshot = await createRemoteBrowserStructureSnapshot(payload)
+    return {
+      ...baseRequest,
+      structureMarkdownPath: snapshot.markdownPath,
+      structureJsonPath: snapshot.jsonPath,
+    }
+  }
+
+  return baseRequest
+}
+
+async function handleBrowserQuote(payload: DesktopEmbeddedBrowserQuotePayload) {
+  try {
+    emit('quote-browser', await resolveBrowserQuoteRequest(payload))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '生成页面引用失败')
+  }
+}
+
+async function handleBrowserContinuation(payload: DesktopEmbeddedBrowserQuotePayload) {
+  try {
+    emit('continue-browser', await resolveBrowserQuoteRequest(payload))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '生成页面上下文失败')
+  }
+}
+
 function createFileCascaderOptions(entries: DesktopFileEntry[]): RemoteFileCascaderOption[] {
   return entries.map((entry) => ({
     label: entry.name,
@@ -426,18 +584,23 @@ async function ensureFileCascaderPathLoaded(targetPath: string | null) {
 async function handleFileCascaderShowUpdate(show: boolean) {
   if (!canShowFileCascader.value) {
     fileCascaderVisible.value = false
+    fileCascaderLoading.value = false
     return
   }
   fileCascaderVisible.value = show
   if (!show) {
+    fileCascaderLoading.value = false
     return
   }
+  fileCascaderLoading.value = true
   try {
     await loadFileCascaderRoot()
     await ensureFileCascaderPathLoaded(currentSelectedFilePath.value)
   } catch (error) {
     fileCascaderVisible.value = false
     message.error(error instanceof Error ? error.message : '加载远程文件失败')
+  } finally {
+    fileCascaderLoading.value = false
   }
 }
 
@@ -455,6 +618,7 @@ async function handleFileCascaderUpdate(_value: string | number | null, option: 
 
 function handleToolbarToggleSidebar() {
   fileCascaderVisible.value = false
+  fileCascaderLoading.value = false
   props.onToggleSidebar?.()
 }
 
@@ -731,7 +895,22 @@ watch(
   (visible) => {
     if (!visible) {
       fileCascaderVisible.value = false
+      fileCascaderLoading.value = false
     }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [
+    props.workspaceState?.filePreviewMode,
+    props.workspaceState?.lastBrowserUrl,
+    props.workspaceState?.lastBrowserTitle,
+  ] as const,
+  ([mode, nextUrl, nextTitle]) => {
+    previewMode.value = normalizePreviewMode(mode)
+    browserUrl.value = nextUrl || null
+    browserTitle.value = nextTitle || null
   },
   { immediate: true },
 )
@@ -740,6 +919,7 @@ watch(
   () => [props.instanceId, props.entry?.relativePath].join('::'),
   async () => {
     fileCascaderVisible.value = false
+    fileCascaderLoading.value = false
     fileCascaderOptions.value = []
     hiddenFileCascaderRootKey.value = null
     cancelRenameFileName()
@@ -765,7 +945,13 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
-  refresh: loadFile,
+  refresh: async () => {
+    if (isBrowserMode.value) {
+      browserPaneRef.value?.refresh?.()
+      return
+    }
+    await loadFile()
+  },
   save: saveFile,
   getConflictState: () => saveConflict.value,
 })
@@ -773,377 +959,419 @@ defineExpose({
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
-    <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
-      <div class="flex min-w-0 flex-1 items-center gap-1.5">
-        <button
-          v-if="onToggleSidebar"
-          type="button"
-          class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
-          :aria-label="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
-          :title="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
-          @click="handleToolbarToggleSidebar"
-        >
-          <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
-        </button>
-        <div
-          v-if="canShowFileCascader"
-          class="desktop-remote-preview-cascader-trigger relative shrink-0"
-        >
+    <DesktopEmbeddedBrowserPane
+      v-if="isBrowserMode"
+      ref="browserPaneRef"
+      :initial-url="browserUrl"
+      :initial-title="browserTitle"
+      quote-enabled
+      @close="closeEmbeddedBrowser"
+      @continue-browser="(payload) => { void handleBrowserContinuation(payload) }"
+      @quote-browser="(payload) => { void handleBrowserQuote(payload) }"
+      @state-change="handleBrowserStateChange"
+    />
+    <template v-else>
+      <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
+        <div class="flex min-w-0 flex-1 items-center gap-1.5">
           <button
+            v-if="onToggleSidebar"
             type="button"
-            class="desktop-remote-chat-toolbar-button desktop-remote-preview-cascader-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
-            aria-label="快速切换文件"
-            title="快速切换文件"
-            :disabled="bridgeConnected === false"
-            @click="handleFileCascaderTriggerClick"
+            class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+            :aria-label="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
+            :title="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
+            @click="handleToolbarToggleSidebar"
           >
-            <DesktopIcon
-              name="menu"
-              class="desktop-remote-preview-cascader__icon"
-              :size="16"
-            />
+            <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
           </button>
-          <NCascader
-            class="desktop-remote-preview-cascader-anchor"
-            size="small"
-            placement="bottom-start"
-            remote
-            check-strategy="child"
-            :virtual-scroll="false"
-            placeholder=""
-            :options="fileCascaderOptions"
-            :value="currentSelectedFilePath"
-            :disabled="bridgeConnected === false"
-            :show="fileCascaderVisible"
-            :menu-props="fileCascaderMenuProps"
-            :on-load="handleFileCascaderLoad"
-            :get-column-style="getFileCascaderColumnStyle"
-            @update:show="(value) => { void handleFileCascaderShowUpdate(value) }"
-            @update:value="(value, option) => { void handleFileCascaderUpdate(value, option) }"
-          />
-        </div>
-        <NInput
-          v-if="renamingFileName && canRenameCurrentEntry"
-          ref="renameInputRef"
-          v-model:value="renameFileNameDraft"
-          size="small"
-          class="desktop-remote-preview-rename-input shrink-0"
-          :style="{ width: '300px', maxWidth: '100%', flex: '0 0 300px' }"
-          :disabled="renamingFileNamePending"
-          @blur="void commitRenameFileName({ fromBlur: true })"
-          @keydown.enter.prevent.stop="void commitRenameFileName()"
-          @keydown.esc.prevent.stop="cancelRenameFileName()"
-        />
-        <DesktopOverflowTooltip
-          v-else
-          class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
-          :content="entry?.name || ''"
-          title="双击重命名"
-          @dblclick.stop.prevent="startRenameFileName"
-        >
-          {{ entry?.name || '' }}
-        </DesktopOverflowTooltip>
-        <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
-      </div>
-      <div class="flex shrink-0 items-center gap-1">
-        <NTooltip v-if="isPdfPreview" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
-              <template #icon>
-                <DesktopIcon name="fit-screen" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          全屏阅读
-        </NTooltip>
-        <NTooltip v-if="isVideoPreview" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
-              <template #icon>
-                <DesktopIcon name="fit-screen" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          全屏播放
-        </NTooltip>
-        <div
-          v-if="isHtmlPreviewable"
-          class="mr-1 flex items-center gap-1 rounded-full border border-[var(--desktop-border)] bg-[var(--desktop-surface)] px-1 py-0.5"
-        >
-          <NButton
-            size="tiny"
-            quaternary
-            :type="htmlPreviewMode === 'rendered' ? 'primary' : 'default'"
-            @click="htmlPreviewMode = 'rendered'"
+          <div
+            v-if="canShowFileCascader"
+            class="desktop-remote-preview-cascader-trigger relative shrink-0"
           >
-            页面
-          </NButton>
-          <NButton
-            size="tiny"
-            quaternary
-            :type="htmlPreviewMode === 'source' ? 'primary' : 'default'"
-            @click="htmlPreviewMode = 'source'"
-          >
-            源码
-          </NButton>
-        </div>
-        <NTooltip v-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'" trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :loading="htmlPreviewLoading"
-              :disabled="!htmlPreviewUrl"
-              aria-label="刷新页面预览"
-              @click="refreshHtmlPreview"
-            >
-              <template #icon>
-                <DesktopIcon name="refresh" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          刷新页面预览
-        </NTooltip>
-        <NTooltip v-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'" trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :disabled="!htmlPreviewFrameSrc"
-              aria-label="用浏览器打开页面"
-              @click="openHtmlPreviewInBrowser"
-            >
-              <template #icon>
-                <DesktopIcon name="share" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          用浏览器打开
-        </NTooltip>
-        <NTooltip v-if="isTextLike || isOfficeDocumentSelected" trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :loading="saving"
-              aria-label="保存文件"
-              @click="() => { void handleToolbarSave() }"
-            >
-              <template #icon>
-                <DesktopIcon name="save" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          保存
-        </NTooltip>
-        <NTooltip v-if="entry && !entry.isDir" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
-              <template #icon>
-                <DesktopIcon name="quote" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          引用到对话
-        </NTooltip>
-        <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
-        <NTooltip v-if="entry && !entry.isDir" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="下载文件" @click="() => downloadFile()">
-              <template #icon>
-                <DesktopIcon name="download" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          下载
-        </NTooltip>
-        <div class="mx-1 h-4 w-px bg-[var(--desktop-border)]/80" />
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
+            <button
+              type="button"
+              class="desktop-remote-chat-toolbar-button desktop-remote-preview-cascader-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+              aria-label="快速切换文件"
+              title="快速切换文件"
               :disabled="bridgeConnected === false"
-              :loading="refreshingFiles"
-              aria-label="刷新文件区"
-              @click="onRefreshFiles?.()"
+              @click="handleFileCascaderTriggerClick"
             >
-              <template #icon>
-                <DesktopIcon name="refresh" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          刷新文件区
-        </NTooltip>
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :loading="uploadingFiles"
-              :disabled="!bridgeConnected"
-              aria-label="上传文件"
-              @click="onUploadFiles?.()"
-            >
-              <template #icon>
-                <DesktopIcon name="upload-file" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          上传文件
-        </NTooltip>
-        <NPopconfirm
-          :disabled="!bridgeConnected || !entry"
-          @positive-click="onDeleteSelected?.()"
-        >
-          <template #trigger>
-            <NTooltip trigger="hover">
-              <template #trigger>
-                <NButton
-                  size="small"
-                  quaternary
-                  circle
-                  type="error"
-                  :disabled="!bridgeConnected || !entry"
-                  aria-label="删除选中项"
-                >
-                  <template #icon>
-                    <DesktopIcon name="trash" :size="14" />
-                  </template>
-                </NButton>
-              </template>
-              删除选中项
-            </NTooltip>
-          </template>
-          确认删除“{{ entry?.name || '当前项' }}”？
-        </NPopconfirm>
-      </div>
-    </div>
-    <div
-      v-if="saveConflict && isTextLike"
-      class="border-b border-[var(--desktop-border)] px-3 py-2"
-    >
-      <NAlert type="warning" :show-icon="false">
-        <div class="flex flex-col gap-2">
-          <div class="text-[12px] leading-5 text-[var(--desktop-text)]">
-            当前文件在远端已更新，已阻止本地草稿直接覆盖。
-            <span class="text-[var(--desktop-soft)]">远端最近更新时间：{{ saveConflictUpdatedLabel }}</span>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <NPopconfirm @positive-click="() => { void reloadRemoteVersion() }">
-              <template #trigger>
-                <NButton size="tiny" secondary>重新加载远端</NButton>
-              </template>
-              重新加载会替换当前编辑区内容。建议先另存副本，再继续。
-            </NPopconfirm>
-            <NButton size="tiny" type="warning" :loading="saving" @click="() => { void forceSaveConflict() }">
-              覆盖保存
-            </NButton>
-            <NButton size="tiny" secondary @click="openSaveCopyModal">另存副本</NButton>
-          </div>
-        </div>
-      </NAlert>
-    </div>
-    <div class="flex-1 min-h-0 overflow-hidden px-2 pb-2 pt-2">
-      <NSpin :show="loading" class="h-full min-h-0">
-        <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
-        <div
-          v-else-if="isOfficeDocumentSelected"
-          class="h-full min-h-0"
-        >
-          <DesktopRemoteOfficeEditor
-            ref="officeEditorRef"
-            :instance-id="instanceId"
-            :entry="entry"
-            :office-sync-state="officeSyncState"
-            :on-open-desktop-document="onOpenOfficeDocument"
-          />
-        </div>
-        <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">
-          <DesktopImageViewer :src="current.dataUrl" :alt="entry?.name || '图片预览'" />
-        </div>
-        <div
-          v-else-if="current?.kind === 'pdf' && pdfPreviewUrl"
-          class="h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)] bg-white"
-        >
-          <iframe :src="pdfPreviewUrl" class="desktop-pdf-frame" />
-        </div>
-        <div v-else-if="isMediaPreview" class="h-full min-h-0">
-          <DesktopMediaPlayer
-            ref="mediaPlayerRef"
-            :key="`${entry?.relativePath || 'media'}:${current?.size || 0}:${current?.previewState || 'ready'}`"
-            :file="current!"
-            :file-name="entry?.name || ''"
-            :file-path="entry?.relativePath || ''"
-            source-label="远程文件"
-            :show-fullscreen-button="effectiveKind === 'video' && Boolean(current?.dataUrl)"
-            @retry="retryLoadFile"
-          />
-        </div>
-        <div
-          v-else-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'"
-          class="h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)] bg-white"
-        >
-          <NSpin :show="htmlPreviewLoading" class="h-full min-h-0">
-            <div
-              v-if="htmlPreviewFrameSrc"
-              class="h-full min-h-0 overflow-hidden"
-            >
-              <iframe
-                :key="htmlPreviewFrameSrc"
-                :src="htmlPreviewFrameSrc"
-                class="desktop-html-preview-frame"
-                sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals"
-                title="HTML 页面预览"
+              <NSpin
+                v-if="fileCascaderLoading"
+                size="small"
+                class="desktop-remote-preview-cascader-trigger-spinner"
               />
-            </div>
-            <div
-              v-else
-              class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed px-4 text-center"
+              <DesktopIcon
+                v-else
+                name="menu"
+                class="desktop-remote-preview-cascader__icon"
+                :size="16"
+              />
+            </button>
+            <NCascader
+              class="desktop-remote-preview-cascader-anchor"
+              size="small"
+              placement="bottom-start"
+              remote
+              check-strategy="child"
+              :virtual-scroll="false"
+              placeholder=""
+              :options="fileCascaderOptions"
+              :value="currentSelectedFilePath"
+              :disabled="bridgeConnected === false"
+              :show="fileCascaderVisible"
+              :menu-props="fileCascaderMenuProps"
+              :on-load="handleFileCascaderLoad"
+              :get-column-style="getFileCascaderColumnStyle"
+              @update:show="(value) => { void handleFileCascaderShowUpdate(value) }"
+              @update:value="(value, option) => { void handleFileCascaderUpdate(value, option) }"
             >
-              <div class="text-sm text-[var(--desktop-muted)]">{{ htmlPreviewError || '当前 HTML 页面暂时无法预览' }}</div>
-              <NButton tertiary @click="htmlPreviewMode = 'source'">查看源码</NButton>
-            </div>
-          </NSpin>
-        </div>
-        <div v-else-if="isTextLike" class="h-full min-h-0">
-          <DesktopBlockSuiteMarkdownEditor
-            v-if="isMarkdownDocument"
-            class="h-full min-h-0"
-            :model-value="draft"
-            :file-path="entry?.relativePath || ''"
-            :readonly="false"
-            @request-save="saveFile"
-            @open-link="handleEditorOpenLink"
-            @quote-selection="handleEditorQuoteSelection"
-            @update:model-value="handleDraftUpdate"
+              <template #empty>
+                <div class="desktop-remote-preview-cascader-empty-state">
+                  <NSpin
+                    v-if="fileCascaderLoading"
+                    size="small"
+                    class="desktop-remote-preview-cascader-empty-state__spinner"
+                  />
+                  <span class="desktop-remote-preview-cascader-empty-state__text">
+                    {{ fileCascaderLoading ? '加载文件中…' : '暂无文件' }}
+                  </span>
+                </div>
+              </template>
+            </NCascader>
+          </div>
+          <NInput
+            v-if="renamingFileName && canRenameCurrentEntry"
+            ref="renameInputRef"
+            v-model:value="renameFileNameDraft"
+            size="small"
+            class="desktop-remote-preview-rename-input shrink-0"
+            :style="{ width: '300px', maxWidth: '100%', flex: '0 0 300px' }"
+            :disabled="renamingFileNamePending"
+            @blur="void commitRenameFileName({ fromBlur: true })"
+            @keydown.enter.prevent.stop="void commitRenameFileName()"
+            @keydown.esc.prevent.stop="cancelRenameFileName()"
           />
-          <DesktopCodeEditor
+          <DesktopOverflowTooltip
             v-else
-            fill-height
-            :model-value="draft"
-            :file-path="entry?.relativePath || ''"
-            :kind="effectiveKind"
-            @request-save="saveFile"
-            @open-link="handleEditorOpenLink"
-            @quote-selection="handleEditorQuoteSelection"
-            @update:model-value="handleDraftUpdate"
-          />
+            class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
+            :content="entry?.name || ''"
+            title="双击重命名"
+            @dblclick.stop.prevent="startRenameFileName"
+          >
+            {{ entry?.name || '' }}
+          </DesktopOverflowTooltip>
+          <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
         </div>
-        <div
-          v-else
-          class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed"
-        >
-          <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
-          <NButton @click="() => downloadFile()">下载后用系统程序打开</NButton>
+        <div class="flex shrink-0 items-center gap-1">
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="打开内嵌浏览器" @click="openEmbeddedBrowser">
+                <template #icon>
+                  <DesktopIcon name="layout-browser" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            打开内嵌浏览器
+          </NTooltip>
+          <NTooltip v-if="isPdfPreview" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
+                <template #icon>
+                  <DesktopIcon name="fit-screen" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            全屏阅读
+          </NTooltip>
+          <NTooltip v-if="isVideoPreview" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
+                <template #icon>
+                  <DesktopIcon name="fit-screen" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            全屏播放
+          </NTooltip>
+          <div
+            v-if="isHtmlPreviewable"
+            class="mr-1 flex items-center gap-1 rounded-full border border-[var(--desktop-border)] bg-[var(--desktop-surface)] px-1 py-0.5"
+          >
+            <NButton
+              size="tiny"
+              quaternary
+              :type="htmlPreviewMode === 'rendered' ? 'primary' : 'default'"
+              @click="htmlPreviewMode = 'rendered'"
+            >
+              页面
+            </NButton>
+            <NButton
+              size="tiny"
+              quaternary
+              :type="htmlPreviewMode === 'source' ? 'primary' : 'default'"
+              @click="htmlPreviewMode = 'source'"
+            >
+              源码
+            </NButton>
+          </div>
+          <NTooltip v-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'" trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :loading="htmlPreviewLoading"
+                :disabled="!htmlPreviewUrl"
+                aria-label="刷新页面预览"
+                @click="refreshHtmlPreview"
+              >
+                <template #icon>
+                  <DesktopIcon name="refresh" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            刷新页面预览
+          </NTooltip>
+          <NTooltip v-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'" trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="!htmlPreviewFrameSrc"
+                aria-label="用浏览器打开页面"
+                @click="openHtmlPreviewInBrowser"
+              >
+                <template #icon>
+                  <DesktopIcon name="share" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            用浏览器打开
+          </NTooltip>
+          <NTooltip v-if="isTextLike || isOfficeDocumentSelected" trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :loading="saving"
+                aria-label="保存文件"
+                @click="() => { void handleToolbarSave() }"
+              >
+                <template #icon>
+                  <DesktopIcon name="save" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            保存
+          </NTooltip>
+          <NTooltip v-if="entry && !entry.isDir" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
+                <template #icon>
+                  <DesktopIcon name="quote" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            引用到对话
+          </NTooltip>
+          <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
+          <NTooltip v-if="entry && !entry.isDir" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="下载文件" @click="() => downloadFile()">
+                <template #icon>
+                  <DesktopIcon name="download" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            下载
+          </NTooltip>
+          <div class="mx-1 h-4 w-px bg-[var(--desktop-border)]/80" />
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :disabled="bridgeConnected === false"
+                :loading="refreshingFiles"
+                aria-label="刷新文件区"
+                @click="onRefreshFiles?.()"
+              >
+                <template #icon>
+                  <DesktopIcon name="refresh" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            刷新文件区
+          </NTooltip>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :loading="uploadingFiles"
+                :disabled="!bridgeConnected"
+                aria-label="上传文件"
+                @click="onUploadFiles?.()"
+              >
+                <template #icon>
+                  <DesktopIcon name="upload-file" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            上传文件
+          </NTooltip>
+          <NPopconfirm
+            :disabled="!bridgeConnected || !entry"
+            @positive-click="onDeleteSelected?.()"
+          >
+            <template #trigger>
+              <NTooltip trigger="hover">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    quaternary
+                    circle
+                    type="error"
+                    :disabled="!bridgeConnected || !entry"
+                    aria-label="删除选中项"
+                  >
+                    <template #icon>
+                      <DesktopIcon name="trash" :size="14" />
+                    </template>
+                  </NButton>
+                </template>
+                删除选中项
+              </NTooltip>
+            </template>
+            确认删除“{{ entry?.name || '当前项' }}”？
+          </NPopconfirm>
         </div>
-      </NSpin>
-    </div>
+      </div>
+      <div
+        v-if="saveConflict && isTextLike"
+        class="border-b border-[var(--desktop-border)] px-3 py-2"
+      >
+        <NAlert type="warning" :show-icon="false">
+          <div class="flex flex-col gap-2">
+            <div class="text-[12px] leading-5 text-[var(--desktop-text)]">
+              当前文件在远端已更新，已阻止本地草稿直接覆盖。
+              <span class="text-[var(--desktop-soft)]">远端最近更新时间：{{ saveConflictUpdatedLabel }}</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <NPopconfirm @positive-click="() => { void reloadRemoteVersion() }">
+                <template #trigger>
+                  <NButton size="tiny" secondary>重新加载远端</NButton>
+                </template>
+                重新加载会替换当前编辑区内容。建议先另存副本，再继续。
+              </NPopconfirm>
+              <NButton size="tiny" type="warning" :loading="saving" @click="() => { void forceSaveConflict() }">
+                覆盖保存
+              </NButton>
+              <NButton size="tiny" secondary @click="openSaveCopyModal">另存副本</NButton>
+            </div>
+          </div>
+        </NAlert>
+      </div>
+      <div class="flex-1 min-h-0 overflow-hidden px-2 pb-2 pt-2">
+        <NSpin :show="loading" class="h-full min-h-0">
+          <NEmpty v-if="!entry || entry.isDir" description="选择一个文件开始预览或编辑" />
+          <div
+            v-else-if="isOfficeDocumentSelected"
+            class="h-full min-h-0"
+          >
+            <DesktopRemoteOfficeEditor
+              ref="officeEditorRef"
+              :instance-id="instanceId"
+              :entry="entry"
+              :office-sync-state="officeSyncState"
+              :on-open-desktop-document="onOpenOfficeDocument"
+            />
+          </div>
+          <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">
+            <DesktopImageViewer :src="current.dataUrl" :alt="entry?.name || '图片预览'" />
+          </div>
+          <div
+            v-else-if="current?.kind === 'pdf' && pdfPreviewUrl"
+            class="h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)] bg-white"
+          >
+            <iframe :src="pdfPreviewUrl" class="desktop-pdf-frame" />
+          </div>
+          <div v-else-if="isMediaPreview" class="h-full min-h-0">
+            <DesktopMediaPlayer
+              ref="mediaPlayerRef"
+              :key="`${entry?.relativePath || 'media'}:${current?.size || 0}:${current?.previewState || 'ready'}`"
+              :file="current!"
+              :file-name="entry?.name || ''"
+              :file-path="entry?.relativePath || ''"
+              source-label="远程文件"
+              :show-fullscreen-button="effectiveKind === 'video' && Boolean(current?.dataUrl)"
+              @retry="retryLoadFile"
+            />
+          </div>
+          <div
+            v-else-if="isHtmlPreviewable && htmlPreviewMode === 'rendered'"
+            class="h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)] bg-white"
+          >
+            <NSpin :show="htmlPreviewLoading" class="h-full min-h-0">
+              <div
+                v-if="htmlPreviewFrameSrc"
+                class="h-full min-h-0 overflow-hidden"
+              >
+                <iframe
+                  :key="htmlPreviewFrameSrc"
+                  :src="htmlPreviewFrameSrc"
+                  class="desktop-html-preview-frame"
+                  sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals"
+                  title="HTML 页面预览"
+                />
+              </div>
+              <div
+                v-else
+                class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-3 border-dashed px-4 text-center"
+              >
+                <div class="text-sm text-[var(--desktop-muted)]">{{ htmlPreviewError || '当前 HTML 页面暂时无法预览' }}</div>
+                <NButton tertiary @click="htmlPreviewMode = 'source'">查看源码</NButton>
+              </div>
+            </NSpin>
+          </div>
+          <div v-else-if="isTextLike" class="h-full min-h-0">
+            <DesktopBlockSuiteMarkdownEditor
+              v-if="isMarkdownDocument"
+              class="h-full min-h-0"
+              :model-value="draft"
+              :file-path="entry?.relativePath || ''"
+              :readonly="false"
+              @request-save="saveFile"
+              @open-link="handleEditorOpenLink"
+              @quote-selection="handleEditorQuoteSelection"
+              @update:model-value="handleDraftUpdate"
+            />
+            <DesktopCodeEditor
+              v-else
+              fill-height
+              :model-value="draft"
+              :file-path="entry?.relativePath || ''"
+              :kind="effectiveKind"
+              @request-save="saveFile"
+              @open-link="handleEditorOpenLink"
+              @quote-selection="handleEditorQuoteSelection"
+              @update:model-value="handleDraftUpdate"
+            />
+          </div>
+          <div
+            v-else
+            class="desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed"
+          >
+            <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
+            <NButton @click="() => downloadFile()">下载后用系统程序打开</NButton>
+          </div>
+        </NSpin>
+      </div>
+    </template>
 
     <NModal
       :show="saveCopyModalVisible"
@@ -1255,6 +1483,13 @@ defineExpose({
   color: inherit;
 }
 
+:deep(.desktop-remote-preview-cascader-trigger-spinner) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+}
+
 :deep(.desktop-remote-preview-cascader-anchor .n-base-selection__border),
 :deep(.desktop-remote-preview-cascader-anchor .n-base-selection__state-border),
 :deep(.desktop-remote-preview-cascader-anchor .n-base-suffix),
@@ -1271,6 +1506,32 @@ defineExpose({
   box-shadow: none !important;
   overflow: visible !important;
   margin: 0 !important;
+}
+
+:global(.desktop-remote-preview-cascader-menu .desktop-remote-preview-cascader-empty-state) {
+  display: flex;
+  min-width: 232px;
+  min-height: 108px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-panel-strong);
+  box-shadow: var(--desktop-shadow-strong);
+  color: var(--desktop-soft);
+  text-align: center;
+}
+
+:global(.desktop-remote-preview-cascader-menu .desktop-remote-preview-cascader-empty-state__spinner) {
+  color: color-mix(in srgb, var(--desktop-text) 72%, var(--desktop-highlight) 28%);
+}
+
+:global(.desktop-remote-preview-cascader-menu .desktop-remote-preview-cascader-empty-state__text) {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 :global(.desktop-remote-preview-cascader-menu .n-cascader-submenu) {

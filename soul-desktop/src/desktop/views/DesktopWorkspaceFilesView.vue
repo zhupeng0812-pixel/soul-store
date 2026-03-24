@@ -6,6 +6,7 @@ import { useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
+  DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST,
   DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
   dispatchDesktopCommandEvent,
 } from '../commands/command-events'
@@ -14,7 +15,11 @@ import DesktopPreviewPane from '../components/DesktopPreviewPane.vue'
 import DesktopRemoteFileTree from '../components/DesktopRemoteFileTree.vue'
 import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue'
 import { createWorkspaceFileAdapter } from '../files/adapters'
-import type { DesktopFileEntry, DesktopWorkspaceFileQuoteRequest } from '../types'
+import type {
+  DesktopFileEntry,
+  DesktopWorkspaceBrowserQuoteRequest,
+  DesktopWorkspaceFileQuoteRequest,
+} from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
@@ -164,15 +169,22 @@ async function openRelativePathFromPreview(relativePath: string) {
   context.updateSelectedEntry(nextEntry)
 }
 
-async function dispatchQuoteToWorkbench(request: DesktopWorkspaceFileQuoteRequest) {
+async function dispatchQuoteToWorkbench(
+  request: DesktopWorkspaceFileQuoteRequest | DesktopWorkspaceBrowserQuoteRequest,
+  eventName = DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
+) {
   if (!workspace.value) return
   await router.push({
     path: `/desktop/workspaces/${workspace.value.workspaceId}`,
     query: { mode: 'split' },
   })
   window.setTimeout(() => {
-    dispatchDesktopCommandEvent(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, request)
+    dispatchDesktopCommandEvent(eventName, request)
   }, 0)
+}
+
+async function dispatchBrowserContinuationToWorkbench(request: DesktopWorkspaceBrowserQuoteRequest) {
+  await dispatchQuoteToWorkbench(request, DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST)
 }
 
 function handleFileReferenceQuote(entry: DesktopFileEntry) {
@@ -475,6 +487,7 @@ watch(fileSidebarWidth, (value) => {
         :workspace-id="workspace.workspaceId"
         :instance-id="workspace.remoteInstanceId || ''"
         :entry="context.selectedEntry.value"
+        :workspace-state="context.workspaceState.value"
         :selected-path="context.selectedPath.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
         :sidebar-collapsed="remoteFileTreeCollapsed"
@@ -491,11 +504,14 @@ watch(fileSidebarWidth, (value) => {
         "
         :on-refresh-files="refreshRemoteFiles"
         :on-upload-files="uploadRemoteFiles"
+        @continue-browser="dispatchBrowserContinuationToWorkbench"
         @open-file="openRelativePathFromPreview"
+        @quote-browser="dispatchQuoteToWorkbench"
         @quote-selection="dispatchQuoteToWorkbench"
         @files-changed="handlePreviewFilesChanged"
         @renamed="handleRemotePreviewRenamed"
         @saved="handlePreviewSaved"
+        @state-change="context.updatePreviewState"
       />
     </div>
 

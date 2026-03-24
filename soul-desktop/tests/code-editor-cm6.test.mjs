@@ -81,6 +81,7 @@ test('desktop code editor keeps gutter colors aligned with the editor surface in
   )
 
   assert.match(source, /\.cm-content': \{[\s\S]*caretColor: 'var\(--desktop-text\)'/)
+  assert.match(source, /\.cm-cursor, \.cm-dropCursor': \{[\s\S]*borderLeftColor: 'var\(--desktop-text\)'/)
   assert.match(source, /\.cm-gutters': \{[\s\S]*borderRight: '1px solid var\(--desktop-border\)'/)
   assert.match(source, /\.cm-gutters': \{[\s\S]*backgroundColor: 'var\(--desktop-panel-strong\)'/)
   assert.match(source, /\.cm-gutterElement': \{[\s\S]*color: 'var\(--desktop-soft\)'/)

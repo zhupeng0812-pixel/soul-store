@@ -12,6 +12,16 @@ declare global {
   interface Window {
     desktop?: DesktopBridge
   }
+
+  interface HTMLElementTagNameMap {
+    webview: HTMLElement
+  }
+}
+
+declare module 'vue' {
+  export interface GlobalComponents {
+    webview: any
+  }
 }
 
 export {}

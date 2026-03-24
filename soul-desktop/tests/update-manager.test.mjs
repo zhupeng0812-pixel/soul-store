@@ -101,6 +101,10 @@ test('settings view loads current update state separately from active checks', a
     new URL('../src/desktop/views/DesktopSettingsView.vue', import.meta.url),
     'utf8',
   )
+  const themePresetSource = await fs.readFile(
+    new URL('../src/desktop/theme-presets.ts', import.meta.url),
+    'utf8',
+  )
 
   assert.match(settingsSource, /desktopApi\.app\.getUpdateState\(\)/)
   assert.match(settingsSource, /disposeUpdateListener = desktopApi\.app\.onUpdate\(\(nextUpdateInfo\) =>/)
@@ -111,6 +115,31 @@ test('settings view loads current update state separately from active checks', a
   assert.match(settingsSource, /打开安装包/)
   assert.match(settingsSource, /id: 'runtime',[\s\S]*label: '模型',[\s\S]*eyebrow: 'Model',/)
   assert.doesNotMatch(settingsSource, /label: 'Runtime \/ 模型'/)
+  assert.match(settingsSource, /统一管理账号、工作区和诊断。/)
+  assert.match(settingsSource, /description: '账号、组织与云端状态。'/)
+  assert.match(settingsSource, /description: '主题和工作区行为。'/)
+  assert.match(settingsSource, /description: 'Provider、模型和 API Key。'/)
+  assert.match(settingsSource, /description: '更新、诊断和状态文件。'/)
+  assert.match(settingsSource, /description: '版本、目录和环境信息。'/)
+  assert.match(settingsSource, /主题和预设会立即生效。/)
+  assert.match(settingsSource, /控制启动恢复和关闭提醒。/)
+  assert.match(settingsSource, /默认工作区类型已移到“工作区”页头部。/)
+  assert.match(settingsSource, /按 Provider 管理模型目录。/)
+  assert.match(settingsSource, /远程能力依赖云端登录。/)
+  assert.match(settingsSource, /更新、状态文件和诊断导出。/)
+  assert.match(settingsSource, /这里显示版本和更新结果。/)
+  assert.match(settingsSource, /只导出本地文件，不改设置。/)
+  assert.match(settingsSource, /命令、快捷键和搜索都在这里。/)
+  assert.match(settingsSource, /placeholder="可选，写用途"/)
+  assert.doesNotMatch(settingsSource, /把账号、工作区、Runtime 和诊断信息收口到统一的桌面面板中。/)
+  assert.doesNotMatch(settingsSource, /显示模式和品牌预设都会立即生效，适合通用桌面与企业定制场景。/)
+  assert.doesNotMatch(settingsSource, /创建流程和恢复行为由这里控制/)
+  assert.doesNotMatch(settingsSource, /默认工作区类型的切换已经移到“工作区”页面头部，这里只保留工作区行为设置。/)
+  assert.doesNotMatch(settingsSource, /把命令面板、快捷键帮助、快速打开和搜索入口收口到固定位置，减少来回找入口的成本。/)
+  assert.match(themePresetSource, /description: '绿色工作台风格。'/)
+  assert.match(themePresetSource, /description: '蓝白实验室风格。'/)
+  assert.doesNotMatch(themePresetSource, /保留当前的绿色玻璃质感和通用工作台氛围。/)
+  assert.doesNotMatch(themePresetSource, /精密仪器蓝、实验室冷白和工程化层次，更贴近国仪量子品牌语气。/)
 })
 
 test('desktop update manager uses soulstore public update APIs instead of generic feed metadata', async () => {

@@ -51,6 +51,8 @@ test('mergeState normalizes workspace view state and user layout settings', () =
   assert.equal(merged.workspaces[0].primary, true)
   assert.equal(merged.workspaceStates[0].workspaceId, 'ws-1')
   assert.equal(merged.workspaceStates[0].selectedFile, 'materials/brief.md')
+  assert.equal(merged.workspaceStates[0].filePreviewMode, 'file')
+  assert.equal(merged.workspaceStates[0].lastBrowserUrl, null)
   assert.equal(merged.settings.workspace.confirmBeforeDiscardingChanges, false)
   assert.equal(merged.settings.workspace.reopenLastWorkspaceOnLaunch, true)
   assert.equal(merged.settings.workspace.lastWorkbenchMode, 'split')
@@ -162,11 +164,17 @@ test('updateWorkspaceViewStateInMemory creates and updates persisted workspace v
   assert.equal(created.selectedFile, 'outputs/result.md')
   assert.deepEqual(created.expandedKeys, ['materials'])
   assert.deepEqual(created.openTabs, ['outputs/result.md'])
+  assert.equal(created.filePreviewMode, 'file')
+  assert.equal(created.lastBrowserUrl, null)
 
   const updated = updateWorkspaceViewStateInMemory(state, 'ws-1', {
     selectedFile: 'materials/brief.md',
+    filePreviewMode: 'browser',
+    lastBrowserUrl: 'https://example.com',
   })
   assert.equal(updated.selectedFile, 'materials/brief.md')
+  assert.equal(updated.filePreviewMode, 'browser')
+  assert.equal(updated.lastBrowserUrl, 'https://example.com')
   assert.equal(state.workspaceStates.length, 1)
 })
 

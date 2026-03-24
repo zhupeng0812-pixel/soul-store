@@ -17,6 +17,7 @@ import type { DesktopCommandDefinition, DesktopCommandExecutionContext } from '.
 const pendingRemoteWorkspaceRequestStorageKey = 'soul-desktop.workspaces.open-request'
 const whenNotTextInput = ({ isTextInput }: { isTextInput: boolean }) => !isTextInput
 const whenWorkspaceSwitcherReady = ({ paletteOpen }: DesktopCommandExecutionContext) => !paletteOpen
+const alwaysAvailable = () => true
 
 async function resolveWorkspaceSwitchTarget(
   workspaceId: string,
@@ -97,6 +98,17 @@ export const desktopFoundationCommands: DesktopCommandDefinition[] = [
     when: whenNotTextInput,
     run: ({ openPalette }) => {
       openPalette('help')
+    },
+  },
+  {
+    id: 'app.close-window',
+    title: '关闭窗口',
+    description: '关闭当前 Soul Desktop 窗口并确认是否退出',
+    scope: 'global',
+    defaultShortcut: 'Mod+W',
+    when: alwaysAvailable,
+    run: async () => {
+      await desktopApi.app.closeWindow()
     },
   },
   {

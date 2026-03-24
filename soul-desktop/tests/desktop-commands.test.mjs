@@ -35,6 +35,20 @@ test('toggle sidebar command uses Mod+B as the default shortcut', () => {
   )
 })
 
+test('close window command uses Mod+W and stays available while typing', () => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  const source = fs.readFileSync(
+    path.join(currentDir, '../src/desktop/commands/default-commands.ts'),
+    'utf8',
+  )
+
+  assert.match(source, /const alwaysAvailable = \(\) => true/)
+  assert.match(
+    source,
+    /id:\s*'app\.close-window'[\s\S]*?defaultShortcut:\s*'Mod\+W'[\s\S]*?when:\s*alwaysAvailable[\s\S]*?desktopApi\.app\.closeWindow\(\)/,
+  )
+})
+
 test('toggle sidebar shortcut matches Ctrl/Cmd+B and rejects the legacy Shift+A binding', () => {
   const shortcut = parseShortcut('Mod+B')
 
@@ -84,6 +98,47 @@ test('toggle sidebar shortcut matches Ctrl/Cmd+B and rejects the legacy Shift+A 
       }),
       shortcut,
       'mac',
+    ),
+    false,
+  )
+})
+
+test('close window shortcut matches Ctrl/Cmd+W without requiring extra modifiers', () => {
+  const shortcut = parseShortcut('Mod+W')
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'w',
+        ctrlKey: true,
+      }),
+      shortcut,
+      'windows',
+    ),
+    true,
+  )
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'w',
+        metaKey: true,
+      }),
+      shortcut,
+      'mac',
+    ),
+    true,
+  )
+
+  assert.equal(
+    matchesShortcut(
+      createKeyboardEvent({
+        key: 'w',
+        ctrlKey: true,
+        shiftKey: true,
+      }),
+      shortcut,
+      'windows',
     ),
     false,
   )

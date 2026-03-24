@@ -60,6 +60,10 @@ const renameVisible = ref(false)
 const renamePending = ref(false)
 const renameTargetNode = ref<FileTreeNode | null>(null)
 const renameValue = ref('')
+const moveVisible = ref(false)
+const movePending = ref(false)
+const moveTargetNode = ref<FileTreeNode | null>(null)
+const moveTargetDirectory = ref('')
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
 const newEntryName = ref('')
@@ -97,6 +101,11 @@ const renameDialogTitle = computed(() =>
 const renamePlaceholder = computed(() =>
   renameTargetNode.value?.isDir ? '输入目录名称' : '输入文件名称',
 )
+const moveDialogTitle = computed(() =>
+  moveTargetNode.value?.isDir ? '移动目录' : '移动文件',
+)
+const movePlaceholder = computed(() => '输入目标目录，例如 docs/archive')
+const moveTargetName = computed(() => String(moveTargetNode.value?.label || ''))
 const createEntryActionLabel = computed(() =>
   creatingEntryMode.value === 'directory' ? '创建目录' : '创建文件',
 )
@@ -130,6 +139,8 @@ function isContextMenuActionDisabled(action: string) {
     case 'quote':
       return !contextMenuNode.value
     case 'rename':
+      return !contextMenuNode.value
+    case 'move':
       return !contextMenuNode.value
     case 'download':
       return !contextMenuNode.value || contextMenuNode.value.isDir
@@ -185,6 +196,23 @@ async function buildVisibleTree(entries: DesktopFileEntry[]) {
 function getParentPath(path: string) {
   if (!path.includes('/')) return ''
   return path.slice(0, path.lastIndexOf('/'))
+}
+
+function getBaseName(path: string) {
+  if (!path.includes('/')) return path
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+function normalizeRelativeDirectoryPath(path: string) {
+  return String(path || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+}
+
+function hasUnsafePathSegments(path: string) {
+  return path.split('/').filter(Boolean).some((segment) => segment === '.' || segment === '..')
 }
 
 function getCurrentNode() {
@@ -461,11 +489,22 @@ function cancelCreateEntry() {
 
 function openRenameModal(node: FileTreeNode) {
   closeContextMenu()
+  resetMoveDialogState()
   creatingEntryMode.value = null
   creatingEntryIn.value = null
   renameTargetNode.value = node
   renameVisible.value = true
   renameValue.value = String(node.label || '')
+}
+
+function openMoveModal(node: FileTreeNode) {
+  closeContextMenu()
+  resetRenameDialogState()
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
+  moveTargetNode.value = node
+  moveVisible.value = true
+  moveTargetDirectory.value = resolveTargetDirectory(node)
 }
 
 function startRenameSelected() {
@@ -479,6 +518,13 @@ function resetRenameDialogState() {
   renamePending.value = false
   renameTargetNode.value = null
   renameValue.value = ''
+}
+
+function resetMoveDialogState() {
+  moveVisible.value = false
+  movePending.value = false
+  moveTargetNode.value = null
+  moveTargetDirectory.value = ''
 }
 
 async function commitRename() {
@@ -504,6 +550,40 @@ async function commitRename() {
     message.error(error instanceof Error ? error.message : '重命名失败')
   } finally {
     renamePending.value = false
+  }
+}
+
+async function commitMove() {
+  const node = moveTargetNode.value
+  if (!node) return
+  const targetDirectory = normalizeRelativeDirectoryPath(moveTargetDirectory.value)
+  if (hasUnsafePathSegments(targetDirectory)) {
+    message.warning('目标目录不能包含 . 或 ..')
+    return
+  }
+  if (
+    node.isDir
+    && (targetDirectory === node.relativePath || targetDirectory.startsWith(`${node.relativePath}/`))
+  ) {
+    message.warning('不能移动到当前目录自身或其子目录中')
+    return
+  }
+  const nextPath = targetDirectory ? `${targetDirectory}/${getBaseName(node.relativePath)}` : getBaseName(node.relativePath)
+  if (!nextPath || nextPath === node.relativePath) {
+    resetMoveDialogState()
+    return
+  }
+  movePending.value = true
+  try {
+    await desktopApi.cloud.renameFile(props.instanceId, node.relativePath, nextPath)
+    await refreshDirectory('', nextPath)
+    emit('changed')
+    message.success(node.isDir ? '远程目录已移动' : '远程文件已移动')
+    resetMoveDialogState()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
+  } finally {
+    movePending.value = false
   }
 }
 
@@ -636,6 +716,9 @@ async function handleContextMenuAction(action: string) {
     case 'rename':
       if (contextMenuNode.value) openRenameModal(contextMenuNode.value)
       return
+    case 'move':
+      if (contextMenuNode.value) openMoveModal(contextMenuNode.value)
+      return
     case 'download':
       if (contextMenuNode.value && !contextMenuNode.value.isDir) {
         closeContextMenu()
@@ -709,6 +792,7 @@ watch(
     searchQuery.value = ''
     showAllEntries.value = false
     resetRenameDialogState()
+    resetMoveDialogState()
     creatingEntryMode.value = null
     creatingEntryIn.value = null
     closeContextMenu()
@@ -737,6 +821,7 @@ watch(
       loadedKeys.value = new Set()
       hiddenRootKey.value = null
       resetRenameDialogState()
+      resetMoveDialogState()
       creatingEntryMode.value = null
       creatingEntryIn.value = null
       closeContextMenu()
@@ -781,7 +866,7 @@ defineExpose({
     @contextmenu="openBlankContextMenu($event)"
   >
     <div class="desktop-remote-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
- 
+
       <div class="mt-1.5 flex items-center gap-2">
         <NInput
           v-model:value="searchQuery"
@@ -908,6 +993,14 @@ defineExpose({
             </span>
           </button>
           <button
+            type="button"
+            class="remote-files-context-item"
+            :disabled="isContextMenuActionDisabled('move')"
+            @click="handleContextMenuAction('move')"
+          >
+            <span class="remote-files-context-item__label">移动到…</span>
+          </button>
+          <button
             v-if="!contextMenuNode.isDir"
             type="button"
             class="remote-files-context-item"
@@ -952,6 +1045,38 @@ defineExpose({
           <NButton @click="resetRenameDialogState">取消</NButton>
           <NButton type="primary" strong :disabled="renamePending" @click="commitRename">
             {{ renamePending ? '保存中' : '保存' }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="moveVisible"
+      preset="card"
+      :title="moveDialogTitle"
+      class="max-w-md"
+      :mask-closable="false"
+      @update:show="(show) => { if (!show) resetMoveDialogState() }"
+    >
+      <div class="desktop-panel-muted px-3 py-2.5 text-[12px] text-[var(--desktop-muted)]">
+        当前项：{{ moveTargetName || '未选择文件' }}
+      </div>
+      <div class="mt-3 flex flex-col gap-2">
+        <div class="text-[12px] text-[var(--desktop-muted)]">目标目录留空表示移动到工作区根目录。</div>
+        <NInput
+          v-model:value="moveTargetDirectory"
+          size="large"
+          autofocus
+          :placeholder="movePlaceholder"
+          @keydown.enter.prevent="commitMove"
+          @keydown.escape.prevent="resetMoveDialogState"
+        />
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="resetMoveDialogState">取消</NButton>
+          <NButton type="primary" strong :disabled="movePending" @click="commitMove">
+            {{ movePending ? '移动中' : '移动' }}
           </NButton>
         </div>
       </template>

@@ -657,7 +657,7 @@ defineExpose({
               :class="item.role === 'user' ? 'justify-end' : 'justify-start'"
             >
               <div
-                class="desktop-local-chat-bubble max-w-[95%] rounded-[14px] px-3 py-2 text-[12px] leading-[1.55]"
+                class="desktop-local-chat-bubble max-w-[95%] rounded-[14px] px-3 py-2 text-[14px] leading-[1.6]"
                 :class="
                   item.role === 'user'
                     ? 'desktop-local-chat-bubble-user'
@@ -685,7 +685,7 @@ defineExpose({
             </div>
 
             <div v-if="liveAssistantMessage" class="flex justify-start">
-              <div class="desktop-local-chat-bubble desktop-local-chat-bubble-stream max-w-[95%] rounded-[14px] px-3 py-2 text-[12px] leading-[1.55]">
+              <div class="desktop-local-chat-bubble desktop-local-chat-bubble-stream max-w-[95%] rounded-[14px] px-3 py-2 text-[14px] leading-[1.6]">
                 <div class="whitespace-pre-wrap break-words">{{ liveAssistantMessage }}</div>
                 <div class="mt-1 text-[10px] text-[var(--desktop-soft)]">生成中…</div>
               </div>

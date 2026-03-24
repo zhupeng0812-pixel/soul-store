@@ -6,6 +6,7 @@ import { NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
+  DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST,
   DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
   DESKTOP_WORKSPACE_SESSION_REQUEST,
   type DesktopWorkspaceChatQuoteRequestDetail,
@@ -20,6 +21,7 @@ import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue
 import type {
   DesktopFileEntry,
   DesktopWorkbenchMode,
+  DesktopWorkspaceBrowserQuoteRequest,
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
@@ -61,6 +63,8 @@ const assistantPanelRef = ref<{
   refresh: () => Promise<void>
   openSession: (sessionId: string | null) => Promise<void> | void
   insertWorkspaceQuote: (request: DesktopWorkspaceFileQuoteRequest) => Promise<void> | void
+  insertBrowserQuote?: (request: DesktopWorkspaceBrowserQuoteRequest) => Promise<void> | void
+  continueFromBrowserRequest?: (request: DesktopWorkspaceBrowserQuoteRequest) => Promise<void> | void
 } | null>(null)
 const fileTreeRef = ref<{
   refresh: () => Promise<void>
@@ -386,6 +390,32 @@ async function handleWorkspaceFileQuote(request: DesktopWorkspaceFileQuoteReques
   await assistantPanelRef.value.insertWorkspaceQuote(request)
 }
 
+async function handleWorkspaceBrowserQuote(request: DesktopWorkspaceBrowserQuoteRequest) {
+  if (!String(request.pageUrl || '').trim()) return
+  if (activeMode.value === 'file') {
+    await navigateToMode('split')
+    await nextTick()
+  }
+  if (!assistantPanelRef.value?.insertBrowserQuote) {
+    message.error('当前工作区对话尚未准备好，无法插入页面引用')
+    return
+  }
+  await assistantPanelRef.value.insertBrowserQuote(request)
+}
+
+async function handleWorkspaceBrowserContinuation(request: DesktopWorkspaceBrowserQuoteRequest) {
+  if (!String(request.pageUrl || '').trim()) return
+  if (activeMode.value === 'file') {
+    await navigateToMode('split')
+    await nextTick()
+  }
+  if (!assistantPanelRef.value?.continueFromBrowserRequest) {
+    message.error('当前工作区对话尚未准备好，无法带入当前页面')
+    return
+  }
+  await assistantPanelRef.value.continueFromBrowserRequest(request)
+}
+
 function refreshRemoteFiles() {
   refreshWorkspaceFilesArea().catch(() => {})
 }
@@ -477,7 +507,17 @@ function handleWorkspaceSessionRequest(event: Event) {
 function handleWorkspaceChatQuoteRequest(event: Event) {
   const detail = (event as CustomEvent<DesktopWorkspaceChatQuoteRequestDetail>).detail
   if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
-  void handleWorkspaceFileQuote(detail)
+  if ('filePath' in detail) {
+    void handleWorkspaceFileQuote(detail)
+    return
+  }
+  void handleWorkspaceBrowserQuote(detail)
+}
+
+function handleWorkspaceBrowserContinuationRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopWorkspaceBrowserQuoteRequest>).detail
+  if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
+  void handleWorkspaceBrowserContinuation(detail)
 }
 
 function handleFileReferenceQuote(entry: DesktopFileEntry) {
@@ -791,6 +831,7 @@ onMounted(() => {
 
   window.addEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
   window.addEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
+  window.addEventListener(DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST, handleWorkspaceBrowserContinuationRequest)
 })
 
 onBeforeUnmount(() => {
@@ -804,6 +845,7 @@ onBeforeUnmount(() => {
   unregisterCommands = null
   window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
   window.removeEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
+  window.removeEventListener(DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST, handleWorkspaceBrowserContinuationRequest)
 })
 </script>
 
@@ -897,6 +939,7 @@ onBeforeUnmount(() => {
               :workspace-id="workspace.workspaceId"
               :instance-id="workspace.remoteInstanceId || ''"
               :entry="context.selectedEntry.value"
+              :workspace-state="context.workspaceState.value"
               :selected-path="context.selectedPath.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
               :sidebar-collapsed="canToggleRemoteFileTree ? remoteFileTreeCollapsed : false"
@@ -907,11 +950,14 @@ onBeforeUnmount(() => {
               :on-refresh-files="refreshRemoteFiles"
               :on-upload-files="uploadRemoteFiles"
               :on-delete-selected="deleteSelectedEntry"
+              @continue-browser="handleWorkspaceBrowserContinuation"
               @open-file="openFileFromCollaborate"
+              @quote-browser="handleWorkspaceBrowserQuote"
               @quote-selection="handleWorkspaceFileQuote"
               @files-changed="handlePreviewFilesChanged"
               @renamed="handleRemotePreviewRenamed"
               @saved="handlePreviewSaved"
+              @state-change="context.updatePreviewState"
             />
           </div>
 
