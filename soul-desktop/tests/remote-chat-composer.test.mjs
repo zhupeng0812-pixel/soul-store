@@ -42,6 +42,19 @@ test('remote assistant toolbar adds a new-session button before export', async (
   assert.match(source, /新建会话[\s\S]*?<NDropdown trigger="click" :options="chatExportOptions" @select="handleChatExportSelect">/)
 })
 
+test('remote assistant sidebar toggle button uses high-contrast toolbar styling', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-\[10px\]"/)
+  assert.match(source, /background: color-mix\(in srgb, var\(--desktop-panel-muted-bg\) 84%, var\(--desktop-border-strong\) 16%\);/)
+  assert.match(source, /box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--desktop-border-strong\) 78%, transparent\);/)
+  assert.match(source, /color: color-mix\(in srgb, var\(--desktop-text\) 82%, var\(--desktop-soft\) 18%\);/)
+  assert.match(source, /background: color-mix\(in srgb, var\(--desktop-panel-muted-bg\) 62%, var\(--desktop-highlight\) 38%\);/)
+})
+
 test('remote assistant chat bubbles can expand to the full message row width', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),

@@ -354,24 +354,29 @@ const editorTheme = EditorView.theme({
     minHeight: 'auto',
     boxSizing: 'border-box',
     padding: '14px 0 32px',
-    caretColor: '#111827',
+    caretColor: 'var(--desktop-text)',
   },
   '.cm-line': {
     padding: '0 18px',
   },
   '.cm-gutters': {
-    borderRight: '1px solid rgba(36, 31, 28, 0.06)',
-    backgroundColor: '#eef4fb',
+    borderRight: '1px solid var(--desktop-border)',
+    backgroundColor: 'var(--desktop-panel-strong)',
     minHeight: '100%',
   },
+  '.cm-gutterElement': {
+    color: 'var(--desktop-soft)',
+    backgroundColor: 'var(--desktop-panel-strong)',
+  },
   '.cm-activeLineGutter': {
-    backgroundColor: '#dbe7f6',
+    color: 'var(--desktop-text)',
+    backgroundColor: 'color-mix(in srgb, var(--desktop-highlight) 24%, var(--desktop-panel-strong))',
   },
   '.cm-activeLine': {
-    backgroundColor: 'rgba(224, 233, 244, 0.34)',
+    backgroundColor: 'color-mix(in srgb, var(--desktop-highlight) 16%, transparent)',
   },
   '.cm-placeholder': {
-    color: 'rgba(87, 83, 78, 0.52)',
+    color: 'var(--desktop-soft)',
     fontStyle: 'italic',
   },
 })
@@ -384,7 +389,7 @@ const markdownLivePreviewTheme = EditorView.baseTheme({
     maxWidth: '100%',
   },
   '&.cm-markdown-live-preview-editor .cm-activeLine': {
-    backgroundColor: 'rgba(224, 233, 244, 0.18)',
+    backgroundColor: 'color-mix(in srgb, var(--desktop-highlight) 10%, transparent)',
   },
   '& .cm-md-live-heading-1, & .cm-line.cm-md-live-heading-line-1': {
     fontSize: '2.8rem',

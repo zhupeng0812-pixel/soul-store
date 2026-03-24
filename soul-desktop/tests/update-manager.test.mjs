@@ -109,6 +109,8 @@ test('settings view loads current update state separately from active checks', a
   assert.match(settingsSource, /最新版本/)
   assert.match(settingsSource, /下载进度/)
   assert.match(settingsSource, /打开安装包/)
+  assert.match(settingsSource, /id: 'runtime',[\s\S]*label: '模型',[\s\S]*eyebrow: 'Model',/)
+  assert.doesNotMatch(settingsSource, /label: 'Runtime \/ 模型'/)
 })
 
 test('desktop update manager uses soulstore public update APIs instead of generic feed metadata', async () => {

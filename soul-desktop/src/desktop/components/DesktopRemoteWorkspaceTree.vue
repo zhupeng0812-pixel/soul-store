@@ -1445,10 +1445,16 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 10px;
   padding: 0 10px 0 32px;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 68%, white 32%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
   color: var(--desktop-text);
   font-size: 13px;
   outline: none;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+}
+
+.desktop-tree-search::placeholder {
+  color: color-mix(in srgb, var(--desktop-text) 24%, var(--desktop-soft) 76%);
 }
 
 .desktop-tree-search--compact {
@@ -1457,17 +1463,20 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-search:focus {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 80%, white 20%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
 }
 
 .desktop-tree-load-more {
   border: 0;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
-  color: var(--desktop-soft);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
+  color: color-mix(in srgb, var(--desktop-text) 78%, var(--desktop-soft) 22%);
 }
 
 .desktop-tree-load-more:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
   color: var(--desktop-text);
 }
 
@@ -1497,7 +1506,8 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-workspace--active {
-  background: #e0e9f4;
+  background: color-mix(in srgb, var(--desktop-highlight) 52%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 68%, var(--desktop-highlight) 32%);
   color: var(--desktop-text);
 }
 
@@ -1507,12 +1517,19 @@ onBeforeUnmount(() => {
 
 .desktop-tree-workspace--idle:hover,
 .desktop-tree-workspace--active:hover {
-  background: #e0e9f4;
+  background: color-mix(in srgb, var(--desktop-highlight) 64%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 62%, var(--desktop-highlight) 38%);
   color: var(--desktop-text);
 }
 
 .desktop-tree-workspace__icon {
   color: var(--desktop-soft);
+}
+
+.desktop-tree-workspace--active .desktop-tree-workspace__icon,
+.desktop-tree-workspace--idle:hover .desktop-tree-workspace__icon,
+.desktop-tree-workspace--active:hover .desktop-tree-workspace__icon {
+  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
 }
 
 .desktop-tree-workspace__title {
@@ -1593,7 +1610,8 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-session--active {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  background: color-mix(in srgb, var(--desktop-highlight) 52%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 68%, var(--desktop-highlight) 32%);
   color: var(--desktop-text);
 }
 
@@ -1602,8 +1620,15 @@ onBeforeUnmount(() => {
 }
 
 .desktop-tree-session--idle:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 76%, white 24%);
+  background: color-mix(in srgb, var(--desktop-highlight) 64%, var(--desktop-panel-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 62%, var(--desktop-highlight) 38%);
   color: var(--desktop-text);
+}
+
+.desktop-tree-session--active .desktop-tree-session__time,
+.desktop-tree-session--idle:hover .desktop-tree-session__time,
+.desktop-tree-session--active:hover .desktop-tree-session__time {
+  color: color-mix(in srgb, var(--desktop-text) 78%, var(--desktop-soft) 22%);
 }
 
 .desktop-tree-session:hover .desktop-tree-session__time {

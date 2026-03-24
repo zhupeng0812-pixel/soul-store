@@ -74,6 +74,23 @@ test('markdown editor exposes a persistent icon toolbar, save hook, and image pa
   assert.match(editorSource, /redo\(view\)/)
 })
 
+test('desktop code editor keeps gutter colors aligned with the editor surface in dark theme', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopCodeEditor.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /\.cm-content': \{[\s\S]*caretColor: 'var\(--desktop-text\)'/)
+  assert.match(source, /\.cm-gutters': \{[\s\S]*borderRight: '1px solid var\(--desktop-border\)'/)
+  assert.match(source, /\.cm-gutters': \{[\s\S]*backgroundColor: 'var\(--desktop-panel-strong\)'/)
+  assert.match(source, /\.cm-gutterElement': \{[\s\S]*color: 'var\(--desktop-soft\)'/)
+  assert.match(source, /\.cm-gutterElement': \{[\s\S]*backgroundColor: 'var\(--desktop-panel-strong\)'/)
+  assert.match(source, /\.cm-activeLineGutter': \{[\s\S]*color: 'var\(--desktop-text\)'/)
+  assert.match(source, /\.cm-activeLineGutter': \{[\s\S]*color-mix\(in srgb, var\(--desktop-highlight\) 24%, var\(--desktop-panel-strong\)\)/)
+  assert.match(source, /\.cm-activeLine': \{[\s\S]*color-mix\(in srgb, var\(--desktop-highlight\) 16%, transparent\)/)
+  assert.match(source, /\.cm-placeholder': \{[\s\S]*color: 'var\(--desktop-soft\)'/)
+})
+
 test('markdown files use BlockSuite editor while other text files stay on CM6', async () => {
   const packageSource = await fs.readFile(
     new URL('../package.json', import.meta.url),

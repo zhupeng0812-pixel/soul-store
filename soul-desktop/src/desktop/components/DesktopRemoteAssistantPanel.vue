@@ -4532,13 +4532,15 @@ defineExpose({
 
 .desktop-remote-chat-toolbar-button {
   border: 0;
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 58%, white 42%);
-  color: var(--desktop-soft);
-  transition: background-color 160ms ease, color 160ms ease;
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
+  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .desktop-remote-chat-toolbar-button:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 72%, white 28%);
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
   color: var(--desktop-text);
 }
 

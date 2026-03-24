@@ -16,5 +16,8 @@ test('remote workspace tree loads 20 workspaces at a time and exposes a load-mor
   assert.match(source, /v-if="canLoadMoreWorkspaces"/)
   assert.match(source, /@click="loadMoreWorkspaces"/)
   assert.match(source, /'显示更多'/)
+  assert.match(source, /\.desktop-tree-load-more \{[\s\S]*background: color-mix\(in srgb, var\(--desktop-panel-muted-bg\) 84%, var\(--desktop-border-strong\) 16%\);/)
+  assert.match(source, /\.desktop-tree-load-more:hover \{[\s\S]*background: color-mix\(in srgb, var\(--desktop-panel-muted-bg\) 62%, var\(--desktop-highlight\) 38%\);/)
+  assert.doesNotMatch(source, /\.desktop-tree-load-more \{[\s\S]*white 42%/)
   assert.match(source, /targetCount:\s*Math\.max\(loadedRemoteWorkspaceCount\.value, REMOTE_WORKSPACE_PAGE_SIZE\)/)
 })
