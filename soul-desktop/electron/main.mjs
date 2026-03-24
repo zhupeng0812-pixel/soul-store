@@ -1,8 +1,13 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isAllowedInAppNavigation, normalizeSafeExternalUrl } from '../shared/external-links.mjs'
+import {
+  isAllowedInAppNavigation,
+  isEmbeddedBrowserBlankUrl,
+  normalizeSafeEmbeddedBrowserUrl,
+  normalizeSafeExternalUrl,
+} from '../shared/external-links.mjs'
 import {
   createSession,
   createWorkspace,
@@ -152,6 +157,10 @@ const mainWindowLoadRetryLimit = isDev ? 4 : 2
 
 let mainWindow = null
 let startupLogPathPromise = null
+let embeddedBrowserSessionConfigured = false
+let appQuitRequested = false
+
+const EMBEDDED_BROWSER_PARTITION = 'persist:soul-embedded-browser'
 
 if (!gotSingleInstanceLock) {
   app.quit()
@@ -321,6 +330,86 @@ function openExternalSafely(targetUrl, metadata = {}) {
   return true
 }
 
+function configureEmbeddedBrowserSession() {
+  if (embeddedBrowserSessionConfigured) {
+    return
+  }
+  embeddedBrowserSessionConfigured = true
+  const browserSession = session.fromPartition(EMBEDDED_BROWSER_PARTITION)
+  browserSession.setPermissionCheckHandler(() => false)
+  browserSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    void appendStartupLog('blocked-webview-permission', {
+      permission,
+      url: details?.requestingUrl || webContents?.getURL?.() || '',
+      webContentsType: webContents?.getType?.() || 'unknown',
+    })
+    callback(false)
+  })
+}
+
+function registerEmbeddedBrowserGuestGuards() {
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') {
+      return
+    }
+
+    contents.on('before-input-event', (event, input) => {
+      interceptCloseWindowShortcut(event, input)
+    })
+
+    contents.on('will-navigate', (event, targetUrl) => {
+      const safeUrl = normalizeSafeEmbeddedBrowserUrl(targetUrl)
+      if (safeUrl) {
+        return
+      }
+
+      event.preventDefault()
+      const openedExternally = openExternalSafely(targetUrl, {
+        source: 'webview-will-navigate',
+        currentUrl: contents.getURL(),
+      })
+      void appendStartupLog('blocked-webview-navigation', {
+        source: 'webview-will-navigate',
+        currentUrl: contents.getURL(),
+        targetUrl,
+        openedExternally,
+      })
+    })
+
+    contents.setWindowOpenHandler(({ url }) => {
+      const safeUrl = normalizeSafeEmbeddedBrowserUrl(url, contents.getURL())
+      if (safeUrl) {
+        void contents.loadURL(safeUrl).catch((error) => {
+          void appendStartupLog('webview-window-open-load-failed', {
+            currentUrl: contents.getURL(),
+            targetUrl: url,
+            safeUrl,
+            error,
+          })
+        })
+        void appendStartupLog('rewritten-webview-window-open', {
+          currentUrl: contents.getURL(),
+          targetUrl: url,
+          safeUrl,
+        })
+        return { action: 'deny' }
+      }
+
+      const openedExternally = openExternalSafely(url, {
+        source: 'webview-window-open',
+        currentUrl: contents.getURL(),
+      })
+      void appendStartupLog('blocked-webview-window-open', {
+        source: 'webview-window-open',
+        currentUrl: contents.getURL(),
+        targetUrl: url,
+        openedExternally,
+      })
+      return { action: 'deny' }
+    })
+  })
+}
+
 function registerNavigationGuards(window) {
   const appEntryUrl = getMainWindowTarget().value
 
@@ -355,6 +444,36 @@ function registerNavigationGuards(window) {
     })
     return { action: 'deny' }
   })
+
+  window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    const safeUrl = normalizeSafeEmbeddedBrowserUrl(params.src)
+    if (!safeUrl) {
+      event.preventDefault()
+      void appendStartupLog('blocked-webview-attach', {
+        src: params.src,
+        partition: params.partition,
+      })
+      return
+    }
+
+    params.src = safeUrl
+    params.partition = EMBEDDED_BROWSER_PARTITION
+    params.allowpopups = 'false'
+
+    delete webPreferences.preload
+    delete webPreferences.preloadURL
+    webPreferences.nodeIntegration = false
+    webPreferences.nodeIntegrationInSubFrames = false
+    webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+    webPreferences.webSecurity = true
+    webPreferences.allowRunningInsecureContent = false
+    webPreferences.partition = EMBEDDED_BROWSER_PARTITION
+
+    if (isEmbeddedBrowserBlankUrl(safeUrl)) {
+      return
+    }
+  })
 }
 
 function focusMainWindow() {
@@ -380,6 +499,82 @@ function getActiveDesktopWindow() {
     ?? (mainWindow && !mainWindow.isDestroyed()
       ? mainWindow
       : BrowserWindow.getAllWindows().find((window) => !window.isDestroyed()) ?? null)
+}
+
+function isCloseWindowShortcut(input) {
+  if (!input || input.type !== 'keyDown' || input.isAutoRepeat) {
+    return false
+  }
+
+  const key = String(input.key || '').toLowerCase()
+  const primaryModifierPressed = process.platform === 'darwin'
+    ? Boolean(input.meta)
+    : Boolean(input.control)
+
+  if (!primaryModifierPressed || input.alt || input.shift) {
+    return false
+  }
+
+  return key === 'w'
+}
+
+function requestDesktopWindowClose(targetWindow = getActiveDesktopWindow()) {
+  if (!targetWindow || targetWindow.isDestroyed()) {
+    return false
+  }
+
+  targetWindow.close()
+  return true
+}
+
+function interceptCloseWindowShortcut(event, input, targetWindow = getActiveDesktopWindow()) {
+  if (!isCloseWindowShortcut(input)) {
+    return false
+  }
+
+  event.preventDefault()
+  requestDesktopWindowClose(targetWindow)
+  return true
+}
+
+function registerWindowCloseConfirmation(window) {
+  let allowWindowClose = false
+  let closeConfirmationPending = false
+
+  window.on('close', (event) => {
+    if (allowWindowClose || appQuitRequested) {
+      return
+    }
+
+    event.preventDefault()
+    if (closeConfirmationPending) {
+      return
+    }
+
+    closeConfirmationPending = true
+    void dialog.showMessageBox(window, {
+      type: 'question',
+      title: '确认退出',
+      message: '确定要退出 Soul Desktop 吗？',
+      detail: '当前窗口将被关闭。',
+      buttons: ['退出', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      normalizeAccessKeys: true,
+    }).then(({ response }) => {
+      closeConfirmationPending = false
+      if (response !== 0 || window.isDestroyed()) {
+        return
+      }
+
+      allowWindowClose = true
+      window.close()
+    }).catch((error) => {
+      closeConfirmationPending = false
+      void appendStartupLog('close-confirmation-dialog-failed', { error })
+    })
+  })
 }
 
 function sendSaveShortcutToDesktopWindow() {
@@ -600,12 +795,17 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      webviewTag: true,
     },
   })
 
   mainWindow = window
+  registerWindowCloseConfirmation(window)
   registerNavigationGuards(window)
   registerWindowDiagnostics(window)
+  window.webContents.on('before-input-event', (event, input) => {
+    interceptCloseWindowShortcut(event, input, window)
+  })
   void appendStartupLog('window-created', {
     isDev,
     isWindows,
@@ -721,7 +921,7 @@ function registerHandlers() {
     return { ok: true, isMaximized: mainWindow.isMaximized() }
   })
   ipcMain.handle('desktop:app:window-close', () => {
-    mainWindow?.close()
+    requestDesktopWindowClose()
     return { ok: true }
   })
 
@@ -843,7 +1043,9 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:list-files', (_event, instanceId, relativePath) => listRemoteFiles(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:read-file', (_event, instanceId, relativePath) => readRemoteFile(instanceId, relativePath))
-  ipcMain.handle('desktop:cloud:write-file', (_event, instanceId, relativePath, content) => writeRemoteFile(instanceId, relativePath, content))
+  ipcMain.handle('desktop:cloud:write-file', (_event, instanceId, relativePath, content, options) =>
+    writeRemoteFile(instanceId, relativePath, content, options),
+  )
   ipcMain.handle('desktop:cloud:mkdir', (_event, instanceId, relativePath) => mkdirRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:rename-file', (_event, instanceId, fromRelativePath, toRelativePath) => renameRemoteFile(instanceId, fromRelativePath, toRelativePath))
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
@@ -911,6 +1113,8 @@ if (gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     await markAppLaunch()
     await initializeUpdateManager()
+    configureEmbeddedBrowserSession()
+    registerEmbeddedBrowserGuestGuards()
     registerHandlers()
     setRuntimeEventBroadcaster((event) => {
       mainWindow?.webContents.send('desktop:runtime:event', event)
@@ -937,6 +1141,7 @@ if (gotSingleInstanceLock) {
 }
 
 app.on('before-quit', () => {
+  appQuitRequested = true
   markAppExitClean().catch(() => {})
   disposeOfficeSyncSessions().catch(() => {})
   disposeRemoteHtmlPreviewSessions().catch(() => {})

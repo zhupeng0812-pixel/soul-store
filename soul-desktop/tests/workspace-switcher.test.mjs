@@ -118,11 +118,14 @@ test('workspace switch route target preserves tool pages and restores workbench 
 
   assert.equal(
     buildWorkspaceSwitchRouteTarget(filesRoute, createWorkspace({ workspaceId: 'ws-files' })),
-    '/desktop/workspaces/ws-files',
+    '/desktop/workspaces/ws-files/files',
   )
   assert.deepEqual(
     buildWorkspaceSwitchRouteTarget(splitRoute, createWorkspace({ workspaceId: 'ws-split' })),
-    '/desktop/workspaces/ws-split',
+    {
+      path: '/desktop/workspaces/ws-split',
+      query: { mode: 'split' },
+    },
   )
   assert.equal(
     buildWorkspaceSwitchRouteTarget(runtimeRoute, createWorkspace({ workspaceId: 'ws-runtime' })),
@@ -133,7 +136,10 @@ test('workspace switch route target preserves tool pages and restores workbench 
       defaultRoute,
       createWorkspace({ workspaceId: 'ws-default', workspaceType: 'remote_shell' }),
     ),
-    '/desktop/workspaces/ws-default',
+    {
+      path: '/desktop/workspaces/ws-default',
+      query: { mode: 'chat' },
+    },
   )
 })
 
@@ -171,13 +177,16 @@ test('desktop default workspace entry restores the remembered workbench layout',
   assert.match(sidebarSource, /@click="router\.push\(item\.target \|\| item\.path\)"/)
   assert.match(paletteSource, /await router\.push\(buildWorkspaceDefaultRouteTarget\(workspace\)\)/)
   assert.match(paletteSource, /await router\.push\(buildWorkspaceCollaborateRouteTarget\(workspaceId\)\)/)
-  assert.match(workspaceViewSource, /lastWorkbenchMode: workspaceState\.value\?\.lastWorkbenchMode \|\| null/)
-  assert.match(workspaceViewSource, /const preferredMode = normalizeWorkbenchMode\(workspaceState\.value\?\.lastWorkbenchMode\) \|\| 'split'/)
+  assert.match(workspaceViewSource, /function resolveStoredWorkbenchMode\(\)/)
+  assert.match(workspaceViewSource, /const preferredMode = resolveStoredWorkbenchMode\(\) \|\| 'chat'/)
+  assert.match(workspaceViewSource, /persistWorkspaceState\(\{ lastWorkbenchMode: nextMode \}\)/)
+  assert.match(workspaceViewSource, /persistWorkspaceState\(\{ workspaceSidebarCollapsed: collapsed \}\)/)
   assert.match(workspaceViewSource, /query: \{ mode: 'split' \},/)
   assert.match(workspaceViewSource, /buildWorkspaceChatRouteTarget\(workspaceId\.value\)/)
   assert.match(workbenchViewSource, /if \(routeMode === 'chat'\) return 'chat'/)
-  assert.match(workbenchViewSource, /const storedMode = normalizeWorkbenchMode\(context\.workspaceState\.value\?\.lastWorkbenchMode\)/)
-  assert.match(workbenchViewSource, /return 'split'/)
+  assert.match(workbenchViewSource, /normalizeWorkbenchMode\(context\.workspaceState\.value\?\.lastWorkbenchMode\)/)
+  assert.match(workbenchViewSource, /return 'chat'/)
+  assert.match(workbenchViewSource, /persistWorkspaceState\(\{ fileSidebarCollapsed: collapsed \}\)/)
 })
 
 test('split workbench keeps the resize handle without a persistent center divider line', async () => {

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, markRaw } from 'vue'
 import {
+  ArrowLeft,
+  ArrowRight,
   Bold,
+  Chrome,
   Clock3,
   Cloud,
   Code,
@@ -13,6 +16,7 @@ import {
   FolderOpen,
   FolderOutput,
   FolderSearch,
+  GripVertical,
   Heading,
   House,
   Image,
@@ -79,6 +83,7 @@ const iconMap = {
   home: markRaw(House),
   search: markRaw(Search),
   eye: markRaw(Eye),
+  'drag-handle': markRaw(GripVertical),
   pin: markRaw(Pin),
   keyboard: markRaw(Keyboard),
   workspaces: markRaw(FolderOpen),
@@ -106,6 +111,9 @@ const iconMap = {
   'layout-single': markRaw(PanelTopOpen),
   'layout-split': markRaw(PanelsLeftBottom),
   'layout-browser': markRaw(LayoutPanelLeft),
+  chrome: markRaw(Chrome),
+  'arrow-left': markRaw(ArrowLeft),
+  'arrow-right': markRaw(ArrowRight),
   minus: markRaw(Minus),
   'fit-screen': markRaw(Scan),
   'rotate-left': markRaw(RotateCcw),

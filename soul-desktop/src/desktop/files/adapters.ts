@@ -1,12 +1,17 @@
 import { desktopApi } from '../api/desktop'
-import type { DesktopFileContent, DesktopFileEntry, DesktopWorkspace } from '../types'
+import type {
+  DesktopFileContent,
+  DesktopFileEntry,
+  DesktopRemoteFileWriteResult,
+  DesktopWorkspace,
+} from '../types'
 
 export interface DesktopFileAdapter {
   id: string
   scope: 'local' | 'remote'
   list(relativePath?: string): Promise<DesktopFileEntry[]>
   read(relativePath: string): Promise<DesktopFileContent>
-  write(relativePath: string, content: string): Promise<{ ok: true }>
+  write(relativePath: string, content: string): Promise<DesktopRemoteFileWriteResult>
   mkdir(relativePath: string): Promise<{ ok: true }>
   rename(fromRelativePath: string, toRelativePath: string): Promise<{ ok: true }>
   delete(relativePath: string): Promise<{ ok: true }>

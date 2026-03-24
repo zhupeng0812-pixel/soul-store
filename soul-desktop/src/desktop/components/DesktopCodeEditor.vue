@@ -356,6 +356,9 @@ const editorTheme = EditorView.theme({
     padding: '14px 0 32px',
     caretColor: 'var(--desktop-text)',
   },
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: 'var(--desktop-text)',
+  },
   '.cm-line': {
     padding: '0 18px',
   },

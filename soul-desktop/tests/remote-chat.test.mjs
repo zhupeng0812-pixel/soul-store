@@ -2,9 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  isRemoteChatViewportNearBottom,
   mergeRemoteChatMessages,
   resolveRemoteChatMessagesForSession,
   resolveRemoteSessionKeyAfterRefresh,
+  shouldRefreshRemoteSessionAfterSwitch,
 } from '../src/desktop/utils/remote-chat.mjs'
 
 test('resolveRemoteSessionKeyAfterRefresh keeps the current session when it is still listed', () => {
@@ -47,6 +49,90 @@ test('resolveRemoteSessionKeyAfterRefresh falls back to a restored or first remo
       remoteSessionKeys: ['session-other'],
     }),
     'session-other',
+  )
+})
+
+test('shouldRefreshRemoteSessionAfterSwitch marks interrupted reply sessions for revalidation', () => {
+  assert.equal(
+    shouldRefreshRemoteSessionAfterSwitch({
+      previousSessionKey: 'session-a',
+      nextSessionKey: 'session-b',
+      pendingReplySessionKey: 'session-a',
+      activeStreamSessionKey: '',
+      awaitingRemoteReply: true,
+      streamStatus: 'idle',
+    }),
+    true,
+  )
+
+  assert.equal(
+    shouldRefreshRemoteSessionAfterSwitch({
+      previousSessionKey: 'session-a',
+      nextSessionKey: 'session-b',
+      pendingReplySessionKey: '',
+      activeStreamSessionKey: 'session-a',
+      liveRemoteReply: 'partial reply',
+      streamStatus: 'connected',
+    }),
+    true,
+  )
+
+  assert.equal(
+    shouldRefreshRemoteSessionAfterSwitch({
+      previousSessionKey: 'session-a',
+      nextSessionKey: 'session-a',
+      pendingReplySessionKey: 'session-a',
+      activeStreamSessionKey: 'session-a',
+      awaitingRemoteReply: true,
+      streamStatus: 'connected',
+    }),
+    false,
+  )
+
+  assert.equal(
+    shouldRefreshRemoteSessionAfterSwitch({
+      previousSessionKey: 'session-a',
+      nextSessionKey: 'session-b',
+      pendingReplySessionKey: '',
+      activeStreamSessionKey: 'session-a',
+      awaitingRemoteReply: false,
+      sending: false,
+      liveRemoteReply: '',
+      streamStatus: 'idle',
+    }),
+    false,
+  )
+})
+
+test('isRemoteChatViewportNearBottom only follows when the user stays close to the bottom', () => {
+  assert.equal(
+    isRemoteChatViewportNearBottom({
+      scrollTop: 804,
+      clientHeight: 300,
+      scrollHeight: 1200,
+      thresholdPx: 96,
+    }),
+    true,
+  )
+
+  assert.equal(
+    isRemoteChatViewportNearBottom({
+      scrollTop: 720,
+      clientHeight: 300,
+      scrollHeight: 1200,
+      thresholdPx: 96,
+    }),
+    false,
+  )
+
+  assert.equal(
+    isRemoteChatViewportNearBottom({
+      scrollTop: NaN,
+      clientHeight: 300,
+      scrollHeight: 1200,
+      thresholdPx: 96,
+    }),
+    true,
   )
 })
 

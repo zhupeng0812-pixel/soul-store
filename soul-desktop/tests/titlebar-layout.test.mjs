@@ -17,11 +17,13 @@ test('desktop layout exposes a unified titlebar dropdown for tools and feedback'
   assert.match(source, /label: formatTitlebarActionMenuLabel\(action\)/)
   assert.match(source, /if \(action\.emphasis === 'primary'\) return `\$\{action\.label\}（当前）`/)
   assert.match(source, /@select="handleTitlebarMenuSelect"/)
-  assert.match(source, /<DesktopIcon name="menu" :size="18" \/>/)
+  assert.match(source, /<DesktopIcon name="menu" :size="17" \/>/)
   assert.match(source, /aria-label="标题栏功能菜单"/)
   assert.match(source, /title="标题栏功能菜单"/)
   assert.match(source, /desktopApi\.app\.openExternal\(feedbackFormUrl\)/)
   assert.doesNotMatch(source, /desktop-titlebar-stack-button__label/)
+  assert.doesNotMatch(source, /desktop-titlebar-badge/)
+  assert.doesNotMatch(source, />\s*Soul\s*</)
   assert.match(
     source,
     /https:\/\/alidocs\.dingtalk\.com\/notable\/share\/form\/v01J9LnW6j6Q7MEZlvD_2vM99EP_ciphHVL/,
@@ -66,14 +68,16 @@ test('workspace titlebar supports layout icons for mode switches', async () => {
   assert.match(layoutSource, /centerTitlebarActions/)
   assert.match(layoutSource, /rightTitlebarActions/)
   assert.match(layoutSource, /titlebarMenuOptions/)
-  assert.match(layoutSource, /<DesktopIcon name="menu" :size="18" \/>/)
+  assert.match(layoutSource, /<DesktopIcon name="menu" :size="17" \/>/)
   assert.match(layoutSource, /handleTitlebarMenuSelect/)
   assert.match(layoutSource, /resolveActionIcon\(action\)/)
-  assert.match(layoutSource, /<DesktopIcon name="close" :size="20" \/>/)
+  assert.match(layoutSource, /<DesktopIcon name="close" :size="18" \/>/)
   assert.match(layoutSource, /:aria-label="action\.label"/)
   assert.match(layoutSource, /:title="action\.label"/)
-  assert.match(layoutSource, /min-width: 34px;/)
-  assert.match(layoutSource, /height: 34px;/)
+  assert.match(layoutSource, /min-width: 30px;/)
+  assert.match(layoutSource, /height: 30px;/)
+  assert.match(layoutSource, /width: 24px;/)
+  assert.match(layoutSource, /height: 24px;/)
   assert.match(registrySource, /\| 'layout-single'/)
   assert.match(registrySource, /\| 'layout-split'/)
   assert.match(registrySource, /\| 'layout-browser'/)
@@ -115,4 +119,13 @@ test('workspace titlebar and sidebar use Chinese labels for remote tools', async
   assert.match(sidebarSource, /\{ key: 'cron', label: '定时任务', path: '\/desktop\/cron', icon: 'cron' \}/)
   assert.match(routerSource, /meta: \{ title: '工作区定时任务' \}/)
   assert.match(routerSource, /meta: \{ title: '定时任务面板' \}/)
+})
+
+test('desktop titlebar uses a more compact height token', async () => {
+  const mainCssSource = await fs.readFile(
+    new URL('../src/assets/main.css', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(mainCssSource, /--desktop-titlebar-height: 44px;/)
 })

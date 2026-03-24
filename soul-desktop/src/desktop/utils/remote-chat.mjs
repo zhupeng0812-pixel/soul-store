@@ -26,6 +26,62 @@ export function resolveRemoteSessionKeyAfterRefresh({
   return availableKeys[0] || ''
 }
 
+export function shouldRefreshRemoteSessionAfterSwitch({
+  previousSessionKey,
+  nextSessionKey,
+  pendingReplySessionKey,
+  activeStreamSessionKey,
+  awaitingRemoteReply = false,
+  sending = false,
+  liveRemoteReply = '',
+  streamStatus = 'idle',
+}) {
+  const previousKey = String(previousSessionKey || '').trim()
+  const nextKey = String(nextSessionKey || '').trim()
+  if (!previousKey || previousKey === nextKey) {
+    return false
+  }
+
+  if (String(pendingReplySessionKey || '').trim() === previousKey) {
+    return true
+  }
+
+  if (String(activeStreamSessionKey || '').trim() !== previousKey) {
+    return false
+  }
+
+  return Boolean(
+    awaitingRemoteReply ||
+    sending ||
+    String(liveRemoteReply || '').trim() ||
+    streamStatus === 'connecting' ||
+    streamStatus === 'connected',
+  )
+}
+
+export function isRemoteChatViewportNearBottom({
+  scrollTop,
+  clientHeight,
+  scrollHeight,
+  thresholdPx = 96,
+}) {
+  const normalizedScrollTop = Number(scrollTop)
+  const normalizedClientHeight = Number(clientHeight)
+  const normalizedScrollHeight = Number(scrollHeight)
+  const normalizedThreshold = Number(thresholdPx)
+
+  if (
+    !Number.isFinite(normalizedScrollTop) ||
+    !Number.isFinite(normalizedClientHeight) ||
+    !Number.isFinite(normalizedScrollHeight)
+  ) {
+    return true
+  }
+
+  const remainingDistance = normalizedScrollHeight - normalizedScrollTop - normalizedClientHeight
+  return remainingDistance <= (Number.isFinite(normalizedThreshold) ? normalizedThreshold : 96)
+}
+
 const MESSAGE_EQUIVALENCE_WINDOW_MS = 30_000
 function toTimestamp(value) {
   const timestamp = Date.parse(String(value || ''))

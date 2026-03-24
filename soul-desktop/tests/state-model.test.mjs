@@ -35,6 +35,12 @@ test('mergeState normalizes workspace view state and user layout settings', () =
       selectedFile: 'materials/brief.md',
       openTabs: ['materials/brief.md'],
       activeTab: 'materials/brief.md',
+      lastWorkbenchMode: 'split',
+      workspaceSidebarCollapsed: true,
+      fileSidebarCollapsed: false,
+      collaborateSidebarWidth: 236,
+      fileSidebarWidth: 248,
+      workbenchSplitRatio: 0.4,
     }],
     settings: {
       workspace: {
@@ -51,6 +57,14 @@ test('mergeState normalizes workspace view state and user layout settings', () =
   assert.equal(merged.workspaces[0].primary, true)
   assert.equal(merged.workspaceStates[0].workspaceId, 'ws-1')
   assert.equal(merged.workspaceStates[0].selectedFile, 'materials/brief.md')
+  assert.equal(merged.workspaceStates[0].filePreviewMode, 'file')
+  assert.equal(merged.workspaceStates[0].lastBrowserUrl, null)
+  assert.equal(merged.workspaceStates[0].lastWorkbenchMode, 'split')
+  assert.equal(merged.workspaceStates[0].workspaceSidebarCollapsed, true)
+  assert.equal(merged.workspaceStates[0].fileSidebarCollapsed, false)
+  assert.equal(merged.workspaceStates[0].collaborateSidebarWidth, 236)
+  assert.equal(merged.workspaceStates[0].fileSidebarWidth, 248)
+  assert.equal(merged.workspaceStates[0].workbenchSplitRatio, 0.4)
   assert.equal(merged.settings.workspace.confirmBeforeDiscardingChanges, false)
   assert.equal(merged.settings.workspace.reopenLastWorkspaceOnLaunch, true)
   assert.equal(merged.settings.workspace.lastWorkbenchMode, 'split')
@@ -88,7 +102,10 @@ test('mergeState migrates legacy workspace layout from last opened workspace sta
   assert.equal(merged.settings.workspace.fileSidebarWidth, 244)
   assert.equal(merged.settings.workspace.workbenchSplitRatio, 0.38)
   assert.equal(merged.workspaceStates[1].workspaceId, 'ws-2')
-  assert.equal('lastWorkbenchMode' in merged.workspaceStates[1], false)
+  assert.equal(merged.workspaceStates[1].lastWorkbenchMode, 'file')
+  assert.equal(merged.workspaceStates[1].collaborateSidebarWidth, 280)
+  assert.equal(merged.workspaceStates[1].fileSidebarWidth, 244)
+  assert.equal(merged.workspaceStates[1].workbenchSplitRatio, 0.38)
 })
 
 test('withWorkspaceDefaults sets primary flag to false unless explicitly selected', () => {
@@ -156,17 +173,35 @@ test('updateWorkspaceViewStateInMemory creates and updates persisted workspace v
     expandedKeys: ['materials'],
     openTabs: ['outputs/result.md'],
     activeTab: 'outputs/result.md',
+    lastWorkbenchMode: 'chat',
+    workspaceSidebarCollapsed: false,
+    fileSidebarCollapsed: true,
+    collaborateSidebarWidth: 320,
+    fileSidebarWidth: 244,
+    workbenchSplitRatio: 0.34,
   })
 
   assert.equal(created.workspaceId, 'ws-1')
   assert.equal(created.selectedFile, 'outputs/result.md')
   assert.deepEqual(created.expandedKeys, ['materials'])
   assert.deepEqual(created.openTabs, ['outputs/result.md'])
+  assert.equal(created.filePreviewMode, 'file')
+  assert.equal(created.lastBrowserUrl, null)
+  assert.equal(created.lastWorkbenchMode, 'chat')
+  assert.equal(created.workspaceSidebarCollapsed, false)
+  assert.equal(created.fileSidebarCollapsed, true)
+  assert.equal(created.collaborateSidebarWidth, 320)
+  assert.equal(created.fileSidebarWidth, 244)
+  assert.equal(created.workbenchSplitRatio, 0.34)
 
   const updated = updateWorkspaceViewStateInMemory(state, 'ws-1', {
     selectedFile: 'materials/brief.md',
+    filePreviewMode: 'browser',
+    lastBrowserUrl: 'https://example.com',
   })
   assert.equal(updated.selectedFile, 'materials/brief.md')
+  assert.equal(updated.filePreviewMode, 'browser')
+  assert.equal(updated.lastBrowserUrl, 'https://example.com')
   assert.equal(state.workspaceStates.length, 1)
 })
 

@@ -274,6 +274,18 @@ export function buildWorkspaceSwitchRouteTarget(
     return `${basePath}/runtime`
   }
 
+  if (routeName === 'DesktopWorkspaceFiles') {
+    return `${basePath}/files`
+  }
+
+  if (routeName === 'DesktopWorkspace') {
+    const routeMode = String(currentRoute?.query?.mode || '').trim()
+    if (routeMode === 'split') {
+      return buildWorkspaceCollaborateRouteTarget(workspace)
+    }
+    return buildWorkspaceChatRouteTarget(workspace)
+  }
+
   return buildWorkspaceDefaultRouteTarget(workspace)
 }
 

@@ -310,7 +310,12 @@ export const desktopApi = {
     ) => bridge().cloud.updateRuntimeSkill(instanceId, slug, toPlainJson(payload)),
     listFiles: (instanceId: string, relativePath = '') => bridge().cloud.listFiles(instanceId, relativePath),
     readFile: (instanceId: string, relativePath: string) => bridge().cloud.readFile(instanceId, relativePath),
-    writeFile: (instanceId: string, relativePath: string, content: string) => bridge().cloud.writeFile(instanceId, relativePath, content),
+    writeFile: (
+      instanceId: string,
+      relativePath: string,
+      content: string,
+      options?: { baseVersionToken?: string | null; force?: boolean; captureConflict?: boolean },
+    ) => bridge().cloud.writeFile(instanceId, relativePath, content, options ? toPlainJson(options) : undefined),
     mkdir: (instanceId: string, relativePath: string) => bridge().cloud.mkdir(instanceId, relativePath),
     renameFile: (instanceId: string, fromRelativePath: string, toRelativePath: string) => bridge().cloud.renameFile(instanceId, fromRelativePath, toRelativePath),
     deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),

@@ -235,3 +235,83 @@ export function filterTreeNodes(nodes = [], query = '') {
     expandedKeys: [...expandedKeys],
   }
 }
+
+function normalizeRelativeDirectoryPath(path = '') {
+  return String(path || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+}
+
+function getBaseName(path = '') {
+  const normalizedPath = String(path || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (!normalizedPath.includes('/')) return normalizedPath
+  return normalizedPath.slice(normalizedPath.lastIndexOf('/') + 1)
+}
+
+/**
+ * @param {string} relativePath
+ * @param {boolean} isDir
+ * @param {string} [targetDirectory='']
+ * @returns {{
+ *   ok: boolean,
+ *   changed: boolean,
+ *   nextPath: string,
+ *   targetDirectory: string,
+ *   message?: string,
+ * }}
+ */
+export function resolveTreeMoveDestination(relativePath, isDir, targetDirectory = '') {
+  const normalizedRelativePath = normalizeRelativeDirectoryPath(relativePath)
+  const normalizedTargetDirectory = normalizeRelativeDirectoryPath(targetDirectory)
+
+  if (!normalizedRelativePath) {
+    return {
+      ok: false,
+      changed: false,
+      nextPath: '',
+      targetDirectory: normalizedTargetDirectory,
+      message: '未找到要移动的文件或目录',
+    }
+  }
+
+  const hasUnsafePathSegments = normalizedTargetDirectory
+    .split('/')
+    .filter(Boolean)
+    .some((segment) => segment === '.' || segment === '..')
+  if (hasUnsafePathSegments) {
+    return {
+      ok: false,
+      changed: false,
+      nextPath: normalizedRelativePath,
+      targetDirectory: normalizedTargetDirectory,
+      message: '目标目录不能包含 . 或 ..',
+    }
+  }
+
+  if (
+    isDir
+    && (normalizedTargetDirectory === normalizedRelativePath
+      || normalizedTargetDirectory.startsWith(`${normalizedRelativePath}/`))
+  ) {
+    return {
+      ok: false,
+      changed: false,
+      nextPath: normalizedRelativePath,
+      targetDirectory: normalizedTargetDirectory,
+      message: '不能移动到当前目录自身或其子目录中',
+    }
+  }
+
+  const nextPath = normalizedTargetDirectory
+    ? `${normalizedTargetDirectory}/${getBaseName(normalizedRelativePath)}`
+    : getBaseName(normalizedRelativePath)
+
+  return {
+    ok: true,
+    changed: Boolean(nextPath && nextPath !== normalizedRelativePath),
+    nextPath: nextPath || normalizedRelativePath,
+    targetDirectory: normalizedTargetDirectory,
+  }
+}

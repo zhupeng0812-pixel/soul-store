@@ -49,6 +49,9 @@
   - [desktop-016](../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md)
   - [desktop-017](../plans/desktop/desktop-017-remote-html-preview-server-design-v1.md)
   - [desktop-018](../summary/desktop-018-blocksuite-collaboration-research-summary-20260322.md)
+  - [desktop-019](../requirements/desktop/desktop-019-remote-file-concurrency-protection-requirement.md)
+  - [desktop-019 design](../plans/desktop/desktop-019-remote-file-concurrency-protection-design-v1.md)
+  - [desktop-020](../plans/desktop/desktop-020-file-tree-drag-move-refactor-design-v1.md)
 
 ## Backlog / 待 Formalize
 

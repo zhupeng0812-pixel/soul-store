@@ -24,6 +24,8 @@
 | `desktop-016` | 文件选区右键引用到对话 | `in-progress` | [Design](../plans/desktop/desktop-016-file-selection-quote-to-chat-design-v1.md) / [Plan](../plans/desktop/desktop-016-file-selection-quote-to-chat-plan-v1.md) |
 | `desktop-017` | 远程工作区 HTML 页面预览服务 | `design-only` | [Design](../plans/desktop/desktop-017-remote-html-preview-server-design-v1.md) |
 | `desktop-018` | BlockSuite / Yjs 文件协同调研 | `research-only` | [Summary](../summary/desktop-018-blocksuite-collaboration-research-summary-20260322.md) |
+| `desktop-019` | 远程文本文件并发写保护 | `design-only` | [Requirement](../requirements/desktop/desktop-019-remote-file-concurrency-protection-requirement.md) / [Design](../plans/desktop/desktop-019-remote-file-concurrency-protection-design-v1.md) |
+| `desktop-020` | 文件树拖拽移动重构 | `design-only` | [Design](../plans/desktop/desktop-020-file-tree-drag-move-refactor-design-v1.md) |
 
 这一阶段聚焦高频操作、快捷键、工作区切换、远程会话导航和工作台密度提升。
 

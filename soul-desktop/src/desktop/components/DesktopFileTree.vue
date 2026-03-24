@@ -10,6 +10,7 @@ import {
   filterTreeNodes,
   getHiddenWorkspaceRootKey,
   normalizeExpandedKeys as normalizeFileTreeExpandedKeys,
+  resolveTreeMoveDestination,
 } from '../utils/file-tree.mjs'
 
 interface FileTreeNode extends TreeOption {
@@ -45,6 +46,12 @@ const searchQuery = ref('')
 const showAllEntries = ref(false)
 const renamingKey = ref<string | null>(null)
 const renameValue = ref('')
+const moveVisible = ref(false)
+const movePending = ref(false)
+const moveTargetNode = ref<FileTreeNode | null>(null)
+const moveTargetDirectory = ref('')
+const draggingNodeKey = ref<string | null>(null)
+const dragTargetNodeKey = ref<string | null>(null)
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
 const newEntryName = ref('')
@@ -73,6 +80,10 @@ const displayExpandedKeys = computed(() =>
 const createEntryTitle = computed(() =>
   creatingEntryMode.value === 'directory' ? '新建目录' : '新建文件',
 )
+const moveDialogTitle = computed(() =>
+  moveTargetNode.value?.isDir ? '移动目录' : '移动文件',
+)
+const moveTargetName = computed(() => String(moveTargetNode.value?.label || ''))
 const createEntryActionLabel = computed(() =>
   creatingEntryMode.value === 'directory' ? '创建目录' : '创建文件',
 )
@@ -283,8 +294,33 @@ function onExpand(keys: Array<string | number>) {
 function resolveNodeProps({ option }: { option: TreeOption }) {
   const node = option as FileTreeNode
   return {
+    class: {
+      'desktop-file-tree-node--dragging': draggingNodeKey.value === node.key,
+      'desktop-file-tree-node--drop-target': dragTargetNodeKey.value === node.key,
+    },
+    draggable:
+      !loading.value
+      && !normalizedSearchQuery.value
+      && !renamingKey.value
+      && !creatingEntryMode.value
+      && !moveVisible.value,
     onContextmenu: (event: MouseEvent) => {
       void openNodeContextMenu(event, node)
+    },
+    onDragstart: (event: DragEvent) => {
+      handleNodeDragStart(event, node)
+    },
+    onDragover: (event: DragEvent) => {
+      handleNodeDragOver(event, node)
+    },
+    onDragleave: (event: DragEvent) => {
+      handleNodeDragLeave(event, node)
+    },
+    onDrop: (event: DragEvent) => {
+      void handleNodeDrop(event, node)
+    },
+    onDragend: () => {
+      resetDragState()
     },
   }
 }
@@ -415,6 +451,7 @@ async function onSelect(keys: Array<string | number>) {
 function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
   closeContextMenu()
   renamingKey.value = null
+  resetMoveDialogState()
   creatingEntryMode.value = 'file'
   creatingEntryIn.value = resolveTargetDirectory(node)
   newEntryName.value = ''
@@ -423,6 +460,7 @@ function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {
 function startCreateDir(node: FileTreeNode | null = getCurrentNode()) {
   closeContextMenu()
   renamingKey.value = null
+  resetMoveDialogState()
   creatingEntryMode.value = 'directory'
   creatingEntryIn.value = resolveTargetDirectory(node)
   newEntryName.value = ''
@@ -436,10 +474,21 @@ function cancelCreateEntry() {
 
 function startRename(node: FileTreeNode) {
   closeContextMenu()
+  resetMoveDialogState()
   creatingEntryMode.value = null
   creatingEntryIn.value = null
   renamingKey.value = node.key
   renameValue.value = String(node.label || '')
+}
+
+function openMoveModal(node: FileTreeNode) {
+  closeContextMenu()
+  renamingKey.value = null
+  creatingEntryMode.value = null
+  creatingEntryIn.value = null
+  moveTargetNode.value = node
+  moveVisible.value = true
+  moveTargetDirectory.value = resolveTargetDirectory(node)
 }
 
 function startRenameSelected() {
@@ -464,6 +513,144 @@ async function commitRename(node: FileTreeNode) {
     message.success('文件已重命名')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '重命名失败')
+  }
+}
+
+function resetMoveDialogState() {
+  moveVisible.value = false
+  movePending.value = false
+  moveTargetNode.value = null
+  moveTargetDirectory.value = ''
+}
+
+function resetDragState() {
+  draggingNodeKey.value = null
+  dragTargetNodeKey.value = null
+}
+
+function getDraggingNode() {
+  return draggingNodeKey.value ? findNode(treeData.value, draggingNodeKey.value) : null
+}
+
+function resolveMoveRequest(node: FileTreeNode, targetDirectory: string) {
+  return resolveTreeMoveDestination(node.relativePath, node.isDir, targetDirectory)
+}
+
+async function moveNodeToDirectory(node: FileTreeNode, targetDirectory: string) {
+  const move = resolveMoveRequest(node, targetDirectory)
+  if (!move.ok) {
+    message.warning(move.message || '移动失败')
+    return false
+  }
+  if (!move.changed) {
+    return false
+  }
+  await props.adapter.rename(node.relativePath, move.nextPath)
+  await refreshDirectory('', move.nextPath)
+  message.success(node.isDir ? '目录已移动' : '文件已移动')
+  return true
+}
+
+async function commitMove() {
+  const node = moveTargetNode.value
+  if (!node) return
+  const move = resolveMoveRequest(node, moveTargetDirectory.value)
+  if (!move.ok) {
+    message.warning(move.message || '移动失败')
+    return
+  }
+  if (!move.changed) {
+    resetMoveDialogState()
+    return
+  }
+  movePending.value = true
+  try {
+    await moveNodeToDirectory(node, move.targetDirectory)
+    resetMoveDialogState()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
+  } finally {
+    movePending.value = false
+  }
+}
+
+function handleNodeDragStart(event: DragEvent, node: FileTreeNode) {
+  if (normalizedSearchQuery.value || loading.value || movePending.value) {
+    event.preventDefault()
+    return
+  }
+  draggingNodeKey.value = node.key
+  dragTargetNodeKey.value = null
+  event.dataTransfer?.setData('text/plain', node.relativePath)
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+function handleNodeDragOver(event: DragEvent, node: FileTreeNode) {
+  const draggingNode = getDraggingNode()
+  if (!draggingNode || !node.isDir || draggingNode.key === node.key) return
+  const move = resolveMoveRequest(draggingNode, node.relativePath)
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  event.stopPropagation()
+  dragTargetNodeKey.value = node.key
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+function handleNodeDragLeave(event: DragEvent, node: FileTreeNode) {
+  if (dragTargetNodeKey.value !== node.key) return
+  const nextTarget = event.relatedTarget as Node | null
+  const currentTarget = event.currentTarget as HTMLElement | null
+  if (nextTarget && currentTarget?.contains(nextTarget)) return
+  dragTargetNodeKey.value = null
+}
+
+async function handleNodeDrop(event: DragEvent, node: FileTreeNode) {
+  const draggingNode = getDraggingNode()
+  resetDragState()
+  if (!draggingNode || !node.isDir || draggingNode.key === node.key) return
+  const move = resolveMoveRequest(draggingNode, node.relativePath)
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  event.stopPropagation()
+  try {
+    await moveNodeToDirectory(draggingNode, move.targetDirectory)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
+  }
+}
+
+function handleTreeBodyDragOver(event: DragEvent) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.n-tree-node')) return
+  const draggingNode = getDraggingNode()
+  if (!draggingNode) return
+  const move = resolveMoveRequest(draggingNode, '')
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  dragTargetNodeKey.value = null
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+async function handleTreeBodyDrop(event: DragEvent) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.n-tree-node')) return
+  const draggingNode = getDraggingNode()
+  resetDragState()
+  if (!draggingNode) return
+  const move = resolveMoveRequest(draggingNode, '')
+  if (!move.ok || !move.changed) return
+  event.preventDefault()
+  try {
+    await moveNodeToDirectory(draggingNode, move.targetDirectory)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '移动失败')
   }
 }
 
@@ -560,6 +747,9 @@ async function handleContextMenuAction(action: string) {
     case 'rename':
       if (contextMenuNode.value) startRename(contextMenuNode.value)
       return
+    case 'move':
+      if (contextMenuNode.value) openMoveModal(contextMenuNode.value)
+      return
     case 'quote':
       quoteContextFile()
       return
@@ -596,6 +786,8 @@ watch(
     searchQuery.value = ''
     showAllEntries.value = false
     renamingKey.value = null
+    resetMoveDialogState()
+    resetDragState()
     creatingEntryMode.value = null
     creatingEntryIn.value = null
     closeContextMenu()
@@ -641,6 +833,8 @@ defineExpose({
     class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden"
     tabindex="0"
     @contextmenu="openBlankContextMenu($event)"
+    @drop="handleTreeBodyDrop"
+    @dragover="handleTreeBodyDragOver"
   >
     <div class="desktop-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center justify-between gap-2">
@@ -721,6 +915,9 @@ defineExpose({
         <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('rename')">
           重命名
         </button>
+        <button type="button" class="file-tree-context-item" @click="handleContextMenuAction('move')">
+          移动到…
+        </button>
         <button
           type="button"
           class="file-tree-context-item file-tree-context-item-danger"
@@ -730,6 +927,37 @@ defineExpose({
         </button>
       </template>
     </div>
+
+    <NModal
+      v-model:show="moveVisible"
+      preset="card"
+      :style="{ width: '420px', maxWidth: 'calc(100vw - 32px)' }"
+      :title="moveDialogTitle"
+      @update:show="(show) => { if (!show) resetMoveDialogState() }"
+    >
+      <div class="desktop-panel-muted px-3 py-2.5 text-[12px] text-[var(--desktop-muted)]">
+        当前项：{{ moveTargetName || '未选择文件' }}
+      </div>
+      <div class="mt-3 flex flex-col gap-2">
+        <div class="text-[12px] text-[var(--desktop-muted)]">目标目录留空表示移动到工作区根目录。</div>
+        <NInput
+          v-model:value="moveTargetDirectory"
+          size="large"
+          autofocus
+          placeholder="输入目标目录，例如 docs/archive"
+          @keyup.enter="commitMove"
+          @keyup.escape="resetMoveDialogState"
+        />
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="resetMoveDialogState">取消</NButton>
+          <NButton type="primary" strong :disabled="movePending" @click="commitMove">
+            {{ movePending ? '移动中' : '移动' }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
 
     <NModal
       :show="creatingEntryMode !== null"
@@ -840,10 +1068,20 @@ defineExpose({
   color: var(--desktop-danger, #cf223a);
 }
 
+:deep(.n-tree-node.desktop-file-tree-node--dragging > .n-tree-node-content) {
+  opacity: 0.56;
+}
+
+:deep(.n-tree-node.desktop-file-tree-node--drop-target > .n-tree-node-content) {
+  background: color-mix(in srgb, var(--desktop-brand-soft) 76%, white 24%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 24%, transparent);
+}
+
 :deep(.n-tree-node-content) {
   border-radius: 10px;
-  min-height: 28px;
+  min-height: 26px;
   padding-inline: 8px;
+  font-size: 12px;
 }
 
 :deep(.n-tree-node-content:hover) {

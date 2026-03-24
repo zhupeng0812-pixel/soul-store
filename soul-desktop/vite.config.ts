@@ -7,7 +7,15 @@ export default defineConfig(({ mode }) => {
   const apiProxyTarget = env.VITE_API_PROXY_TARGET?.trim() || 'http://127.0.0.1:8000'
 
   return {
-    plugins: [vue()],
+    plugins: [
+      vue({
+        template: {
+          compilerOptions: {
+            isCustomElement: (tag) => tag === 'webview',
+          },
+        },
+      }),
+    ],
     base: mode === 'production' ? './' : '/',
     resolve: {
       alias: {

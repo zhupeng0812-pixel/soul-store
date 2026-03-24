@@ -33,6 +33,7 @@ import {
   updateEditorTabDraft,
 } from '../utils/editor-tabs.mjs'
 import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
+import DesktopEmbeddedBrowserPane from './DesktopEmbeddedBrowserPane.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 import DesktopIcon from './DesktopIcon.vue'
@@ -68,8 +69,14 @@ const mediaPlayerRef = ref<{
   requestFullscreen: () => Promise<void>
   pause: () => void
 } | null>(null)
+const browserPaneRef = ref<{
+  refresh?: () => void
+} | null>(null)
 const editorState = reactive(createEditorTabsState())
 const fileCache = ref<Record<string, DesktopFileContent>>({})
+const previewMode = ref<'file' | 'browser'>('file')
+const browserUrl = ref<string | null>(null)
+const browserTitle = ref<string | null>(null)
 
 const activeTab = computed<DesktopEditorTab | null>(
   () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
@@ -102,7 +109,12 @@ const isPdfPreview = computed(() => effectiveKind.value === 'pdf' && Boolean(pdf
 const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.value || ''))
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
 const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : isTextLike.value ? 'Editor' : 'Preview'))
+const isBrowserMode = computed(() => previewMode.value === 'browser')
 let fileLoadRequestId = 0
+
+function normalizePreviewMode(value: unknown): 'file' | 'browser' {
+  return value === 'browser' ? 'browser' : 'file'
+}
 
 function emitState() {
   const serialized = serializeEditorTabsState(editorState)
@@ -110,8 +122,30 @@ function emitState() {
     openTabs: serialized.openTabs,
     activeTab: serialized.activeTab,
     selectedFile: serialized.activeTab,
+    filePreviewMode: previewMode.value,
+    lastBrowserUrl: browserUrl.value,
+    lastBrowserTitle: browserTitle.value,
   })
   emit('active-path-change', serialized.activeTab)
+}
+
+function openEmbeddedBrowser() {
+  previewMode.value = 'browser'
+  emitState()
+}
+
+function closeEmbeddedBrowser() {
+  previewMode.value = 'file'
+  emitState()
+}
+
+function handleBrowserStateChange(patch: {
+  lastBrowserUrl: string | null
+  lastBrowserTitle: string | null
+}) {
+  browserUrl.value = patch.lastBrowserUrl
+  browserTitle.value = patch.lastBrowserTitle
+  emitState()
 }
 
 async function loadFile(relativePath: string) {
@@ -339,6 +373,20 @@ watch(
 )
 
 watch(
+  () => [
+    props.workspaceState?.filePreviewMode,
+    props.workspaceState?.lastBrowserUrl,
+    props.workspaceState?.lastBrowserTitle,
+  ] as const,
+  ([mode, nextUrl, nextTitle]) => {
+    previewMode.value = normalizePreviewMode(mode)
+    browserUrl.value = nextUrl || null
+    browserTitle.value = nextTitle || null
+  },
+  { immediate: true },
+)
+
+watch(
   () => [props.entry?.relativePath, props.entry?.updatedAt],
   ([relativePath]) => {
     if (!relativePath || props.entry?.isDir) {
@@ -364,6 +412,10 @@ onBeforeUnmount(() => {
 
 defineExpose({
   refresh: async () => {
+    if (isBrowserMode.value) {
+      browserPaneRef.value?.refresh?.()
+      return
+    }
     if (!activeTab.value) return
     await loadFile(activeTab.value.filePath)
   },
@@ -373,148 +425,168 @@ defineExpose({
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
-    <!-- 紧凑顶部工具栏 -->
-    <div class="desktop-file-preview-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
-      <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
-        <DesktopOverflowTooltip
-          class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
-          :content="activeTab?.title || ''"
-        >
-          {{ activeTab?.title || '' }}
-        </DesktopOverflowTooltip>
-        <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
+    <DesktopEmbeddedBrowserPane
+      v-if="isBrowserMode"
+      ref="browserPaneRef"
+      :initial-url="browserUrl"
+      :initial-title="browserTitle"
+      @close="closeEmbeddedBrowser"
+      @state-change="handleBrowserStateChange"
+    />
+    <template v-else>
+      <!-- 紧凑顶部工具栏 -->
+      <div class="desktop-file-preview-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
+        <div class="flex min-w-0 flex-1 items-center gap-2">
+          <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
+          <DesktopOverflowTooltip
+            class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
+            :content="activeTab?.title || ''"
+          >
+            {{ activeTab?.title || '' }}
+          </DesktopOverflowTooltip>
+          <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
+        </div>
+        <div class="flex shrink-0 gap-1">
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="打开浏览器" @click="openEmbeddedBrowser">
+                <template #icon>
+                  <DesktopIcon name="chrome" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            打开浏览器
+          </NTooltip>
+          <NTooltip v-if="isPdfPreview" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
+                <template #icon>
+                  <DesktopIcon name="fit-screen" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            全屏阅读
+          </NTooltip>
+          <NTooltip v-if="isVideoPreview" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
+                <template #icon>
+                  <DesktopIcon name="fit-screen" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            全屏播放
+          </NTooltip>
+          <NTooltip v-if="isTextLike" trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :loading="saving"
+                aria-label="保存文件"
+                @click="() => { void saveFile() }"
+              >
+                <template #icon>
+                  <DesktopIcon name="save" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            保存
+          </NTooltip>
+          <NTooltip v-if="activeTab" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
+                <template #icon>
+                  <DesktopIcon name="quote" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            引用到对话
+          </NTooltip>
+          <!-- <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton> -->
+          <NTooltip v-if="current" trigger="hover">
+            <template #trigger>
+              <NButton size="small" quaternary circle aria-label="显示位置" @click="revealExternally">
+                <template #icon>
+                  <DesktopIcon name="handoff" :size="14" />
+                </template>
+              </NButton>
+            </template>
+            显示位置
+          </NTooltip>
+        </div>
       </div>
-      <div class="flex shrink-0 gap-1">
-        <NTooltip v-if="isPdfPreview" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
-              <template #icon>
-                <DesktopIcon name="fit-screen" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          全屏阅读
-        </NTooltip>
-        <NTooltip v-if="isVideoPreview" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
-              <template #icon>
-                <DesktopIcon name="fit-screen" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          全屏播放
-        </NTooltip>
-        <NTooltip v-if="isTextLike" trigger="hover">
-          <template #trigger>
-            <NButton
-              size="small"
-              quaternary
-              circle
-              :loading="saving"
-              aria-label="保存文件"
-              @click="() => { void saveFile() }"
-            >
-              <template #icon>
-                <DesktopIcon name="save" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          保存
-        </NTooltip>
-        <NTooltip v-if="activeTab" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
-              <template #icon>
-                <DesktopIcon name="quote" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          引用到对话
-        </NTooltip>
-        <!-- <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton> -->
-        <NTooltip v-if="current" trigger="hover">
-          <template #trigger>
-            <NButton size="small" quaternary circle aria-label="显示位置" @click="revealExternally">
-              <template #icon>
-                <DesktopIcon name="handoff" :size="14" />
-              </template>
-            </NButton>
-          </template>
-          显示位置
-        </NTooltip>
-      </div>
-    </div>
-    <div class="desktop-file-preview-tabs border-b border-[var(--desktop-border)] px-2.5 py-1">
-      <NTabs
-        type="card"
-        size="small"
-        :value="editorState.activePath"
-        closable
-        @update:value="(value: string) => activateTab(value)"
-        @close="requestCloseTab"
-      >
-        <NTabPane
-          v-for="tab in editorState.tabs"
-          :key="tab.filePath"
-          :name="tab.filePath"
-          :tab="tab.dirty ? `${tab.title} *` : tab.title"
+      <div class="desktop-file-preview-tabs border-b border-[var(--desktop-border)] px-2.5 py-1">
+        <NTabs
+          type="card"
+          size="small"
+          :value="editorState.activePath"
           closable
-        />
-      </NTabs>
-    </div>
-    <div class="desktop-file-preview-content flex-1 min-h-0 overflow-hidden p-2">
-      <NSpin :show="loading" class="h-full min-h-0">
-        <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
-        <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">
-          <DesktopImageViewer :src="current.dataUrl" :alt="activeTab?.title || '图片预览'" />
-        </div>
-        <div v-else-if="current?.kind === 'pdf' && pdfPreviewUrl" class="desktop-file-preview-pdf h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]">
-          <iframe :src="pdfPreviewUrl" class="desktop-pdf-frame" />
-        </div>
-        <div v-else-if="isMediaPreview" class="h-full min-h-0">
-          <DesktopMediaPlayer
-            ref="mediaPlayerRef"
-            :key="`${activeTab?.filePath || 'media'}:${current?.size || 0}:${current?.previewState || 'ready'}`"
-            :file="current!"
-            :file-name="activeTab?.title || ''"
-            :file-path="activeTab?.filePath || ''"
-            source-label="本地文件"
-            :show-fullscreen-button="effectiveKind === 'video' && Boolean(current?.dataUrl)"
-            @retry="retryCurrentFile"
+          @update:value="(value: string) => activateTab(value)"
+          @close="requestCloseTab"
+        >
+          <NTabPane
+            v-for="tab in editorState.tabs"
+            :key="tab.filePath"
+            :name="tab.filePath"
+            :tab="tab.dirty ? `${tab.title} *` : tab.title"
+            closable
           />
-        </div>
-        <div v-else-if="isTextLike" class="h-full min-h-0">
-          <DesktopBlockSuiteMarkdownEditor
-            v-if="isMarkdownDocument"
-            class="h-full min-h-0"
-            :model-value="activeTab?.draft || ''"
-            :file-path="activeTab?.filePath || ''"
-            :readonly="false"
-            @request-save="saveFile"
-            @open-link="handleEditorOpenLink"
-            @quote-selection="handleEditorQuoteSelection"
-            @update:model-value="handleDraftChange"
-          />
-          <DesktopCodeEditor
-            v-else
-            fill-height
-            :model-value="activeTab?.draft || ''"
-            :file-path="activeTab?.filePath || ''"
-            :kind="effectiveKind"
-            @request-save="saveFile"
-            @open-link="handleEditorOpenLink"
-            @quote-selection="handleEditorQuoteSelection"
-            @update:model-value="handleDraftChange"
-          />
-        </div>
-        <div v-else class="desktop-file-preview-empty desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed">
-          <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
-          <NButton @click="openExternally">使用系统默认程序打开</NButton>
-        </div>
-      </NSpin>
-    </div>
+        </NTabs>
+      </div>
+      <div class="desktop-file-preview-content flex-1 min-h-0 overflow-hidden p-2">
+        <NSpin :show="loading" class="h-full min-h-0">
+          <NEmpty v-if="!activeTab" description="选择一个文件开始预览或编辑" />
+          <div v-else-if="effectiveKind === 'image' && current?.dataUrl" class="h-full min-h-0">
+            <DesktopImageViewer :src="current.dataUrl" :alt="activeTab?.title || '图片预览'" />
+          </div>
+          <div v-else-if="current?.kind === 'pdf' && pdfPreviewUrl" class="desktop-file-preview-pdf h-full min-h-0 overflow-hidden rounded-[12px] border border-[var(--desktop-border)]">
+            <iframe :src="pdfPreviewUrl" class="desktop-pdf-frame" />
+          </div>
+          <div v-else-if="isMediaPreview" class="h-full min-h-0">
+            <DesktopMediaPlayer
+              ref="mediaPlayerRef"
+              :key="`${activeTab?.filePath || 'media'}:${current?.size || 0}:${current?.previewState || 'ready'}`"
+              :file="current!"
+              :file-name="activeTab?.title || ''"
+              :file-path="activeTab?.filePath || ''"
+              source-label="本地文件"
+              :show-fullscreen-button="effectiveKind === 'video' && Boolean(current?.dataUrl)"
+              @retry="retryCurrentFile"
+            />
+          </div>
+          <div v-else-if="isTextLike" class="h-full min-h-0">
+            <DesktopBlockSuiteMarkdownEditor
+              v-if="isMarkdownDocument"
+              class="h-full min-h-0"
+              :model-value="activeTab?.draft || ''"
+              :file-path="activeTab?.filePath || ''"
+              :readonly="false"
+              @request-save="saveFile"
+              @open-link="handleEditorOpenLink"
+              @quote-selection="handleEditorQuoteSelection"
+              @update:model-value="handleDraftChange"
+            />
+            <DesktopCodeEditor
+              v-else
+              fill-height
+              :model-value="activeTab?.draft || ''"
+              :file-path="activeTab?.filePath || ''"
+              :kind="effectiveKind"
+              @request-save="saveFile"
+              @open-link="handleEditorOpenLink"
+              @quote-selection="handleEditorQuoteSelection"
+              @update:model-value="handleDraftChange"
+            />
+          </div>
+          <div v-else class="desktop-file-preview-empty desktop-panel-muted flex h-full flex-col items-center justify-center gap-2.5 border-dashed">
+            <div class="text-sm text-[var(--desktop-muted)]">该文件类型暂不支持应用内编辑</div>
+            <NButton @click="openExternally">使用系统默认程序打开</NButton>
+          </div>
+        </NSpin>
+      </div>
+    </template>
     <DesktopConfirmModal
       v-model:show="confirmingClose"
       title="关闭未保存的文件页签"

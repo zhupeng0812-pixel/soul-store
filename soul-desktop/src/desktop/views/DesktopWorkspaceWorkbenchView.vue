@@ -6,6 +6,7 @@ import { NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
+  DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST,
   DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
   DESKTOP_WORKSPACE_SESSION_REQUEST,
   type DesktopWorkspaceChatQuoteRequestDetail,
@@ -20,11 +21,18 @@ import DesktopRemotePreviewPane from '../components/DesktopRemotePreviewPane.vue
 import type {
   DesktopFileEntry,
   DesktopWorkbenchMode,
+  DesktopWorkspaceBrowserQuoteRequest,
   DesktopWorkspaceFileQuoteRequest,
 } from '../types'
 import { createWorkspaceFileAdapter } from '../files/adapters'
-import { useDesktopLayoutChrome } from '../layout/context'
 import { useDesktopWorkspaceContext } from '../workspace/context'
+import { resolveTreeMoveDestination } from '../utils/file-tree.mjs'
+import {
+  detectMovedDestinationConflict,
+  rewriteMovedFileEntry,
+  rewriteMovedRelativePath,
+  rewriteMovedWorkspaceFileState,
+} from '../utils/remote-file-move.mjs'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
@@ -48,7 +56,6 @@ const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const desktopCommands = useDesktopCommands()
-const layoutChrome = useDesktopLayoutChrome()
 
 const workspace = computed(() => context.workspace.value)
 const adapter = computed(() =>
@@ -61,9 +68,11 @@ const assistantPanelRef = ref<{
   refresh: () => Promise<void>
   openSession: (sessionId: string | null) => Promise<void> | void
   insertWorkspaceQuote: (request: DesktopWorkspaceFileQuoteRequest) => Promise<void> | void
+  insertBrowserQuote?: (request: DesktopWorkspaceBrowserQuoteRequest) => Promise<void> | void
+  continueFromBrowserRequest?: (request: DesktopWorkspaceBrowserQuoteRequest) => Promise<void> | void
 } | null>(null)
 const fileTreeRef = ref<{
-  refresh: () => Promise<void>
+  refresh: (selectionPath?: string | null) => Promise<void>
   focusTree?: () => void
   syncSelection?: (targetPath: string | null) => Promise<void>
   startCreateFile?: () => void
@@ -105,7 +114,9 @@ function resolveWorkbenchMode(): WorkbenchMode {
   const routeMode = String(route.query.mode || '').trim()
   if (routeMode === 'split') return 'split'
   if (routeMode === 'chat') return 'chat'
-  const storedMode = normalizeWorkbenchMode(context.settings.value?.workspace.lastWorkbenchMode)
+  const storedMode =
+    normalizeWorkbenchMode(context.workspaceState.value?.lastWorkbenchMode)
+    || normalizeWorkbenchMode(context.settings.value?.workspace.lastWorkbenchMode)
   if (storedMode === 'chat' || storedMode === 'split') {
     return storedMode
   }
@@ -362,6 +373,98 @@ function handleRemotePreviewRenamed(entry: DesktopFileEntry) {
   })
 }
 
+async function handleRemoteTreeMove(
+  request: {
+    sourcePath: string
+    sourceIsDir: boolean
+    targetDirectory: string
+    trigger: 'drag' | 'menu'
+  },
+  respond: (result: { ok: boolean; nextPath?: string; message?: string }) => void,
+) {
+  const instanceId = workspace.value?.remoteInstanceId || ''
+  if (!instanceId) {
+    respond({ ok: false, message: '当前远程工作区实例不存在' })
+    return
+  }
+  const previousSelectionPath = context.selectedEntry.value?.relativePath || null
+  const saved = await previewPaneRef.value?.save?.({ silent: true })
+  if (saved === false) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    respond({ ok: false, message: '当前文件未保存，已取消移动' })
+    return
+  }
+
+  const move = resolveTreeMoveDestination(
+    request.sourcePath,
+    request.sourceIsDir,
+    request.targetDirectory,
+  )
+  if (!move.ok) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    respond({ ok: false, message: move.message || '移动失败' })
+    return
+  }
+  if (!move.changed) {
+    respond({ ok: false, nextPath: move.nextPath })
+    return
+  }
+
+  try {
+    const targetEntries = await desktopApi.cloud.listFiles(instanceId, move.targetDirectory)
+    const conflictPath = detectMovedDestinationConflict(targetEntries, request.sourcePath, move.nextPath)
+    if (conflictPath) {
+      await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+      respond({
+        ok: false,
+        message: `目标目录已存在同名项：${conflictPath}`,
+      })
+      return
+    }
+    await desktopApi.cloud.renameFile(instanceId, request.sourcePath, move.nextPath)
+
+    const rewrittenSelectionPath =
+      rewriteMovedRelativePath(previousSelectionPath, request.sourcePath, move.nextPath, request.sourceIsDir)
+      || previousSelectionPath
+    const rewrittenEntry = rewriteMovedFileEntry(
+      context.selectedEntry.value,
+      request.sourcePath,
+      move.nextPath,
+      request.sourceIsDir,
+    )
+    const rewrittenState = rewriteMovedWorkspaceFileState(
+      context.workspaceState.value,
+      request.sourcePath,
+      move.nextPath,
+      request.sourceIsDir,
+    )
+
+    if (rewrittenEntry !== context.selectedEntry.value) {
+      context.updateSelectedEntry(rewrittenEntry)
+    } else if (rewrittenState.selectedFile !== context.workspaceState.value?.selectedFile) {
+      context.updateSelectedFile(rewrittenState.selectedFile)
+    }
+
+    context.persistWorkspaceState({
+      activeTab: rewrittenState.activeTab,
+      openTabs: rewrittenState.openTabs,
+    })
+
+    await Promise.allSettled([
+      fileTreeRef.value?.refresh(rewrittenSelectionPath) ?? Promise.resolve(),
+      previewPaneRef.value?.refresh() ?? Promise.resolve(),
+    ])
+    message.success(request.sourceIsDir ? '远程目录已移动' : '远程文件已移动')
+    respond({ ok: true, nextPath: move.nextPath })
+  } catch (error) {
+    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
+    respond({
+      ok: false,
+      message: error instanceof Error ? error.message : '移动失败',
+    })
+  }
+}
+
 async function refreshWorkspaceFilesArea() {
   await Promise.allSettled([
     fileTreeRef.value?.refresh() ?? Promise.resolve(),
@@ -384,6 +487,32 @@ async function handleWorkspaceFileQuote(request: DesktopWorkspaceFileQuoteReques
     return
   }
   await assistantPanelRef.value.insertWorkspaceQuote(request)
+}
+
+async function handleWorkspaceBrowserQuote(request: DesktopWorkspaceBrowserQuoteRequest) {
+  if (!String(request.pageUrl || '').trim()) return
+  if (activeMode.value === 'file') {
+    await navigateToMode('split')
+    await nextTick()
+  }
+  if (!assistantPanelRef.value?.insertBrowserQuote) {
+    message.error('当前工作区对话尚未准备好，无法插入页面引用')
+    return
+  }
+  await assistantPanelRef.value.insertBrowserQuote(request)
+}
+
+async function handleWorkspaceBrowserContinuation(request: DesktopWorkspaceBrowserQuoteRequest) {
+  if (!String(request.pageUrl || '').trim()) return
+  if (activeMode.value === 'file') {
+    await navigateToMode('split')
+    await nextTick()
+  }
+  if (!assistantPanelRef.value?.continueFromBrowserRequest) {
+    message.error('当前工作区对话尚未准备好，无法带入当前页面')
+    return
+  }
+  await assistantPanelRef.value.continueFromBrowserRequest(request)
 }
 
 function refreshRemoteFiles() {
@@ -477,7 +606,17 @@ function handleWorkspaceSessionRequest(event: Event) {
 function handleWorkspaceChatQuoteRequest(event: Event) {
   const detail = (event as CustomEvent<DesktopWorkspaceChatQuoteRequestDetail>).detail
   if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
-  void handleWorkspaceFileQuote(detail)
+  if ('filePath' in detail) {
+    void handleWorkspaceFileQuote(detail)
+    return
+  }
+  void handleWorkspaceBrowserQuote(detail)
+}
+
+function handleWorkspaceBrowserContinuationRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopWorkspaceBrowserQuoteRequest>).detail
+  if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
+  void handleWorkspaceBrowserContinuation(detail)
 }
 
 function handleFileReferenceQuote(entry: DesktopFileEntry) {
@@ -560,26 +699,14 @@ function startFileSidebarResize(event: MouseEvent) {
 }
 
 watch(
-  [activeMode, () => context.isRemoteWorkspace.value],
-  ([mode, isRemote]) => {
-    if (!isRemote) return
-
-    if (mode === 'split') {
-      remoteFileTreeCollapsed.value = true
-    }
-
-    if ((mode === 'split' || mode === 'file') && !layoutChrome.sidebarCollapsed.value) {
-      layoutChrome.toggleSidebar()
-    }
-  },
-  { immediate: true },
-)
-
-watch(
-  () => context.settings.value?.workspace.workbenchSplitRatio,
+  () => context.workspaceState.value?.workbenchSplitRatio,
   (value) => {
     if (isDraggingSplit.value) return
-    syncSplitRatio(value)
+    syncSplitRatio(
+      typeof value === 'number' && Number.isFinite(value)
+        ? value
+        : context.settings.value?.workspace.workbenchSplitRatio,
+    )
   },
   { immediate: true },
 )
@@ -594,28 +721,47 @@ watch(workbenchWidth, () => {
 })
 
 watch(splitRatio, (value) => {
-  const storedRatio = context.settings.value?.workspace.workbenchSplitRatio
+  const storedRatio = context.workspaceState.value?.workbenchSplitRatio
   if (typeof storedRatio === 'number' && Math.abs(storedRatio - value) < 0.001) {
     return
   }
-  context.persistWorkspaceLayout({ workbenchSplitRatio: value })
+  context.persistWorkspaceState({ workbenchSplitRatio: value })
 })
 
 watch(
-  () => context.settings.value?.workspace.fileSidebarWidth,
+  () => context.workspaceState.value?.fileSidebarWidth,
   (value) => {
     if (isDraggingFileSidebar.value) return
-    syncFileSidebarWidth(value)
+    syncFileSidebarWidth(
+      typeof value === 'number' && Number.isFinite(value)
+        ? value
+        : context.settings.value?.workspace.fileSidebarWidth,
+    )
   },
   { immediate: true },
 )
 
 watch(fileSidebarWidth, (value) => {
-  const storedWidth = context.settings.value?.workspace.fileSidebarWidth
+  const storedWidth = context.workspaceState.value?.fileSidebarWidth
   if (typeof storedWidth === 'number' && Math.abs(storedWidth - value) < 1) {
     return
   }
-  context.persistWorkspaceLayout({ fileSidebarWidth: value })
+  context.persistWorkspaceState({ fileSidebarWidth: value })
+})
+
+watch(
+  () => context.workspaceState.value?.fileSidebarCollapsed,
+  (collapsed) => {
+    if (!context.isRemoteWorkspace.value || typeof collapsed !== 'boolean') return
+    remoteFileTreeCollapsed.value = collapsed
+  },
+  { immediate: true },
+)
+
+watch(remoteFileTreeCollapsed, (collapsed) => {
+  if (!context.isRemoteWorkspace.value) return
+  if (context.workspaceState.value?.fileSidebarCollapsed === collapsed) return
+  context.persistWorkspaceState({ fileSidebarCollapsed: collapsed })
 })
 
 onMounted(() => {
@@ -791,6 +937,7 @@ onMounted(() => {
 
   window.addEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
   window.addEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
+  window.addEventListener(DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST, handleWorkspaceBrowserContinuationRequest)
 })
 
 onBeforeUnmount(() => {
@@ -804,6 +951,7 @@ onBeforeUnmount(() => {
   unregisterCommands = null
   window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
   window.removeEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
+  window.removeEventListener(DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST, handleWorkspaceBrowserContinuationRequest)
 })
 </script>
 
@@ -881,6 +1029,7 @@ onBeforeUnmount(() => {
               :instance-id="workspace.remoteInstanceId || ''"
               :selected-path="context.selectedPath.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
+              @request-move="handleRemoteTreeMove"
               @selected="handleSelected"
               @quote-file="handleFileReferenceQuote"
             />
@@ -897,6 +1046,7 @@ onBeforeUnmount(() => {
               :workspace-id="workspace.workspaceId"
               :instance-id="workspace.remoteInstanceId || ''"
               :entry="context.selectedEntry.value"
+              :workspace-state="context.workspaceState.value"
               :selected-path="context.selectedPath.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"
               :sidebar-collapsed="canToggleRemoteFileTree ? remoteFileTreeCollapsed : false"
@@ -907,11 +1057,14 @@ onBeforeUnmount(() => {
               :on-refresh-files="refreshRemoteFiles"
               :on-upload-files="uploadRemoteFiles"
               :on-delete-selected="deleteSelectedEntry"
+              @continue-browser="handleWorkspaceBrowserContinuation"
               @open-file="openFileFromCollaborate"
+              @quote-browser="handleWorkspaceBrowserQuote"
               @quote-selection="handleWorkspaceFileQuote"
               @files-changed="handlePreviewFilesChanged"
               @renamed="handleRemotePreviewRenamed"
               @saved="handlePreviewSaved"
+              @state-change="context.updatePreviewState"
             />
           </div>
 

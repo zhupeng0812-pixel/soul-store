@@ -34,6 +34,12 @@ from app.schemas.openclaw_runtime import (
     OpenClawRuntimeSkillMismatch,
     OpenClawRuntimeSkillUpdateRequest,
 )
+from app.schemas.openclaw_file import (
+    OpenClawRemoteFileConflictResponse,
+    OpenClawRemoteTextFileResponse,
+    OpenClawRemoteTextFileWriteRequest,
+    OpenClawRemoteTextFileWriteResponse,
+)
 from app.services.bridge_connection_pool import bridge_pool
 from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_service as oc_svc
@@ -81,6 +87,16 @@ ONLYOFFICE_DOCUMENT_TYPE_BY_EXTENSION = {
     ".dpt": "slide",
 }
 ONLYOFFICE_FORCE_SAVE_WAITERS: dict[str, asyncio.Future[dict[str, Any]]] = {}
+ADDITIONAL_TEXTUAL_CONTENT_TYPES = {
+    "application/json",
+    "application/javascript",
+    "application/x-javascript",
+    "application/xml",
+    "application/x-sh",
+    "application/x-shellscript",
+    "application/yaml",
+    "application/x-yaml",
+}
 
 
 class RenameRequest(BaseModel):
@@ -89,6 +105,147 @@ class RenameRequest(BaseModel):
 
 class OfficeForceSaveRequest(BaseModel):
     document_key: str | None = None
+
+
+def _normalize_content_type(value: str | None) -> str:
+    return str(value or "").split(";", 1)[0].strip().lower()
+
+
+def _is_textual_content_type(value: str | None) -> bool:
+    normalized = _normalize_content_type(value)
+    return normalized.startswith("text/") or normalized in ADDITIONAL_TEXTUAL_CONTENT_TYPES
+
+
+def _normalize_optional_version_token(value: str | None) -> str | None:
+    normalized = str(value or "").strip()
+    return normalized or None
+
+
+def _coerce_remote_file_updated_at(mtime: Any) -> datetime | None:
+    if isinstance(mtime, bool) or not isinstance(mtime, (int, float)):
+        return None
+    return datetime.fromtimestamp(float(mtime), tz=timezone.utc)
+
+
+def _build_remote_text_file_version_token(
+    *,
+    body: bytes,
+    stat_payload: dict[str, Any] | None,
+) -> str:
+    size = None
+    mtime = None
+    if isinstance(stat_payload, dict):
+        raw_size = stat_payload.get("size")
+        raw_mtime = stat_payload.get("mtime")
+        if isinstance(raw_size, (int, float)) and not isinstance(raw_size, bool):
+            size = int(raw_size)
+        if isinstance(raw_mtime, (int, float)) and not isinstance(raw_mtime, bool):
+            mtime = float(raw_mtime)
+    if size is None:
+        size = len(body)
+    digest = hashlib.sha256(body).hexdigest()
+    mtime_str = f"{mtime:.6f}" if mtime is not None else "unknown"
+    return f"mtime={mtime_str};size={int(size)};sha256={digest}"
+
+
+async def _read_remote_instance_file_stat(
+    db: AsyncSession,
+    *,
+    instance,
+    host_port: int,
+    container_name: str,
+    relative_path: str,
+    missing_ok: bool = False,
+) -> dict[str, Any] | None:
+    status_code, _content_type, body = await ssh_service.proxy_file_request(
+        db,
+        ecs_id=instance.ecs_id,
+        container_name="127.0.0.1",
+        container_port=host_port,
+        method="GET",
+        path=f"/files/{relative_path}?stat=true",
+        display_name=container_name,
+    )
+    if missing_ok and status_code == status.HTTP_404_NOT_FOUND:
+        return None
+    if status_code >= 400:
+        raise HTTPException(status_code=status_code, detail=body.decode(errors="replace"))
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Remote file stat payload is invalid",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Remote file stat payload is invalid",
+        )
+    return payload
+
+
+async def _read_remote_instance_text_snapshot(
+    db: AsyncSession,
+    *,
+    instance,
+    host_port: int,
+    container_name: str,
+    relative_path: str,
+    missing_ok: bool = False,
+) -> dict[str, Any] | None:
+    status_code, content_type, body = await ssh_service.proxy_file_request(
+        db,
+        ecs_id=instance.ecs_id,
+        container_name="127.0.0.1",
+        container_port=host_port,
+        method="GET",
+        path=f"/files/{relative_path}",
+        display_name=container_name,
+    )
+    if missing_ok and status_code == status.HTTP_404_NOT_FOUND:
+        return None
+    if status_code >= 400:
+        raise HTTPException(status_code=status_code, detail=body.decode(errors="replace"))
+    stat_payload = await _read_remote_instance_file_stat(
+        db,
+        instance=instance,
+        host_port=host_port,
+        container_name=container_name,
+        relative_path=relative_path,
+        missing_ok=missing_ok,
+    )
+    if not stat_payload:
+        return None
+    if bool(stat_payload.get("is_dir")):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Remote path points to a directory, not a text file",
+        )
+    if not _is_textual_content_type(content_type):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Structured remote file editing only supports text files",
+        )
+    try:
+        content = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Structured remote file editing only supports UTF-8 text files",
+        ) from exc
+    updated_at = _coerce_remote_file_updated_at(stat_payload.get("mtime"))
+    version_token = _build_remote_text_file_version_token(body=body, stat_payload=stat_payload)
+    return {
+        "path": relative_path,
+        "content": content,
+        "body": body,
+        "size": int(stat_payload.get("size") or len(body)),
+        "updated_at": updated_at,
+        "content_type": _normalize_content_type(content_type) or "text/plain",
+        "version_token": version_token,
+        "stat_payload": stat_payload,
+    }
 
 
 def _normalize_office_relative_path(value: str) -> str:
@@ -972,6 +1129,7 @@ async def get_instance_files(
     path: str = "",
     download: bool = False,
     stat: bool = False,
+    include_meta: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1003,6 +1161,30 @@ async def get_instance_files(
 
     if status_code >= 400:
         raise HTTPException(status_code=status_code, detail=body.decode(errors="replace"))
+
+    if include_meta and path and not download and not stat:
+        stat_payload = await _read_remote_instance_file_stat(
+            db,
+            instance=instance,
+            host_port=host_port,
+            container_name=container_name,
+            relative_path=path,
+        )
+        if not bool(stat_payload.get("is_dir")) and _is_textual_content_type(content_type):
+            try:
+                content = body.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            else:
+                payload = OpenClawRemoteTextFileResponse(
+                    path=path,
+                    content=content,
+                    size=int(stat_payload.get("size") or len(body)),
+                    updated_at=_coerce_remote_file_updated_at(stat_payload.get("mtime")),
+                    version_token=_build_remote_text_file_version_token(body=body, stat_payload=stat_payload),
+                    content_type=_normalize_content_type(content_type) or "text/plain",
+                )
+                return JSONResponse(status_code=status_code, content=payload.model_dump(mode="json"))
 
     return Response(content=body, media_type=content_type, status_code=status_code)
 
@@ -1480,8 +1662,70 @@ async def put_instance_file(
         scoped_org_id,
         scoped_owner_id,
     )
-    body = await request.body()
     content_type_header = request.headers.get("content-type", "text/plain")
+    normalized_content_type = _normalize_content_type(content_type_header)
+
+    if normalized_content_type == "application/json":
+        raw_body = await request.body()
+        try:
+            payload = OpenClawRemoteTextFileWriteRequest.model_validate_json(raw_body)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid structured remote text file payload",
+            ) from exc
+
+        current_snapshot = await _read_remote_instance_text_snapshot(
+            db,
+            instance=instance,
+            host_port=host_port,
+            container_name=container_name,
+            relative_path=path,
+            missing_ok=True,
+        )
+        current_version_token = current_snapshot["version_token"] if current_snapshot else None
+        base_version_token = _normalize_optional_version_token(payload.base_version_token)
+
+        if not payload.force and base_version_token != current_version_token:
+            conflict = OpenClawRemoteFileConflictResponse(
+                current_version_token=current_version_token,
+                remote_updated_at=(current_snapshot or {}).get("updated_at"),
+                remote_size=(current_snapshot or {}).get("size"),
+            )
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content=conflict.model_dump(mode="json"),
+            )
+
+        text_body = payload.content.encode("utf-8")
+        await _write_remote_instance_file(
+            db,
+            instance=instance,
+            host_port=host_port,
+            container_name=container_name,
+            relative_path=path,
+            body=text_body,
+            content_type="text/plain; charset=utf-8",
+        )
+        saved_stat = await _read_remote_instance_file_stat(
+            db,
+            instance=instance,
+            host_port=host_port,
+            container_name=container_name,
+            relative_path=path,
+        )
+        response_payload = OpenClawRemoteTextFileWriteResponse(
+            path=path,
+            size=int(saved_stat.get("size") or len(text_body)),
+            updated_at=_coerce_remote_file_updated_at(saved_stat.get("mtime")),
+            version_token=_build_remote_text_file_version_token(body=text_body, stat_payload=saved_stat),
+        )
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content=response_payload.model_dump(mode="json"),
+        )
+
+    body = await request.body()
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
         db,
