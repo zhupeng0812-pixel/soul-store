@@ -14,6 +14,33 @@ class RenameRequest(BaseModel):
 
 router = APIRouter()
 
+PUBLIC_DIR_MODE = 0o777
+PUBLIC_FILE_MODE = 0o666
+
+
+def _ensure_public_mode(path: Path, required_mode: int) -> None:
+    """Ensure at least required bits are writable/readable by all users."""
+    if not path.exists():
+        return
+    try:
+        st = path.stat()
+        current_mode = st.st_mode & 0o777
+        target_mode = current_mode | required_mode
+        if current_mode != target_mode:
+            path.chmod((st.st_mode & ~0o777) | target_mode)
+    except OSError:
+        # Best-effort only; permission failures should surface on actual I/O ops.
+        pass
+
+
+def _to_int_mode(value: str | None, default: int) -> int:
+    if not value:
+        return default
+    try:
+        return int(value, 8)
+    except ValueError:
+        return default
+
 
 def get_root_paths(request: Request) -> list[str]:
     root_paths = getattr(request.app.state, "file_root_paths", None) or ["~/.openclaw"]
@@ -65,7 +92,11 @@ async def put_file(request: Request, path: str):
     if len(body) > max_mb * 1024 * 1024:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File too large")
     abs_path.parent.mkdir(parents=True, exist_ok=True)
+    default_dir_mode = _to_int_mode(getattr(request.app.state, "public_dir_mode", None), PUBLIC_DIR_MODE)
+    default_file_mode = getattr(request.app.state, "public_file_mode", None)
+    _ensure_public_mode(abs_path.parent, default_dir_mode)
     abs_path.write_bytes(body)
+    _ensure_public_mode(abs_path, _to_int_mode(default_file_mode, PUBLIC_FILE_MODE))
     return {"path": path, "status": "ok"}
 
 
@@ -77,6 +108,8 @@ async def post_dir(request: Request, path: str):
     if abs_path is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Path not allowed")
     abs_path.mkdir(parents=True, exist_ok=True)
+    default_dir_mode = _to_int_mode(getattr(request.app.state, "public_dir_mode", None), PUBLIC_DIR_MODE)
+    _ensure_public_mode(abs_path, default_dir_mode)
     return {"path": path, "status": "ok"}
 
 
@@ -93,7 +126,10 @@ async def rename_path(request: Request, path: str, body: RenameRequest):
     if new_abs is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Destination not allowed")
     new_abs.parent.mkdir(parents=True, exist_ok=True)
+    default_dir_mode = _to_int_mode(getattr(request.app.state, "public_dir_mode", None), PUBLIC_DIR_MODE)
+    _ensure_public_mode(new_abs.parent, default_dir_mode)
     shutil.move(str(abs_path), str(new_abs))
+    _ensure_public_mode(new_abs, _to_int_mode(getattr(request.app.state, "public_file_mode", None), PUBLIC_FILE_MODE))
     return {"old_path": path, "new_path": body.new_path, "status": "moved"}
 
 
