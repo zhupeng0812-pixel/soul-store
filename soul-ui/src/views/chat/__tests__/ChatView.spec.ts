@@ -336,6 +336,22 @@ describe('ChatView', () => {
     )
   })
 
+  it('shows blockers when a local manual instance is not ready for chat', async () => {
+    mocks.getOpenClawInstance.mockResolvedValue({
+      id: 'inst-1',
+      name: 'Instance One',
+      source: 'local_manual',
+      bridge_connected: true,
+      chat_ready: false,
+      chat_ready_blockers: ['soul_not_synced'],
+    } as OpenClawInstanceResponse)
+
+    const wrapper = await mountChatView()
+
+    expect(wrapper.text()).toContain('Soul 尚未完成首次同步')
+    expect(wrapper.find('textarea').attributes('disabled')).toBeDefined()
+  })
+
   it('supports selecting messages in share mode and copying them to clipboard', async () => {
     const clipboardWriteText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(window.navigator, 'clipboard', {

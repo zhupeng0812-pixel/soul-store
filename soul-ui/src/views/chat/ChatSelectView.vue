@@ -8,6 +8,12 @@ import { useAuthStore } from '../../stores/auth'
 import type { OpenClawInstanceListResponse } from '../../types'
 import { canManageOpenClaw, isAdmin, isNormalUser } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import {
+  canChatWithOpenClawInstance,
+  getOpenClawChatStatusLabel,
+  getOpenClawPrimaryBlocker,
+  getOpenClawSourceLabel,
+} from '../openclaw/openclawLocalManual'
 
 const router = useRouter()
 const message = useMessage()
@@ -26,11 +32,11 @@ const breadcrumbItems = computed(() =>
 )
 
 const onlineInstances = computed(() =>
-  instances.value.filter((i) => i.bridge_connected),
+  instances.value.filter((i) => canChatWithOpenClawInstance(i)),
 )
 
 const offlineInstances = computed(() =>
-  instances.value.filter((i) => !i.bridge_connected && i.deploy_status !== 'pending'),
+  instances.value.filter((i) => !canChatWithOpenClawInstance(i)),
 )
 
 const filteredOnline = computed(() =>
@@ -116,10 +122,10 @@ onMounted(async () => {
           >
             <div class="flex items-center justify-between">
               <span class="font-medium text-gray-800">{{ inst.name }}</span>
-              <NTag type="success" size="small">在线</NTag>
+              <NTag type="success" size="small">{{ getOpenClawChatStatusLabel(inst) }}</NTag>
             </div>
             <div class="mt-2 text-sm text-gray-500">
-              {{ inst.model_name || '未配置模型' }}
+              {{ getOpenClawSourceLabel(undefined, inst.ecs_id) }} · {{ inst.model_name || '未配置模型' }}
             </div>
           </NCard>
         </div>
@@ -127,7 +133,7 @@ onMounted(async () => {
 
       <template v-if="filteredOffline.length > 0">
         <h3 class="mb-3 mt-6 text-base font-semibold text-gray-800">
-          已部署（离线）
+          待就绪实例
           <span class="ml-2 text-sm font-normal text-gray-400">{{ filteredOffline.length }}</span>
         </h3>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -139,12 +145,12 @@ onMounted(async () => {
             <div class="flex items-center justify-between">
               <span class="font-medium text-gray-800">{{ inst.name }}</span>
               <NSpace :size="4">
-                <NTag type="warning" size="small">{{ inst.deploy_status }}</NTag>
-                <NTag type="default" size="small">离线</NTag>
+                <NTag type="warning" size="small">{{ getOpenClawChatStatusLabel(inst) }}</NTag>
+                <NTag type="default" size="small">{{ getOpenClawSourceLabel(undefined, inst.ecs_id) }}</NTag>
               </NSpace>
             </div>
             <div class="mt-2 flex items-center justify-between">
-              <span class="text-sm text-gray-500">{{ inst.model_name || '未配置模型' }}</span>
+              <span class="text-sm text-gray-500">{{ getOpenClawPrimaryBlocker(inst.chat_ready_blockers) || inst.model_name || '未配置模型' }}</span>
               <NButton
                 v-if="canManageInstance"
                 size="tiny"
@@ -167,14 +173,14 @@ onMounted(async () => {
         class="mt-4 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800"
       >
         <template v-if="canManageInstance">
-          当前没有在线实例。请先前往
+          当前没有可聊天实例。请先前往
           <router-link to="/openclaw" class="font-medium text-yellow-900 underline">
             OpenClaw 实例列表
           </router-link>
-          部署一个实例。
+          检查 ready 状态，或创建一个本地手动实例。
         </template>
         <template v-else>
-          当前没有在线实例。请联系管理员检查实例状态或分配可用实例。
+          当前没有可聊天实例。请联系管理员检查实例状态或分配可用实例。
         </template>
       </div>
     </NSpin>

@@ -47,6 +47,38 @@ def _cache(cfg=None):
     return LocalCache(cfg.home / "cache.db")
 
 
+def _resolve_instance_uuid(cache: LocalCache, instance_id: str | None) -> uuid.UUID | None:
+    normalized = (instance_id or "").strip()
+    if normalized:
+        try:
+            return uuid.UUID(normalized)
+        except ValueError:
+            console.print("[red]Invalid instance_id UUID.[/red]")
+            raise typer.Exit(1)
+    return cache.get_shell_id()
+
+
+def _build_local_registration_payload(name: str | None, gateway_url: str) -> dict:
+    return {
+        "name": name or platform.node() or "local-openclaw",
+        "platform_os": platform.system().lower(),
+        "endpoints": {"gateway": gateway_url},
+        "network": {"hostname": platform.node(), "mode": "local_manual"},
+        "capabilities": {
+            "chat": True,
+            "bridge_plugin": {"enabled": True},
+            "file_service": {"enabled": False},
+            "soul_sync": {"enabled": True, "mode": "sync-only"},
+        },
+        "hardware": {
+            "os": platform.system().lower(),
+            "arch": platform.machine(),
+            "cpu": platform.processor() or "unknown",
+        },
+        "health": {"status": "connecting"},
+    }
+
+
 @app.command()
 def login(
     server: str = typer.Option(..., "--server", "-s", help="Core server URL"),
@@ -237,6 +269,51 @@ def status():
     console.print(table)
 
 
+@app.command()
+def attach(
+    instance_id: str = typer.Option(..., "--instance-id", help="Existing OpenClaw instance UUID"),
+    name: str = typer.Option(None, "--name", help="Local device display name"),
+    gateway_url: str = typer.Option("ws://127.0.0.1:18789", "--gateway-url", help="Local OpenClaw Gateway URL"),
+):
+    """Attach this device to an existing local_manual OpenClaw instance."""
+    cfg = _config()
+    store = _store(cfg)
+    client = _client(store)
+    cache = _cache(cfg)
+    try:
+        instance_uuid = uuid.UUID(instance_id)
+    except ValueError:
+        console.print("[red]Invalid instance_id UUID.[/red]")
+        raise typer.Exit(1)
+
+    try:
+        instance = client.get_openclaw_instance(instance_uuid)
+    except Exception as e:
+        console.print(f"[red]Failed to load instance: {e}[/red]")
+        raise typer.Exit(1)
+
+    if instance.get("shell_type") != "openclaw":
+        console.print("[red]Target resource is not an OpenClaw instance.[/red]")
+        raise typer.Exit(1)
+    if instance.get("source") != "local_manual":
+        console.print("[red]Only local_manual instances can be attached locally.[/red]")
+        raise typer.Exit(1)
+
+    payload = _build_local_registration_payload(name, gateway_url)
+    try:
+        registered = client.register_local_openclaw_instance(instance_uuid, payload)
+    except Exception as e:
+        console.print(f"[red]Failed to register local runtime: {e}[/red]")
+        raise typer.Exit(1)
+
+    cache.set_shell_id(instance_uuid)
+    console.print(f"[green]Attached local runtime to instance: {registered.get('name', instance_id)}[/green]")
+    soul_id = registered.get("soul_id") or instance.get("soul_id")
+    if soul_id:
+        console.print(f"[cyan]Bound soul: {soul_id}[/cyan]")
+    console.print(f"[cyan]Cached instance_id: {instance_uuid}[/cyan]")
+
+
 def _ts() -> str:
     """Return current time as HH:MM:SS string."""
     return datetime.now().strftime("%H:%M:%S")
@@ -281,7 +358,12 @@ def _poll_loop(
                 console.print(f"[green][{_ts()}] Soul updated from Core[/green]")
             if send_heartbeat:
                 try:
-                    client.send_heartbeat(soul_id_uuid, local_ver, instance_id=instance_id)
+                    client.send_heartbeat(
+                        soul_id_uuid,
+                        local_ver,
+                        status="online",
+                        instance_id=instance_id,
+                    )
                 except Exception:
                     pass
         except Exception as e:
@@ -292,6 +374,7 @@ def _poll_loop(
 def sync_cmd(
     soul_id: str = typer.Option(..., "--soul-id", help="Soul UUID"),
     path: str = typer.Option("~/.openclaw/workspace", "--path"),
+    instance_id: str | None = typer.Option(None, "--instance-id", help="OpenClaw instance UUID for heartbeat"),
     adapter: str = typer.Option("openclaw", "--adapter"),
     direction: str = typer.Option("pull", "--direction", help="pull | push | both"),
     daemon: bool = typer.Option(False, "--daemon", help="Run continuously: periodic pull + fswatch push"),
@@ -311,6 +394,7 @@ def sync_cmd(
         raise typer.Exit(1)
 
     target = Path(path).expanduser().resolve()
+    instance_uuid = _resolve_instance_uuid(cache, instance_id)
 
     if not daemon:
         # One-shot mode
@@ -333,6 +417,13 @@ def sync_cmd(
     try:
         soul = pull_soul(client, cache, sid, adapter, target)
         console.print(f"[green][{_ts()}] Initial pull: {soul.get('name')} v{soul.get('version')}[/green]")
+        if instance_uuid is not None:
+            cached = cache.get_soul(sid)
+            local_ver = cached["version"] if cached else 0
+            try:
+                client.send_heartbeat(sid, local_ver, status="online", instance_id=instance_uuid)
+            except Exception:
+                pass
     except Exception as e:
         console.print(f"[yellow][{_ts()}] Initial pull failed (continuing): {e}[/yellow]")
 
@@ -340,7 +431,7 @@ def sync_cmd(
     poll_thread = threading.Thread(
         target=_poll_loop,
         args=(client, cache, sid, adapter, target, interval),
-        kwargs={"send_heartbeat": False},
+        kwargs={"send_heartbeat": instance_uuid is not None, "instance_id": instance_uuid},
         daemon=True,
     )
     poll_thread.start()

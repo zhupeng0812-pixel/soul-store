@@ -10,6 +10,12 @@ import type { OpenClawInstanceListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
 import { canManageOpenClaw } from '../../utils/permission'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
+import {
+  canChatWithOpenClawInstance,
+  getOpenClawChatStatusLabel,
+  getOpenClawPrimaryBlocker,
+  getOpenClawSourceLabel,
+} from './openclawLocalManual'
 
 const router = useRouter()
 const message = useMessage()
@@ -81,18 +87,29 @@ const columns: DataTableColumns<OpenClawInstanceListResponse> = [
       ),
   },
   {
+    title: '来源',
+    key: 'source',
+    width: 100,
+    render: (r) =>
+      h(
+        NTag,
+        { type: r.ecs_id ? 'success' : 'warning', size: 'small' },
+        () => getOpenClawSourceLabel(undefined, r.ecs_id),
+      ),
+  },
+  {
     title: '镜像',
     key: 'image_name',
     width: 180,
     ellipsis: { tooltip: true },
-    render: (r) => r.image_name || r.image_ref || '—',
+    render: (r) => (r.ecs_id ? (r.image_name || r.image_ref || '—') : '—'),
   },
   {
     title: '模型',
     key: 'model_name',
     width: 200,
     ellipsis: { tooltip: true },
-    render: (r) => r.model_name || '—',
+    render: (r) => (r.ecs_id ? (r.model_name || '—') : '本机自管'),
   },
   {
     title: '部署状态',
@@ -102,15 +119,18 @@ const columns: DataTableColumns<OpenClawInstanceListResponse> = [
       h(NTag, { type: deployStatusType(r.deploy_status), size: 'small' }, () => deployStatusLabel[r.deploy_status] || r.deploy_status),
   },
   {
-    title: 'Bridge',
-    key: 'bridge_connected',
-    width: 90,
-    render: (r) =>
-      h(
+    title: '聊天状态',
+    key: 'chat_ready',
+    width: 180,
+    render: (r) => {
+      const ready = canChatWithOpenClawInstance(r)
+      const primaryBlocker = getOpenClawPrimaryBlocker(r.chat_ready_blockers)
+      return h(
         NTag,
-        { type: r.bridge_connected ? 'success' : 'default', size: 'small' },
-        () => (r.bridge_connected ? '在线' : '离线'),
-      ),
+        { type: ready ? 'success' : (primaryBlocker ? 'warning' : 'default'), size: 'small' },
+        () => getOpenClawChatStatusLabel(r),
+      )
+    },
   },
   {
     title: '创建时间',

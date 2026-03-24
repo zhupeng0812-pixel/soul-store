@@ -28,7 +28,7 @@ async def test_create_generic_shell(client_with_auth: AsyncClient):
         json={"name": "test-generic-shell", "shell_type": "generic"},
     )
     assert r.status_code == 200
-    data = response_items(r.json())
+    data = r.json()
     assert data["shell_type"] == "generic"
     assert data["name"] == "test-generic-shell"
 
@@ -178,7 +178,7 @@ async def test_chat_send_offline_instance(client_with_auth: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_chat_messages_empty(client_with_auth: AsyncClient):
-    """空 session 应返回空列表。"""
+    """不存在的实例应返回 404。"""
     r = await client_with_auth.get(
         f"{BASE}/chat/messages",
         params={
@@ -186,16 +186,14 @@ async def test_chat_messages_empty(client_with_auth: AsyncClient):
             "session_key": "nonexistent-session",
         },
     )
-    assert r.status_code == 200
-    assert r.json() == []
+    assert r.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_chat_sessions_empty(client_with_auth: AsyncClient):
-    """无消息的实例应返回空会话列表。"""
+    """不存在的实例应返回 404。"""
     r = await client_with_auth.get(
         f"{BASE}/chat/sessions",
         params={"instance_id": str(uuid.uuid4())},
     )
-    assert r.status_code == 200
-    assert r.json() == []
+    assert r.status_code == 404

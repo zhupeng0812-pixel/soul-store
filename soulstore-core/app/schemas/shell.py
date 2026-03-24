@@ -85,7 +85,8 @@ class PaginatedShellListResponse(BaseModel):
 class OpenClawInstanceCreate(BaseModel):
     """创建 OpenClaw 类型的壳"""
     name: str
-    ecs_id: uuid.UUID
+    source: Literal["platform", "local_manual"] = "platform"
+    ecs_id: uuid.UUID | None = None
     soul_id: uuid.UUID | None = None
     org_id: uuid.UUID | None = None
     image_id: uuid.UUID | None = None
@@ -117,6 +118,16 @@ class OpenClawInstanceUpdate(BaseModel):
     browser_enabled: bool | None = None
 
 
+class OpenClawLocalRegistrationRequest(BaseModel):
+    name: str | None = None
+    platform_os: str | None = None
+    endpoints: dict = Field(default_factory=dict)
+    network: dict = Field(default_factory=dict)
+    capabilities: dict = Field(default_factory=dict)
+    hardware: dict = Field(default_factory=dict)
+    health: dict = Field(default_factory=dict)
+
+
 class OpenClawInstanceResponse(ShellResponse):
     """Shell 基础字段 + OpenClaw 扩展字段"""
     gateway_token: str | None = None
@@ -134,6 +145,9 @@ class OpenClawInstanceResponse(ShellResponse):
     deploy_status: str = "pending"
     deployed_at: datetime | None = None
     bridge_connected: bool = False
+    platform_os: str | None = None
+    chat_ready: bool = False
+    chat_ready_blockers: list[str] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 
@@ -149,6 +163,9 @@ class OpenClawInstanceListResponse(ShellListResponse):
     bridge_connected: bool = False
     model_provider: str | None = None
     model_name: str | None = None
+    platform_os: str | None = None
+    chat_ready: bool = False
+    chat_ready_blockers: list[str] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 

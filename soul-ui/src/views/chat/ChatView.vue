@@ -48,6 +48,11 @@ import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import ChatFileCard from '../../components/chat/ChatFileCard.vue'
 import FileTreeToggleIcon from '../../components/FileTreeToggleIcon.vue'
 import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
+import {
+  canChatWithOpenClawInstance,
+  formatChatReadyBlockers,
+  isLocalManualInstance,
+} from '../openclaw/openclawLocalManual'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -313,6 +318,12 @@ const breadcrumbItems = computed(() => [
 ].flat())
 
 const showSidebar = computed(() => !isMobile.value && !isTablet.value)
+const localManualInstance = computed(() => isLocalManualInstance(instance.value))
+const chatReadyBlockerLabels = computed(() => formatChatReadyBlockers(instance.value?.chat_ready_blockers))
+const canSendMessages = computed(() => {
+  if (!instance.value) return true
+  return canChatWithOpenClawInstance(instance.value)
+})
 const sessionListItems = computed(() => buildSessionListItems(sessions.value))
 const selectedMessages = computed(() =>
   messages.value.filter((msg) => selectedMessageIds.value.includes(msg.id)),
@@ -1031,13 +1042,24 @@ async function handleSend(retryText?: string, retryAttachments?: ChatAttachment[
       inputRef.value?.focus()
     })
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } } }
-    const errorMsg = err.response?.data?.detail ?? '发送失败'
+    const err = e as { response?: { status?: number; data?: { detail?: string; message?: string; blockers?: string[] } } }
+    const blockers = Array.isArray(err.response?.data?.blockers) ? err.response?.data?.blockers : []
+    if (blockers.length > 0 && instance.value) {
+      instance.value = {
+        ...instance.value,
+        chat_ready: false,
+        chat_ready_blockers: blockers,
+      }
+    }
+    const blockerMessage = blockers.length > 0 ? formatChatReadyBlockers(blockers).join('、') : ''
+    const errorMsg = blockerMessage
+      ? `${err.response?.data?.message ?? '实例尚未就绪'}：${blockerMessage}`
+      : err.response?.data?.detail ?? err.response?.data?.message ?? '发送失败'
     message.error(errorMsg)
     setLocalRuntimeStatus('error', typeof errorMsg === 'string' ? errorMsg : '发送失败')
 
     // C11: 记录失败消息，在气泡上显示重试
-    if (!retryMsgId) {
+    if (!retryMsgId && ![409, 503].includes(err.response?.status ?? 0)) {
       const failId = `fail-${Date.now()}`
       failedMessages.value.set(failId, { text, attachments })
       messages.value.push({
@@ -1519,6 +1541,13 @@ watch(currentSessionKey, (key, prevKey) => {
             >
               {{ instance.bridge_connected ? '在线' : '离线' }}
             </NTag>
+            <NTag
+              v-if="instance && localManualInstance"
+              :type="canSendMessages ? 'success' : 'warning'"
+              size="small"
+            >
+              {{ canSendMessages ? '可聊天' : '待就绪' }}
+            </NTag>
             <NTag v-if="sseReconnecting" type="warning" size="small">
               重连中…
             </NTag>
@@ -1638,7 +1667,20 @@ watch(currentSessionKey, (key, prevKey) => {
 
         <!-- Offline banner -->
         <div
-          v-if="instance && !instance.bridge_connected"
+          v-if="instance && localManualInstance && !canSendMessages"
+          class="border-b border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-800"
+        >
+          本地实例尚未进入聊天就绪状态：
+          <span class="font-medium">{{ chatReadyBlockerLabels.join('、') || '请先完成 attach / sync / bridge 连接' }}</span>
+          。请前往
+          <router-link :to="`/openclaw/${instanceId}`" class="font-medium underline">
+            实例详情
+          </router-link>
+          完成本机接入。
+        </div>
+
+        <div
+          v-else-if="instance && !instance.bridge_connected"
           class="border-b border-yellow-200 bg-yellow-50 px-3 py-1.5 text-sm text-yellow-800"
         >
           实例离线，无法发送消息。请前往
@@ -1959,7 +2001,7 @@ watch(currentSessionKey, (key, prevKey) => {
             />
             <NButton
               :loading="uploadingFile"
-              :disabled="instance !== null && !instance.bridge_connected"
+              :disabled="!canSendMessages"
               title="上传图片或文件（支持粘贴和拖拽）"
               @click="triggerFileInput('any')"
             >
@@ -1972,7 +2014,7 @@ watch(currentSessionKey, (key, prevKey) => {
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
               placeholder="输入消息..."
-              :disabled="sending || (instance !== null && !instance.bridge_connected)"
+              :disabled="sending || !canSendMessages"
               @keydown="handleKeydown"
               @paste="handlePaste"
               @compositionstart="handleCompositionStart"
@@ -1981,7 +2023,7 @@ watch(currentSessionKey, (key, prevKey) => {
             <NButton
               type="primary"
               :loading="sending"
-              :disabled="(!inputText.trim() && pendingAttachments.length === 0) || (instance !== null && !instance.bridge_connected)"
+              :disabled="(!inputText.trim() && pendingAttachments.length === 0) || !canSendMessages"
               @click="handleSend()"
             >
               发送

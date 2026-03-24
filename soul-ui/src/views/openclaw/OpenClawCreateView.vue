@@ -39,6 +39,11 @@ import type {
 } from '../../types'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 import SoulRemoteSelector from '../../components/SoulRemoteSelector.vue'
+import {
+  buildOpenClawCreatePayload,
+  type OpenClawCreateMode,
+  getOpenClawSourceLabel,
+} from './openclawLocalManual'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,6 +75,7 @@ const sourceTypeLabel = {
 
 const form = reactive({
   name: '',
+  create_mode: 'platform' as OpenClawCreateMode,
   ecs_id: '' as string,
   soul_id: null as string | null,
   image_id: '' as string,
@@ -81,6 +87,14 @@ const form = reactive({
   api_key: '',
   browser_enabled: true,
 })
+
+const createModeOptions = [
+  { label: '平台托管', value: 'platform' },
+  { label: '本地手动', value: 'local_manual' },
+]
+
+const platformMode = computed(() => form.create_mode === 'platform')
+const localManualMode = computed(() => form.create_mode === 'local_manual')
 
 const prefilledFromSoulList = computed(() => route.query.source === 'soul-list' && !!form.soul_id)
 
@@ -224,8 +238,16 @@ const providerRadioOptions = computed(() => [
   { label: '自定义', value: 'custom' },
 ])
 
-const basicValid = computed(() => form.name.trim() && form.ecs_id && form.image_id)
+const basicValid = computed(() => {
+  if (localManualMode.value) {
+    return form.name.trim() && form.soul_id
+  }
+  return form.name.trim() && form.ecs_id && form.image_id
+})
 const modelValid = computed(() => {
+  if (localManualMode.value) {
+    return true
+  }
   if (showCatalogModels.value) {
     if (!hasVisibleCatalogModels.value) return false
     return selectedModelIds.value.length > 0 && !!defaultModelId.value
@@ -238,15 +260,19 @@ const modelValid = computed(() => {
 const canCreate = computed(() => !!basicValid.value && !!modelValid.value)
 
 const basicSummary = computed(() => {
-  const parts = [
-    form.name.trim() || '未命名实例',
-    selectedEcsName(),
-    selectedImageName(),
-  ].filter(Boolean)
+  const parts = [form.name.trim() || '未命名实例', getOpenClawSourceLabel(form.create_mode)]
+  if (platformMode.value) {
+    parts.push(selectedEcsName(), selectedImageName())
+  } else {
+    parts.push(selectedSoulName())
+  }
   return parts.join(' · ')
 })
 
 const modelSummary = computed(() => {
+  if (localManualMode.value) {
+    return '本地运行时自行管理模型配置'
+  }
   if (showCatalogModels.value) {
     const defaultName = getSelectedModelLabel(defaultModelId.value) || '未选默认模型'
     return `${selectedModelIds.value.length} 个模型 · 默认 ${defaultName}`
@@ -256,7 +282,9 @@ const modelSummary = computed(() => {
 
 const confirmSummary = computed(() => {
   const soulName = selectedSoulName()
-  const deployText = canCreate.value ? '可创建' : '待补充必填配置'
+  const deployText = localManualMode.value
+    ? (canCreate.value ? '创建后在本机 attach / sync' : '待补充实例名称与 Soul')
+    : (canCreate.value ? '可创建' : '待补充必填配置')
   return `${soulName} · ${deployText}`
 })
 
@@ -365,11 +393,12 @@ function handleSoulSelect(item: SoulListResponse | null) {
 async function handleCreate(deploy: boolean) {
   loading.value = true
   try {
+    const creatingLocalManual = localManualMode.value
     let modelProvider = ''
     let modelName = ''
     let apiKey: string | undefined
 
-    if (showCatalogModels.value) {
+    if (!creatingLocalManual && showCatalogModels.value) {
       const defaultModel = getModelById(defaultModelId.value)
       if (defaultModel) {
         const provider = catalogProviders.value.find((p) => p.id === defaultModel.provider_id)
@@ -384,18 +413,21 @@ async function handleCreate(deploy: boolean) {
       apiKey = directMode.value ? (form.api_key || undefined) : undefined
     }
 
-    const created = await createOpenClawInstance({
-      name: form.name,
-      ecs_id: form.ecs_id,
-      soul_id: form.soul_id,
-      image_id: form.image_id || undefined,
-      llm_access_mode: form.llm_access_mode,
-      model_provider: modelProvider,
-      model_name: modelName,
-      api_key: apiKey,
-    })
+    const created = await createOpenClawInstance(
+      buildOpenClawCreatePayload({
+        createMode: form.create_mode,
+        name: form.name,
+        soulId: form.soul_id,
+        ecsId: form.ecs_id,
+        imageId: form.image_id || undefined,
+        llmAccessMode: creatingLocalManual ? undefined : form.llm_access_mode,
+        modelProvider: creatingLocalManual ? undefined : modelProvider,
+        modelName: creatingLocalManual ? undefined : modelName,
+        apiKey: creatingLocalManual ? undefined : apiKey,
+      }),
+    )
 
-    if (showCatalogModels.value && selectedModelIds.value.length > 0) {
+    if (!creatingLocalManual && showCatalogModels.value && selectedModelIds.value.length > 0) {
       try {
         const items: InstanceModelItem[] = selectedModelIds.value.map((mid) => ({
           model_id: mid,
@@ -408,13 +440,15 @@ async function handleCreate(deploy: boolean) {
       }
     }
 
-    try {
-      await patchOpenClawInstance(created.id, { browser_enabled: form.browser_enabled })
-    } catch {
-      message.warning('实例已创建，但浏览器设置保存失败，可在详情页重新配置')
+    if (!creatingLocalManual) {
+      try {
+        await patchOpenClawInstance(created.id, { browser_enabled: form.browser_enabled })
+      } catch {
+        message.warning('实例已创建，但浏览器设置保存失败，可在详情页重新配置')
+      }
     }
 
-    if (deploy) {
+    if (!creatingLocalManual && deploy) {
       try {
         await deployOpenClawInstance(created.id)
         message.success('实例已创建，部署已开始')
@@ -432,7 +466,7 @@ async function handleCreate(deploy: boolean) {
         })
       }
     } else {
-      message.success('创建成功')
+      message.success(creatingLocalManual ? '本地手动实例已创建，请前往详情页完成 attach / sync' : '创建成功')
       router.push(`/openclaw/${created.id}`)
     }
   } catch (e: unknown) {
@@ -446,9 +480,13 @@ async function handleCreate(deploy: boolean) {
 onMounted(async () => {
   const querySoulId = typeof route.query.soul_id === 'string' ? route.query.soul_id : null
   const querySoulName = typeof route.query.soul_name === 'string' ? route.query.soul_name : ''
+  const queryMode = typeof route.query.mode === 'string' ? route.query.mode : ''
   if (querySoulId) {
     form.soul_id = querySoulId
     selectedSoulNameHint.value = querySoulName
+  }
+  if (queryMode === 'local_manual') {
+    form.create_mode = 'local_manual'
   }
 
   try {
@@ -497,11 +535,25 @@ onMounted(async () => {
           </template>
 
           <NForm label-placement="left" label-width="120" class="mt-2">
+            <NFormItem label="创建方式" required>
+              <NRadioGroup v-model:value="form.create_mode">
+                <NSpace>
+                  <NRadio
+                    v-for="option in createModeOptions"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </NRadio>
+                </NSpace>
+              </NRadioGroup>
+            </NFormItem>
+
             <NFormItem label="实例名称" required>
               <NInput v-model:value="form.name" placeholder="如：agent-prod-01" />
             </NFormItem>
 
-            <NFormItem label="ECS 节点" required>
+            <NFormItem v-if="platformMode" label="ECS 节点" required>
               <div class="flex w-full items-start gap-2">
                 <NSelect
                   v-model:value="form.ecs_id"
@@ -530,7 +582,12 @@ onMounted(async () => {
               />
             </NFormItem>
 
-            <NFormItem label="OpenClaw 镜像" required>
+            <NAlert v-if="localManualMode" type="info" class="mb-4">
+              本地手动模式只在 Core 中创建一个待认领实例，不会触发 ECS 部署。创建后请在实例详情页复制
+              `soul-agent attach`、`sync --daemon` 和 `soul-bridge-plugin` 所需信息，在你的本机完成接入。
+            </NAlert>
+
+            <NFormItem v-if="platformMode" label="OpenClaw 镜像" required>
               <div class="w-full">
                 <NSelect
                   v-model:value="form.image_id"
@@ -550,7 +607,7 @@ onMounted(async () => {
           </NForm>
         </NCollapseItem>
 
-        <NCollapseItem name="models">
+        <NCollapseItem v-if="platformMode" name="models">
           <template #header>
             <div class="font-medium">2. 模型配置</div>
           </template>
@@ -767,7 +824,7 @@ onMounted(async () => {
           </div>
         </NCollapseItem>
 
-        <NCollapseItem name="runtime">
+        <NCollapseItem v-if="platformMode" name="runtime">
           <template #header>
             <div class="font-medium">3. 运行时设置</div>
           </template>
@@ -789,7 +846,7 @@ onMounted(async () => {
 
         <NCollapseItem name="confirm">
           <template #header>
-            <div class="font-medium">4. 确认创建</div>
+            <div class="font-medium">{{ localManualMode ? '2. 确认创建' : '4. 确认创建' }}</div>
           </template>
           <template #header-extra>
             <div class="text-xs text-slate-400">{{ confirmSummary }}</div>
@@ -797,8 +854,13 @@ onMounted(async () => {
 
           <div class="mt-2">
             <NDescriptions :column="1" label-placement="left" bordered class="mb-6">
+              <NDescriptionsItem label="创建方式">
+                <NTag :type="localManualMode ? 'warning' : 'success'" size="small">
+                  {{ localManualMode ? '本地手动' : '平台托管' }}
+                </NTag>
+              </NDescriptionsItem>
               <NDescriptionsItem label="实例名称">{{ form.name || '—' }}</NDescriptionsItem>
-              <NDescriptionsItem label="ECS 节点">{{ selectedEcsName() }}</NDescriptionsItem>
+              <NDescriptionsItem v-if="platformMode" label="ECS 节点">{{ selectedEcsName() }}</NDescriptionsItem>
               <NDescriptionsItem label="绑定灵魂">{{ selectedSoulName() }}</NDescriptionsItem>
               <NDescriptionsItem v-if="selectedSoul" label="所属用户">
                 {{ selectedSoul.owner_display_name || selectedSoul.owner_username || '—' }}
@@ -806,16 +868,16 @@ onMounted(async () => {
               <NDescriptionsItem v-if="selectedSoul" label="所属部门">
                 {{ selectedSoul.owner_department_names?.length ? selectedSoul.owner_department_names.join(' / ') : '未分配部门' }}
               </NDescriptionsItem>
-              <NDescriptionsItem label="OpenClaw 镜像">{{ selectedImageName() }}</NDescriptionsItem>
-              <NDescriptionsItem v-if="selectedImage" :label="selectedImageRefLabel">
+              <NDescriptionsItem v-if="platformMode" label="OpenClaw 镜像">{{ selectedImageName() }}</NDescriptionsItem>
+              <NDescriptionsItem v-if="platformMode && selectedImage" :label="selectedImageRefLabel">
                 {{ selectedImage.image_ref }}
               </NDescriptionsItem>
-              <NDescriptionsItem label="LLM 接入">
+              <NDescriptionsItem v-if="platformMode" label="LLM 接入">
                 <NTag :type="gatewayMode ? 'success' : 'warning'" size="small">
                   {{ gatewayMode ? '平台网关' : '直连 Provider' }}
                 </NTag>
               </NDescriptionsItem>
-              <template v-if="showCatalogModels">
+              <template v-if="platformMode && showCatalogModels">
                 <NDescriptionsItem label="默认模型">
                   <NTag size="small" type="primary">{{ getDefaultModelDisplayName() }}</NTag>
                 </NDescriptionsItem>
@@ -823,7 +885,7 @@ onMounted(async () => {
                   {{ selectedModelIds.length }} 个
                 </NDescriptionsItem>
               </template>
-              <template v-else>
+              <template v-else-if="platformMode">
                 <NDescriptionsItem label="模型提供商">
                   <NTag size="small">{{ resolvedProvider || '—' }}</NTag>
                 </NDescriptionsItem>
@@ -832,15 +894,22 @@ onMounted(async () => {
                   {{ form.api_key ? '已配置' : '未配置' }}
                 </NDescriptionsItem>
               </template>
-              <NDescriptionsItem label="浏览器工具">
+              <NDescriptionsItem v-if="platformMode" label="浏览器工具">
                 <NTag :type="form.browser_enabled ? 'success' : 'default'" size="small">
                   {{ form.browser_enabled ? '开启' : '关闭' }}
                 </NTag>
               </NDescriptionsItem>
+              <NDescriptionsItem v-if="localManualMode" label="创建后下一步">
+                进入实例详情页，按指引在本机执行 `soul-agent login`、`attach`、`sync --daemon`，再让 `soul-bridge-plugin` 连上 Core。
+              </NDescriptionsItem>
             </NDescriptions>
 
             <NAlert v-if="!canCreate" type="warning" class="mb-4">
-              仍有必填配置未完成：请至少补齐实例名称、ECS、镜像，以及模型配置。
+              {{ localManualMode ? '仍有必填配置未完成：请至少补齐实例名称和 Soul 绑定。' : '仍有必填配置未完成：请至少补齐实例名称、ECS、镜像，以及模型配置。' }}
+            </NAlert>
+
+            <NAlert v-if="localManualMode" type="warning" class="mb-4">
+              本地手动实例不会自动部署，也不会自动同步 Soul。只有当本机完成 attach、首次 Soul 同步并建立 bridge 连接后，聊天才会进入就绪状态。
             </NAlert>
 
             <NDivider />
@@ -848,8 +917,10 @@ onMounted(async () => {
             <NSpace justify="space-between">
               <NButton @click="router.push('/openclaw')">取消</NButton>
               <NSpace>
-                <NButton :loading="loading" :disabled="!canCreate" @click="handleCreate(false)">仅创建</NButton>
-                <NButton type="primary" :loading="loading" :disabled="!canCreate" @click="handleCreate(true)">
+                <NButton :loading="loading" :disabled="!canCreate" @click="handleCreate(false)">
+                  {{ localManualMode ? '创建本地实例' : '仅创建' }}
+                </NButton>
+                <NButton v-if="platformMode" type="primary" :loading="loading" :disabled="!canCreate" @click="handleCreate(true)">
                   创建并部署
                 </NButton>
               </NSpace>

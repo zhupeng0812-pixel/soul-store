@@ -608,7 +608,8 @@ export interface OpenClawImageResponse {
 // OpenClaw Instance
 export interface OpenClawInstanceCreate {
   name: string
-  ecs_id: string
+  source?: 'platform' | 'local_manual'
+  ecs_id?: string
   soul_id?: string | null
   image_id?: string | null
   llm_access_mode?: 'gateway' | 'direct'
@@ -661,6 +662,9 @@ export interface OpenClawInstanceResponse {
   deploy_status: string
   deployed_at: string | null
   bridge_connected: boolean
+  platform_os?: string | null
+  chat_ready?: boolean
+  chat_ready_blockers?: string[]
   soul_agent_status?: string | null
   soul_agent_last_sync?: string | null
   soul_agent_container_name?: string | null
@@ -688,6 +692,9 @@ export interface OpenClawInstanceListResponse {
   bridge_connected: boolean
   model_provider: string | null
   model_name: string | null
+  platform_os?: string | null
+  chat_ready?: boolean
+  chat_ready_blockers?: string[]
 }
 
 export interface PaginatedOpenClawInstanceListResponse {

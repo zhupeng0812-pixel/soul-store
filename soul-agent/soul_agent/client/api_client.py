@@ -103,6 +103,16 @@ class CoreClient:
         r.raise_for_status()
         return r.json()
 
+    def get_openclaw_instance(self, instance_id: uuid.UUID) -> dict[str, Any]:
+        r = self._request("GET", f"/api/v1/shells/openclaw/{instance_id}")
+        r.raise_for_status()
+        return r.json()
+
+    def register_local_openclaw_instance(self, instance_id: uuid.UUID, payload: dict[str, Any]) -> dict[str, Any]:
+        r = self._request("POST", f"/api/v1/shells/openclaw/{instance_id}/register-local", json=payload)
+        r.raise_for_status()
+        return r.json()
+
     # --- Sync ---
     def sync_status(self, soul_id: uuid.UUID, local_version: int = 0) -> dict[str, Any]:
         r = self._request(
@@ -127,7 +137,7 @@ class CoreClient:
         r.raise_for_status()
         return r.json()
 
-    def send_heartbeat(self, soul_id: uuid.UUID, local_version: int, status: str = "ok", instance_id: uuid.UUID | None = None) -> dict[str, Any]:
+    def send_heartbeat(self, soul_id: uuid.UUID, local_version: int, status: str = "online", instance_id: uuid.UUID | None = None) -> dict[str, Any]:
         """POST /api/v1/sync/heartbeat — notify Core that sidecar is alive."""
         payload: dict[str, Any] = {
             "soul_id": str(soul_id),

@@ -54,6 +54,16 @@ import OpenClawFileManager from '../../components/OpenClawFileManager.vue'
 import OpenClawChannelConfigPanel from '../../components/OpenClawChannelConfigPanel.vue'
 import OpenClawJsonEditor from '../../components/OpenClawJsonEditor.vue'
 import InstanceStatsCard from '../../components/monitoring/InstanceStatsCard.vue'
+import {
+  buildLocalManualAttachCommand,
+  buildLocalManualBridgeSnippet,
+  buildLocalManualSyncCommand,
+  buildSoulAgentLoginCommand,
+  canChatWithOpenClawInstance,
+  formatChatReadyBlockers,
+  getOpenClawSourceLabel,
+  isLocalManualInstance,
+} from './openclawLocalManual'
 
 const route = useRoute()
 const router = useRouter()
@@ -359,6 +369,19 @@ const breadcrumbItems = [
   { label: '实例详情' },
 ]
 const canManageInstance = computed(() => canManageOpenClaw(auth.user))
+const localManualMode = computed(() => isLocalManualInstance(instance.value))
+const sourceLabel = computed(() => getOpenClawSourceLabel(instance.value?.source, instance.value?.ecs_id))
+const chatReadyBlockerLabels = computed(() => formatChatReadyBlockers(instance.value?.chat_ready_blockers))
+const loginCommand = computed(() => buildSoulAgentLoginCommand())
+const attachCommand = computed(() =>
+  instance.value ? buildLocalManualAttachCommand(instance.value.id) : '',
+)
+const syncCommand = computed(() =>
+  instance.value ? buildLocalManualSyncCommand(instance.value.id, instance.value.soul_id) : '',
+)
+const bridgeSnippet = computed(() =>
+  instance.value ? buildLocalManualBridgeSnippet(instance.value.id, instance.value.bridge_token) : '',
+)
 
 function deployStatusType(s: string): 'success' | 'error' | 'warning' | 'info' | 'default' {
   if (s === 'online') return 'success'
@@ -664,7 +687,13 @@ async function saveSoul() {
       editingSoul.value = false
       message.success('灵魂绑定已更新')
       if (soulChanged) {
-        redeployNotice.value = updated.soul_id ? soulRebindRedeployNotice : '灵魂绑定已更新，实例需重新部署才能生效。'
+        if (localManualMode.value) {
+          redeployNotice.value = updated.soul_id
+            ? '灵魂绑定已更新，请在本机重新执行 soul-agent sync，让首次同步状态重新达成一致。'
+            : '灵魂绑定已更新，请检查本机 attach / sync 配置。'
+        } else {
+          redeployNotice.value = updated.soul_id ? soulRebindRedeployNotice : '灵魂绑定已更新，实例需重新部署才能生效。'
+        }
       }
     } catch {
       message.error('保存失败')
@@ -735,19 +764,20 @@ onMounted(async () => {
   if (isDeploying.value) startPolling()
   if (canManageInstance.value) {
     try {
-      const [souls, images] = await Promise.all([
-        listSouls({ limit: 200 }),
-        listOpenClawImages().catch(() => [] as OpenClawImageResponse[]),
-      ])
+      const souls = await listSouls({ limit: 200 })
       soulList.value = souls.items
-      imageList.value = images
-      ensureCurrentImageOption()
+      if (!localManualMode.value) {
+        imageList.value = await listOpenClawImages().catch(() => [] as OpenClawImageResponse[])
+        ensureCurrentImageOption()
+      }
     } catch { /* ignore */ }
-    await loadDeployLogs()
-    if (isDeploying.value || deployLogs.value.some((log) => log.status === 'running')) {
-      startLogsPoll()
+    if (!localManualMode.value) {
+      await loadDeployLogs()
+      if (isDeploying.value || deployLogs.value.some((log) => log.status === 'running')) {
+        startLogsPoll()
+      }
+      await loadInstanceModels()
     }
-    await loadInstanceModels()
   }
 })
 
@@ -790,8 +820,10 @@ onUnmounted(() => {
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
               </svg>
             </NButton>
-            <!-- 部署进度：当前状态 tag，hover 显示完整步骤 -->
-            <NPopover trigger="hover" placement="bottom-start">
+            <NTag v-if="localManualMode" type="warning" size="small">
+              {{ sourceLabel }}
+            </NTag>
+            <NPopover v-else trigger="hover" placement="bottom-start">
               <template #trigger>
                 <NTag
                   :type="deployStatusType(instance.deploy_status)"
@@ -821,15 +853,25 @@ onUnmounted(() => {
           <NSpace class="ml-auto" align="center">
             <NButton @click="router.push(`/chat/${instanceId}`)">聊天</NButton>
             <template v-if="canManageInstance">
-              <NButton type="primary" :loading="actionLoading" @click="handleDeploy">部署</NButton>
-              <NButton :loading="actionLoading" @click="handleStop">停止</NButton>
-              <NButton :loading="actionLoading" @click="handleRestart">重启</NButton>
+              <template v-if="!localManualMode">
+                <NButton type="primary" :loading="actionLoading" @click="handleDeploy">部署</NButton>
+                <NButton :loading="actionLoading" @click="handleStop">停止</NButton>
+                <NButton :loading="actionLoading" @click="handleRestart">重启</NButton>
+              </template>
               <NButton type="error" @click="handleDelete">删除</NButton>
             </template>
           </NSpace>
         </div>
 
         <!-- Deploy failure / stopped alerts -->
+        <NAlert
+          v-if="localManualMode && !canChatWithOpenClawInstance(instance)"
+          type="warning"
+          title="本地实例尚未就绪"
+        >
+          当前实例还不能进入聊天。阻塞项：
+          {{ chatReadyBlockerLabels.join('、') || '请先在本机完成 attach / sync / bridge 连接' }}。
+        </NAlert>
         <NAlert
           v-if="instance.deploy_status === 'failed' && deployError && canManageInstance"
           type="error"
@@ -872,7 +914,7 @@ onUnmounted(() => {
           @close="redeployNotice = ''"
         >
           {{ redeployNotice }}
-          <NButton size="small" type="primary" :loading="actionLoading" class="ml-3" @click="handleDeploy">
+          <NButton v-if="!localManualMode" size="small" type="primary" :loading="actionLoading" class="ml-3" @click="handleDeploy">
             立即部署
           </NButton>
         </NAlert>
@@ -901,10 +943,23 @@ onUnmounted(() => {
               <NDescriptions :column="2" label-placement="left" bordered>
                 <NDescriptionsItem label="ID">{{ instance.id }}</NDescriptionsItem>
                 <NDescriptionsItem label="名称">{{ instance.name }}</NDescriptionsItem>
+                <NDescriptionsItem label="实例来源">
+                  <NTag :type="localManualMode ? 'warning' : 'success'" size="small">
+                    {{ sourceLabel }}
+                  </NTag>
+                </NDescriptionsItem>
                 <NDescriptionsItem label="部署状态">
                   <NTag :type="deployStatusType(instance.deploy_status)" size="small">
                     {{ deployStatusLabel[instance.deploy_status] || instance.deploy_status }}
                   </NTag>
+                </NDescriptionsItem>
+                <NDescriptionsItem label="聊天就绪">
+                  <NTag :type="canChatWithOpenClawInstance(instance) ? 'success' : 'warning'" size="small">
+                    {{ canChatWithOpenClawInstance(instance) ? '可聊天' : '待就绪' }}
+                  </NTag>
+                  <div v-if="localManualMode && chatReadyBlockerLabels.length" class="mt-1 text-xs text-amber-600">
+                    {{ chatReadyBlockerLabels.join('、') }}
+                  </div>
                 </NDescriptionsItem>
                 <NDescriptionsItem label="Bridge 连接">
                   <NTag :type="instance.bridge_connected ? 'success' : 'default'" size="small">
@@ -923,7 +978,10 @@ onUnmounted(() => {
                 <NDescriptionsItem label="soul-agent 最后同步">
                   {{ instance.soul_agent_last_sync ? formatDate(instance.soul_agent_last_sync) : '—' }}
                 </NDescriptionsItem>
-                <NDescriptionsItem label="ECS ID">
+                <NDescriptionsItem label="平台 OS">
+                  {{ instance.platform_os || '—' }}
+                </NDescriptionsItem>
+                <NDescriptionsItem v-if="!localManualMode" label="ECS ID">
                   <span
                     v-if="instance.ecs_id && canManageInstance"
                     class="cursor-pointer text-blue-600 hover:underline"
@@ -960,10 +1018,10 @@ onUnmounted(() => {
                     </template>
                   </div>
                   <div v-if="editingSoul && canManageInstance" class="mt-1 text-xs text-orange-500">
-                    更换灵魂后需重新部署才能生效
+                    {{ localManualMode ? '更换灵魂后，请在本机重新执行 soul-agent sync。' : '更换灵魂后需重新部署才能生效' }}
                   </div>
                 </NDescriptionsItem>
-                <NDescriptionsItem label="OpenClaw 镜像">
+                <NDescriptionsItem v-if="!localManualMode" label="OpenClaw 镜像">
                   <div class="flex items-center gap-2">
                     <template v-if="!editingImage">
                       <span>{{ instance.image_name || '—' }}</span>
@@ -987,7 +1045,7 @@ onUnmounted(() => {
                     {{ currentImageRefLabel }}：{{ instance.image_ref || '—' }}
                   </div>
                 </NDescriptionsItem>
-                <NDescriptionsItem label="LLM 接入模式">
+                <NDescriptionsItem v-if="!localManualMode" label="LLM 接入模式">
                   <div class="flex flex-col gap-2">
                     <div class="flex items-center gap-2">
                       <NTag :type="instance.llm_access_mode === 'gateway' ? 'success' : 'warning'" size="small">
@@ -1002,7 +1060,7 @@ onUnmounted(() => {
                     </div>
                   </div>
                 </NDescriptionsItem>
-                <NDescriptionsItem label="LLM 同步状态">
+                <NDescriptionsItem v-if="!localManualMode" label="LLM 同步状态">
                   <div class="space-y-1 text-sm">
                     <div>
                       {{ instance.llm_last_synced_at ? formatDate(instance.llm_last_synced_at) : '尚未同步' }}
@@ -1015,10 +1073,10 @@ onUnmounted(() => {
                     </div>
                   </div>
                 </NDescriptionsItem>
-                <NDescriptionsItem label="模型提供商">
+                <NDescriptionsItem v-if="!localManualMode" label="模型提供商">
                   {{ instance.model_provider || '—' }}
                 </NDescriptionsItem>
-                <NDescriptionsItem label="模型名称">
+                <NDescriptionsItem v-if="!localManualMode" label="模型名称">
                   {{ instance.model_name || '—' }}
                 </NDescriptionsItem>
                 <NDescriptionsItem label="部署时间">
@@ -1029,10 +1087,44 @@ onUnmounted(() => {
                 </NDescriptionsItem>
               </NDescriptions>
             </NCard>
+
+            <NCard v-if="localManualMode" title="本机接入指引" class="mt-4">
+              <div class="space-y-4">
+                <NAlert type="info">
+                  Core 只保存实例身份、Soul 绑定和 ready 状态。本机需要自己完成 `soul-agent attach`、首次 Soul 同步，以及 `soul-bridge-plugin` 到 Core 的 bridge 连接。
+                </NAlert>
+
+                <NDescriptions :column="1" label-placement="left" bordered>
+                  <NDescriptionsItem label="instance_id">{{ instance.id }}</NDescriptionsItem>
+                  <NDescriptionsItem label="soul_id">{{ instance.soul_id || '—' }}</NDescriptionsItem>
+                  <NDescriptionsItem label="bridge_token">{{ instance.bridge_token || '—' }}</NDescriptionsItem>
+                </NDescriptions>
+
+                <div class="space-y-2">
+                  <div class="text-sm font-medium text-slate-700">1. 登录 soul-agent</div>
+                  <NCode :code="loginCommand" language="bash" style="white-space: pre-wrap" />
+                </div>
+
+                <div class="space-y-2">
+                  <div class="text-sm font-medium text-slate-700">2. 认领这个实例</div>
+                  <NCode :code="attachCommand" language="bash" style="white-space: pre-wrap" />
+                </div>
+
+                <div class="space-y-2">
+                  <div class="text-sm font-medium text-slate-700">3. 启动首次 Soul 同步</div>
+                  <NCode :code="syncCommand" language="bash" style="white-space: pre-wrap" />
+                </div>
+
+                <div class="space-y-2">
+                  <div class="text-sm font-medium text-slate-700">4. 配置 soul-bridge-plugin</div>
+                  <NCode :code="bridgeSnippet" language="json" style="white-space: pre-wrap" />
+                </div>
+              </div>
+            </NCard>
           </NTabPane>
 
           <!-- Model Config Tab -->
-          <NTabPane v-if="canManageInstance" name="models" tab="模型配置">
+          <NTabPane v-if="canManageInstance && !localManualMode" name="models" tab="模型配置">
             <NCard title="LLM 接入模式" size="small" class="mb-3">
               <div class="space-y-3">
                 <div class="flex flex-wrap items-center gap-3">
@@ -1157,23 +1249,23 @@ onUnmounted(() => {
             </NAlert>
           </NTabPane>
 
-          <NTabPane v-if="canManageInstance" name="channels" tab="渠道配置">
+          <NTabPane v-if="canManageInstance && !localManualMode" name="channels" tab="渠道配置">
             <OpenClawChannelConfigPanel :instance-id="instanceId" @updated="handleConfigUpdated" />
           </NTabPane>
 
-          <NTabPane v-if="canManageInstance" name="openclaw-json" tab="openclaw.json">
+          <NTabPane v-if="canManageInstance && !localManualMode" name="openclaw-json" tab="openclaw.json">
             <OpenClawJsonEditor :instance-id="instanceId" @updated="handleConfigUpdated" />
           </NTabPane>
 
           <!-- File Manager Tab -->
-          <NTabPane name="files" tab="文件管理">
+          <NTabPane v-if="!localManualMode" name="files" tab="文件管理">
             <NCard title="soul-agent 文件管理">
               <OpenClawFileManager :instance-id="instanceId" />
             </NCard>
           </NTabPane>
 
           <!-- Logs Tab -->
-          <NTabPane v-if="canManageInstance" name="logs" tab="容器日志">
+          <NTabPane v-if="canManageInstance && !localManualMode" name="logs" tab="容器日志">
             <NCard title="容器日志">
               <template #header-extra>
                 <NButton size="small" :loading="logsLoading" @click="handleLoadLogs">
@@ -1191,7 +1283,7 @@ onUnmounted(() => {
           </NTabPane>
 
           <!-- Deploy Logs Tab -->
-          <NTabPane v-if="canManageInstance" name="deploy-logs" tab="部署历史">
+          <NTabPane v-if="canManageInstance && !localManualMode" name="deploy-logs" tab="部署历史">
             <NCard title="部署历史">
               <template #header-extra>
                 <NButton size="small" :loading="deployLogsLoading" @click="loadDeployLogs">

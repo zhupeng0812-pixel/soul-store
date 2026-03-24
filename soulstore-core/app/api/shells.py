@@ -15,6 +15,7 @@ from app.schemas.shell import (
     OpenClawEnvironmentDiagnosisRequest,
     OpenClawEnvironmentDiagnosisResponse,
     OpenClawEnvironmentOverviewResponse,
+    OpenClawLocalRegistrationRequest,
     OpenClawEnvironmentRecipeResponse,
     OpenClawEnvironmentTaskCreateRequest,
     OpenClawEnvironmentTaskResponse,
@@ -99,6 +100,55 @@ def _start_background_openclaw_deploy(
 
 def _resource_scopes(current_user: User) -> tuple[uuid.UUID | None, uuid.UUID | None]:
     return org_scope(current_user), owner_scope(current_user)
+
+
+async def _serialize_openclaw_instance(
+    db: AsyncSession,
+    instance,
+) -> OpenClawInstanceResponse:
+    readiness = await oc_svc.get_chat_readiness(db, instance)
+    payload = OpenClawInstanceResponse.model_validate(instance)
+    return payload.model_copy(
+        update={
+            "chat_ready": readiness.ready,
+            "chat_ready_blockers": readiness.blockers,
+        }
+    )
+
+
+async def _serialize_openclaw_instances(
+    db: AsyncSession,
+    instances: list,
+) -> list[OpenClawInstanceListResponse]:
+    readiness_map = await oc_svc.build_chat_readiness_map(db, instances)
+    items: list[OpenClawInstanceListResponse] = []
+    for instance in instances:
+        readiness = readiness_map.get(instance.id)
+        payload = OpenClawInstanceListResponse.model_validate(instance)
+        items.append(
+            payload.model_copy(
+                update={
+                    "chat_ready": readiness.ready if readiness else False,
+                    "chat_ready_blockers": readiness.blockers if readiness else [],
+                }
+            )
+        )
+    return items
+
+
+def _validate_openclaw_create_mode(body: OpenClawInstanceCreate) -> None:
+    if body.source == "local_manual":
+        if body.soul_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="soul_id is required when source=local_manual",
+            )
+        return
+    if body.ecs_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ecs_id is required unless source=local_manual",
+        )
 
 
 async def _validate_shell_dependencies(
@@ -324,6 +374,7 @@ async def create_openclaw_instance(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permissions("shell:create")),
 ):
+    _validate_openclaw_create_mode(body)
     scoped_org_id = org_scope(current_user)
     org_id = body.org_id if scoped_org_id is None else scoped_org_id
     image_id = await _resolve_openclaw_image_id(db, current_user, body.image_id)
@@ -353,7 +404,7 @@ async def create_openclaw_instance(
         org_id=org_id,
         owner_id=owner_scope(current_user),
     )
-    return reloaded or instance
+    return await _serialize_openclaw_instance(db, reloaded or instance)
 
 
 @router.get("/openclaw/list", response_model=PaginatedOpenClawInstanceListResponse)
@@ -384,7 +435,7 @@ async def list_openclaw_instances(
     )
     return PaginatedOpenClawInstanceListResponse(
         total=total,
-        items=[OpenClawInstanceListResponse.model_validate(instance) for instance in instances],
+        items=await _serialize_openclaw_instances(db, instances),
     )
 
 
@@ -403,7 +454,49 @@ async def get_openclaw_instance(
     )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
-    return instance
+    return await _serialize_openclaw_instance(db, instance)
+
+
+@router.post("/openclaw/{shell_id}/register-local", response_model=OpenClawInstanceResponse)
+async def register_local_openclaw_instance(
+    shell_id: uuid.UUID,
+    body: OpenClawLocalRegistrationRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:update")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    if instance.source != "local_manual":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only local_manual instances can be registered from a local runtime",
+        )
+    instance = await oc_svc.register_local_openclaw_instance(
+        db,
+        instance,
+        name=body.name,
+        platform_os=body.platform_os,
+        endpoints=body.endpoints,
+        network=body.network,
+        capabilities=body.capabilities,
+        hardware=body.hardware,
+        health=body.health,
+    )
+    await db.commit()
+    reloaded = await oc_svc.get_openclaw_instance(
+        db,
+        instance.id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    return await _serialize_openclaw_instance(db, reloaded or instance)
 
 
 @router.get("/openclaw/{shell_id}/runtime-models", response_model=OpenClawRuntimeModelsResponse)
@@ -476,7 +569,7 @@ async def update_openclaw_instance(
         org_id=scoped_org_id,
         owner_id=scoped_owner_id,
     )
-    return reloaded or instance
+    return await _serialize_openclaw_instance(db, reloaded or instance)
 
 
 @router.patch("/openclaw/{shell_id}", response_model=OpenClawInstanceResponse)
@@ -514,7 +607,7 @@ async def patch_openclaw_instance(
         org_id=scoped_org_id,
         owner_id=scoped_owner_id,
     )
-    return reloaded or instance
+    return await _serialize_openclaw_instance(db, reloaded or instance)
 
 
 @router.get("/openclaw/{shell_id}/channels", response_model=OpenClawChannelSettingsResponse)
@@ -863,7 +956,7 @@ async def deploy_openclaw_instance(
     if not instance.ecs_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Instance has no ECS assigned")
     if instance.deploy_status in {"configuring", "deploying"}:
-        return instance
+        return await _serialize_openclaw_instance(db, instance)
 
     await oc_svc.update_deploy_status(db, instance, "configuring")
     instance.health = {"status": "queued"}
@@ -881,7 +974,7 @@ async def deploy_openclaw_instance(
         or instance
     )
     _start_background_openclaw_deploy(instance.id, core_ws_url)
-    return instance
+    return await _serialize_openclaw_instance(db, instance)
 
 
 @router.post("/openclaw/{shell_id}/stop", response_model=OpenClawInstanceResponse)
@@ -911,7 +1004,7 @@ async def stop_openclaw_instance(
         org_id=scoped_org_id,
         owner_id=scoped_owner_id,
     )
-    return reloaded or instance
+    return await _serialize_openclaw_instance(db, reloaded or instance)
 
 
 @router.post("/openclaw/{shell_id}/restart", response_model=OpenClawInstanceResponse)
@@ -947,7 +1040,7 @@ async def restart_openclaw_instance(
         org_id=scoped_org_id,
         owner_id=scoped_owner_id,
     )
-    return reloaded or instance
+    return await _serialize_openclaw_instance(db, reloaded or instance)
 
 
 @router.get("/openclaw/{shell_id}/logs")

@@ -142,6 +142,15 @@ async def send_message(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Instance bridge is offline",
         )
+    readiness = await oc_svc.get_chat_readiness(db, instance, bridge_connected=True)
+    if not readiness.ready:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": "Instance is not ready for chat",
+                "blockers": readiness.blockers,
+            },
+        )
 
     session_key = body.session_key or f"session-{uuid.uuid4().hex[:12]}"
     explicit_model_target = _extract_model_switch_target(body.message) or body.model

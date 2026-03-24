@@ -1,6 +1,7 @@
 """OpenClaw 实例管理服务 —— Shell 子类的专属业务逻辑。"""
 
 from copy import deepcopy
+from dataclasses import dataclass
 import secrets
 import uuid
 
@@ -10,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.openclaw_image import OpenClawImage
 from app.models.openclaw_instance import OpenClawInstance
+from app.models.soul import Soul
 from app.services import llm_client_key_service as llm_key_svc
 from app.services import openclaw_config_service as config_svc
 from app.schemas.shell import OpenClawInstanceCreate, OpenClawInstanceUpdate
@@ -34,6 +36,57 @@ def _apply_soul_binding_update(
         instance.soul_agent_token = None
         config_svc.clear_workspace_soul_rebind_pending(instance)
     instance.deploy_status = "needs_redeploy"
+
+
+@dataclass(slots=True)
+class ChatReadiness:
+    ready: bool
+    blockers: list[str]
+
+
+def _evaluate_chat_readiness(
+    instance: OpenClawInstance,
+    *,
+    bridge_connected: bool | None = None,
+    soul_exists: bool | None = None,
+    soul_owner_id: uuid.UUID | None = None,
+) -> ChatReadiness:
+    blockers: list[str] = []
+    effective_bridge_connected = getattr(instance, "bridge_connected", False) if bridge_connected is None else bridge_connected
+    source = getattr(instance, "source", "platform")
+    soul_id = getattr(instance, "soul_id", None)
+    owner_id = getattr(instance, "owner_id", None)
+    soul_agent_status = getattr(instance, "soul_agent_status", None)
+    soul_agent_last_sync = getattr(instance, "soul_agent_last_sync", None)
+
+    if not effective_bridge_connected:
+        blockers.append("bridge_offline")
+
+    if source != "local_manual":
+        return ChatReadiness(ready=not blockers, blockers=blockers)
+
+    if soul_id is None:
+        blockers.append("missing_soul_binding")
+    if owner_id is None:
+        blockers.append("missing_instance_owner")
+    if soul_id is not None and soul_exists is False:
+        blockers.append("soul_not_found")
+    elif soul_id is not None and soul_exists is True and soul_owner_id is None:
+        blockers.append("missing_soul_owner")
+    elif (
+        soul_id is not None
+        and soul_exists is True
+        and soul_owner_id is not None
+        and owner_id is not None
+        and soul_owner_id != owner_id
+    ):
+        blockers.append("owner_mismatch")
+    if (soul_agent_status or "").strip().lower() != "online":
+        blockers.append("soul_agent_offline")
+    if soul_agent_last_sync is None:
+        blockers.append("soul_not_synced")
+
+    return ChatReadiness(ready=not blockers, blockers=blockers)
 
 
 async def create_openclaw_instance(
@@ -63,7 +116,7 @@ async def create_openclaw_instance(
         name=data.name,
         shell_type="openclaw",
         agent_type="openclaw",
-        source="platform",
+        source=data.source,
         provision=data.provision or {},
         endpoints=endpoints,
         network=data.network or {},
@@ -102,6 +155,66 @@ async def create_openclaw_instance(
     # It's stored encrypted; we stash the plain value on a transient attribute.
     instance._plain_gateway_token = gateway_token  # type: ignore[attr-defined]
     return instance
+
+
+async def get_chat_readiness(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    bridge_connected: bool | None = None,
+) -> ChatReadiness:
+    soul_exists: bool | None = None
+    soul_owner_id: uuid.UUID | None = None
+    source = getattr(instance, "source", "platform")
+    soul_id = getattr(instance, "soul_id", None)
+    if source == "local_manual" and soul_id is not None:
+        result = await db.execute(
+            select(Soul.owner_id).where(Soul.id == soul_id)
+        )
+        row = result.first()
+        soul_exists = row is not None
+        if row is not None:
+            soul_owner_id = row[0]
+    return _evaluate_chat_readiness(
+        instance,
+        bridge_connected=bridge_connected,
+        soul_exists=soul_exists,
+        soul_owner_id=soul_owner_id,
+    )
+
+
+async def build_chat_readiness_map(
+    db: AsyncSession,
+    instances: list[OpenClawInstance],
+) -> dict[uuid.UUID, ChatReadiness]:
+    if not instances:
+        return {}
+
+    soul_ids = {
+        instance.soul_id
+        for instance in instances
+        if instance.source == "local_manual" and instance.soul_id is not None
+    }
+    soul_owner_map: dict[uuid.UUID, uuid.UUID | None] = {}
+    if soul_ids:
+        result = await db.execute(
+            select(Soul.id, Soul.owner_id).where(Soul.id.in_(soul_ids))
+        )
+        soul_owner_map = {soul_id: owner_id for soul_id, owner_id in result.all()}
+
+    readiness_map: dict[uuid.UUID, ChatReadiness] = {}
+    for instance in instances:
+        soul_exists = None
+        soul_owner_id = None
+        if instance.source == "local_manual" and instance.soul_id is not None:
+            soul_exists = instance.soul_id in soul_owner_map
+            soul_owner_id = soul_owner_map.get(instance.soul_id)
+        readiness_map[instance.id] = _evaluate_chat_readiness(
+            instance,
+            soul_exists=soul_exists,
+            soul_owner_id=soul_owner_id,
+        )
+    return readiness_map
 
 
 async def get_openclaw_instance(
@@ -330,5 +443,49 @@ async def update_manual_openclaw_config(
 ) -> OpenClawInstance:
     config_svc.save_manual_config(instance, mode, config)
     instance.deploy_status = "needs_redeploy"
+    await db.flush()
+    return instance
+
+
+async def register_local_openclaw_instance(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    name: str | None = None,
+    platform_os: str | None = None,
+    endpoints: dict | None = None,
+    network: dict | None = None,
+    capabilities: dict | None = None,
+    hardware: dict | None = None,
+    health: dict | None = None,
+) -> OpenClawInstance:
+    if name is not None:
+        instance.name = name
+    if platform_os is not None:
+        instance.platform_os = platform_os
+    if endpoints:
+        merged_endpoints = dict(instance.endpoints or {})
+        merged_endpoints.update(endpoints)
+        instance.endpoints = merged_endpoints
+    if network:
+        merged_network = dict(instance.network or {})
+        merged_network.update(network)
+        instance.network = merged_network
+    if capabilities:
+        merged_capabilities = dict(instance.capabilities or {})
+        merged_capabilities.update(capabilities)
+        instance.capabilities = merged_capabilities
+    if hardware:
+        merged_hardware = dict(instance.hardware or {})
+        merged_hardware.update(hardware)
+        instance.hardware = merged_hardware
+    if health:
+        merged_health = dict(instance.health or {})
+        merged_health.update(health)
+        instance.health = merged_health
+
+    if instance.deploy_status in {"pending", "failed", "stopped", "needs_redeploy"}:
+        instance.deploy_status = "connecting"
+
     await db.flush()
     return instance
