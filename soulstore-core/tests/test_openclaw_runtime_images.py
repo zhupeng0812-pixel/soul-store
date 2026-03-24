@@ -37,7 +37,7 @@ def test_browser_dockerfile_installs_chromium_and_fonts():
         assert package in content
     for package in ("git", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
         assert package in content
-
+    assert "@steipete/summarize@" in content
 
 def test_smoke_scripts_exist():
     assert (DOCKER_ROOT / "base" / "smoke.sh").exists()
@@ -45,10 +45,16 @@ def test_smoke_scripts_exist():
     assert (DOCKER_ROOT / "browser" / "smoke.sh").exists()
 
 
+def test_browser_smoke_script_checks_summarize_cli():
+    content = _read(DOCKER_ROOT / "browser" / "smoke.sh")
+    assert "summarize --help" in content
+
+
 def test_readme_records_repo_mapping_and_ocr_deferred():
     content = _read(DOCKER_ROOT / "README.md")
-    assert "openclaw-runtime-base" in content
-    assert "openclaw-runtime-devtools" in content
-    assert "openclaw-runtime-browser" in content
-    assert "openclaw-runtime-ocr" in content
-    assert "pending" in content
+    assert "openclaw-base" in content
+    assert "openclaw-devtools" in content
+    assert "openclaw-browser" in content
+    assert "openclaw-ocr" in content
+    assert "openclaw-browser-(?<imageTag>[A-Za-z0-9._-]+)" in content
+    assert "预留，暂未落地" in content

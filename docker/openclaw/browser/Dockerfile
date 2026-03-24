@@ -26,6 +26,8 @@ RUN apt-get update \
         unzip \
         xdg-utils \
         zip \
+    && npm install --global @steipete/summarize@0.12.0 \
+    && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \

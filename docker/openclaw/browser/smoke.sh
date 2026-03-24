@@ -12,4 +12,5 @@ fi
 
 python3 --version >/dev/null
 rg --version >/dev/null
+summarize --help >/dev/null
 test "$(id -un)" = "node"

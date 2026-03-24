@@ -1,42 +1,76 @@
-# OpenClaw Runtime Images
+# OpenClaw 运行时镜像说明
 
-This directory contains SoulStore-managed OpenClaw runtime image definitions.
+这个目录维护 SoulStore 管理的 OpenClaw 运行时镜像定义。
 
-Repository mapping:
+## 目录与镜像映射
 
-- `openclaw-runtime-base` -> `docker/openclaw/base/Dockerfile`
-- `openclaw-runtime-devtools` -> `docker/openclaw/devtools/Dockerfile`
-- `openclaw-runtime-browser` -> `docker/openclaw/browser/Dockerfile`
-- `openclaw-runtime-ocr` -> pending, not scaffolded yet
+- `openclaw-base` -> `docker/openclaw/base/Dockerfile`
+- `openclaw-devtools` -> `docker/openclaw/devtools/Dockerfile`
+- `openclaw-browser` -> `docker/openclaw/browser/Dockerfile`
+- `openclaw-ocr` -> 预留，暂未落地
 
-Build order:
+## 构建顺序
 
-1. Build `base`
-2. Build `devtools`
-3. Build `browser`
+1. 先构建 `base`
+2. 再构建 `devtools`
+3. 最后构建 `browser`
 
-Conceptually, `devtools` extends the minimal runtime and `browser` extends the devtools capability set.
-For the current ACR canary path, `devtools` and `browser` are kept independently buildable from the upstream OpenClaw image so the console build rule does not depend on `ARG` substitution inside `FROM`.
+概念上，`devtools` 在最小运行时之上增加常用开发工具，`browser` 再继续补浏览器能力。
 
-Recommended ACR build inputs:
+当前 ACR 的 canary 路径里，`devtools` 和 `browser` 仍保持“可独立构建”的写法，而不是强依赖 `FROM` 中的自定义 `ARG` 替换。这是因为 `2026-03-13` 的 ACR 控制台验证表明，控制台构建规则对 `FROM` 里的自定义构建参数替换并不稳定。
 
-- `openclaw-runtime-base`
+## 当前 ACR 构建口径
+
+仓库已经配置了阿里云 `ACR` 镜像管理，当前应优先走受控的 ACR 构建发布链路，而不是开发者本地手工 `docker build && docker push`。
+
+当前已经配置了三个 ACR 镜像仓库，对应 `docker/openclaw` 下的三个镜像配置：
+
+- `openclaw-base`
+- `openclaw-devtools`
+- `openclaw-browser`
+
+当前打包方式不是在本地手工构建，而是通过新建并推送命名符合规则的 Git 分支，触发对应仓库的 ACR 自动构建。
+
+分支规则如下：
+
+1. `openclaw-base-(?<imageTag>[A-Za-z0-9._-]+)`
+2. `openclaw-devtools-(?<imageTag>[A-Za-z0-9._-]+)`
+3. `openclaw-browser-(?<imageTag>[A-Za-z0-9._-]+)`
+
+通用发布步骤：
+
+1. 新建目标分支，分支名匹配对应镜像规则
+2. 把需要发布的改动提交到该分支
+3. 将该分支推送到远端
+4. 由已配置好的 ACR 构建规则自动触发对应镜像构建
+
+分支名中的 `imageTag` 会作为本次镜像发布标签使用。示例：
+
+- `openclaw-base-release-20260324-a1b2c3d`
+- `openclaw-devtools-v1.0.0`
+- `openclaw-browser-canary.20260324`
+
+如果后续补上 `openclaw-ocr`，也应采用同样的命名思路单独配置，不要和现有三个仓库共用模糊规则。
+
+## 推荐的 ACR 构建输入
+
+- `openclaw-base`
   - Dockerfile: `docker/openclaw/base/Dockerfile`
-  - Optional build arg: `OPENCLAW_UPSTREAM_IMAGE`
-- `openclaw-runtime-devtools`
+  - 可选 build arg: `OPENCLAW_UPSTREAM_IMAGE`
+- `openclaw-devtools`
   - Dockerfile: `docker/openclaw/devtools/Dockerfile`
-- `openclaw-runtime-browser`
+- `openclaw-browser`
   - Dockerfile: `docker/openclaw/browser/Dockerfile`
 
-Smoke tests:
+## Smoke Tests
 
 - `docker/openclaw/base/smoke.sh`
 - `docker/openclaw/devtools/smoke.sh`
 - `docker/openclaw/browser/smoke.sh`
 
-Notes:
+## 备注
 
-- The upstream OpenClaw Docker image runs as the non-root `node` user by default.
-- System packages are baked during image build and then the image switches back to `node`.
-- The March 13, 2026 ACR canary showed that the console build rule did not reliably substitute custom build parameters into `FROM`, so the first ACR rollout avoids that dependency.
-- `openclaw-runtime-ocr` is still required by `sec-012`, but is intentionally deferred until the first three repositories are validated end-to-end.
+- OpenClaw 上游 Docker 镜像默认以非 root 的 `node` 用户运行。
+- 系统包需要在镜像构建阶段烘焙完成，随后再切回 `node` 用户。
+- 正式环境应优先消费 ACR 中受控镜像，不应继续把外部 `latest` 当作唯一交付物。
+- `openclaw-ocr` 仍是需求内镜像，但当前刻意延后，等前三个镜像链路验证稳定后再补。
