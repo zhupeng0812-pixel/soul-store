@@ -1,7 +1,7 @@
 """add model column to chat sessions
 
 Revision ID: 029_chat_session_model_binding
-Revises: 028_token_governance_schema_repair
+Revises: 028
 Create Date: 2026-03-23 16:45:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = "029_chat_session_model_binding"
-down_revision = "028_token_governance_schema_repair"
+down_revision = "028"
 branch_labels = None
 depends_on = None
 
