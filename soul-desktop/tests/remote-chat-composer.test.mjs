@@ -205,7 +205,7 @@ test('remote assistant only auto-scrolls streaming output while the viewport sta
   assert.match(source, /thresholdPx: AUTO_SCROLL_BOTTOM_THRESHOLD_PX/)
 })
 
-test('remote chat send injects desktop browser capability payload by default', async () => {
+test('remote chat send disables desktop browser capability payload by default', async () => {
   const cloudSource = await fs.readFile(
     new URL('../electron/cloud-manager.mjs', import.meta.url),
     'utf8',
@@ -213,8 +213,11 @@ test('remote chat send injects desktop browser capability payload by default', a
 
   assert.match(cloudSource, /function buildDefaultDesktopChatClientCapabilities\(/)
   assert.match(cloudSource, /overrides\?\.client \|\| 'soul-desktop'/)
-  assert.match(cloudSource, /rawVirtualSkills\.map\(\(item\) => String\(item \|\| ''\)\.trim\(\)\)\.filter\(Boolean\), 'desktop_browser_open'/)
+  assert.match(cloudSource, /const DESKTOP_CHAT_BROWSER_OPEN_ENABLED = false/)
+  assert.match(cloudSource, /DESKTOP_CHAT_BROWSER_OPEN_ENABLED[\s\S]*?\?\s*Array\.from/)
+  assert.doesNotMatch(cloudSource, /rawVirtualSkills\.map\(\(item\) => String\(item \|\| ''\)\.trim\(\)\)\.filter\(Boolean\), 'desktop_browser_open'/)
   assert.match(cloudSource, /type:\s*'browser\.open'/)
+  assert.match(cloudSource, /enabled:\s*DESKTOP_CHAT_BROWSER_OPEN_ENABLED && rawBrowserOpen\.enabled !== false/)
   assert.match(cloudSource, /client_capabilities:\s*buildDefaultDesktopChatClientCapabilities\(payload\.clientCapabilities \|\| null\)/)
 })
 
@@ -235,14 +238,16 @@ test('desktop chat bridge types expose optional client capabilities for remote s
   assert.match(apiSource, /clientCapabilities\?: DesktopChatClientCapabilities \| null/)
 })
 
-test('remote assistant renders browser open action cards from structured assistant blocks', async () => {
+test('remote assistant ignores browser open action cards while the feature is disabled', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
     'utf8',
   )
 
+  assert.match(source, /const DESKTOP_CHAT_BROWSER_OPEN_ENABLED = false/)
   assert.match(source, /interface AssistantBrowserOpenAction \{/)
   assert.match(source, /function extractAssistantBrowserOpenAction\(/)
+  assert.match(source, /if \(!DESKTOP_CHAT_BROWSER_OPEN_ENABLED\) return null/)
   assert.match(source, /JSON\.parse\(/)
   assert.match(source, /type === 'browser\.open'/)
   assert.match(source, /normalizeSafeEmbeddedBrowserUrl\(/)
@@ -250,7 +255,6 @@ test('remote assistant renders browser open action cards from structured assista
   assert.match(source, /DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST/)
   assert.match(source, /dispatchDesktopCommandEvent\(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, \{/)
   assert.match(source, /assistantBrowserAction = getAssistantBrowserOpenAction\(item\)/)
-  assert.match(source, /v-if="assistantBrowserAction"/)
   assert.match(source, /在内置浏览器打开/)
   assert.match(source, /复制链接/)
 })

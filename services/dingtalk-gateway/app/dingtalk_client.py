@@ -81,11 +81,16 @@ class DingtalkClient:
         }
         if staff_id:
             payload["at"] = {"atUserIds": [staff_id], "isAtAll": False}
-        return self._post_json(
+        response = self._post_json(
             session_webhook,
             payload,
             headers={"x-acs-dingtalk-access-token": access_token},
         )
+        errcode = response.get("errcode")
+        if errcode not in (None, 0):
+            errmsg = response.get("errmsg") or "unknown error"
+            raise ValueError(f"DingTalk session webhook reply failed: errcode={errcode}, errmsg={errmsg}")
+        return response
 
     def send_work_notice(self, *, user_ids: list[str], text: str) -> dict[str, Any]:
         if not self.settings.agent_id:

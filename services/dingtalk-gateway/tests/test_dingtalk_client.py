@@ -38,7 +38,7 @@ def test_reply_via_session_webhook_fetches_access_token_and_posts_message():
         if req.full_url == "https://api.dingtalk.com/v1.0/oauth2/accessToken":
             return FakeResponse({"accessToken": "app-token-001"})
         if req.full_url == "https://example.com/session-webhook":
-            return FakeResponse({"ok": True})
+            return FakeResponse({"errcode": 0, "errmsg": "ok"})
         raise AssertionError(f"unexpected URL: {req.full_url}")
 
     client = DingtalkClient(
@@ -60,7 +60,8 @@ def test_reply_via_session_webhook_fetches_access_token_and_posts_message():
         text="pong",
     )
 
-    assert result["ok"] is True
+    assert result["errcode"] == 0
+    assert result["errmsg"] == "ok"
     assert captured[0]["url"] == "https://api.dingtalk.com/v1.0/oauth2/accessToken"
     assert captured[0]["body"] == {"appKey": "app-key-001", "appSecret": "app-secret-001"}
     assert captured[1]["url"] == "https://example.com/session-webhook"
@@ -68,6 +69,40 @@ def test_reply_via_session_webhook_fetches_access_token_and_posts_message():
     assert lowered_headers["x-acs-dingtalk-access-token"] == "app-token-001"
     assert captured[1]["body"]["msgtype"] == "text"
     assert captured[1]["body"]["text"]["content"] == "pong"
+
+
+def test_reply_via_session_webhook_raises_when_dingtalk_returns_business_error():
+    def opener(req):
+        if req.full_url == "https://api.dingtalk.com/v1.0/oauth2/accessToken":
+            return FakeResponse({"accessToken": "app-token-001"})
+        if req.full_url == "https://example.com/session-webhook":
+            return FakeResponse({"errcode": 300001, "errmsg": "session 已过期"})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    try:
+        client.reply_via_session_webhook(
+            session_webhook="https://example.com/session-webhook",
+            text="pong",
+        )
+    except ValueError as exc:
+        assert "300001" in str(exc)
+        assert "session 已过期" in str(exc)
+    else:  # pragma: no cover - defensive fail branch
+        raise AssertionError("expected ValueError when session webhook reply returns non-zero errcode")
 
 
 def test_send_work_notice_fetches_legacy_token_and_posts_asyncsend_v2():

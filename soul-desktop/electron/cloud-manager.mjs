@@ -41,6 +41,7 @@ const remoteChatStreamPerf = new Map()
 const remoteChatStreamReconnectTimers = new Map()
 const stoppedRemoteChatStreams = new Set()
 const MAX_REMOTE_CHAT_STREAM_RETRIES = 5
+const DESKTOP_CHAT_BROWSER_OPEN_ENABLED = false
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.amr'])
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi', '.flv', '.wmv'])
 const MEDIA_PREVIEW_LIMITS = {
@@ -71,18 +72,17 @@ function logRemoteChatMainPerf(phase, payload = {}) {
 function buildDefaultDesktopChatClientCapabilities(overrides = null) {
   const nextClient = String(overrides?.client || 'soul-desktop').trim() || 'soul-desktop'
   const rawVirtualSkills = Array.isArray(overrides?.virtualSkills) ? overrides.virtualSkills : []
-  const virtualSkills = Array.from(
-    new Set(
-      [...rawVirtualSkills.map((item) => String(item || '').trim()).filter(Boolean), 'desktop_browser_open'].filter(Boolean),
-    ),
-  )
+  const normalizedVirtualSkills = rawVirtualSkills.map((item) => String(item || '').trim()).filter(Boolean)
+  const virtualSkills = DESKTOP_CHAT_BROWSER_OPEN_ENABLED
+    ? Array.from(new Set([...normalizedVirtualSkills, 'desktop_browser_open'].filter(Boolean)))
+    : Array.from(new Set(normalizedVirtualSkills))
   const rawBrowserOpen = overrides?.browser?.open || {}
   return {
     client: nextClient,
     virtual_skills: virtualSkills,
     browser: {
       open: {
-        enabled: rawBrowserOpen.enabled !== false,
+        enabled: DESKTOP_CHAT_BROWSER_OPEN_ENABLED && rawBrowserOpen.enabled !== false,
         mode: rawBrowserOpen.mode === 'confirm' ? 'confirm' : 'confirm',
         type: 'browser.open',
       },

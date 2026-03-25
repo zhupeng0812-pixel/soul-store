@@ -56,6 +56,12 @@
 - `conversation_ref.chat_id`：记录对话上下文，未命中真实适配器时走本地 stub
 - `user_ref.staff_id`：在 gateway 已配置 `AppKey` / `AppSecret` / `AgentId` 时，走 DingTalk 企业工作通知真实投递
 
+`POST /api/v1/internal/messages/reply` 当前语义：
+
+- 优先走入站消息里携带的 `sessionWebhook`
+- 如果钉钉返回 `errcode=300001` / `session 已过期`，且 gateway 拿得到 `staff_id + AgentId`，则自动降级到企业工作通知
+- 如果 `sessionWebhook` 失败且不满足降级条件，则返回上游投递失败
+
 ### 2.5 Authorization API
 
 - `POST /api/v1/internal/authorizations/request`

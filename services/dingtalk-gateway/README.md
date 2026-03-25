@@ -12,6 +12,11 @@ Phase 1 goals:
 - deliver proactive outbound messages through DingTalk work notices when `AppKey` / `AppSecret` / `AgentId` are configured
 - receive inbound bot messages and app events through DingTalk Stream mode
 
+Reply behavior:
+
+- prefer `sessionWebhook` when the inbound message carries one
+- if DingTalk returns `errcode=300001` (`session 已过期`) and the inbound message has `staff_id`, fall back to work notice delivery
+
 ## Quick Start
 
 ```bash

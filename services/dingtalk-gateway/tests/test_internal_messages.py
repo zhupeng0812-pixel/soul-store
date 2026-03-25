@@ -189,3 +189,61 @@ def test_internal_reply_uses_session_webhook_delivery_when_available(tmp_path: P
     assert captured["session_webhook"] == "https://example.com/session-webhook"
     assert captured["text"] == "pong"
     assert captured["staff_id"] == "staff-parent-001"
+
+
+def test_internal_reply_falls_back_to_work_notice_when_session_webhook_is_expired(tmp_path: Path):
+    app = create_app(
+        {
+            "database_path": str(tmp_path / "gateway.sqlite3"),
+            "internal_token": "test-internal-token",
+            "callback_signing_secret": "",
+            "app_key": "real-app-key",
+            "app_secret": "real-app-secret",
+            "agent_id": "123456",
+        }
+    )
+    captured: dict = {}
+
+    class FakeDingtalkClient:
+        def reply_via_session_webhook(self, *, session_webhook: str, text: str, staff_id: str | None = None):
+            captured["session_webhook"] = session_webhook
+            captured["reply_text"] = text
+            captured["reply_staff_id"] = staff_id
+            raise ValueError("DingTalk session webhook reply failed: errcode=300001, errmsg=session 已过期")
+
+        def send_work_notice(self, *, user_ids: list[str], text: str):
+            captured["work_notice_user_ids"] = user_ids
+            captured["work_notice_text"] = text
+            return {"errcode": 0, "task_id": 1002}
+
+    app.state.dingtalk_client = FakeDingtalkClient()
+    client = TestClient(app)
+
+    client.post(
+        "/api/v1/dingtalk/callbacks/messages",
+        json={
+            "msgId": "parent-msg-expired-001",
+            "chatId": "chat-parent-expired-001",
+            "senderStaffId": "staff-parent-001",
+            "sessionWebhook": "https://example.com/session-webhook",
+            "text": {"content": "ping"},
+        },
+    )
+
+    reply = client.post(
+        "/api/v1/internal/messages/reply",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "in_reply_to": "parent-msg-expired-001",
+            "text": "pong fallback",
+        },
+    )
+
+    assert reply.status_code == 201
+    body = reply.json()["data"]
+    assert body["delivery"]["mode"] == "work_notice_fallback"
+    assert body["delivery"]["fallback_from"] == "session_webhook"
+    assert "300001" in body["delivery"]["fallback_reason"]
+    assert captured["session_webhook"] == "https://example.com/session-webhook"
+    assert captured["work_notice_user_ids"] == ["staff-parent-001"]
+    assert captured["work_notice_text"] == "pong fallback"

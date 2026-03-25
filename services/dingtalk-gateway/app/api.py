@@ -62,6 +62,11 @@ def require_internal(
     require_internal_token(authorization, settings)
 
 
+def _is_session_webhook_expired_error(message: str) -> bool:
+    lowered = message.lower()
+    return "300001" in lowered or "session 已过期" in message or "session expired" in lowered
+
+
 @router.get("/healthz")
 def healthz(
     store: GatewayStore = Depends(get_store),
@@ -196,6 +201,7 @@ def send_internal_message(
 def reply_internal_message(
     body: ReplyMessageRequest,
     store: GatewayStore = Depends(get_store),
+    settings: GatewaySettings = Depends(get_settings),
     dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
 ):
     parent = store.get_message_context(body.in_reply_to)
@@ -205,16 +211,46 @@ def reply_internal_message(
     session_webhook = raw_parent.get("sessionWebhook") or raw_parent.get("session_webhook")
     delivery: dict[str, object] = {"mode": "local_stub"}
     if session_webhook and dingtalk_client is not None:
-        delivery_result = dingtalk_client.reply_via_session_webhook(
-            session_webhook=str(session_webhook),
-            text=body.text,
-            staff_id=parent.user_ref.staff_id,
-        )
-        delivery = {
-            "mode": "session_webhook",
-            "session_webhook_present": True,
-            "result": delivery_result,
-        }
+        try:
+            delivery_result = dingtalk_client.reply_via_session_webhook(
+                session_webhook=str(session_webhook),
+                text=body.text,
+                staff_id=parent.user_ref.staff_id,
+            )
+            delivery = {
+                "mode": "session_webhook",
+                "session_webhook_present": True,
+                "result": delivery_result,
+            }
+        except ValueError as exc:
+            if (
+                _is_session_webhook_expired_error(str(exc))
+                and parent.user_ref.staff_id
+                and (settings.agent_id or "").strip()
+            ):
+                try:
+                    delivery_result = dingtalk_client.send_work_notice(
+                        user_ids=[parent.user_ref.staff_id],
+                        text=body.text,
+                    )
+                except ValueError as send_exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=str(send_exc),
+                    ) from send_exc
+                delivery = {
+                    "mode": "work_notice_fallback",
+                    "session_webhook_present": True,
+                    "fallback_from": "session_webhook",
+                    "fallback_reason": str(exc),
+                    "user_ids": [parent.user_ref.staff_id],
+                    "result": delivery_result,
+                }
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=str(exc),
+                ) from exc
     message = store.create_outbound_message(
         conversation_ref=parent.conversation_ref,
         text=body.text,

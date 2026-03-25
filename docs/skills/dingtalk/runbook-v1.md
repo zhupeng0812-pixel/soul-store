@@ -91,6 +91,7 @@ phase 1 只做配置预留：
 4. 给机器人发送一条测试消息，gateway 生成一条 `message.received`
 5. 通过内部 API `GET /api/v1/internal/events` 能看到该事件
 6. 通过内部 API `POST /api/v1/internal/events/{event_id}/ack` 能正常更新状态
+7. `POST /api/v1/internal/messages/reply` 优先走 `sessionWebhook`；如果会话已过期，应能看到 `work_notice_fallback`
 
 ## 8. Vertex Server Deploy
 

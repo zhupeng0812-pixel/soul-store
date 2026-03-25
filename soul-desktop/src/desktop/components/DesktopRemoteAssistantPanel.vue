@@ -191,6 +191,8 @@ interface AssistantBrowserOpenAction {
   rawBlock: string
 }
 
+const DESKTOP_CHAT_BROWSER_OPEN_ENABLED = false
+
 interface FailedRemoteMessage {
   content: string
   attachments: ComposerAttachment[]
@@ -1163,6 +1165,7 @@ function parseAssistantBrowserOpenActionCandidate(rawBlock: string) {
 }
 
 function extractAssistantBrowserOpenAction(content: string) {
+  if (!DESKTOP_CHAT_BROWSER_OPEN_ENABLED) return null
   const rawContent = String(content || '').trim()
   if (!rawContent) return null
 
