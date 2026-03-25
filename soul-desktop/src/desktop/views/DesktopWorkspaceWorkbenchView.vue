@@ -65,7 +65,8 @@ const assistantPanelRef = ref<{
   focusComposer: () => void
   submitCurrentMessage: () => Promise<void> | void
   startNewSession: () => Promise<void> | void
-  refresh: () => Promise<void>
+  refreshSessionList: () => Promise<void>
+  refreshCurrentChat: (options?: { forceScrollToBottom?: boolean }) => Promise<void>
   openSession: (sessionId: string | null) => Promise<void> | void
   insertWorkspaceQuote: (request: DesktopWorkspaceFileQuoteRequest) => Promise<void> | void
   insertBrowserQuote?: (request: DesktopWorkspaceBrowserQuoteRequest) => Promise<void> | void
@@ -825,7 +826,8 @@ onMounted(() => {
         && Boolean(assistantPanelRef.value)
         && isAssistantContext(executionContext.event?.target),
       run: async () => {
-        await assistantPanelRef.value?.refresh()
+        await assistantPanelRef.value?.refreshSessionList()
+        await assistantPanelRef.value?.refreshCurrentChat({ forceScrollToBottom: true })
       },
     },
     {

@@ -1,0 +1,10 @@
+id: T20260325-001
+title: Soul Desktop OpenClaw 控制内置浏览器打开页面 MVP
+slug: desktop-openclaw-browser-control-mvp
+status: in_progress
+project_root: /mnt/d/code/soul-store
+created_at: 2026-03-25 16:13:02
+updated_at: 2026-03-25 16:13:02
+current_step: 1
+next_action: 在远程聊天发送链路补 client_capabilities，并把 desktop_browser_open 作为 desktop-only virtual skill 每轮注入
+archive_reason:

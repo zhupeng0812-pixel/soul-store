@@ -22,6 +22,8 @@
 | `desktop-018` | BlockSuite / Yjs 文件协同调研 | `workbench-and-workspace` | `efficiency` | `research-only` | [Summary](../summary/desktop-018-blocksuite-collaboration-research-summary-20260322.md) | - |
 | `desktop-019` | 远程文本文件并发写保护 | `workbench-and-workspace` | `efficiency` | `design-only` | [Requirement](../requirements/desktop/desktop-019-remote-file-concurrency-protection-requirement.md)<br>[Design](../plans/desktop/desktop-019-remote-file-concurrency-protection-design-v1.md) | - |
 | `desktop-020` | 文件树拖拽移动重构 | `workbench-and-workspace` | `efficiency` | `design-only` | [Design](../plans/desktop/desktop-020-file-tree-drag-move-refactor-design-v1.md) | [T20260324-001](../../.codex/specflow/tasks/T20260324-001-desktop-file-tree-drag-move-refactor/spec.md) |
+| `desktop-021` | 远程工作区统一缓存与静默校验 | `workbench-and-workspace` | `efficiency` | `design-only` | [Design](../plans/desktop/desktop-021-remote-workspace-cache-unified-design-v1.md) | - |
+| `desktop-022` | OpenClaw 控制内置浏览器打开页面 MVP | `runtime-chat-and-skills` | `runtime` | `design-only` | [Design](../plans/desktop/desktop-022-openclaw-browser-control-mvp-design-v1.md) | - |
 
 ## 备注
 

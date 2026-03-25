@@ -22,7 +22,8 @@ const assistantPanelRef = ref<{
   focusComposer: () => void
   submitCurrentMessage: () => Promise<void> | void
   startNewSession: () => Promise<void> | void
-  refresh: () => Promise<void>
+  refreshSessionList: () => Promise<void>
+  refreshCurrentChat: (options?: { forceScrollToBottom?: boolean }) => Promise<void>
   openSession: (sessionId: string | null) => Promise<void> | void
 } | null>(null)
 let unregisterCommands: (() => void) | null = null
@@ -107,7 +108,8 @@ onMounted(() => {
       when: ({ routeName, isTextInput }) =>
         routeName === 'DesktopWorkspace' && !isTextInput && Boolean(assistantPanelRef.value),
       run: async () => {
-        await assistantPanelRef.value?.refresh()
+        await assistantPanelRef.value?.refreshSessionList()
+        await assistantPanelRef.value?.refreshCurrentChat({ forceScrollToBottom: true })
       },
     },
   ])
