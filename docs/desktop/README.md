@@ -53,6 +53,7 @@
   - [desktop-019 design](../plans/desktop/desktop-019-remote-file-concurrency-protection-design-v1.md)
   - [desktop-020](../plans/desktop/desktop-020-file-tree-drag-move-refactor-design-v1.md)
   - [desktop-021](../plans/desktop/desktop-021-remote-workspace-cache-unified-design-v1.md)
+  - [desktop-022](../plans/desktop/desktop-022-openclaw-browser-control-mvp-design-v1.md)
 
 ## Backlog / 待 Formalize
 

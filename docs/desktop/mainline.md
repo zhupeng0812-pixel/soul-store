@@ -46,6 +46,7 @@
 | --- | --- | --- | --- |
 | `desktop-010` | Runtime Skills Center / `/app/skills + agent 启用状态` | `delivered` | [Requirement](../requirements/desktop/desktop-010-runtime-skills-center-requirement.md) / [Plan](../plans/desktop/desktop-010-runtime-skills-center-plan-v1.md) / [Acceptance](../tests/desktop/desktop-010-runtime-skills-center-acceptance-log-20260312.md) / [Summary](../summary/desktop-010-runtime-skills-center-summary-20260312.md) |
 | `backlog` | 对话框能力补齐、OpenClaw 过程消息与流式输出 | `pending-formalize` | [Backlog](backlog.md) |
+| `desktop-022` | OpenClaw 控制内置浏览器打开页面 MVP | `design-only` | [Design](../plans/desktop/desktop-022-openclaw-browser-control-mvp-design-v1.md) |
 
 这一阶段聚焦 runtime 协议、技能状态真相来源以及远程消息体验的后续收口。
 

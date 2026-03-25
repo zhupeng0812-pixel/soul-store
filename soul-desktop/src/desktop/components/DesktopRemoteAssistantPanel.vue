@@ -272,7 +272,8 @@ const liveRemoteReply = ref('')
 const shareMode = ref(false)
 const selectedMessageIds = ref<string[]>([])
 const loading = ref(false)
-const refreshing = ref(false)
+const refreshingSessionList = ref(false)
+const refreshingCurrentChat = ref(false)
 const loadingModels = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
@@ -3013,12 +3014,17 @@ function beginReplyWait(messageId: string) {
   }, 4000)
 }
 
-async function refresh() {
-  const shouldBlock = !remoteSessions.value.length && !chatMessages.value.length && !liveRemoteReply.value
+function shouldUseBlockingRefreshState() {
+  return !remoteSessions.value.length && !chatMessages.value.length && !liveRemoteReply.value
+}
+
+async function refreshSessionList() {
+  if (refreshingSessionList.value) return
+  const shouldBlock = shouldUseBlockingRefreshState()
   if (shouldBlock) {
     loading.value = true
   } else {
-    refreshing.value = true
+    refreshingSessionList.value = true
   }
   try {
     cloudSession.value = await desktopApi.cloud.getSession()
@@ -3057,7 +3063,51 @@ async function refresh() {
     }
   } finally {
     loading.value = false
-    refreshing.value = false
+    refreshingSessionList.value = false
+  }
+}
+
+async function refreshCurrentChat(options?: { forceScrollToBottom?: boolean }) {
+  if (refreshingCurrentChat.value) return
+  const shouldBlock = shouldUseBlockingRefreshState()
+  if (shouldBlock) {
+    loading.value = true
+  } else {
+    refreshingCurrentChat.value = true
+  }
+  try {
+    cloudSession.value = await desktopApi.cloud.getSession()
+    if (cloudSession.value.loggedIn && props.workspace.remoteInstanceId) {
+      if (shouldRefreshRemoteConnectionState.value) {
+        await workspaceContext.refreshRemoteWorkspace()
+        const connectionRecovered =
+          !workspaceContext.remoteFatalError.value
+          && !workspaceContext.remoteWarning.value
+          && workspaceContext.remoteWorkspaceSummary.value?.bridgeConnected !== false
+        if (connectionRecovered && streamStatus.value === 'error') {
+          streamStatus.value = 'idle'
+          activeStreamSessionKey.value = ''
+          liveRemoteReply.value = ''
+          finishReplyWait()
+        }
+      }
+      await loadRemoteMessages({
+        forceScrollToBottom: options?.forceScrollToBottom ?? true,
+      })
+      return
+    }
+    if (!currentSessionKey.value) {
+      chatMessages.value = []
+      loadedMessageSessionKey.value = ''
+      resetChatPaginationState()
+      shouldAutoScrollMessageViewport.value = true
+    } else {
+      resetChatPaginationState()
+    }
+    syncSelectedSession()
+  } finally {
+    loading.value = false
+    refreshingCurrentChat.value = false
   }
 }
 
@@ -3494,17 +3544,13 @@ function selectRemoteSession(sessionKey: string) {
 
 function handleSessionPickerRefresh(event: MouseEvent) {
   stopSessionOptionAction(event)
-  void refreshSessionPicker()
+  sessionPickerVisible.value = false
+  void refreshSessionList()
 }
 
 function handleSessionDeleteClick(event: MouseEvent, sessionKey: string) {
   stopSessionOptionAction(event)
   openDeleteSession(sessionKey)
-}
-
-async function refreshSessionPicker() {
-  sessionPickerVisible.value = false
-  await refresh()
 }
 
 async function confirmDeleteSession() {
@@ -3517,7 +3563,8 @@ async function confirmDeleteSession() {
     )
     deleteSessionVisible.value = false
     draftingNewSession.value = false
-    await refresh()
+    await refreshSessionList()
+    await refreshCurrentChat({ forceScrollToBottom: true })
     message.success('远程任务已删除')
   } catch (error) {
     message.error(error instanceof Error ? error.message : '删除远程任务失败')
@@ -3890,7 +3937,9 @@ watch(
         clearRemoteWorkspaceHydratedState()
       })
       .finally(() => {
-        refresh().catch(() => {})
+        refreshSessionList()
+          .then(() => refreshCurrentChat({ forceScrollToBottom: true }))
+          .catch(() => {})
       })
   },
   { immediate: true },
@@ -3917,7 +3966,12 @@ defineExpose({
   focusComposer,
   submitCurrentMessage,
   startNewSession,
-  refresh,
+  refreshSessionList,
+  refreshCurrentChat,
+  refresh: async () => {
+    await refreshSessionList()
+    await refreshCurrentChat({ forceScrollToBottom: true })
+  },
   openSession,
   insertWorkspaceQuote,
   insertBrowserQuote,
@@ -4076,7 +4130,24 @@ defineExpose({
               size="small"
               quaternary
               circle
-              class="desktop-workspace-toolbar-button"
+              :loading="refreshingCurrentChat"
+              :disabled="!cloudSession?.loggedIn || !currentSessionKey"
+              aria-label="刷新当前聊天"
+              @click="void refreshCurrentChat({ forceScrollToBottom: true })"
+            >
+              <template #icon>
+                <DesktopIcon name="refresh" :size="14" />
+              </template>
+            </NButton>
+          </template>
+          刷新当前聊天
+        </NTooltip>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="small"
+              quaternary
+              circle
               :disabled="!cloudSession?.loggedIn"
               aria-label="新建会话"
               @click="startNewSession"

@@ -246,6 +246,35 @@ async function loadSessionDetail(sessionId: string) {
     : []
 }
 
+async function refreshSessionList() {
+  if (!props.workspace) return
+  loading.value = true
+  try {
+    await loadSettings()
+    await loadSessions()
+  } finally {
+    loading.value = false
+  }
+}
+
+async function refreshCurrentChat(_options?: { forceScrollToBottom?: boolean }) {
+  if (!props.workspace) return
+  loading.value = true
+  try {
+    if (currentSessionId.value) {
+      await loadSessionDetail(currentSessionId.value)
+    } else {
+      sessionMessages.value = []
+      sessionRuns.value = []
+      sessionArtifacts.value = []
+      workspaceActions.value = await desktopApi.sessions.listActions(props.workspace.workspaceId, 18)
+      runtimeEvents.value = []
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
 async function refreshAll() {
   if (!props.workspace) return
   loading.value = true
@@ -546,6 +575,8 @@ defineExpose({
   focusComposer,
   submitCurrentMessage,
   startNewSession: createSession,
+  refreshSessionList,
+  refreshCurrentChat,
   refresh: refreshAll,
   openSession,
   insertWorkspaceQuote,
