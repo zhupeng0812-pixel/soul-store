@@ -153,6 +153,17 @@ export interface DesktopFileEntry {
   previewKind: string
 }
 
+export interface DesktopRemoteDirectoryCatalog {
+  workspaceId: string
+  remoteInstanceId: string
+  relativePath: string
+  items: DesktopFileEntry[]
+  fingerprint: string
+  dirty: boolean
+  lastRemoteSyncedAt: string | null
+  lastAccessedAt: string | null
+}
+
 export interface DesktopFileContent {
   kind: string
   size: number
@@ -236,6 +247,11 @@ export interface DesktopSession {
   modelId: string | null
   modelProfileId?: string | null
   contextRefs: string[]
+  remoteWorkspaceScopeKey?: string | null
+  remoteSummaryFingerprint?: string | null
+  lastRemoteSummarySyncedAt?: string | null
+  lastRemoteMessagesSyncedAt?: string | null
+  remoteCacheStatus?: 'fresh' | 'warm' | 'dirty' | 'error'
   createdAt: string
   updatedAt: string
 }
@@ -1067,6 +1083,13 @@ export interface DesktopBridge {
     listEvents(runId: string): Promise<DesktopRuntimeEvent[]>
     listActions(workspaceId: string, limit?: number): Promise<DesktopSensitiveAction[]>
   }
+  cache: {
+    getRemoteDirectoryCatalog(
+      workspaceId: string,
+      remoteInstanceId: string,
+      relativePath?: string | null,
+    ): Promise<DesktopRemoteDirectoryCatalog | null>
+  }
   settings: {
     get(): Promise<DesktopSettings>
     set(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
@@ -1229,6 +1252,7 @@ export interface DesktopBridge {
       lastMessageAt: string | null
       firstMessage: string | null
       totalTokens: number
+      summaryFingerprint: string
     }>>
     listChatMessages(
       instanceId: string,
@@ -1237,6 +1261,7 @@ export interface DesktopBridge {
         limit?: number
         beforeMessageId?: string | null
         afterMessageId?: string | null
+        summaryFingerprint?: string | null
       },
     ): Promise<DesktopMessage[]>
     sendChatMessage(payload: {

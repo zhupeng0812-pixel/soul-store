@@ -212,6 +212,30 @@ function syncWorkbenchModePreferenceFromRoute() {
   persistWorkspaceState({ lastWorkbenchMode: nextMode })
 }
 
+function applyWorkbenchModeSidebarPolicy(mode: DesktopWorkbenchMode | null, options: { persist?: boolean } = {}) {
+  if (mode !== 'chat' && mode !== 'split' && mode !== 'file') return
+  const shouldPersist = options.persist !== false
+  const shouldCollapseWorkspaceSidebar = mode !== 'chat'
+  if (layoutChrome.sidebarCollapsed.value !== shouldCollapseWorkspaceSidebar) {
+    layoutChrome.sidebarCollapsed.value = shouldCollapseWorkspaceSidebar
+  }
+  if (!shouldPersist || !workspace.value) return
+
+  const patch: Partial<DesktopWorkspaceViewState> = {}
+  if (workspaceState.value?.workspaceSidebarCollapsed !== shouldCollapseWorkspaceSidebar) {
+    patch.workspaceSidebarCollapsed = shouldCollapseWorkspaceSidebar
+  }
+  if (mode === 'split' && workspaceState.value?.fileSidebarCollapsed !== true) {
+    patch.fileSidebarCollapsed = true
+  }
+  if (mode === 'file' && workspaceState.value?.fileSidebarCollapsed !== false) {
+    patch.fileSidebarCollapsed = false
+  }
+  if (Object.keys(patch).length > 0) {
+    persistWorkspaceState(patch)
+  }
+}
+
 async function flushPendingWorkspaceState() {
   if (!pendingPersistWorkspaceId || !pendingPersistState) return
   const workspaceIdToPersist = pendingPersistWorkspaceId
@@ -377,6 +401,7 @@ async function loadWorkspace() {
   const previousWorkspaceId = workspace.value?.workspaceId || null
   const switchingWorkspace = Boolean(previousWorkspaceId && previousWorkspaceId !== workspaceId.value)
   const layoutSnapshot = switchingWorkspace ? createLayoutSnapshotFromCurrentWorkspace() : null
+  const explicitWorkbenchMode = resolveExplicitWorkbenchModeFromRoute()
   loading.value = true
   remoteWorkspaceSummary.value = null
   remoteFatalError.value = null
@@ -403,6 +428,9 @@ async function loadWorkspace() {
     }
     if (nextWorkspace && layoutSnapshot) {
       persistWorkspaceState(layoutSnapshot)
+    }
+    if (!previousWorkspaceId && explicitWorkbenchMode) {
+      applyWorkbenchModeSidebarPolicy(explicitWorkbenchMode)
     }
     const restorableFilePath = resolveRestorableFilePath(nextWorkspaceState)
     selectedPath.value = restorableFilePath
@@ -494,6 +522,14 @@ watch(
   () => {
     ensureCompatibleWorkspaceRoute()
     syncWorkbenchModePreferenceFromRoute()
+  },
+)
+
+watch(
+  () => resolveExplicitWorkbenchModeFromRoute(),
+  (mode, previousMode) => {
+    if (mode === previousMode) return
+    applyWorkbenchModeSidebarPolicy(mode)
   },
 )
 

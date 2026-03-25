@@ -558,6 +558,21 @@ watch(fileSidebarWidth, (value) => {
   }
   context.persistWorkspaceState({ fileSidebarWidth: value })
 })
+
+watch(
+  () => context.workspaceState.value?.fileSidebarCollapsed,
+  (collapsed) => {
+    if (!context.isRemoteWorkspace.value || typeof collapsed !== 'boolean') return
+    remoteFileTreeCollapsed.value = collapsed
+  },
+  { immediate: true },
+)
+
+watch(remoteFileTreeCollapsed, (collapsed) => {
+  if (!context.isRemoteWorkspace.value) return
+  if (context.workspaceState.value?.fileSidebarCollapsed === collapsed) return
+  context.persistWorkspaceState({ fileSidebarCollapsed: collapsed })
+})
 </script>
 
 <template>
@@ -571,6 +586,7 @@ watch(fileSidebarWidth, (value) => {
       <DesktopRemoteFileTree
         v-if="!remoteFileTreeCollapsed"
         ref="fileTreeRef"
+        :workspace-id="workspace.workspaceId"
         :instance-id="workspace.remoteInstanceId || ''"
         :selected-path="context.selectedPath.value"
         :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"

@@ -134,6 +134,13 @@ export const desktopApi = {
     listActions: (workspaceId: string, limit = 20) =>
       bridge().sessions.listActions(workspaceId, limit),
   },
+  cache: {
+    getRemoteDirectoryCatalog: (
+      workspaceId: string,
+      remoteInstanceId: string,
+      relativePath: string | null = '',
+    ) => bridge().cache.getRemoteDirectoryCatalog(workspaceId, remoteInstanceId, relativePath),
+  },
   settings: {
     get: () => bridge().settings.get(),
     set: async (patch: Partial<DesktopSettings>) => {

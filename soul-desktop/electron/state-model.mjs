@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_CLOUD_SERVER_URL } from '../src/shared/cloud-config.mjs'
+import { normalizeRemoteCacheStatus } from '../src/desktop/utils/remote-chat-cache.mjs'
 
 function nowIso() {
   return new Date().toISOString()
@@ -165,11 +166,73 @@ function normalizeWorkspaceViewState(input = {}) {
   }
 }
 
+function normalizeSession(input = {}) {
+  const timestamp = input.updatedAt || input.createdAt || nowIso()
+  const modelId = input.modelId || input.modelProfileId || null
+  return {
+    sessionId: input.sessionId || randomUUID(),
+    workspaceId: input.workspaceId,
+    backendSessionKey: input.backendSessionKey || null,
+    title: input.title || '新会话',
+    mode: input.mode || 'ask',
+    modelId,
+    modelProfileId: modelId,
+    contextRefs: asArray(input.contextRefs).map(String),
+    remoteWorkspaceScopeKey: input.remoteWorkspaceScopeKey || null,
+    remoteSummaryFingerprint: input.remoteSummaryFingerprint || null,
+    lastRemoteSummarySyncedAt: input.lastRemoteSummarySyncedAt || null,
+    lastRemoteMessagesSyncedAt: input.lastRemoteMessagesSyncedAt || null,
+    remoteCacheStatus: normalizeRemoteCacheStatus(input.remoteCacheStatus),
+    createdAt: input.createdAt || timestamp,
+    updatedAt: timestamp,
+  }
+}
+
+function normalizeRemoteDirectoryCatalogItem(input = {}) {
+  return {
+    key: input.key || input.relativePath || input.name || randomUUID(),
+    name: input.name || '',
+    relativePath: input.relativePath || '',
+    isDir: Boolean(input.isDir),
+    size: Number.isFinite(Number(input.size)) ? Number(input.size) : 0,
+    updatedAt: input.updatedAt || '',
+    previewKind: input.previewKind || 'text',
+  }
+}
+
+function normalizeRemoteDirectoryCatalog(input = {}) {
+  return {
+    workspaceId: input.workspaceId || '',
+    remoteInstanceId: input.remoteInstanceId || '',
+    relativePath: input.relativePath || '',
+    items: asArray(input.items).map((item) => normalizeRemoteDirectoryCatalogItem(item)),
+    fingerprint: input.fingerprint || '',
+    dirty: Boolean(input.dirty),
+    lastRemoteSyncedAt: input.lastRemoteSyncedAt || null,
+    lastAccessedAt: input.lastAccessedAt || null,
+  }
+}
+
+function normalizeRemoteCache(input = {}) {
+  return {
+    workspaceCatalogs: asArray(input.workspaceCatalogs),
+    sessionCatalogs: asArray(input.sessionCatalogs),
+    directoryCatalogs: asArray(input.directoryCatalogs)
+      .filter((item) => item && item.workspaceId && item.remoteInstanceId)
+      .map((item) => normalizeRemoteDirectoryCatalog(item)),
+  }
+}
+
 export function defaultState() {
   return {
     workspaces: [],
     workspaceStates: [],
     sessions: [],
+    remoteCache: {
+      workspaceCatalogs: [],
+      sessionCatalogs: [],
+      directoryCatalogs: [],
+    },
     messages: [],
     runs: [],
     runEvents: [],
@@ -224,7 +287,10 @@ export function mergeState(parsed = {}) {
       asArray(parsed.workspaces).map((item) => normalizeWorkspace(item)),
     ),
     workspaceStates,
-    sessions: asArray(parsed.sessions),
+    sessions: asArray(parsed.sessions)
+      .filter((item) => item && item.workspaceId)
+      .map((item) => normalizeSession(item)),
+    remoteCache: normalizeRemoteCache(parsed.remoteCache || defaults.remoteCache),
     messages: asArray(parsed.messages),
     runs: asArray(parsed.runs),
     runEvents: asArray(parsed.runEvents),

@@ -82,5 +82,18 @@
   - 通过检查 `naive-ui` 的 `TreeNode` / `TreeNodeContent` 实现，确认 `block-line` 模式下节点级 `draggable/onDragstart` 会被框架覆盖，导致上一版“先 arm 节点再拖”的方案在真实界面里根本起不来拖拽。
   - 已把拖拽起点改成“拖拽手柄元素自身可拖拽”，不再依赖被 `NTree` 覆盖的节点级拖拽属性。
   - 补充后再次执行 `cd soul-desktop && node --test tests/remote-file-tree-drag.test.mjs tests/remote-file-tree-context-menu.test.mjs tests/remote-file-move-pipeline.test.mjs`，通过。
+- 方案收敛（2026-03-25）：
+  - 已按产品决策放弃“文件前后排序”方向，拖拽目标继续收紧为“移入目录”或“移到工作区根目录”。
+  - 远程文件树拖拽已彻底切回 `NTree` 原生 `draggable + allowDrop + onDrop` 体系，不再混用拖拽手柄和节点级原生 DOM 拖拽。
+  - `allowDrop` 只接受 `inside`，父层 `move pipeline` 继续负责保存守卫、路径重写、tabs/preview 同步和冲突提示。
+  - `cd soul-desktop && node --test tests/remote-file-tree-drag.test.mjs tests/remote-file-tree-context-menu.test.mjs tests/remote-file-move-pipeline.test.mjs` 再次通过。
+- 体验修复（2026-03-25）：
+  - 已在 `dragstart` 时显式设置透明 drag image，避免 Electron/Chromium 默认抓取整块文件树和左侧面板作为拖拽虚影。
+  - 不改变拖拽语义，只修正视觉反馈。
+- 命中区修正（2026-03-25）：
+  - 目录拖拽目标已从“只能命中文件夹节点行”放宽为“命中该目录内部任意可见区域”。
+  - 当鼠标落在已展开目录内的文件节点上时，会自动映射到其父目录，等同于“拖入该目录”。
+  - 这同时消除了文件节点上的禁止图标，只要其父目录是有效目标，就显示为可拖入状态。
+  - `cd soul-desktop && node --test tests/remote-file-tree-drag.test.mjs tests/remote-file-tree-context-menu.test.mjs tests/remote-file-move-pipeline.test.mjs` 通过。
 - 当前状态：
-  - Step 4 已完成，下一步建议进入真实 Desktop 联调，验证深层目录拖拽和目标冲突提示的实际体验。
+  - Step 4 已完成，当前实现已收敛到“仅目录/根目录拖动”的稳定方案，下一步建议进入真实 Desktop 联调，验证目录内部拖拽、根目录拖拽和目标冲突提示的实际体验。

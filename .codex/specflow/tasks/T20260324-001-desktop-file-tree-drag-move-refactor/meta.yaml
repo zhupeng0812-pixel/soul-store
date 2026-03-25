@@ -4,7 +4,7 @@ slug: desktop-file-tree-drag-move-refactor
 status: in_progress
 project_root: /mnt/d/code/soul-store
 created_at: 2026-03-24 00:00:00
-updated_at: 2026-03-24 02:25:00
+updated_at: 2026-03-25 09:18:00
 current_step: 4
-next_action: 启动 Desktop dev 做真实联调，重点验证拖拽手柄起拖是否恢复、深层目录拖拽、自动滚动和同名冲突提示
+next_action: 启动 Desktop dev 做真实联调，重点验证拖到目录内文件节点时是否稳定落入父目录，并确认不再出现禁止图标
 archive_reason:

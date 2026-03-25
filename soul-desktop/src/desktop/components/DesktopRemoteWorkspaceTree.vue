@@ -99,7 +99,13 @@ const contextMenuTarget = ref<{
   workspace: DesktopWorkspace
   session: TreeSessionEntry
 } | null>(null)
+const optimisticWorkspaceId = ref<string | null>(null)
+const optimisticSessionId = ref<string | null | undefined>(undefined)
 
+const effectiveCurrentWorkspaceId = computed(() => optimisticWorkspaceId.value || props.currentWorkspaceId)
+const effectiveCurrentSessionId = computed(() =>
+  optimisticSessionId.value !== undefined ? optimisticSessionId.value : props.currentSessionId || null,
+)
 const currentWorkspace = computed(
   () => workspaces.value.find((item) => item.workspaceId === props.currentWorkspaceId) || null,
 )
@@ -111,6 +117,24 @@ const contextMenuSessionTarget = computed(() =>
     ? { workspace: contextMenuTarget.value.workspace, session: contextMenuTarget.value.session }
     : null,
 )
+
+function applyOptimisticSelection(workspaceId: string, sessionId: string | null = null) {
+  optimisticWorkspaceId.value = workspaceId
+  optimisticSessionId.value = sessionId
+}
+
+function clearOptimisticSelection() {
+  optimisticWorkspaceId.value = null
+  optimisticSessionId.value = undefined
+}
+
+function isWorkspaceActive(workspaceId: string) {
+  return workspaceId === effectiveCurrentWorkspaceId.value
+}
+
+function isSessionActive(sessionId: string | null | undefined) {
+  return Boolean(sessionId && sessionId === effectiveCurrentSessionId.value)
+}
 
 function isContextMenuActionDisabled(action: string) {
   const target = contextMenuTarget.value
@@ -216,6 +240,36 @@ function cloneWorkspaces(items: DesktopWorkspace[]) {
 
 function cloneTreeSessions(items: TreeSessionEntry[]) {
   return items.map((item) => ({ ...item }))
+}
+
+function sortTreeSessions(items: TreeSessionEntry[]) {
+  return items.slice().sort((left, right) => {
+    const leftTime = Date.parse(left.lastMessageAt || '') || 0
+    const rightTime = Date.parse(right.lastMessageAt || '') || 0
+    if (leftTime !== rightTime) {
+      return rightTime - leftTime
+    }
+    return getSessionDisplayTitle(left).localeCompare(getSessionDisplayTitle(right), 'zh-CN')
+  })
+}
+
+function buildTreeSessionCatalogFingerprint(items: TreeSessionEntry[]) {
+  return JSON.stringify(
+    sortTreeSessions(items).map((item) => ({
+      sessionKey: item.sessionKey,
+      title: item.title || '',
+      lastMessageAt: item.lastMessageAt || '',
+      messageCount: Number(item.messageCount || 0),
+    })),
+  )
+}
+
+function buildTreeSessionsFromLocalSessions(items: DesktopSession[]) {
+  return sortTreeSessions(
+    items
+      .filter((item) => item.backendSessionKey)
+      .map((item) => toTreeSessionEntryFromLocalSession(item)),
+  )
 }
 
 function mergeRemoteWorkspaces(items: DesktopWorkspace[]) {
@@ -392,6 +446,13 @@ function setCollapsedWorkspaceSessions(workspaceId: string, sessions: TreeSessio
   }
 }
 
+function syncCurrentWorkspaceSessionMirror(workspaceId: string, sessions: TreeSessionEntry[]) {
+  cachedRemoteWorkspaceSessions.set(workspaceId, cloneTreeSessions(sessions))
+  if (isCollapsedWorkspaceExpanded(workspaceId)) {
+    setCollapsedWorkspaceSessions(workspaceId, sessions)
+  }
+}
+
 function clearCollapsedWorkspaceSessions(workspaceId: string) {
   const next = { ...collapsedWorkspaceSessionsById.value }
   delete next[workspaceId]
@@ -422,7 +483,11 @@ function getSearchableSessionsForWorkspace(workspace: DesktopWorkspace) {
   if (workspace.workspaceId === props.currentWorkspaceId) {
     return currentWorkspaceSessions.value
   }
-  return collapsedWorkspaceSessionsById.value[workspace.workspaceId] || []
+  return (
+    collapsedWorkspaceSessionsById.value[workspace.workspaceId]
+    || cachedRemoteWorkspaceSessions.get(workspace.workspaceId)
+    || []
+  )
 }
 
 function getFilteredSessionsForWorkspace(workspace: DesktopWorkspace) {
@@ -455,7 +520,24 @@ async function loadWorkspaces(options: { force?: boolean; targetCount?: number }
     loading.value = false
     return
   }
-  loading.value = true
+  let hydratedFromLocal = false
+  if (!options.force) {
+    const localItems = await desktopApi.workspaces.list().catch(() => [])
+    const localRemoteWorkspaces = sortRemoteWorkspaces(
+      localItems.filter(
+        (item) => item.workspaceType === 'remote_shell' && Boolean(item.remoteInstanceId),
+      ),
+    )
+    if (localRemoteWorkspaces.length) {
+      const ensuredLocal = await ensureCurrentWorkspaceVisible(localRemoteWorkspaces.slice(0, targetCount))
+      syncWorkspaceCaches(ensuredLocal, {
+        total: localRemoteWorkspaces.length,
+        loadedCount: Math.min(localRemoteWorkspaces.length, targetCount),
+      })
+      hydratedFromLocal = true
+    }
+  }
+  loading.value = !hydratedFromLocal
   try {
     let offset = 0
     let total = 0
@@ -532,14 +614,23 @@ async function loadCurrentWorkspaceSessions(options: { force?: boolean } = {}) {
     currentWorkspaceSessions.value = []
     return
   }
+  let hydratedFromLocal = false
   if (!options.force) {
     const cached = cachedRemoteWorkspaceSessions.get(workspace.workspaceId)
     if (cached) {
       currentWorkspaceSessions.value = cloneTreeSessions(cached)
-      return
+      hydratedFromLocal = true
+    } else {
+      const localSessions = await desktopApi.sessions.list(workspace.workspaceId).catch(() => [])
+      const localEntries = buildTreeSessionsFromLocalSessions(localSessions)
+      if (localEntries.length) {
+        currentWorkspaceSessions.value = cloneTreeSessions(localEntries)
+        syncCurrentWorkspaceSessionMirror(workspace.workspaceId, localEntries)
+        hydratedFromLocal = true
+      }
     }
   }
-  loadingSessions.value = true
+  loadingSessions.value = !hydratedFromLocal
   try {
     const [remoteSessions, localSessions] = await Promise.all([
       desktopApi.cloud.listChatSessions(workspace.remoteInstanceId),
@@ -550,19 +641,25 @@ async function loadCurrentWorkspaceSessions(options: { force?: boolean } = {}) {
       if (!item.backendSessionKey) continue
       localSessionMap.set(item.backendSessionKey, item)
     }
-    const nextSessions = remoteSessions.map((item) => ({
+    const nextSessions = sortTreeSessions(remoteSessions.map((item) => ({
       sessionKey: item.sessionKey,
       localSessionId: localSessionMap.get(item.sessionKey)?.sessionId || null,
       title: item.title,
       firstMessage: item.firstMessage,
       lastMessageAt: item.lastMessageAt,
       messageCount: item.messageCount,
-    }))
-    cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
-    currentWorkspaceSessions.value = cloneTreeSessions(nextSessions)
+    })))
+    const nextFingerprint = buildTreeSessionCatalogFingerprint(nextSessions)
+    const currentFingerprint = buildTreeSessionCatalogFingerprint(currentWorkspaceSessions.value)
+    syncCurrentWorkspaceSessionMirror(workspace.workspaceId, nextSessions)
+    if (nextFingerprint !== currentFingerprint) {
+      currentWorkspaceSessions.value = cloneTreeSessions(nextSessions)
+    }
   } catch (error) {
-    currentWorkspaceSessions.value = []
-    message.error(error instanceof Error ? error.message : '加载远程会话失败')
+    if (!hydratedFromLocal) {
+      currentWorkspaceSessions.value = []
+      message.error(error instanceof Error ? error.message : '加载远程会话失败')
+    }
   } finally {
     loadingSessions.value = false
   }
@@ -573,11 +670,20 @@ async function loadCollapsedWorkspaceSessions(workspace: DesktopWorkspace, optio
     clearCollapsedWorkspaceSessions(workspace.workspaceId)
     return
   }
+  let hydratedFromLocal = false
   if (!options.force) {
     const cached = cachedRemoteWorkspaceSessions.get(workspace.workspaceId)
     if (cached) {
       setCollapsedWorkspaceSessions(workspace.workspaceId, cached)
-      return
+      hydratedFromLocal = true
+    } else {
+      const localSessions = await desktopApi.sessions.list(workspace.workspaceId).catch(() => [])
+      const localEntries = buildTreeSessionsFromLocalSessions(localSessions)
+      if (localEntries.length) {
+        setCollapsedWorkspaceSessions(workspace.workspaceId, localEntries)
+        cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(localEntries))
+        hydratedFromLocal = true
+      }
     }
   }
   setCollapsedWorkspaceLoading(workspace.workspaceId, true)
@@ -591,23 +697,28 @@ async function loadCollapsedWorkspaceSessions(workspace: DesktopWorkspace, optio
       if (!item.backendSessionKey) continue
       localSessionMap.set(item.backendSessionKey, item)
     }
-    const nextSessions = remoteSessions.map((item) => ({
+    const nextSessions = sortTreeSessions(remoteSessions.map((item) => ({
       sessionKey: item.sessionKey,
       localSessionId: localSessionMap.get(item.sessionKey)?.sessionId || null,
       title: item.title,
       firstMessage: item.firstMessage,
       lastMessageAt: item.lastMessageAt,
       messageCount: item.messageCount,
-    }))
+    })))
     cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
     if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
-      setCollapsedWorkspaceSessions(workspace.workspaceId, nextSessions)
+      const currentSessions = collapsedWorkspaceSessionsById.value[workspace.workspaceId] || []
+      const nextFingerprint = buildTreeSessionCatalogFingerprint(nextSessions)
+      const currentFingerprint = buildTreeSessionCatalogFingerprint(currentSessions)
+      if (nextFingerprint !== currentFingerprint) {
+        setCollapsedWorkspaceSessions(workspace.workspaceId, nextSessions)
+      }
     }
   } catch (error) {
-    if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
+    if (isCollapsedWorkspaceExpanded(workspace.workspaceId) && !hydratedFromLocal) {
       clearCollapsedWorkspaceSessions(workspace.workspaceId)
+      message.error(error instanceof Error ? error.message : '加载远程会话失败')
     }
-    message.error(error instanceof Error ? error.message : '加载远程会话失败')
   } finally {
     setCollapsedWorkspaceLoading(workspace.workspaceId, false)
   }
@@ -638,8 +749,11 @@ async function refreshTree() {
   }
 }
 
-async function openWorkspace(workspace: DesktopWorkspace) {
-  await router.push(buildWorkspaceSwitchRouteTarget(route, workspace))
+function openWorkspace(workspace: DesktopWorkspace) {
+  applyOptimisticSelection(workspace.workspaceId, null)
+  void router.push(buildWorkspaceSwitchRouteTarget(route, workspace)).catch(() => {
+    clearOptimisticSelection()
+  })
 }
 
 async function toggleWorkspaceExpansion(workspace: DesktopWorkspace) {
@@ -651,13 +765,13 @@ async function toggleWorkspaceExpansion(workspace: DesktopWorkspace) {
   }
   collapsedExpandedWorkspaceIds.value = [...collapsedExpandedWorkspaceIds.value, workspace.workspaceId]
   if (workspace.workspaceId !== props.currentWorkspaceId) {
-    await openWorkspace(workspace)
+    openWorkspace(workspace)
+    void loadCollapsedWorkspaceSessions(workspace)
   } else {
     await loadCurrentWorkspaceSessions()
     setCollapsedWorkspaceSessions(workspace.workspaceId, currentWorkspaceSessions.value)
     return
   }
-  await loadCollapsedWorkspaceSessions(workspace)
 }
 
 function getVisibleSessions(workspace: DesktopWorkspace) {
@@ -675,12 +789,12 @@ function isWorkspaceSessionListVisible(workspace: DesktopWorkspace) {
 async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSessionEntry | null) {
   const workspaceId = workspace.workspaceId
   const nextSessionId = session?.localSessionId || null
-  await desktopApi.workspaceView.updateState(workspaceId, {
+  applyOptimisticSelection(workspaceId, nextSessionId)
+  void desktopApi.workspaceView.updateState(workspaceId, {
     lastSessionId: nextSessionId,
     updatedAt: new Date().toISOString(),
   }).catch(() => {})
-  await router.push(buildWorkspaceSwitchRouteTarget(route, workspace))
-  window.setTimeout(() => {
+  const dispatchSessionRequest = () => {
     dispatchDesktopCommandEvent<DesktopWorkspaceSessionRequestDetail>(
       DESKTOP_WORKSPACE_SESSION_REQUEST,
       {
@@ -689,7 +803,18 @@ async function requestSessionOpen(workspace: DesktopWorkspace, session: TreeSess
         sessionKey: session?.sessionKey || null,
       },
     )
-  }, 60)
+  }
+  if (workspaceId === props.currentWorkspaceId) {
+    window.setTimeout(dispatchSessionRequest, 0)
+    return
+  }
+  void router.push(buildWorkspaceSwitchRouteTarget(route, workspace))
+    .then(() => {
+      window.setTimeout(dispatchSessionRequest, 60)
+    })
+    .catch(() => {
+      clearOptimisticSelection()
+    })
 }
 
 async function startNewSession(workspace: DesktopWorkspace) {
@@ -935,16 +1060,23 @@ async function syncMissingCurrentWorkspaceSession(sessionId: string) {
     toTreeSessionEntryFromLocalSession(matched),
     ...currentWorkspaceSessions.value.filter((item) => item.sessionKey !== matched.backendSessionKey),
   ]
-  cachedRemoteWorkspaceSessions.set(workspace.workspaceId, cloneTreeSessions(nextSessions))
+  syncCurrentWorkspaceSessionMirror(workspace.workspaceId, nextSessions)
   currentWorkspaceSessions.value = cloneTreeSessions(nextSessions)
-  if (isCollapsedWorkspaceExpanded(workspace.workspaceId)) {
-    setCollapsedWorkspaceSessions(workspace.workspaceId, nextSessions)
-  }
 }
 
 watch(
   () => props.currentWorkspaceId,
   () => {
+    if (optimisticWorkspaceId.value && optimisticWorkspaceId.value === props.currentWorkspaceId) {
+      optimisticWorkspaceId.value = null
+    }
+    if (
+      optimisticSessionId.value !== undefined
+      && optimisticWorkspaceId.value == null
+      && effectiveCurrentWorkspaceId.value === props.currentWorkspaceId
+    ) {
+      optimisticSessionId.value = undefined
+    }
     if (props.currentWorkspaceId && !isCollapsedWorkspaceExpanded(props.currentWorkspaceId)) {
       collapsedExpandedWorkspaceIds.value = [...collapsedExpandedWorkspaceIds.value, props.currentWorkspaceId]
     }
@@ -960,6 +1092,9 @@ watch(
 watch(
   () => props.currentSessionId,
   (sessionId) => {
+    if (optimisticSessionId.value !== undefined && optimisticSessionId.value === (sessionId || null)) {
+      optimisticSessionId.value = undefined
+    }
     if (!sessionId) return
     void syncMissingCurrentWorkspaceSession(sessionId)
   },
@@ -970,7 +1105,11 @@ onMounted(() => {
   window.addEventListener('keydown', handleWindowKeydown)
   window.addEventListener('resize', handleWindowResize)
   void loadWorkspaces().then(() => {
-    void loadCurrentWorkspaceSessions()
+    void loadCurrentWorkspaceSessions().then(() => {
+      if (currentWorkspace.value) {
+        syncCurrentWorkspaceSessionMirror(currentWorkspace.value.workspaceId, currentWorkspaceSessions.value)
+      }
+    })
   })
 })
 
@@ -1034,7 +1173,7 @@ onBeforeUnmount(() => {
             class="desktop-tree-workspace group flex w-full items-center rounded-[10px] px-2 py-[5px] text-left transition"
             :class="[
               props.collapsed ? 'gap-0 justify-start' : 'gap-2',
-              workspace.workspaceId === props.currentWorkspaceId
+              isWorkspaceActive(workspace.workspaceId)
                 ? 'desktop-tree-workspace--active'
                 : 'desktop-tree-workspace--idle',
             ]"
@@ -1110,7 +1249,7 @@ onBeforeUnmount(() => {
               type="button"
               class="desktop-tree-session group flex w-full items-center gap-2 rounded-[10px] px-2 py-[7px] text-left transition"
               :class="[
-                session.localSessionId && session.localSessionId === props.currentSessionId
+                isSessionActive(session.localSessionId)
                   ? 'desktop-tree-session--active'
                   : 'desktop-tree-session--idle',
               ]"

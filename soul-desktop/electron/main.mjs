@@ -16,6 +16,7 @@ import {
   exportDiagnostics,
   getDesktopPathInfo,
   getLaunchState,
+  getRemoteDirectoryCatalog,
   getSecret,
   getSettings,
   getSession,
@@ -956,6 +957,12 @@ function registerHandlers() {
   ipcMain.handle('desktop:sessions:list-events', (_event, runId) => listRunEvents(runId))
   ipcMain.handle('desktop:sessions:list-actions', (_event, workspaceId, limit) =>
     listWorkspaceActionRecords(workspaceId, limit),
+  )
+
+  ipcMain.handle(
+    'desktop:cache:get-remote-directory-catalog',
+    (_event, workspaceId, remoteInstanceId, relativePath) =>
+      getRemoteDirectoryCatalog(workspaceId, remoteInstanceId, relativePath),
   )
 
   ipcMain.handle('desktop:settings:get', () => getSettings())

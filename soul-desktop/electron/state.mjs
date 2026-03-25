@@ -22,6 +22,11 @@ import {
   importLocalFileToWorkspace,
   writeWorkspaceFileToDisk,
 } from './workspace-files.mjs'
+import {
+  buildRemoteDirectoryCatalogFingerprint,
+  buildRemoteDirectoryScopeKey,
+  normalizeRemoteDirectoryCatalogPath,
+} from '../src/desktop/utils/remote-directory-cache.mjs'
 
 function nowIso() {
   return new Date().toISOString()
@@ -301,6 +306,9 @@ function deleteWorkspaceCascade(state, workspaceId) {
   state.runEvents = state.runEvents.filter((item) => !runIds.includes(item.runId))
   state.artifacts = state.artifacts.filter((item) => item.workspaceId !== workspaceId)
   state.actionRecords = state.actionRecords.filter((item) => item.workspaceId !== workspaceId)
+  state.remoteCache.directoryCatalogs = state.remoteCache.directoryCatalogs.filter(
+    (item) => item.workspaceId !== workspaceId,
+  )
   removeWorkspaceViewState(state, workspaceId)
 }
 
@@ -540,6 +548,17 @@ function withSessionDefaults(input) {
     modelId,
     modelProfileId: modelId,
     contextRefs: Array.isArray(input.contextRefs) ? input.contextRefs : [],
+    remoteWorkspaceScopeKey: input.remoteWorkspaceScopeKey || null,
+    remoteSummaryFingerprint: input.remoteSummaryFingerprint || null,
+    lastRemoteSummarySyncedAt: input.lastRemoteSummarySyncedAt || null,
+    lastRemoteMessagesSyncedAt: input.lastRemoteMessagesSyncedAt || null,
+    remoteCacheStatus:
+      input.remoteCacheStatus === 'fresh'
+      || input.remoteCacheStatus === 'warm'
+      || input.remoteCacheStatus === 'dirty'
+      || input.remoteCacheStatus === 'error'
+        ? input.remoteCacheStatus
+        : 'warm',
     createdAt: input.createdAt || timestamp,
     updatedAt: timestamp,
   }
@@ -807,6 +826,53 @@ export async function writeWorkspaceFile(workspaceId, relativePath, content) {
   await writeWorkspaceFileToDisk(workspace.localRootPath, relativePath, content)
   await touchWorkspace(workspaceId)
   return { ok: true }
+}
+
+export async function getRemoteDirectoryCatalog(workspaceId, remoteInstanceId, relativePath = '') {
+  const state = await readState()
+  const normalizedPath = normalizeRemoteDirectoryCatalogPath(relativePath)
+  return state.remoteCache.directoryCatalogs.find(
+    (item) =>
+      item.workspaceId === workspaceId &&
+      item.remoteInstanceId === remoteInstanceId &&
+      item.relativePath === normalizedPath,
+  ) || null
+}
+
+export async function upsertRemoteDirectoryCatalog(input) {
+  return mutateState((state) => {
+    const workspace = state.workspaces.find((item) => item.workspaceId === input.workspaceId) || null
+    const normalizedPath = normalizeRemoteDirectoryCatalogPath(input.relativePath)
+    const fingerprint = buildRemoteDirectoryCatalogFingerprint(input.items || [])
+    const target = state.remoteCache.directoryCatalogs.find(
+      (item) =>
+        item.workspaceId === input.workspaceId &&
+        item.remoteInstanceId === input.remoteInstanceId &&
+        item.relativePath === normalizedPath,
+    )
+    const next = {
+      workspaceId: input.workspaceId,
+      remoteInstanceId: input.remoteInstanceId,
+      relativePath: normalizedPath,
+      items: Array.isArray(input.items) ? input.items : [],
+      fingerprint,
+      dirty: Boolean(input.dirty),
+      lastRemoteSyncedAt: input.lastRemoteSyncedAt || nowIso(),
+      lastAccessedAt: input.lastAccessedAt || nowIso(),
+      directoryScopeKey: buildRemoteDirectoryScopeKey({
+        ...(workspace || {}),
+        workspaceId: input.workspaceId,
+        remoteInstanceId: input.remoteInstanceId,
+        relativePath: normalizedPath,
+      }),
+    }
+    if (target) {
+      Object.assign(target, next)
+      return target
+    }
+    state.remoteCache.directoryCatalogs.push(next)
+    return next
+  })
 }
 
 export async function importWorkspaceLocalFile(workspaceId, localPath, targetRelativePath) {

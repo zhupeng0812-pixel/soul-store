@@ -58,6 +58,7 @@ import {
   exportRemoteChatAsJson,
   exportRemoteChatAsMarkdown,
 } from '../utils/remote-chat-export.mjs'
+import { buildRemoteSessionSummaryFingerprint } from '../utils/remote-chat-cache.mjs'
 import {
   findRemoteModelBindingByTarget,
   formatRemoteModelLabel,
@@ -210,6 +211,7 @@ type RemoteSessionSummary = {
   lastMessageAt: string | null
   firstMessage: string | null
   totalTokens: number
+  summaryFingerprint: string
 }
 
 interface RemoteAssistantWorkspaceCache {
@@ -722,11 +724,87 @@ function toCachedRemoteSession(session: DesktopSession) {
   return {
     sessionKey: session.backendSessionKey || session.sessionId,
     title: session.title || null,
-    model: null,
+    model: session.modelId || null,
     messageCount: 0,
     lastMessageAt: session.updatedAt || session.createdAt || null,
     firstMessage: null,
     totalTokens: 0,
+    summaryFingerprint:
+      session.remoteSummaryFingerprint ||
+      buildRemoteSessionSummaryFingerprint({
+        title: session.title || null,
+        model: session.modelId || null,
+        messageCount: 0,
+        lastMessageAt: session.updatedAt || session.createdAt || null,
+        totalTokens: 0,
+      }),
+  }
+}
+
+function findLocalSessionByKey(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return null
+  return localSessions.value.find((item) => item.backendSessionKey === normalizedSessionKey) || null
+}
+
+function getRemoteSessionSummary(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return null
+  return remoteSessions.value.find((item) => item.sessionKey === normalizedSessionKey) || null
+}
+
+function shouldRefreshMessagesForSession(
+  sessionKey: string | null | undefined,
+  options: { localMessageCount?: number } = {},
+) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return false
+  if (hasSessionPendingRemoteRefresh(normalizedSessionKey)) {
+    return true
+  }
+  const localSession = findLocalSessionByKey(normalizedSessionKey)
+  if (!localSession) {
+    return true
+  }
+  const remoteSummary = getRemoteSessionSummary(normalizedSessionKey)
+  const localMessageCount = Number.isFinite(Number(options.localMessageCount))
+    ? Number(options.localMessageCount)
+    : 0
+  if (!localMessageCount && Number(remoteSummary?.messageCount || 0) > 0) {
+    return true
+  }
+  if (!remoteSummary?.summaryFingerprint) {
+    return !localSession.remoteSummaryFingerprint && !localSession.lastRemoteMessagesSyncedAt
+  }
+  if (!localSession.remoteSummaryFingerprint) {
+    return true
+  }
+  return remoteSummary.summaryFingerprint !== localSession.remoteSummaryFingerprint
+}
+
+function shouldResumeStreamForSession(sessionKey: string | null | undefined) {
+  const normalizedSessionKey = String(sessionKey || '').trim()
+  if (!normalizedSessionKey) return false
+  return pendingReplySessionKey.value === normalizedSessionKey || awaitingRemoteReply.value
+}
+
+async function revalidateActiveSessionFromRemote(options: { forceScrollToBottom?: boolean } = {}) {
+  const sessionKey = currentSessionKey.value
+  if (!sessionKey) return
+  if (
+    shouldRefreshMessagesForSession(sessionKey, {
+      localMessageCount:
+        loadedMessageSessionKey.value === sessionKey ? chatMessages.value.length : 0,
+    })
+  ) {
+    await loadRemoteMessages({
+      forceScrollToBottom: options.forceScrollToBottom,
+      summaryFingerprint: getRemoteSessionSummary(sessionKey)?.summaryFingerprint || null,
+    })
+    return
+  }
+  if (shouldResumeStreamForSession(sessionKey)) {
+    await startStream(sessionKey)
   }
 }
 
@@ -971,6 +1049,32 @@ async function hydrateFromLocalCache() {
 
   syncSelectedSession()
   writeWorkspaceCacheSnapshot()
+  return cachedSessions.length > 0
+}
+
+function clearRemoteWorkspaceHydratedState() {
+  clearRemoteTraceState()
+  setCurrentSessionKeySilently('')
+  remoteSessions.value = []
+  localSessions.value = []
+  sessionModelFullNames.value = {}
+  pendingSessionModelOverrides.value = {}
+  sessionsPendingRemoteRefresh.value = {}
+  chatMessages.value = []
+  loadedMessageSessionKey.value = ''
+  currentModelFullName.value = null
+  remoteInstanceModels.value = []
+  remoteModelError.value = ''
+  clearFailedMessages()
+  clearShareSelection()
+  resetChatPaginationState()
+  liveRemoteReply.value = ''
+  streamStatus.value = 'idle'
+  shouldAutoScrollMessageViewport.value = true
+  writeWorkspaceCacheSnapshot({
+    currentSessionKey: '',
+    loadedMessageSessionKey: '',
+  })
 }
 
 function syncSelectedSession() {
@@ -2409,6 +2513,7 @@ async function loadRemoteMessages(options?: {
   afterMessageId?: string | null
   preserveScroll?: boolean
   forceScrollToBottom?: boolean
+  summaryFingerprint?: string | null
 }) {
   if (!props.workspace.remoteInstanceId || !currentSessionKey.value) {
     clearRemoteTraceState()
@@ -2427,17 +2532,16 @@ async function loadRemoteMessages(options?: {
   const viewport = messageViewportRef.value
   const previousScrollHeight = loadingOlder ? viewport?.scrollHeight || 0 : 0
   const previousScrollTop = loadingOlder ? viewport?.scrollTop || 0 : 0
-  const [messages, sessions] = await Promise.all([
-    desktopApi.cloud.listChatMessages(instanceId, sessionKey, {
-      limit: PAGE_SIZE,
-      beforeMessageId,
-      afterMessageId,
-    }),
-    desktopApi.sessions.list(props.workspace.workspaceId),
-  ])
+  const messages = await desktopApi.cloud.listChatMessages(instanceId, sessionKey, {
+    limit: PAGE_SIZE,
+    beforeMessageId,
+    afterMessageId,
+    summaryFingerprint: options?.summaryFingerprint || null,
+  })
   if (props.workspace.remoteInstanceId !== instanceId || currentSessionKey.value !== sessionKey) {
     return
   }
+  const sessions = await desktopApi.sessions.list(props.workspace.workspaceId)
 
   if (loadingOlder) {
     const existingIds = new Set(chatMessages.value.map((item) => item.messageId))
@@ -2938,7 +3042,7 @@ async function refresh() {
         loadRemoteInstanceModels(),
       ])
       if (currentSessionKey.value) {
-        await loadRemoteMessages({ forceScrollToBottom: true })
+        await revalidateActiveSessionFromRemote({ forceScrollToBottom: true })
       } else {
         chatMessages.value = []
         resetChatPaginationState()
@@ -3704,35 +3808,27 @@ watch(
       })
       return
     }
-    if (loadedMessageSessionKey.value && loadedMessageSessionKey.value !== sessionKey) {
-      clearRemoteTraceState()
-      chatMessages.value = []
-      loadedMessageSessionKey.value = ''
-      resetChatPaginationState()
-      clearFailedMessages()
-      clearShareSelection()
-    }
     liveRemoteReply.value = ''
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     streamStatus.value = 'idle'
-    const shouldRefreshRestoredSession = hasSessionPendingRemoteRefresh(sessionKey)
     if (restoreMessagesFromWorkspaceCache(sessionKey)) {
-      if (shouldRefreshRestoredSession) {
-        void loadRemoteMessages({ forceScrollToBottom: true }).catch(() => {})
-      } else if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
-        void startStream(sessionKey).catch(() => {})
-      }
+      void revalidateActiveSessionFromRemote({ forceScrollToBottom: true }).catch(() => {})
       return
     }
     if (await hydrateMessagesFromLocalSession(sessionKey).catch(() => false)) {
-      if (shouldRefreshRestoredSession) {
-        void loadRemoteMessages({ forceScrollToBottom: true }).catch(() => {})
-      } else if (pendingReplySessionKey.value === sessionKey || awaitingRemoteReply.value) {
-        void startStream(sessionKey).catch(() => {})
-      }
+      void revalidateActiveSessionFromRemote({ forceScrollToBottom: true }).catch(() => {})
       return
     }
-    loadRemoteMessages({ forceScrollToBottom: true }).catch(() => {})
+    clearRemoteTraceState()
+    chatMessages.value = []
+    loadedMessageSessionKey.value = ''
+    resetChatPaginationState()
+    clearFailedMessages()
+    clearShareSelection()
+    loadRemoteMessages({
+      forceScrollToBottom: true,
+      summaryFingerprint: getRemoteSessionSummary(sessionKey)?.summaryFingerprint || null,
+    }).catch(() => {})
   },
 )
 
@@ -3750,32 +3846,18 @@ watch(
     draftingNewSession.value = false
     renameSessionVisible.value = false
     renameSessionTitle.value = ''
-    clearRemoteTraceState()
-    setCurrentSessionKeySilently('')
-    remoteSessions.value = []
-    localSessions.value = []
-    sessionModelFullNames.value = {}
     pendingSessionModelOverrides.value = {}
     sessionsPendingRemoteRefresh.value = {}
-    chatMessages.value = []
-    loadedMessageSessionKey.value = ''
-    currentModelFullName.value = null
-    remoteInstanceModels.value = []
     remoteModelError.value = ''
     pendingAttachments.value = []
-    clearFailedMessages()
-    clearShareSelection()
-    resetChatPaginationState()
     resetDropzone()
     mentionDirectoryCache.clear()
     hiddenMentionRootKey.value = undefined
     closeSlashSuggestions()
     closeHashSuggestions()
     closeMentionSuggestions()
-    liveRemoteReply.value = ''
     composer.value = ''
     finishReplyWait()
-    streamStatus.value = 'idle'
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     void desktopApi.cloud.getSession()
       .then((session) => {
@@ -3785,13 +3867,28 @@ watch(
         cloudSession.value = null
       })
     if (hydrateFromWorkspaceCache()) {
-      if (currentSessionKey.value && (pendingReplySessionKey.value === currentSessionKey.value || awaitingRemoteReply.value)) {
+      if (
+        currentSessionKey.value &&
+        shouldResumeStreamForSession(currentSessionKey.value) &&
+        !shouldRefreshMessagesForSession(currentSessionKey.value, {
+          localMessageCount:
+            loadedMessageSessionKey.value === currentSessionKey.value ? chatMessages.value.length : 0,
+        })
+      ) {
         void startStream(currentSessionKey.value).catch(() => {})
       }
+      void refresh().catch(() => {})
       return
     }
     hydrateFromLocalCache()
-      .catch(() => {})
+      .then((hydrated) => {
+        if (!hydrated) {
+          clearRemoteWorkspaceHydratedState()
+        }
+      })
+      .catch(() => {
+        clearRemoteWorkspaceHydratedState()
+      })
       .finally(() => {
         refresh().catch(() => {})
       })

@@ -1026,6 +1026,7 @@ onBeforeUnmount(() => {
             <DesktopRemoteFileTree
               v-if="showRemoteFileTree"
               ref="fileTreeRef"
+              :workspace-id="workspace.workspaceId"
               :instance-id="workspace.remoteInstanceId || ''"
               :selected-path="context.selectedPath.value"
               :bridge-connected="context.remoteWorkspaceSummary.value?.bridgeConnected"

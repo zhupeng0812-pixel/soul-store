@@ -11,6 +11,7 @@ import {
   updateSession,
   updateSettings,
   upsertActionRecord,
+  upsertRemoteDirectoryCatalog,
   upsertRemoteWorkspace,
   writeState,
 } from './state.mjs'
@@ -24,6 +25,11 @@ import {
   unwrapRemoteCollectionTotal,
 } from '../src/desktop/utils/remote-workspace.mjs'
 import { buildDingtalkAuthorizeUrl } from '../src/desktop/utils/dingtalk-auth.mjs'
+import {
+  buildRemoteSessionSummaryFingerprint,
+  buildRemoteWorkspaceScopeKey,
+  resolveRemoteSessionCacheStatus,
+} from '../src/desktop/utils/remote-chat-cache.mjs'
 import { guessPreviewKindFromPath } from '../shared/file-language.mjs'
 
 const ACCESS_KEY = 'desktop_cloud_access_token'
@@ -546,6 +552,8 @@ async function recordRemoteAction(instanceId, action) {
 
 async function syncRemoteSessionsToState(workspaceId, payloads) {
   const state = await readState()
+  const workspace = state.workspaces.find((item) => item.workspaceId === workspaceId) || null
+  const remoteWorkspaceScopeKey = buildRemoteWorkspaceScopeKey(workspace || {})
   for (const payload of payloads) {
     const existing = state.sessions.find(
       (item) =>
@@ -553,8 +561,19 @@ async function syncRemoteSessionsToState(workspaceId, payloads) {
         item.backendSessionKey === payload.backendSessionKey,
     )
     if (existing) {
+      const nextModel = payload.model || existing.modelId || null
       Object.assign(existing, {
         title: payload.title,
+        modelId: nextModel,
+        modelProfileId: nextModel,
+        remoteWorkspaceScopeKey,
+        lastRemoteSummarySyncedAt: payload.syncedAt,
+        remoteCacheStatus: resolveRemoteSessionCacheStatus({
+          syncedFingerprint: existing.remoteSummaryFingerprint,
+          latestFingerprint: payload.summaryFingerprint,
+          lastRemoteMessagesSyncedAt: existing.lastRemoteMessagesSyncedAt,
+          currentStatus: existing.remoteCacheStatus,
+        }),
         updatedAt: payload.updatedAt,
       })
     } else {
@@ -564,9 +583,14 @@ async function syncRemoteSessionsToState(workspaceId, payloads) {
         backendSessionKey: payload.backendSessionKey,
         title: payload.title,
         mode: 'ask',
-        modelId: null,
-        modelProfileId: null,
+        modelId: payload.model || null,
+        modelProfileId: payload.model || null,
         contextRefs: [],
+        remoteWorkspaceScopeKey,
+        remoteSummaryFingerprint: null,
+        lastRemoteSummarySyncedAt: payload.syncedAt,
+        lastRemoteMessagesSyncedAt: null,
+        remoteCacheStatus: 'warm',
         createdAt: payload.createdAt,
         updatedAt: payload.updatedAt,
       })
@@ -586,6 +610,15 @@ async function upsertRemoteMessages(sessionId, messages) {
     }
   }
   await writeState(state)
+}
+
+async function updateSessionRemoteCacheMeta(sessionId, patch) {
+  const state = await readState()
+  const target = state.sessions.find((item) => item.sessionId === sessionId)
+  if (!target) return null
+  Object.assign(target, patch)
+  await writeState(state)
+  return target
 }
 
 export function setCloudEventBroadcaster(fn) {
@@ -2007,7 +2040,17 @@ export async function listRemoteFiles(instanceId, relativePath = '') {
     ? `/api/v1/openclaw/${normalizedInstanceId}/files/${encoded}`
     : `/api/v1/openclaw/${normalizedInstanceId}/files/`
   const data = await fetchJson(endpoint)
-  return normalizeRemoteFileEntries(data, relativePath)
+  const entries = normalizeRemoteFileEntries(data, relativePath)
+  const workspace = await ensureWorkspaceForCurrentCloudSession(normalizedInstanceId)
+  await upsertRemoteDirectoryCatalog({
+    workspaceId: workspace.workspaceId,
+    remoteInstanceId: normalizedInstanceId,
+    relativePath,
+    items: entries,
+    lastRemoteSyncedAt: new Date().toISOString(),
+    dirty: false,
+  })
+  return entries
 }
 
 export async function renameRemoteFile(instanceId, fromRelativePath, toRelativePath) {
@@ -2972,12 +3015,22 @@ export async function listRemoteChatSessions(instanceId) {
   const data = await fetchJson(
     `/api/v1/chat/sessions?instance_id=${encodeURIComponent(normalizedInstanceId)}`,
   )
+  const syncedAt = new Date().toISOString()
   const payloads = data.map((item) => ({
     sessionId: `remote:${normalizedInstanceId}:${item.session_key}`,
     backendSessionKey: item.session_key,
     title: item.title || item.first_message || '远程会话',
+    model: item.model || null,
     createdAt: item.last_message_at || new Date().toISOString(),
     updatedAt: item.last_message_at || new Date().toISOString(),
+    summaryFingerprint: buildRemoteSessionSummaryFingerprint({
+      title: item.title || null,
+      model: item.model || null,
+      messageCount: item.message_count || 0,
+      lastMessageAt: item.last_message_at || null,
+      totalTokens: item.total_tokens || 0,
+    }),
+    syncedAt,
   }))
   await syncRemoteSessionsToState(workspace.workspaceId, payloads)
   return data.map((item) => ({
@@ -2988,6 +3041,13 @@ export async function listRemoteChatSessions(instanceId) {
     lastMessageAt: item.last_message_at || null,
     firstMessage: item.first_message || null,
     totalTokens: item.total_tokens || 0,
+    summaryFingerprint: buildRemoteSessionSummaryFingerprint({
+      title: item.title || null,
+      model: item.model || null,
+      messageCount: item.message_count || 0,
+      lastMessageAt: item.last_message_at || null,
+      totalTokens: item.total_tokens || 0,
+    }),
   }))
 }
 
@@ -3049,6 +3109,15 @@ export async function listRemoteChatMessages(instanceId, sessionKey, options = {
     updatedAt: item.created_at,
   }))
   await upsertRemoteMessages(session.sessionId, mapped)
+  await updateSessionRemoteCacheMeta(session.sessionId, {
+    remoteWorkspaceScopeKey: buildRemoteWorkspaceScopeKey(workspace),
+    remoteSummaryFingerprint:
+      typeof options.summaryFingerprint === 'string' && options.summaryFingerprint.trim()
+        ? options.summaryFingerprint.trim()
+        : sessionRecord?.remoteSummaryFingerprint || null,
+    lastRemoteMessagesSyncedAt: new Date().toISOString(),
+    remoteCacheStatus: 'fresh',
+  })
   logRemoteChatMainPerf('messages.sync.completed', {
     perfId,
     instanceId: normalizedInstanceId,

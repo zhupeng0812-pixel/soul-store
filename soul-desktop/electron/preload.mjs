@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld('desktop', {
     listEvents: (runId) => ipcRenderer.invoke('desktop:sessions:list-events', runId),
     listActions: (workspaceId, limit) => ipcRenderer.invoke('desktop:sessions:list-actions', workspaceId, limit),
   },
+  cache: {
+    getRemoteDirectoryCatalog: (workspaceId, remoteInstanceId, relativePath = '') =>
+      ipcRenderer.invoke('desktop:cache:get-remote-directory-catalog', workspaceId, remoteInstanceId, relativePath),
+  },
   settings: {
     get: () => ipcRenderer.invoke('desktop:settings:get'),
     set: (patch) => ipcRenderer.invoke('desktop:settings:set', patch),

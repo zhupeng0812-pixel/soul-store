@@ -158,6 +158,34 @@ test('mergeState migrates legacy modelProfiles into provider and model catalog',
   assert.equal(merged.settings.models[0].name, 'qwen2.5-coder:7b')
 })
 
+test('mergeState normalizes remote session cache metadata', () => {
+  const merged = mergeState({
+    sessions: [{
+      sessionId: 'session-1',
+      workspaceId: 'ws-1',
+      backendSessionKey: 'remote-session-1',
+      title: '远程会话',
+      remoteWorkspaceScopeKey: 'https://cloud.example.com::user-1::ws-1::instance-1',
+      remoteSummaryFingerprint: 'fingerprint-1',
+      lastRemoteSummarySyncedAt: '2026-03-25T08:00:00.000Z',
+      remoteCacheStatus: 'dirty',
+    }],
+  })
+
+  assert.equal(merged.sessions.length, 1)
+  assert.equal(merged.sessions[0].backendSessionKey, 'remote-session-1')
+  assert.equal(
+    merged.sessions[0].remoteWorkspaceScopeKey,
+    'https://cloud.example.com::user-1::ws-1::instance-1',
+  )
+  assert.equal(merged.sessions[0].remoteSummaryFingerprint, 'fingerprint-1')
+  assert.equal(merged.sessions[0].lastRemoteSummarySyncedAt, '2026-03-25T08:00:00.000Z')
+  assert.equal(merged.sessions[0].lastRemoteMessagesSyncedAt, null)
+  assert.equal(merged.sessions[0].remoteCacheStatus, 'dirty')
+  assert.equal(merged.sessions[0].modelId, null)
+  assert.equal(merged.sessions[0].modelProfileId, null)
+})
+
 test('updateWorkspaceViewStateInMemory creates and updates persisted workspace view state', () => {
   const state = defaultState()
   const workspace = withWorkspaceDefaults({

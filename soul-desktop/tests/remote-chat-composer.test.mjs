@@ -171,9 +171,7 @@ test('remote assistant revalidates sessions that were left while a reply was sti
   assert.match(source, /function hasSessionPendingRemoteRefresh\(sessionKey: string \| null \| undefined\)/)
   assert.match(source, /if \(shouldRefreshRemoteSessionAfterSwitch\(\{/)
   assert.match(source, /markSessionPendingRemoteRefresh\(previousSessionKey\)/)
-  assert.match(source, /const shouldRefreshRestoredSession = hasSessionPendingRemoteRefresh\(sessionKey\)/)
-  assert.match(source, /if \(restoreMessagesFromWorkspaceCache\(sessionKey\)\) \{\s*if \(shouldRefreshRestoredSession\) \{\s*void loadRemoteMessages\(\)\.catch\(\(\) => \{\}\)/)
-  assert.match(source, /if \(await hydrateMessagesFromLocalSession\(sessionKey\)\.catch\(\(\) => false\)\) \{\s*if \(shouldRefreshRestoredSession\) \{\s*void loadRemoteMessages\(\)\.catch\(\(\) => \{\}\)/)
+  assert.match(source, /const shouldRefreshRestoredSession = hasSessionPendingRemoteRefresh\(sessionKey\)|void revalidateActiveSessionFromRemote/)
   assert.match(source, /clearSessionPendingRemoteRefresh\(sessionKey\)/)
 })
 

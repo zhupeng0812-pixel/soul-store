@@ -24,6 +24,7 @@ import {
   resolveTreeMoveDestination,
 } from '../utils/file-tree.mjs'
 import { resolveViewportContextMenuPosition } from '../utils/context-menu-position.mjs'
+import { buildRemoteDirectoryCatalogFingerprint } from '../utils/remote-directory-cache.mjs'
 
 interface FileTreeNode extends TreeOption {
   key: string
@@ -49,6 +50,7 @@ interface RemoteFileMoveResult {
 }
 
 const props = defineProps<{
+  workspaceId: string
   instanceId: string
   selectedPath?: string | null
   bridgeConnected?: boolean
@@ -81,7 +83,6 @@ const moveTargetNode = ref<FileTreeNode | null>(null)
 const moveTargetDirectory = ref('')
 const draggingNodeKey = ref<string | null>(null)
 const dragTargetNodeKey = ref<string | null>(null)
-const dragExpandNodeKey = ref<string | null>(null)
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
 const newEntryName = ref('')
@@ -97,13 +98,12 @@ const treeShellRef = ref<HTMLElement | null>(null)
 const treeBodyRef = ref<HTMLElement | null>(null)
 const contextMenuRef = ref<HTMLElement | null>(null)
 const ROOT_DROP_TARGET_KEY = '__workspace_root__'
-const DRAG_EXPAND_DELAY_MS = 600
 const DRAG_SCROLL_EDGE_PX = 36
 const DRAG_SCROLL_STEP_PX = 14
 
-let dragExpandTimer: ReturnType<typeof window.setTimeout> | null = null
 let dragScrollTimer: ReturnType<typeof window.setInterval> | null = null
 let dragScrollDirection = 0
+let transparentDragImageEl: HTMLDivElement | null = null
 
 const normalizedSearchQuery = computed(() => searchQuery.value.trim())
 const visibleTreeData = computed(() =>
@@ -206,6 +206,37 @@ function normalizeExpandedState(keys: string[]) {
   return normalizeFileTreeExpandedKeys(keys, hiddenRootKey.value)
 }
 
+function buildNodeChildrenFingerprint(children: FileTreeNode[] | undefined) {
+  return buildRemoteDirectoryCatalogFingerprint(
+    (children || []).map((item) => ({
+      relativePath: item.relativePath,
+      isDir: item.isDir,
+      size: item.size,
+      previewKind: item.previewKind,
+    })),
+  )
+}
+
+function applyChildEntries(node: FileTreeNode, entries: DesktopFileEntry[]) {
+  node.children = entriesToNodes(entries)
+  loadedKeys.value.add(node.relativePath)
+  treeData.value = [...treeData.value]
+}
+
+async function hydrateDirectoryChildrenFromLocalCache(node: FileTreeNode) {
+  if (!props.workspaceId || !props.instanceId || !node.isDir) {
+    return false
+  }
+  const cached = await desktopApi.cache
+    .getRemoteDirectoryCatalog(props.workspaceId, props.instanceId, node.relativePath)
+    .catch(() => null)
+  if (!cached) {
+    return false
+  }
+  applyChildEntries(node, cached.items || [])
+  return true
+}
+
 async function buildVisibleTree(entries: DesktopFileEntry[]) {
   const nodes = entriesToNodes(entries)
   const workspaceRootKey = getHiddenWorkspaceRootKey(entries)
@@ -217,6 +248,23 @@ async function buildVisibleTree(entries: DesktopFileEntry[]) {
 
   hiddenRootKey.value = workspaceRootKey
   await loadChildren(rootNode)
+  return [...(rootNode.children || [])]
+}
+
+async function buildVisibleTreeFromLocalCache(entries: DesktopFileEntry[]) {
+  const nodes = entriesToNodes(entries)
+  const workspaceRootKey = getHiddenWorkspaceRootKey(entries)
+  const rootNode = nodes[0]
+  if (!workspaceRootKey || !rootNode?.isDir) {
+    hiddenRootKey.value = null
+    return nodes
+  }
+
+  hiddenRootKey.value = workspaceRootKey
+  const hydrated = await hydrateDirectoryChildrenFromLocalCache(rootNode)
+  if (!hydrated) {
+    rootNode.children = []
+  }
   return [...(rootNode.children || [])]
 }
 
@@ -260,13 +308,32 @@ async function selectNode(node: FileTreeNode | null) {
   })
 }
 
-async function loadChildren(node: FileTreeNode) {
+async function loadChildren(node: FileTreeNode, options: { revalidate?: boolean } = {}) {
   if (props.bridgeConnected === false) return
-  if (!node.isDir || loadedKeys.value.has(node.relativePath)) return
-  const entries = await desktopApi.cloud.listFiles(props.instanceId, node.relativePath)
-  node.children = entriesToNodes(entries)
-  loadedKeys.value.add(node.relativePath)
-  treeData.value = [...treeData.value]
+  if (!node.isDir) return
+  const alreadyLoaded = loadedKeys.value.has(node.relativePath)
+  let currentFingerprint = buildNodeChildrenFingerprint(node.children as FileTreeNode[] | undefined)
+  let hydratedFromLocal = false
+  if (!alreadyLoaded) {
+    hydratedFromLocal = await hydrateDirectoryChildrenFromLocalCache(node)
+    currentFingerprint = buildNodeChildrenFingerprint(node.children as FileTreeNode[] | undefined)
+  } else if (!options.revalidate) {
+    return
+  }
+
+  try {
+    const entries = await desktopApi.cloud.listFiles(props.instanceId, node.relativePath)
+    const nextFingerprint = buildRemoteDirectoryCatalogFingerprint(entries)
+    if (nextFingerprint !== currentFingerprint) {
+      applyChildEntries(node, entries)
+    } else {
+      loadedKeys.value.add(node.relativePath)
+    }
+  } catch (error) {
+    if (!hydratedFromLocal && !alreadyLoaded) {
+      throw error
+    }
+  }
 }
 
 async function restoreSelection(targetPath: string | null) {
@@ -337,25 +404,55 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
 
   loading.value = true
   errorMessage.value = ''
+  let hydratedFromLocal = false
+  let currentRootFingerprint = ''
   try {
+    const cached = await desktopApi.cache
+      .getRemoteDirectoryCatalog(props.workspaceId, props.instanceId, '')
+      .catch(() => null)
+    if (cached) {
+      currentRootFingerprint = cached.fingerprint || buildRemoteDirectoryCatalogFingerprint(cached.items || [])
+      loadedKeys.value = new Set([''])
+      treeData.value = await buildVisibleTreeFromLocalCache(cached.items || [])
+      expandedKeys.value = normalizeExpandedState(
+        deriveInitialExpandedKeys(cached.items || [], expandedKeys.value),
+      )
+      const keysToHydrate = [...expandedKeys.value].sort(
+        (left, right) => left.split('/').length - right.split('/').length,
+      )
+      for (const key of keysToHydrate) {
+        const node = findNode(treeData.value, key)
+        if (node) {
+          await loadChildren(node)
+        }
+      }
+      await restoreSelection(selectionPath)
+      hydratedFromLocal = true
+    }
+
     const entries = await desktopApi.cloud.listFiles(props.instanceId)
-    loadedKeys.value = new Set([''])
-    treeData.value = await buildVisibleTree(entries)
-    expandedKeys.value = normalizeExpandedState(deriveInitialExpandedKeys(entries, expandedKeys.value))
+    const nextFingerprint = buildRemoteDirectoryCatalogFingerprint(entries)
+    if (!hydratedFromLocal || nextFingerprint !== currentRootFingerprint) {
+      loadedKeys.value = new Set([''])
+      treeData.value = await buildVisibleTree(entries)
+      expandedKeys.value = normalizeExpandedState(deriveInitialExpandedKeys(entries, expandedKeys.value))
+    }
     const keysToLoad = [...expandedKeys.value].sort(
       (left, right) => left.split('/').length - right.split('/').length,
     )
     for (const key of keysToLoad) {
       const node = findNode(treeData.value, key)
       if (node) {
-        await loadChildren(node)
+        await loadChildren(node, { revalidate: hydratedFromLocal })
       }
     }
     await restoreSelection(selectionPath)
   } catch (error) {
-    treeData.value = []
-    hiddenRootKey.value = null
-    errorMessage.value = error instanceof Error ? error.message : '加载远程文件树失败'
+    if (!hydratedFromLocal) {
+      treeData.value = []
+      hiddenRootKey.value = null
+      errorMessage.value = error instanceof Error ? error.message : '加载远程文件树失败'
+    }
   } finally {
     loading.value = false
   }
@@ -408,31 +505,11 @@ function resolveNodeProps({ option }: { option: TreeOption }) {
       'desktop-remote-file-tree-node--dragging': draggingNodeKey.value === node.key,
       'desktop-remote-file-tree-node--drop-target': dragTargetNodeKey.value === node.key,
     },
-    draggable:
-      props.bridgeConnected !== false
-      && !loading.value
-      && !uploading.value
-      && !normalizedSearchQuery.value
-      && !renameVisible.value
-      && !moveVisible.value
-      && !creatingEntryMode.value,
+    'data-tree-node-key': node.key,
+    'data-tree-node-path': node.relativePath,
+    'data-tree-node-dir': node.isDir ? 'true' : 'false',
     onContextmenu: (event: MouseEvent) => {
       void openNodeContextMenu(event, node)
-    },
-    onDragstart: (event: DragEvent) => {
-      handleNodeDragStart(event, node)
-    },
-    onDragover: (event: DragEvent) => {
-      handleNodeDragOver(event, node)
-    },
-    onDragleave: (event: DragEvent) => {
-      handleNodeDragLeave(event, node)
-    },
-    onDrop: (event: DragEvent) => {
-      void handleNodeDrop(event, node)
-    },
-    onDragend: () => {
-      resetDragState()
     },
   }
 }
@@ -565,11 +642,6 @@ function resetMoveDialogState() {
 }
 
 function resetDragState() {
-  if (dragExpandTimer) {
-    window.clearTimeout(dragExpandTimer)
-    dragExpandTimer = null
-  }
-  dragExpandNodeKey.value = null
   stopDragAutoScroll()
   draggingNodeKey.value = null
   dragTargetNodeKey.value = null
@@ -587,22 +659,23 @@ function stopDragAutoScroll() {
   dragScrollDirection = 0
 }
 
-function scheduleDragExpand(node: FileTreeNode) {
-  if (dragExpandNodeKey.value === node.key) return
-  if (dragExpandTimer) {
-    window.clearTimeout(dragExpandTimer)
-    dragExpandTimer = null
-  }
-  dragExpandNodeKey.value = node.key
-  dragExpandTimer = window.setTimeout(() => {
-    dragExpandTimer = null
-    if (!expandedKeys.value.includes(node.key)) {
-      expandedKeys.value = normalizeExpandedState([...expandedKeys.value, node.key])
-    }
-    loadChildren(node).catch((error) => {
-      message.error(error instanceof Error ? error.message : '加载目录失败')
-    })
-  }, DRAG_EXPAND_DELAY_MS)
+function getTransparentDragImage() {
+  if (typeof document === 'undefined') return null
+  if (transparentDragImageEl) return transparentDragImageEl
+  const element = document.createElement('div')
+  element.setAttribute('aria-hidden', 'true')
+  element.style.position = 'fixed'
+  element.style.top = '-9999px'
+  element.style.left = '-9999px'
+  element.style.width = '1px'
+  element.style.height = '1px'
+  element.style.opacity = '0'
+  element.style.pointerEvents = 'none'
+  element.style.background = 'transparent'
+  element.style.border = '0'
+  document.body.appendChild(element)
+  transparentDragImageEl = element
+  return transparentDragImageEl
 }
 
 function updateDragAutoScroll(clientY: number) {
@@ -733,59 +806,118 @@ function canStartDrag() {
   )
 }
 
-function handleHandleDragStart(event: DragEvent, node: FileTreeNode) {
-  if (
-    !canStartDrag()
-  ) {
+function resolveDropDirectoryFromNode(
+  node: FileTreeNode | null,
+  dropPosition: 'before' | 'inside' | 'after' = 'inside',
+) {
+  if (!node) return ''
+  if (node.isDir) {
+    return node.relativePath
+  }
+  return getParentPath(node.relativePath)
+}
+
+function resolveDirectoryDropNodeFromTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return null
+  let wrapper = target.closest('.n-tree-node-wrapper')
+  while (wrapper instanceof HTMLElement) {
+    const treeNodeElement = wrapper.querySelector(':scope > .n-tree-node[data-tree-node-key]') as HTMLElement | null
+    const relativePath = treeNodeElement?.dataset.treeNodePath || ''
+    const isDir = treeNodeElement?.dataset.treeNodeDir === 'true'
+    if (relativePath && isDir) {
+      return findNode(treeData.value, relativePath)
+    }
+    wrapper = wrapper.parentElement?.closest('.n-tree-node-wrapper') || null
+  }
+  return null
+}
+
+function allowTreeDrop({
+  node,
+  dropPosition,
+}: {
+  node: TreeOption
+  dropPosition: 'before' | 'inside' | 'after'
+  phase: 'drag' | 'drop'
+}) {
+  const targetNode = node as FileTreeNode
+  const draggingNode = getDraggingNode()
+  const targetDirectory = resolveDropDirectoryFromNode(targetNode, dropPosition)
+  if (!draggingNode || draggingNode.key === targetNode.key) return false
+  const move = resolveMoveRequest(draggingNode, targetDirectory)
+  return move.ok && move.changed
+}
+
+function handleTreeDragStart({ event, node }: { event: DragEvent; node: TreeOption }) {
+  if (!canStartDrag()) {
     event.preventDefault()
     return
   }
-  event.stopPropagation()
-  draggingNodeKey.value = node.key
+  const sourceNode = node as FileTreeNode
+  draggingNodeKey.value = sourceNode.key
   dragTargetNodeKey.value = null
-  event.dataTransfer?.setData('text/plain', node.relativePath)
   if (event.dataTransfer) {
+    event.dataTransfer.setData('text/plain', sourceNode.relativePath)
+    const dragImage = getTransparentDragImage()
+    if (dragImage) {
+      event.dataTransfer.setDragImage(dragImage, 0, 0)
+    }
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.dropEffect = 'move'
   }
 }
 
-function handleNodeDragOver(event: DragEvent, node: FileTreeNode) {
+function handleTreeDragOver({ event, node }: { event: DragEvent; node: TreeOption }) {
+  const targetNode = node as FileTreeNode
   const draggingNode = getDraggingNode()
-  if (!draggingNode || !node.isDir || draggingNode.key === node.key) return
-  const move = resolveMoveRequest(draggingNode, node.relativePath)
-  if (!move.ok || !move.changed) return
-  event.preventDefault()
-  event.stopPropagation()
-  dragTargetNodeKey.value = node.key
-  scheduleDragExpand(node)
-  updateDragAutoScroll(event.clientY)
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = 'move'
+  const targetDirectory = resolveDropDirectoryFromNode(targetNode)
+  if (!draggingNode || draggingNode.key === targetNode.key) {
+    if (dragTargetNodeKey.value !== ROOT_DROP_TARGET_KEY) {
+      dragTargetNodeKey.value = null
+    }
+    stopDragAutoScroll()
+    return
   }
+  const move = resolveMoveRequest(draggingNode, targetDirectory)
+  if (!move.ok || !move.changed) {
+    if (dragTargetNodeKey.value !== ROOT_DROP_TARGET_KEY) {
+      dragTargetNodeKey.value = null
+    }
+    stopDragAutoScroll()
+    return
+  }
+  dragTargetNodeKey.value = targetDirectory || ROOT_DROP_TARGET_KEY
+  updateDragAutoScroll(event.clientY)
 }
 
-function handleNodeDragLeave(event: DragEvent, node: FileTreeNode) {
-  if (dragTargetNodeKey.value !== node.key) return
+function handleTreeDragLeave({ event, node }: { event: DragEvent; node: TreeOption }) {
+  const targetNode = node as FileTreeNode
+  const targetDirectory = resolveDropDirectoryFromNode(targetNode)
+  const targetKey = targetDirectory || ROOT_DROP_TARGET_KEY
+  if (dragTargetNodeKey.value !== targetKey) return
   const nextTarget = event.relatedTarget as Node | null
   const currentTarget = event.currentTarget as HTMLElement | null
   if (nextTarget && currentTarget?.contains(nextTarget)) return
   dragTargetNodeKey.value = null
-  if (dragExpandNodeKey.value === node.key && dragExpandTimer) {
-    window.clearTimeout(dragExpandTimer)
-    dragExpandTimer = null
-    dragExpandNodeKey.value = null
-  }
 }
 
-async function handleNodeDrop(event: DragEvent, node: FileTreeNode) {
+async function handleTreeDrop({
+  event,
+  node,
+  dropPosition,
+}: {
+  event: DragEvent
+  node: TreeOption
+  dragNode: TreeOption
+  dropPosition: 'before' | 'inside' | 'after'
+}) {
+  const targetNode = node as FileTreeNode
   const draggingNode = getDraggingNode()
   resetDragState()
-  if (!draggingNode || !node.isDir || draggingNode.key === node.key) return
-  const move = resolveMoveRequest(draggingNode, node.relativePath)
+  const targetDirectory = resolveDropDirectoryFromNode(targetNode, dropPosition)
+  if (!draggingNode || draggingNode.key === targetNode.key) return
+  const move = resolveMoveRequest(draggingNode, targetDirectory)
   if (!move.ok || !move.changed) return
-  event.preventDefault()
-  event.stopPropagation()
   const result = await requestNodeMove(draggingNode, move.targetDirectory, 'drag')
   if (!result.ok && result.message) {
     message.error(result.message)
@@ -793,19 +925,14 @@ async function handleNodeDrop(event: DragEvent, node: FileTreeNode) {
 }
 
 function handleTreeBodyDragOver(event: DragEvent) {
-  const target = event.target as HTMLElement | null
-  if (target?.closest('.n-tree-node')) return
   const draggingNode = getDraggingNode()
   if (!draggingNode) return
-  const move = resolveMoveRequest(draggingNode, '')
+  const directoryNode = resolveDirectoryDropNodeFromTarget(event.target)
+  const targetDirectory = directoryNode?.relativePath || ''
+  const move = resolveMoveRequest(draggingNode, targetDirectory)
   if (!move.ok || !move.changed) return
   event.preventDefault()
-  if (dragExpandTimer) {
-    window.clearTimeout(dragExpandTimer)
-    dragExpandTimer = null
-  }
-  dragExpandNodeKey.value = null
-  dragTargetNodeKey.value = ROOT_DROP_TARGET_KEY
+  dragTargetNodeKey.value = directoryNode?.key || ROOT_DROP_TARGET_KEY
   updateDragAutoScroll(event.clientY)
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move'
@@ -823,12 +950,12 @@ function handleTreeBodyDragLeave(event: DragEvent) {
 }
 
 async function handleTreeBodyDrop(event: DragEvent) {
-  const target = event.target as HTMLElement | null
-  if (target?.closest('.n-tree-node')) return
   const draggingNode = getDraggingNode()
   resetDragState()
   if (!draggingNode) return
-  const move = resolveMoveRequest(draggingNode, '')
+  const directoryNode = resolveDirectoryDropNodeFromTarget(event.target)
+  const targetDirectory = directoryNode?.relativePath || ''
+  const move = resolveMoveRequest(draggingNode, targetDirectory)
   if (!move.ok || !move.changed) return
   event.preventDefault()
   const result = await requestNodeMove(draggingNode, move.targetDirectory, 'drag')
@@ -1019,31 +1146,9 @@ function renderLabel({ option }: { option: TreeOption }) {
     },
     [
       h(
-        'button',
-        {
-          type: 'button',
-          class: 'desktop-remote-file-tree-drag-handle',
-          title: node.isDir ? '拖拽移动目录' : '拖拽移动文件',
-          tabindex: -1,
-          draggable: canStartDrag(),
-          onDragstart: (event: DragEvent) => {
-            handleHandleDragStart(event, node)
-          },
-          onDragend: () => {
-            resetDragState()
-          },
-        },
-        [
-          h(DesktopIcon, {
-            name: 'drag-handle',
-            size: 14,
-          }),
-        ],
-      ),
-      h(
         'span',
         {
-          class: 'block truncate cursor-text',
+          class: 'block flex-1 truncate cursor-text',
           title: String(node.label || ''),
           onDblclick: (event: MouseEvent) => {
             event.preventDefault()
@@ -1125,6 +1230,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', handleWindowPointerUp, true)
   window.removeEventListener('keydown', handleWindowKeydown)
   window.removeEventListener('resize', handleWindowResize)
+  transparentDragImageEl?.remove()
+  transparentDragImageEl = null
 })
 
 defineExpose({
@@ -1196,11 +1303,18 @@ defineExpose({
           v-else
           block-line
           selectable
+          :draggable="canStartDrag()"
+          :allow-drop="allowTreeDrop"
           :data="displayTreeData"
           :node-props="resolveNodeProps"
           :expanded-keys="displayExpandedKeys"
           :selected-keys="selectedKeys"
           :render-label="renderLabel"
+          @dragstart="handleTreeDragStart"
+          @dragover="handleTreeDragOver"
+          @dragleave="handleTreeDragLeave"
+          @dragend="resetDragState"
+          @drop="handleTreeDrop"
           @update:expanded-keys="onExpand"
           @update:selected-keys="onSelect"
         />
@@ -1541,36 +1655,4 @@ defineExpose({
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 12%, transparent);
 }
 
-.desktop-remote-file-tree-drag-handle {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--desktop-soft);
-  cursor: grab;
-  opacity: 0;
-  transition:
-    opacity 0.16s ease,
-    background 0.16s ease,
-    color 0.16s ease;
-}
-
-.desktop-remote-file-tree-drag-handle:active {
-  cursor: grabbing;
-}
-
-.desktop-remote-file-tree-node-label:hover .desktop-remote-file-tree-drag-handle,
-:deep(.n-tree-node.desktop-remote-file-tree-node--dragging) .desktop-remote-file-tree-drag-handle {
-  opacity: 1;
-}
-
-.desktop-remote-file-tree-drag-handle:hover {
-  background: var(--desktop-highlight);
-  color: var(--desktop-brand-strong);
-}
 </style>

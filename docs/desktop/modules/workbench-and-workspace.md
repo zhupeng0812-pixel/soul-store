@@ -15,6 +15,7 @@
 | `desktop-018` BlockSuite / Yjs 文件协同调研 | `research-only` | [Summary](../../summary/desktop-018-blocksuite-collaboration-research-summary-20260322.md) |
 | `desktop-019` 远程文本文件并发写保护 | `design-only` | [Requirement](../../requirements/desktop/desktop-019-remote-file-concurrency-protection-requirement.md) / [Design](../../plans/desktop/desktop-019-remote-file-concurrency-protection-design-v1.md) |
 | `desktop-020` 文件树拖拽移动重构 | `design-only` | [Design](../../plans/desktop/desktop-020-file-tree-drag-move-refactor-design-v1.md) |
+| `desktop-021` 远程工作区统一缓存与静默校验 | `design-only` | [Design](../../plans/desktop/desktop-021-remote-workspace-cache-unified-design-v1.md) |
 
 ## 支撑材料
 

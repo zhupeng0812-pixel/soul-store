@@ -1,0 +1,10 @@
+id: T20260325-001
+title: Soul Desktop 远程工作区统一缓存与静默校验
+slug: desktop-remote-workspace-cache-unified
+status: in_progress
+project_root: /mnt/d/code/soul-store
+created_at: 2026-03-25 00:00:00
+updated_at: 2026-03-25 19:05:00
+current_step: 6
+next_action: 进行真实 Desktop 手工联调，验证工作区/会话乐观切换，以及会话树、文件树的 local-first 与 silent revalidate 行为
+archive_reason:
