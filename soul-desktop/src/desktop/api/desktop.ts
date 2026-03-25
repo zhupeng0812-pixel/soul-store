@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopChatClientCapabilities,
   DesktopOpenClawConfigMode,
   DesktopOpenClawJsonConfigResponse,
   DesktopRemoteChannelSettings,
@@ -354,6 +355,7 @@ export const desktopApi = {
       thinking?: string | null
       reasoningLevel?: 'on' | 'off' | 'stream' | null
       verboseLevel?: 'off' | 'on' | 'full' | null
+      clientCapabilities?: DesktopChatClientCapabilities | null
       attachments?: Array<{
         path: string
         name: string

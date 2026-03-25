@@ -625,6 +625,18 @@ export interface DesktopRemoteRuntimeModelsResponse {
   models: DesktopRemoteRuntimeModel[]
 }
 
+export interface DesktopChatClientCapabilities {
+  client: 'soul-desktop'
+  virtualSkills: string[]
+  browser: {
+    open: {
+      enabled: boolean
+      mode: 'confirm'
+      actionType: 'browser.open'
+    }
+  }
+}
+
 export interface DesktopRemoteLogSummary {
   instanceId: string
   logs: string
@@ -1247,6 +1259,7 @@ export interface DesktopBridge {
       thinking?: string | null
       reasoningLevel?: 'on' | 'off' | 'stream' | null
       verboseLevel?: 'off' | 'on' | 'full' | null
+      clientCapabilities?: DesktopChatClientCapabilities | null
       attachments?: Array<{ path: string; name: string; size: number; type: 'image' | 'file'; mimeType?: string | null }>
     }): Promise<{ sessionKey: string; messageId: string }>
     updateChatSession(

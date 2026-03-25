@@ -1,0 +1,99 @@
+# DingTalk Gateway Deployment Records
+
+## Active Target
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Last Status: `success`
+- Last Checked At: `2026-03-25 21:21:32 +0800`
+## History
+
+### 2026-03-25 19:24:05 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `failed`
+- Healthz: `Image dingtalk-gateway-dingtalk-gateway Building 
+Dockerfile:1
+
+--------------------
+
+   1 | >>> FROM python:3.12-slim
+
+   2 |     
+
+   3 |     WORKDIR /app
+
+--------------------
+
+failed to solve: python:3.12-slim: failed to resolve source metadata for docker.io/library/python:3.12-slim: failed to do request: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim": dial tcp 104.244.43.208:443: i/o timeout`
+- Notes: initial vertex deploy
+
+### 2026-03-25 19:27:17 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: retry deploy using cached core image; env_initialized=False
+
+### 2026-03-25 20:02:30 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `failed`
+- Healthz: `time="2026-03-25T20:02:30+08:00" level=warning msg="Found orphan containers ([dingtalk-gateway]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container dingtalk-gateway-api Creating 
+ Container dingtalk-gateway-stream Creating 
+ Container dingtalk-gateway-stream Created 
+ Container dingtalk-gateway-api Created 
+ Container dingtalk-gateway-stream Starting 
+ Container dingtalk-gateway-api Starting 
+ Container dingtalk-gateway-stream Started 
+Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint dingtalk-gateway-api (57333f88fd5c96dbf39029762a3c360c2a6d5478270866af9627740aade6d940): Bind for 0.0.0.0:8096 failed: port is already allocated`
+- Notes: add stream worker
+
+### 2026-03-25 20:03:46 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: add stream worker and orphan cleanup; env_initialized=False
+
+### 2026-03-25 21:19:55 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: fix stream threadKey coercion and container db path; env_initialized=False
+
+### 2026-03-25 21:21:32 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: sync remote env and fix stream ingest; env_synced=True

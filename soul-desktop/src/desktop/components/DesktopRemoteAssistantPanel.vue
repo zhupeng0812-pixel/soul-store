@@ -68,7 +68,10 @@ import {
   resolveRemoteModelSwitchTarget,
   rewriteRemoteModelSlashCommand,
 } from '../utils/remote-model.mjs'
-import { normalizeSafeExternalUrl } from '../../../shared/external-links.mjs'
+import {
+  normalizeSafeEmbeddedBrowserUrl,
+  normalizeSafeExternalUrl,
+} from '../../../shared/external-links.mjs'
 import { getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
 import {
   toActualRemoteWorkspacePath,
@@ -89,6 +92,10 @@ import {
   DesktopLayoutChromeContextKey,
   type DesktopLayoutChromeContextValue,
 } from '../layout/context'
+import {
+  DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST,
+  dispatchDesktopCommandEvent,
+} from '../commands/command-events'
 
 const props = withDefaults(defineProps<{
   workspace: DesktopWorkspace
@@ -173,6 +180,14 @@ interface PendingBrowserQuote {
   request: DesktopWorkspaceBrowserQuoteRequest
   title: string
   detail: string
+}
+
+interface AssistantBrowserOpenAction {
+  type: 'browser.open'
+  url: string
+  title: string | null
+  reason: string | null
+  rawBlock: string
 }
 
 interface FailedRemoteMessage {
@@ -1017,6 +1032,94 @@ function renderMarkdown(content: string) {
     )
   } catch {
     return content
+  }
+}
+
+function parseAssistantBrowserOpenActionCandidate(rawBlock: string) {
+  const candidate = String(rawBlock || '').trim()
+  if (!candidate) return null
+  try {
+    const parsed = JSON.parse(candidate)
+    if (!parsed || typeof parsed !== 'object') return null
+    const type = String((parsed as Record<string, unknown>).type || '').trim()
+    const isBrowserOpenAction = type === 'browser.open'
+    if (!isBrowserOpenAction) return null
+    const safeUrl = normalizeSafeEmbeddedBrowserUrl((parsed as Record<string, unknown>).url)
+    if (!safeUrl || safeUrl === 'about:blank') return null
+    return {
+      type: 'browser.open',
+      url: safeUrl,
+      title: String((parsed as Record<string, unknown>).title || '').trim() || null,
+      reason: String((parsed as Record<string, unknown>).reason || '').trim() || null,
+      rawBlock: candidate,
+    } satisfies AssistantBrowserOpenAction
+  } catch {
+    return null
+  }
+}
+
+function extractAssistantBrowserOpenAction(content: string) {
+  const rawContent = String(content || '').trim()
+  if (!rawContent) return null
+
+  const fencedPattern = /```(?:json)?\s*([\s\S]*?)```/gi
+  let match = fencedPattern.exec(rawContent)
+  while (match) {
+    const action = parseAssistantBrowserOpenActionCandidate(match[1] || '')
+    if (action) {
+      return {
+        ...action,
+        rawBlock: match[0],
+      }
+    }
+    match = fencedPattern.exec(rawContent)
+  }
+
+  const wholeContentAction = parseAssistantBrowserOpenActionCandidate(rawContent)
+  if (wholeContentAction) {
+    return {
+      ...wholeContentAction,
+      rawBlock: rawContent,
+    }
+  }
+  return null
+}
+
+function stripAssistantBrowserOpenAction(content: string, action: AssistantBrowserOpenAction | null) {
+  if (!action?.rawBlock) return String(content || '')
+  return String(content || '').replace(action.rawBlock, '').trim()
+}
+
+function getAssistantBrowserOpenAction(item: DesktopMessage) {
+  if (item.role !== 'assistant') return null
+  return extractAssistantBrowserOpenAction(item.content)
+}
+
+function renderRemoteMessageMarkdown(item: DesktopMessage) {
+  const assistantBrowserAction = getAssistantBrowserOpenAction(item)
+  return renderMarkdown(stripAssistantBrowserOpenAction(item.content, assistantBrowserAction))
+}
+
+function openAssistantBrowserAction(action: AssistantBrowserOpenAction) {
+  dispatchDesktopCommandEvent(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, {
+    workspaceId: props.workspace.workspaceId,
+    url: action.url,
+    title: action.title,
+    reason: action.reason,
+    source: 'assistant',
+  })
+}
+
+async function copyAssistantBrowserActionUrl(action: AssistantBrowserOpenAction) {
+  if (!window.navigator?.clipboard?.writeText) {
+    message.error('当前环境不支持复制链接')
+    return
+  }
+  try {
+    await window.navigator.clipboard.writeText(action.url)
+    message.success('已复制链接')
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '复制链接失败')
   }
 }
 
@@ -4229,11 +4332,61 @@ defineExpose({
                       收起
                     </button>
                   </div>
-                  <div
-                    class="prose prose-sm max-w-none"
-                    :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert prose-user' : ''"
-                    v-html="renderMarkdown(item.content)"
-                  />
+                  <template v-for="assistantBrowserAction in [getAssistantBrowserOpenAction(item)]" :key="`browser-open:${item.messageId}`">
+                    <div
+                      class="prose prose-sm max-w-none"
+                      :class="item.role === 'user' && item.status !== 'failed' ? 'prose-invert prose-user' : ''"
+                      v-html="renderRemoteMessageMarkdown(item)"
+                    />
+                    <div
+                      v-if="assistantBrowserAction"
+                      class="mt-2 rounded-[12px] border border-[var(--desktop-border)] bg-[var(--desktop-panel-muted-bg)] px-3 py-2"
+                    >
+                      <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0 flex-1">
+                          <div class="text-[12px] font-semibold text-[var(--desktop-text)]">
+                            在内置浏览器打开
+                          </div>
+                          <div
+                            v-if="assistantBrowserAction.reason"
+                            class="mt-1 text-[12px] leading-[1.6] text-[var(--desktop-soft)]"
+                          >
+                            {{ assistantBrowserAction.reason }}
+                          </div>
+                          <DesktopOverflowTooltip
+                            tag="div"
+                            class="mt-1 block truncate text-[11px] text-[var(--desktop-brand-strong)]"
+                            :content="assistantBrowserAction.title || assistantBrowserAction.url"
+                          >
+                            {{ assistantBrowserAction.title || assistantBrowserAction.url }}
+                          </DesktopOverflowTooltip>
+                          <DesktopOverflowTooltip
+                            tag="div"
+                            class="mt-1 block truncate text-[10px] text-[var(--desktop-soft)]"
+                            :content="assistantBrowserAction.url"
+                          >
+                            {{ assistantBrowserAction.url }}
+                          </DesktopOverflowTooltip>
+                        </div>
+                        <div class="flex shrink-0 items-center gap-1.5">
+                          <NButton
+                            size="tiny"
+                            quaternary
+                            @click="openAssistantBrowserAction(assistantBrowserAction)"
+                          >
+                            在内置浏览器打开
+                          </NButton>
+                          <NButton
+                            size="tiny"
+                            quaternary
+                            @click="void copyAssistantBrowserActionUrl(assistantBrowserAction)"
+                          >
+                            复制链接
+                          </NButton>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
                 </template>
                 <div
                   v-if="item.attachments?.length"

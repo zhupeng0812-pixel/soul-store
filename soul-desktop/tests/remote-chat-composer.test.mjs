@@ -207,6 +207,56 @@ test('remote assistant only auto-scrolls streaming output while the viewport sta
   assert.match(source, /thresholdPx: AUTO_SCROLL_BOTTOM_THRESHOLD_PX/)
 })
 
+test('remote chat send injects desktop browser capability payload by default', async () => {
+  const cloudSource = await fs.readFile(
+    new URL('../electron/cloud-manager.mjs', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(cloudSource, /function buildDefaultDesktopChatClientCapabilities\(/)
+  assert.match(cloudSource, /overrides\?\.client \|\| 'soul-desktop'/)
+  assert.match(cloudSource, /rawVirtualSkills\.map\(\(item\) => String\(item \|\| ''\)\.trim\(\)\)\.filter\(Boolean\), 'desktop_browser_open'/)
+  assert.match(cloudSource, /type:\s*'browser\.open'/)
+  assert.match(cloudSource, /client_capabilities:\s*buildDefaultDesktopChatClientCapabilities\(payload\.clientCapabilities \|\| null\)/)
+})
+
+test('desktop chat bridge types expose optional client capabilities for remote sends', async () => {
+  const apiSource = await fs.readFile(
+    new URL('../src/desktop/api/desktop.ts', import.meta.url),
+    'utf8',
+  )
+  const typesSource = await fs.readFile(
+    new URL('../src/desktop/types.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(typesSource, /export interface DesktopChatClientCapabilities \{/)
+  assert.match(typesSource, /virtualSkills:\s*string\[\]/)
+  assert.match(typesSource, /actionType:\s*'browser\.open'/)
+  assert.match(typesSource, /clientCapabilities\?: DesktopChatClientCapabilities \| null/)
+  assert.match(apiSource, /clientCapabilities\?: DesktopChatClientCapabilities \| null/)
+})
+
+test('remote assistant renders browser open action cards from structured assistant blocks', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /interface AssistantBrowserOpenAction \{/)
+  assert.match(source, /function extractAssistantBrowserOpenAction\(/)
+  assert.match(source, /JSON\.parse\(/)
+  assert.match(source, /type === 'browser\.open'/)
+  assert.match(source, /normalizeSafeEmbeddedBrowserUrl\(/)
+  assert.match(source, /function openAssistantBrowserAction\(/)
+  assert.match(source, /DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST/)
+  assert.match(source, /dispatchDesktopCommandEvent\(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, \{/)
+  assert.match(source, /assistantBrowserAction = getAssistantBrowserOpenAction\(item\)/)
+  assert.match(source, /v-if="assistantBrowserAction"/)
+  assert.match(source, /在内置浏览器打开/)
+  assert.match(source, /复制链接/)
+})
+
 test('remote assistant does not auto-attach the current file when sending normal messages', async () => {
   const source = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),

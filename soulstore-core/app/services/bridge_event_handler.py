@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -22,10 +23,14 @@ TOOL_SUMMARY_CHAR_LIMIT = 600
 TOOL_STRING_CHAR_LIMIT = 240
 TOOL_COLLECTION_LIMIT = 8
 TOOL_MAX_DEPTH = 3
+MISSING_FINAL_FALLBACK_DELAY_SECONDS = 2.0
 SENSITIVE_TOOL_FIELD_RE = re.compile(
     r"(token|secret|password|authorization|cookie|api[_-]?key|private[_-]?key|access[_-]?key)",
     re.IGNORECASE,
 )
+_RUN_CHAT_DELTA_BUFFER: dict[tuple[str, str, str], str] = {}
+_RUN_ASSISTANT_TEXT_BUFFER: dict[tuple[str, str, str], str] = {}
+_PENDING_FINAL_MESSAGE_FALLBACKS: dict[tuple[str, str, str], asyncio.Task[None]] = {}
 
 
 def _normalize_session_key(key: str) -> str:
@@ -48,6 +53,116 @@ def _extract_error_message(payload: dict) -> str | None:
         if isinstance(candidate, str) and candidate.strip():
             return candidate.strip()
     return None
+
+
+def _run_buffer_key(instance_id: str, session_key: str, run_id: str | None) -> tuple[str, str, str]:
+    return (instance_id, session_key, run_id or "")
+
+
+def _merge_stream_text(existing: str, incoming: str) -> str:
+    if not incoming.strip():
+        return existing
+    if not existing:
+        return incoming
+    if incoming.startswith(existing):
+        return incoming
+    if existing.endswith(incoming):
+        return existing
+
+    max_overlap = min(len(existing), len(incoming))
+    for overlap in range(max_overlap, 0, -1):
+        if existing.endswith(incoming[:overlap]):
+            return existing + incoming[overlap:]
+    return existing + incoming
+
+
+def _buffer_chat_delta(instance_id: str, session_key: str, run_id: str | None, delta: str) -> None:
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    _RUN_CHAT_DELTA_BUFFER[key] = f"{_RUN_CHAT_DELTA_BUFFER.get(key, '')}{delta}"
+
+
+def _buffer_assistant_text(instance_id: str, session_key: str, run_id: str | None, text: str) -> None:
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    _RUN_ASSISTANT_TEXT_BUFFER[key] = _merge_stream_text(
+        _RUN_ASSISTANT_TEXT_BUFFER.get(key, ""),
+        text,
+    )
+
+
+def _get_buffered_fallback_text(
+    instance_id: str,
+    session_key: str,
+    run_id: str | None,
+) -> str | None:
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    candidates = [
+        text
+        for text in (
+            _RUN_CHAT_DELTA_BUFFER.get(key, ""),
+            _RUN_ASSISTANT_TEXT_BUFFER.get(key, ""),
+        )
+        if text
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=len)
+
+
+def _clear_buffered_fallback_text(instance_id: str, session_key: str, run_id: str | None) -> None:
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    _RUN_CHAT_DELTA_BUFFER.pop(key, None)
+    _RUN_ASSISTANT_TEXT_BUFFER.pop(key, None)
+
+
+def _cancel_missing_final_fallback(instance_id: str, session_key: str, run_id: str | None) -> None:
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    task = _PENDING_FINAL_MESSAGE_FALLBACKS.pop(key, None)
+    if task:
+        task.cancel()
+
+
+def _schedule_missing_final_fallback(instance_id: str, session_key: str, run_id: str | None) -> None:
+    if not _get_buffered_fallback_text(instance_id, session_key, run_id):
+        return
+
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    _cancel_missing_final_fallback(instance_id, session_key, run_id)
+    _PENDING_FINAL_MESSAGE_FALLBACKS[key] = asyncio.create_task(
+        _publish_missing_final_fallback(instance_id, session_key, run_id)
+    )
+
+
+async def _publish_missing_final_fallback(
+    instance_id: str,
+    session_key: str,
+    run_id: str | None,
+) -> None:
+    key = _run_buffer_key(instance_id, session_key, run_id)
+    try:
+        await asyncio.sleep(MISSING_FINAL_FALLBACK_DELAY_SECONDS)
+        text = _get_buffered_fallback_text(instance_id, session_key, run_id)
+        if not text:
+            return
+
+        logger.warning(
+            "[event-handler] chat.final missing after lifecycle end, "
+            "publishing buffered reply for instance=%s run=%s len=%s",
+            instance_id,
+            run_id,
+            len(text),
+        )
+        _clear_buffered_fallback_text(instance_id, session_key, run_id)
+        await _persist_assistant_message(instance_id, session_key, text, run_id)
+        await sse_manager.publish(instance_id, session_key, "chat.message", {
+            "content": text,
+            "role": "assistant",
+            "sessionKey": session_key,
+            "runId": run_id,
+        })
+    except asyncio.CancelledError:
+        return
+    finally:
+        _PENDING_FINAL_MESSAGE_FALLBACKS.pop(key, None)
 
 
 def _truncate_text(text: str, limit: int) -> str:
@@ -381,12 +496,15 @@ async def _handle_chat_final(instance_id: str, payload: dict) -> None:
     if role != "assistant":
         return
 
+    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+    run_id = payload.get("runId")
+    _cancel_missing_final_fallback(instance_id, session_key, run_id)
+    _clear_buffered_fallback_text(instance_id, session_key, run_id)
+
     text = _extract_assistant_text(payload)
     if not text:
         return
 
-    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
-    run_id = payload.get("runId")
     reasoning_text = _extract_reasoning_text(payload)
 
     logger.info(
@@ -422,6 +540,7 @@ async def _handle_chat_delta(instance_id: str, payload: dict) -> None:
     ts = payload.get("ts")
 
     if delta:
+        _buffer_chat_delta(instance_id, session_key, run_id, delta)
         await sse_manager.publish(instance_id, session_key, "chat.token", {
             "delta": delta,
             "sessionKey": session_key,
@@ -461,6 +580,8 @@ async def _handle_chat_error(instance_id: str, payload: dict) -> None:
     run_id = payload.get("runId")
     seq = payload.get("seq")
     ts = payload.get("ts")
+    _cancel_missing_final_fallback(instance_id, session_key, run_id)
+    _clear_buffered_fallback_text(instance_id, session_key, run_id)
 
     logger.warning(
         f"[event-handler] chat.error for {instance_id} run={run_id}: {error_message}"
@@ -574,6 +695,7 @@ async def _handle_agent_assistant(instance_id: str, payload: dict) -> None:
     ts = payload.get("ts")
 
     if isinstance(data.get("text"), str) and data["text"].strip():
+        _buffer_assistant_text(instance_id, session_key, run_id, data["text"])
         await _publish_status(
             instance_id,
             session_key,
@@ -614,10 +736,15 @@ async def _handle_token_usage(instance_id: str, payload: dict) -> None:
 async def _handle_agent_run_end(instance_id: str, payload: dict) -> None:
     """Handle OpenClaw agent lifecycle phase=end — save agent run record."""
     await _finalize_agent_run(instance_id, payload, success=True, reason="bridge_end_without_usage")
+    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+    _schedule_missing_final_fallback(instance_id, session_key, payload.get("runId"))
 
 
 async def _handle_agent_run_error(instance_id: str, payload: dict) -> None:
     """Handle OpenClaw agent lifecycle phase=error — release reservation and record failure."""
+    session_key = _normalize_session_key(payload.get("sessionKey", "default"))
+    _cancel_missing_final_fallback(instance_id, session_key, payload.get("runId"))
+    _clear_buffered_fallback_text(instance_id, session_key, payload.get("runId"))
     await _finalize_agent_run(instance_id, payload, success=False, reason="bridge_error_without_usage")
 
 
@@ -691,7 +818,7 @@ async def _persist_assistant_message(
                 session_key=session_key,
                 owner_id=owner_id,
             )
-            await chat_service.create_message(
+            await chat_service.create_or_update_message(
                 db,
                 instance_id=uuid.UUID(instance_id),
                 session_key=session_key,

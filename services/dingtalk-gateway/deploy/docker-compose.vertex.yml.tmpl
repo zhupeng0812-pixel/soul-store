@@ -1,0 +1,50 @@
+services:
+  dingtalk-gateway-api:
+    container_name: dingtalk-gateway-api
+    image: core-soulstore-core:latest
+    working_dir: /app
+    entrypoint:
+      - python
+      - -m
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8096"
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    ports:
+      - "${port}:8096"
+    volumes:
+      - ./app:/app
+      - ${remote_root}/data:/data
+      - ${remote_root}/logs:/logs
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8096/healthz", timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+  dingtalk-gateway-stream:
+    container_name: dingtalk-gateway-stream
+    image: core-soulstore-core:latest
+    working_dir: /app
+    entrypoint:
+      - python
+      - -m
+      - app.stream_worker
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    volumes:
+      - ./app:/app
+      - ${remote_root}/data:/data
+      - ${remote_root}/logs:/logs

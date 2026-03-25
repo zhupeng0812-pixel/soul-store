@@ -117,3 +117,61 @@ async def test_list_sessions_paginates_by_last_message_at():
     assert [session["session_key"] for session in second_page] == ["session-mid-user"]
     assert first_page[0]["model"] == "openai/gpt-4.1"
     assert second_page[0]["model"] == "anthropic/claude-sonnet-4"
+
+
+@pytest.mark.anyio
+async def test_create_or_update_message_updates_existing_run_message():
+    async with async_session() as db:
+        admin = (
+            await db.execute(select(User).where(User.username == "admin"))
+        ).scalar_one()
+        shell = Shell(
+            name=f"chat-message-upsert-{uuid.uuid4().hex[:8]}",
+            owner_id=admin.id,
+            org_id=admin.org_id,
+        )
+        db.add(shell)
+        await db.flush()
+
+        await chat_service.ensure_session(
+            db,
+            instance_id=shell.id,
+            session_key="session-upsert-run",
+            owner_id=admin.id,
+        )
+
+        first = await chat_service.create_or_update_message(
+            db,
+            instance_id=shell.id,
+            session_key="session-upsert-run",
+            role="assistant",
+            content="buffered fallback",
+            run_id="run-upsert-1",
+        )
+        second = await chat_service.create_or_update_message(
+            db,
+            instance_id=shell.id,
+            session_key="session-upsert-run",
+            role="assistant",
+            content="final complete answer",
+            run_id="run-upsert-1",
+        )
+        await db.flush()
+
+        rows = list((
+            await db.execute(
+                select(ChatMessage).where(
+                    ChatMessage.instance_id == shell.id,
+                    ChatMessage.session_key == "session-upsert-run",
+                    ChatMessage.role == "assistant",
+                    ChatMessage.run_id == "run-upsert-1",
+                )
+            )
+        ).scalars().all())
+
+        await db.delete(shell)
+        await db.commit()
+
+    assert len(rows) == 1
+    assert first.id == second.id == rows[0].id
+    assert rows[0].content == "final complete answer"

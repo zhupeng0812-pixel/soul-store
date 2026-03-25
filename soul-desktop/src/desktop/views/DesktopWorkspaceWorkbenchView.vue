@@ -6,9 +6,11 @@ import { NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
 import {
+  DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST,
   DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST,
   DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST,
   DESKTOP_WORKSPACE_SESSION_REQUEST,
+  type DesktopWorkspaceBrowserOpenRequestDetail,
   type DesktopWorkspaceChatQuoteRequestDetail,
   type DesktopWorkspaceSessionRequestDetail,
 } from '../commands/command-events'
@@ -35,6 +37,7 @@ import {
 } from '../utils/remote-file-move.mjs'
 import { createWorkspaceFileReferenceRequest } from '../utils/workspace-file-quote'
 import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
+import { normalizeSafeEmbeddedBrowserUrl } from '../../../shared/external-links.mjs'
 
 type WorkbenchMode = DesktopWorkbenchMode
 const SPLIT_DIVIDER_WIDTH = 8
@@ -516,6 +519,30 @@ async function handleWorkspaceBrowserContinuation(request: DesktopWorkspaceBrows
   await assistantPanelRef.value.continueFromBrowserRequest(request)
 }
 
+async function handleWorkspaceBrowserOpen(request: DesktopWorkspaceBrowserOpenRequestDetail) {
+  const safeUrl = normalizeSafeEmbeddedBrowserUrl(request.url)
+  if (!safeUrl || safeUrl === 'about:blank') {
+    message.warning('只允许打开 http / https 页面')
+    return
+  }
+
+  context.updatePreviewState({
+    filePreviewMode: 'browser',
+    lastBrowserUrl: safeUrl,
+    lastBrowserTitle: String(request.title || '').trim() || null,
+  })
+
+  if (activeMode.value === 'chat') {
+    await navigateToMode('split')
+  }
+}
+
+function handleWorkspaceBrowserOpenRequest(event: Event) {
+  const detail = (event as CustomEvent<DesktopWorkspaceBrowserOpenRequestDetail>).detail
+  if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
+  void handleWorkspaceBrowserOpen(detail)
+}
+
 function refreshRemoteFiles() {
   refreshWorkspaceFilesArea().catch(() => {})
 }
@@ -940,6 +967,7 @@ onMounted(() => {
   window.addEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
   window.addEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
   window.addEventListener(DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST, handleWorkspaceBrowserContinuationRequest)
+  window.addEventListener(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, handleWorkspaceBrowserOpenRequest)
 })
 
 onBeforeUnmount(() => {
@@ -954,6 +982,7 @@ onBeforeUnmount(() => {
   window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
   window.removeEventListener(DESKTOP_WORKSPACE_CHAT_QUOTE_REQUEST, handleWorkspaceChatQuoteRequest)
   window.removeEventListener(DESKTOP_WORKSPACE_BROWSER_CONTINUATION_REQUEST, handleWorkspaceBrowserContinuationRequest)
+  window.removeEventListener(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, handleWorkspaceBrowserOpenRequest)
 })
 </script>
 
