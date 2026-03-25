@@ -854,8 +854,8 @@ defineExpose({
               size="tiny"
               quaternary
               circle
-              class="desktop-file-tree-toggle"
-              :class="{ 'desktop-file-tree-toggle-active': showAllEntries }"
+              class="desktop-workspace-toolbar-button"
+              :class="{ 'desktop-workspace-toolbar-button-active': showAllEntries }"
               @click="showAllEntries = !showAllEntries"
             >
               <DesktopIcon name="eye" :size="14" />
@@ -1004,15 +1004,6 @@ defineExpose({
   --n-border-hover: color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
   --n-border-focus: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border));
   --n-box-shadow-focus: 0 0 0 3px color-mix(in srgb, var(--desktop-brand) 10%, transparent);
-}
-
-.desktop-file-tree-toggle {
-  color: var(--desktop-soft);
-}
-
-.desktop-file-tree-toggle-active {
-  color: var(--desktop-brand);
-  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, transparent);
 }
 
 .file-tree-context-menu {

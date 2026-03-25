@@ -467,9 +467,17 @@ async function handleRemoteTreeMove(
 
 async function refreshWorkspaceFilesArea() {
   await Promise.allSettled([
-    fileTreeRef.value?.refresh() ?? Promise.resolve(),
-    previewPaneRef.value?.refresh() ?? Promise.resolve(),
+    refreshRemoteFileTreeOnly(),
+    refreshCurrentRemoteFileOnly(),
   ])
+}
+
+async function refreshRemoteFileTreeOnly() {
+  await fileTreeRef.value?.refresh()
+}
+
+async function refreshCurrentRemoteFileOnly() {
+  await previewPaneRef.value?.refresh()
 }
 
 async function saveWorkspaceFileArea() {
@@ -513,10 +521,6 @@ async function handleWorkspaceBrowserContinuation(request: DesktopWorkspaceBrows
     return
   }
   await assistantPanelRef.value.continueFromBrowserRequest(request)
-}
-
-function refreshRemoteFiles() {
-  refreshWorkspaceFilesArea().catch(() => {})
 }
 
 function toggleRemoteFileTree() {
@@ -1055,7 +1059,7 @@ onBeforeUnmount(() => {
               :on-select-entry="handleSelected"
               :on-toggle-sidebar="canToggleRemoteFileTree ? toggleRemoteFileTree : undefined"
               :on-open-office-document="reopenSelectedOfficeDocument"
-              :on-refresh-files="refreshRemoteFiles"
+              :on-refresh-current-file="refreshCurrentRemoteFileOnly"
               :on-upload-files="uploadRemoteFiles"
               :on-delete-selected="deleteSelectedEntry"
               @continue-browser="handleWorkspaceBrowserContinuation"

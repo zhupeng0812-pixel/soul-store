@@ -565,6 +565,50 @@ select:focus-visible {
   background: color-mix(in srgb, var(--desktop-brand) 38%, var(--desktop-border)) !important;
 }
 
+.desktop-workspace-toolbar-button,
+.desktop-workspace-toolbar-button.n-button {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  cursor: pointer !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%) !important;
+  transition: color 160ms ease, background-color 160ms ease !important;
+}
+
+.desktop-workspace-toolbar-button:hover,
+.desktop-workspace-toolbar-button:focus-visible,
+.desktop-workspace-toolbar-button.n-button:hover,
+.desktop-workspace-toolbar-button.n-button:focus-visible {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--desktop-text) !important;
+}
+
+.desktop-workspace-toolbar-button-active,
+.desktop-workspace-toolbar-button-active.n-button {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--desktop-brand) !important;
+}
+
+.desktop-workspace-toolbar-button-danger,
+.desktop-workspace-toolbar-button-danger.n-button {
+  color: var(--desktop-window-close-text) !important;
+}
+
+.desktop-workspace-toolbar-button-danger:hover,
+.desktop-workspace-toolbar-button-danger:focus-visible,
+.desktop-workspace-toolbar-button-danger.n-button:hover,
+.desktop-workspace-toolbar-button-danger.n-button:focus-visible {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--desktop-window-close-text) !important;
+}
+
 @keyframes desktop-page-in {
   from {
     opacity: 0;

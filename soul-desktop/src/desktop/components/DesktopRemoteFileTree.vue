@@ -104,6 +104,7 @@ const DRAG_SCROLL_STEP_PX = 14
 let dragScrollTimer: ReturnType<typeof window.setInterval> | null = null
 let dragScrollDirection = 0
 let transparentDragImageEl: HTMLDivElement | null = null
+let rootLoadSequence = 0
 
 const normalizedSearchQuery = computed(() => searchQuery.value.trim())
 const visibleTreeData = computed(() =>
@@ -381,6 +382,8 @@ async function syncSelection(targetPath: string | null, emitSelection = false) {
 }
 
 async function loadRoot(selectionPath: string | null = props.selectedPath || null) {
+  const loadId = rootLoadSequence + 1
+  rootLoadSequence = loadId
   if (!props.instanceId) {
     treeData.value = []
     errorMessage.value = ''
@@ -402,14 +405,16 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
     return
   }
 
-  loading.value = true
-  errorMessage.value = ''
+  let loadingShown = false
   let hydratedFromLocal = false
   let currentRootFingerprint = ''
   try {
     const cached = await desktopApi.cache
       .getRemoteDirectoryCatalog(props.workspaceId, props.instanceId, '')
       .catch(() => null)
+    if (loadId !== rootLoadSequence) {
+      return
+    }
     if (cached) {
       currentRootFingerprint = cached.fingerprint || buildRemoteDirectoryCatalogFingerprint(cached.items || [])
       loadedKeys.value = new Set([''])
@@ -430,7 +435,18 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
       hydratedFromLocal = true
     }
 
+    if (!hydratedFromLocal) {
+      loading.value = true
+      loadingShown = true
+      errorMessage.value = ''
+    } else {
+      loading.value = false
+    }
+
     const entries = await desktopApi.cloud.listFiles(props.instanceId)
+    if (loadId !== rootLoadSequence) {
+      return
+    }
     const nextFingerprint = buildRemoteDirectoryCatalogFingerprint(entries)
     if (!hydratedFromLocal || nextFingerprint !== currentRootFingerprint) {
       loadedKeys.value = new Set([''])
@@ -448,13 +464,18 @@ async function loadRoot(selectionPath: string | null = props.selectedPath || nul
     }
     await restoreSelection(selectionPath)
   } catch (error) {
+    if (loadId !== rootLoadSequence) {
+      return
+    }
     if (!hydratedFromLocal) {
       treeData.value = []
       hiddenRootKey.value = null
       errorMessage.value = error instanceof Error ? error.message : '加载远程文件树失败'
     }
   } finally {
-    loading.value = false
+    if (loadId === rootLoadSequence && (loadingShown || !hydratedFromLocal)) {
+      loading.value = false
+    }
   }
 }
 
@@ -1166,7 +1187,6 @@ watch(
   () => props.instanceId,
   () => {
     const preservedSelection = props.selectedPath ? [String(props.selectedPath)] : []
-    treeData.value = []
     expandedKeys.value = []
     selectedKeys.value = preservedSelection
     loadedKeys.value = new Set()
@@ -1272,8 +1292,25 @@ defineExpose({
               size="tiny"
               quaternary
               circle
-              class="desktop-remote-file-tree-toggle"
-              :class="{ 'desktop-remote-file-tree-toggle-active': showAllEntries }"
+              class="desktop-workspace-toolbar-button"
+              :disabled="props.bridgeConnected === false"
+              :loading="loading"
+              aria-label="刷新文件树"
+              @click="void loadRoot()"
+            >
+              <DesktopIcon name="refresh" :size="14" />
+            </NButton>
+          </template>
+          刷新文件树
+        </NTooltip>
+        <NTooltip trigger="hover">
+          <template #trigger>
+            <NButton
+              size="tiny"
+              quaternary
+              circle
+              class="desktop-workspace-toolbar-button"
+              :class="{ 'desktop-workspace-toolbar-button-active': showAllEntries }"
               @click="showAllEntries = !showAllEntries"
             >
               <DesktopIcon name="eye" :size="14" />
@@ -1535,15 +1572,6 @@ defineExpose({
   --n-border-hover: color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
   --n-border-focus: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border));
   --n-box-shadow-focus: 0 0 0 3px color-mix(in srgb, var(--desktop-brand) 10%, transparent);
-}
-
-.desktop-remote-file-tree-toggle {
-  color: var(--desktop-soft);
-}
-
-.desktop-remote-file-tree-toggle-active {
-  color: var(--desktop-brand);
-  background: color-mix(in srgb, var(--desktop-brand-soft) 74%, transparent);
 }
 
 .remote-files-context-menu {

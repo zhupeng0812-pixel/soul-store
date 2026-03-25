@@ -58,7 +58,7 @@ const props = defineProps<{
   onToggleSidebar?: () => void
   onSelectEntry?: (entry: DesktopFileEntry | null) => void | Promise<void>
   onOpenOfficeDocument?: () => void
-  onRefreshFiles?: () => void | Promise<void>
+  onRefreshCurrentFile?: () => void | Promise<void>
   onUploadFiles?: () => void
   onDeleteSelected?: () => void
 }>()
@@ -982,7 +982,7 @@ defineExpose({
           <button
             v-if="onToggleSidebar"
             type="button"
-            class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+            class="desktop-workspace-toolbar-button inline-flex items-center justify-center"
             :aria-label="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
             :title="sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
             @click="handleToolbarToggleSidebar"
@@ -996,7 +996,7 @@ defineExpose({
           >
             <button
               type="button"
-              class="desktop-remote-chat-toolbar-button desktop-remote-preview-cascader-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+              class="desktop-workspace-toolbar-button desktop-remote-preview-cascader-button inline-flex items-center justify-center"
               aria-label="快速切换文件"
               title="快速切换文件"
               :disabled="bridgeConnected === false"
@@ -1072,7 +1072,7 @@ defineExpose({
         <div class="flex shrink-0 items-center gap-1">
           <NTooltip trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="打开浏览器" @click="openEmbeddedBrowser">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="打开浏览器" @click="openEmbeddedBrowser">
                 <template #icon>
                   <DesktopIcon name="chrome" :size="14" />
                 </template>
@@ -1082,7 +1082,7 @@ defineExpose({
           </NTooltip>
           <NTooltip v-if="isPdfPreview" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="全屏阅读" @click="pdfViewerVisible = true">
                 <template #icon>
                   <DesktopIcon name="fit-screen" :size="14" />
                 </template>
@@ -1092,7 +1092,7 @@ defineExpose({
           </NTooltip>
           <NTooltip v-if="isVideoPreview" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="全屏播放" @click="openMediaFullscreen">
                 <template #icon>
                   <DesktopIcon name="fit-screen" :size="14" />
                 </template>
@@ -1127,6 +1127,7 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :loading="htmlPreviewLoading"
                 :disabled="!htmlPreviewUrl"
                 aria-label="刷新页面预览"
@@ -1145,6 +1146,7 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :disabled="!htmlPreviewFrameSrc"
                 aria-label="用浏览器打开页面"
                 @click="openHtmlPreviewInBrowser"
@@ -1162,6 +1164,7 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :loading="saving"
                 aria-label="保存文件"
                 @click="() => { void handleToolbarSave() }"
@@ -1175,7 +1178,7 @@ defineExpose({
           </NTooltip>
           <NTooltip v-if="entry && !entry.isDir" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="引用到对话" @click="quoteCurrentFile">
                 <template #icon>
                   <DesktopIcon name="quote" :size="14" />
                 </template>
@@ -1186,7 +1189,7 @@ defineExpose({
           <!-- <NButton v-if="entry && !entry.isDir" size="small" tertiary @click="openExternalFile">外部打开</NButton> -->
           <NTooltip v-if="entry && !entry.isDir" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="下载文件" @click="() => downloadFile()">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="下载文件" @click="() => downloadFile()">
                 <template #icon>
                   <DesktopIcon name="download" :size="14" />
                 </template>
@@ -1201,17 +1204,18 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :disabled="bridgeConnected === false"
                 :loading="refreshingFiles"
-                aria-label="刷新文件区"
-                @click="onRefreshFiles?.()"
+                aria-label="刷新当前文件"
+                @click="onRefreshCurrentFile?.()"
               >
                 <template #icon>
                   <DesktopIcon name="refresh" :size="14" />
                 </template>
               </NButton>
             </template>
-            刷新文件区
+            刷新当前文件
           </NTooltip>
           <NTooltip trigger="hover">
             <template #trigger>
@@ -1219,6 +1223,7 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :loading="uploadingFiles"
                 :disabled="!bridgeConnected"
                 aria-label="上传文件"
@@ -1242,7 +1247,7 @@ defineExpose({
                     size="small"
                     quaternary
                     circle
-                    type="error"
+                    class="desktop-workspace-toolbar-button desktop-workspace-toolbar-button-danger"
                     :disabled="!bridgeConnected || !entry"
                     aria-label="删除选中项"
                   >
@@ -1444,20 +1449,6 @@ defineExpose({
 </template>
 
 <style scoped>
-:deep(.desktop-remote-chat-toolbar-button) {
-  border: 0;
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
-  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
-  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
-}
-
-:deep(.desktop-remote-chat-toolbar-button:hover) {
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
-  color: var(--desktop-text);
-}
-
 :deep(.desktop-remote-preview-cascader-trigger) {
   width: 32px;
   height: 32px;

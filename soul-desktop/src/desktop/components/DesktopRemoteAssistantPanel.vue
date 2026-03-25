@@ -3933,7 +3933,7 @@ defineExpose({
           <button
             v-if="layoutChrome"
             type="button"
-            class="desktop-remote-chat-toolbar-button inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
+            class="desktop-workspace-toolbar-button inline-flex items-center justify-center"
             :aria-label="sidebarCollapsed ? '展开工作区侧栏' : '收起工作区侧栏'"
             @click="layoutChrome.toggleSidebar()"
           >
@@ -3956,6 +3956,7 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :disabled="!cloudSession?.loggedIn"
                 aria-label="新建任务"
                 @click="startNewSession"
@@ -4059,7 +4060,8 @@ defineExpose({
               size="small"
               quaternary
               circle
-              :type="shareMode ? 'primary' : 'default'"
+              class="desktop-workspace-toolbar-button"
+              :class="{ 'desktop-workspace-toolbar-button-active': shareMode }"
               :aria-label="shareMode ? '退出分享' : '分享'"
               @click="toggleShareMode"
             >
@@ -4074,6 +4076,7 @@ defineExpose({
               size="small"
               quaternary
               circle
+              class="desktop-workspace-toolbar-button"
               :disabled="!cloudSession?.loggedIn"
               aria-label="新建会话"
               @click="startNewSession"
@@ -4091,6 +4094,7 @@ defineExpose({
             size="small"
             quaternary
             circle
+            class="desktop-workspace-toolbar-button"
             :disabled="chatMessages.length === 0"
             aria-label="导出任务记录"
           >
@@ -4109,6 +4113,7 @@ defineExpose({
               size="small"
               quaternary
               circle
+              class="desktop-workspace-toolbar-button"
               :disabled="!currentSessionKey"
               aria-label="导出交接"
               @click="exportHandoff"
@@ -4887,20 +4892,6 @@ defineExpose({
 
 .desktop-remote-chat-toolbar {
   background: var(--desktop-panel);
-}
-
-.desktop-remote-chat-toolbar-button {
-  border: 0;
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
-  color: color-mix(in srgb, var(--desktop-text) 82%, var(--desktop-soft) 18%);
-  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
-}
-
-.desktop-remote-chat-toolbar-button:hover {
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
-  color: var(--desktop-text);
 }
 
 .desktop-remote-chat-sharebar {

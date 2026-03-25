@@ -449,7 +449,7 @@ defineExpose({
         <div class="flex shrink-0 gap-1">
           <NTooltip trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="打开浏览器" @click="openEmbeddedBrowser">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="打开浏览器" @click="openEmbeddedBrowser">
                 <template #icon>
                   <DesktopIcon name="chrome" :size="14" />
                 </template>
@@ -459,7 +459,7 @@ defineExpose({
           </NTooltip>
           <NTooltip v-if="isPdfPreview" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="全屏阅读" @click="pdfViewerVisible = true">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="全屏阅读" @click="pdfViewerVisible = true">
                 <template #icon>
                   <DesktopIcon name="fit-screen" :size="14" />
                 </template>
@@ -469,7 +469,7 @@ defineExpose({
           </NTooltip>
           <NTooltip v-if="isVideoPreview" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="全屏播放" @click="openMediaFullscreen">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="全屏播放" @click="openMediaFullscreen">
                 <template #icon>
                   <DesktopIcon name="fit-screen" :size="14" />
                 </template>
@@ -483,6 +483,7 @@ defineExpose({
                 size="small"
                 quaternary
                 circle
+                class="desktop-workspace-toolbar-button"
                 :loading="saving"
                 aria-label="保存文件"
                 @click="() => { void saveFile() }"
@@ -496,7 +497,7 @@ defineExpose({
           </NTooltip>
           <NTooltip v-if="activeTab" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="引用到对话" @click="quoteCurrentFile">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="引用到对话" @click="quoteCurrentFile">
                 <template #icon>
                   <DesktopIcon name="quote" :size="14" />
                 </template>
@@ -507,7 +508,7 @@ defineExpose({
           <!-- <NButton v-if="current" size="small" tertiary @click="openExternally">外部打开</NButton> -->
           <NTooltip v-if="current" trigger="hover">
             <template #trigger>
-              <NButton size="small" quaternary circle aria-label="显示位置" @click="revealExternally">
+              <NButton size="small" quaternary circle class="desktop-workspace-toolbar-button" aria-label="显示位置" @click="revealExternally">
                 <template #icon>
                   <DesktopIcon name="handoff" :size="14" />
                 </template>

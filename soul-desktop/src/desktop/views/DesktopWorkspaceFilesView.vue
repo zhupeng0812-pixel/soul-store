@@ -333,17 +333,21 @@ async function handleRemoteTreeMove(
 
 async function refreshWorkspaceFilesArea() {
   await Promise.allSettled([
-    fileTreeRef.value?.refresh() ?? Promise.resolve(),
-    previewPaneRef.value?.refresh() ?? Promise.resolve(),
+    refreshRemoteFileTreeOnly(),
+    refreshCurrentRemoteFileOnly(),
   ])
+}
+
+async function refreshRemoteFileTreeOnly() {
+  await fileTreeRef.value?.refresh()
+}
+
+async function refreshCurrentRemoteFileOnly() {
+  await previewPaneRef.value?.refresh()
 }
 
 async function saveWorkspaceFilesArea() {
   await previewPaneRef.value?.save?.()
-}
-
-function refreshRemoteFiles() {
-  refreshWorkspaceFilesArea().catch(() => {})
 }
 
 function toggleRemoteFileTree() {
@@ -622,7 +626,7 @@ watch(remoteFileTreeCollapsed, (collapsed) => {
             }
           }
         "
-        :on-refresh-files="refreshRemoteFiles"
+        :on-refresh-current-file="refreshCurrentRemoteFileOnly"
         :on-upload-files="uploadRemoteFiles"
         @continue-browser="dispatchBrowserContinuationToWorkbench"
         @open-file="openRelativePathFromPreview"
