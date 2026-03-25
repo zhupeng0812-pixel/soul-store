@@ -32,6 +32,66 @@ async def create_message(
     return msg
 
 
+async def get_message_by_run(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    session_key: str,
+    role: str,
+    run_id: str,
+) -> ChatMessage | None:
+    result = await db.execute(
+        select(ChatMessage)
+        .where(
+            ChatMessage.instance_id == instance_id,
+            ChatMessage.session_key == session_key,
+            ChatMessage.role == role,
+            ChatMessage.run_id == run_id,
+        )
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def create_or_update_message(
+    db: AsyncSession,
+    instance_id: uuid.UUID,
+    session_key: str,
+    role: str,
+    content: str | None,
+    run_id: str | None = None,
+    metadata_json: dict | None = None,
+    parent_message_id: uuid.UUID | None = None,
+) -> ChatMessage:
+    if run_id:
+        existing = await get_message_by_run(
+            db,
+            instance_id=instance_id,
+            session_key=session_key,
+            role=role,
+            run_id=run_id,
+        )
+        if existing:
+            existing.content = content
+            if metadata_json is not None:
+                existing.metadata_json = metadata_json
+            if parent_message_id is not None:
+                existing.parent_message_id = parent_message_id
+            await db.flush()
+            return existing
+
+    return await create_message(
+        db,
+        instance_id=instance_id,
+        session_key=session_key,
+        role=role,
+        content=content,
+        run_id=run_id,
+        metadata_json=metadata_json,
+        parent_message_id=parent_message_id,
+    )
+
+
 async def get_session(
     db: AsyncSession,
     instance_id: uuid.UUID,

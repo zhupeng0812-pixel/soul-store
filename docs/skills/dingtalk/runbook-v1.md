@@ -1,0 +1,121 @@
+# DingTalk App And Bot Runbook V1
+
+## 1. Purpose
+
+本文用于钉钉侧第三层配置落地，确保 `services/dingtalk-gateway` 与 OpenClaw runtime skill 的 phase 1 主链路可以接通。
+
+## 2. Phase 1 Required Components
+
+在钉钉侧至少准备：
+
+- 一个企业内部应用
+- 该应用下的机器人消息入口
+- 事件推送配置
+- 如果采用 HTTP 模式：对接 `services/dingtalk-gateway` 的公网 HTTPS 地址
+- 如果采用 Stream 模式：保持 `stream worker` 常驻在线
+
+## 3. Gateway URLs
+
+假设 gateway 外部域名为 `https://ding-gateway.example.com`，则首版至少要用到：
+
+- 消息接收入口：`https://ding-gateway.example.com/api/v1/dingtalk/callbacks/messages`
+- 事件接收入口：`https://ding-gateway.example.com/api/v1/dingtalk/callbacks/events`
+- 健康检查：`https://ding-gateway.example.com/healthz`
+
+如果你在钉钉后台使用 `Stream` 模式，则不需要填写上述消息/事件回调地址，但 gateway API 本身仍需保留：
+
+- 内部健康检查与运维仍使用 `healthz`
+- `stream worker` 会通过应用凭证主动连到钉钉 Stream 通道
+
+## 4. Gateway Env Checklist
+
+在 gateway 部署环境中配置：
+
+- `DINGTALK_GATEWAY_DATABASE_PATH`
+- `DINGTALK_GATEWAY_INTERNAL_TOKEN`
+- `DINGTALK_GATEWAY_CALLBACK_SIGNING_SECRET`
+- `DINGTALK_GATEWAY_APP_KEY`
+- `DINGTALK_GATEWAY_APP_SECRET`
+- `DINGTALK_GATEWAY_AGENT_ID`
+
+容器化部署注意：
+
+- gateway 进程内数据库路径应为 `/data/dingtalk-gateway.sqlite3`
+- vertex 宿主机持久化目录为 `/opt/dingtalk-gateway/data`
+
+在 OpenClaw runtime 环境中配置：
+
+- `DINGTALK_GATEWAY_BASE_URL`
+- `DINGTALK_GATEWAY_INTERNAL_TOKEN`
+
+## 5. Skill Install Checklist
+
+phase 1 建议至少启用：
+
+- `dingtalk`
+- `dingtalk-ops`
+
+`dingtalk-docs` 与 `dingtalk-calendar` 可以先安装为占位 skill，也可以等 phase 2/3 再启用。
+
+## 6. App Config Checklist
+
+### 6.1 机器人 / 消息
+
+- 如果是 HTTP 模式：将消息回调指向 gateway 的消息接收入口
+- 如果是 Stream 模式：确保 `stream worker` 常驻运行
+- 确认应用可接收企业内部消息
+- 用一个测试账号给机器人发送消息，确认 gateway 能收到并入箱
+
+### 6.2 事件
+
+- 如果是 HTTP 模式：将事件推送指向 gateway 的事件接收入口
+- 如果是 Stream 模式：在后台勾选事件订阅主题，由 `stream worker` 接收
+- 首版先订阅最小必要事件
+- 确认重复事件不会重复写入
+
+### 6.3 文档与日程
+
+phase 1 只做配置预留：
+
+- 先在应用权限里预留文档与日程所需能力
+- 不要求现在就把所有回调都放开
+- 等 phase 2/3 再逐步启用对应事件
+
+## 7. Smoke Test
+
+完成配置后至少做这 6 个验证：
+
+1. `GET /healthz` 返回 `ok=true`
+2. `GET /api/v1/internal/dingtalk/verify-config` 返回 `token_probe_ok=true`
+3. `GET /healthz` 中 `work_notice_ready=true`
+4. 给机器人发送一条测试消息，gateway 生成一条 `message.received`
+5. 通过内部 API `GET /api/v1/internal/events` 能看到该事件
+6. 通过内部 API `POST /api/v1/internal/events/{event_id}/ack` 能正常更新状态
+
+## 8. Vertex Server Deploy
+
+当前独立部署目标固定为：
+
+- 服务器别名：`vertex阿里云转发`
+- 服务器 IP：`116.62.87.16`
+- 远端目录：`/opt/dingtalk-gateway`
+- 服务端口：`8096`
+- 运行镜像：`core-soulstore-core:latest`
+- compose 服务：`dingtalk-gateway-api` + `dingtalk-gateway-stream`
+- 一键脚本：`bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+
+推荐执行顺序：
+
+1. `bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh dry-run`
+2. `bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh remote-check`
+3. `bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh deploy --note "manual deploy"`
+
+部署成功后，记录文档写入：
+
+- `docs/skills/dingtalk/deployment-records.md`
+
+## 9. Residual Risks
+
+- 钉钉生产侧的真实签名算法、加密模式和事件字段仍需要在企业应用配置时对照官方文档做最终对齐
+- 文档与日程的高敏感操作授权升级链路仍在后续 phase 中
+- 主动发送已经接到企业工作通知链路，但真实 smoke 仍需要一个可用的 `staff_id` 作为接收目标

@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app.services import bridge_event_handler as handler
@@ -221,3 +223,208 @@ async def test_handle_chat_delta_publishes_reasoning_when_exposed(monkeypatch):
     event_names = [item[2] for item in published]
     assert event_names == ["chat.token", "chat.status", "chat.reasoning"]
     assert published[2][3]["text"] == "先整理上下文"
+
+
+@pytest.mark.asyncio
+async def test_handle_agent_end_persists_buffered_reply_when_chat_final_missing(monkeypatch):
+    persisted: list[dict[str, object]] = []
+    published: list[tuple[str, str, str, dict]] = []
+    finalized: list[dict[str, object]] = []
+
+    async def fake_persist(instance_id, session_key, content, run_id):
+        persisted.append({
+            "instance_id": instance_id,
+            "session_key": session_key,
+            "content": content,
+            "run_id": run_id,
+        })
+
+    async def fake_publish(instance_id, session_key, event_name, payload):
+        published.append((instance_id, session_key, event_name, payload))
+
+    async def fake_finalize(instance_id, payload, *, success, reason):
+        finalized.append({
+            "instance_id": instance_id,
+            "payload": payload,
+            "success": success,
+            "reason": reason,
+        })
+
+    monkeypatch.setattr(handler, "_persist_assistant_message", fake_persist)
+    monkeypatch.setattr(handler, "_finalize_agent_run", fake_finalize)
+    monkeypatch.setattr(handler.sse_manager, "publish", fake_publish)
+    monkeypatch.setattr(handler, "MISSING_FINAL_FALLBACK_DELAY_SECONDS", 0)
+
+    for attr_name in (
+        "_RUN_CHAT_DELTA_BUFFER",
+        "_RUN_ASSISTANT_TEXT_BUFFER",
+        "_PENDING_FINAL_MESSAGE_FALLBACKS",
+    ):
+        value = getattr(handler, attr_name, None)
+        if isinstance(value, dict):
+            value.clear()
+
+    await handler._handle_event(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        {
+            "event": "agent",
+            "payload": {
+                "sessionKey": "agent:main:session-missing-final",
+                "runId": "run-missing-final-1",
+                "seq": 7,
+                "ts": 1700000000030,
+                "stream": "assistant",
+                "data": {"text": "这是补偿回复"},
+            },
+        },
+    )
+    await handler._handle_event(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        {
+            "event": "agent",
+            "payload": {
+                "sessionKey": "agent:main:session-missing-final",
+                "runId": "run-missing-final-1",
+                "seq": 8,
+                "ts": 1700000000040,
+                "stream": "lifecycle",
+                "data": {"phase": "end"},
+            },
+        },
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert finalized == [{
+        "instance_id": "3a077d99-bc61-4896-ab90-722146f21852",
+        "payload": {
+            "sessionKey": "agent:main:session-missing-final",
+            "runId": "run-missing-final-1",
+            "seq": 8,
+            "ts": 1700000000040,
+            "stream": "lifecycle",
+            "data": {"phase": "end"},
+        },
+        "success": True,
+        "reason": "bridge_end_without_usage",
+    }]
+    assert persisted == [{
+        "instance_id": "3a077d99-bc61-4896-ab90-722146f21852",
+        "session_key": "session-missing-final",
+        "content": "这是补偿回复",
+        "run_id": "run-missing-final-1",
+    }]
+    fallback_events = [item for item in published if item[2] == "chat.message"]
+    assert fallback_events == [
+        (
+            "3a077d99-bc61-4896-ab90-722146f21852",
+            "session-missing-final",
+            "chat.message",
+            {
+                "content": "这是补偿回复",
+                "role": "assistant",
+                "sessionKey": "session-missing-final",
+                "runId": "run-missing-final-1",
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_handle_chat_final_cancels_missing_final_fallback(monkeypatch):
+    persisted: list[dict[str, object]] = []
+    published: list[tuple[str, str, str, dict]] = []
+
+    async def fake_persist(instance_id, session_key, content, run_id):
+        persisted.append({
+            "instance_id": instance_id,
+            "session_key": session_key,
+            "content": content,
+            "run_id": run_id,
+        })
+
+    async def fake_publish(instance_id, session_key, event_name, payload):
+        published.append((instance_id, session_key, event_name, payload))
+
+    async def fake_finalize(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(handler, "_persist_assistant_message", fake_persist)
+    monkeypatch.setattr(handler, "_finalize_agent_run", fake_finalize)
+    monkeypatch.setattr(handler.sse_manager, "publish", fake_publish)
+    monkeypatch.setattr(handler, "MISSING_FINAL_FALLBACK_DELAY_SECONDS", 0.02)
+
+    for attr_name in (
+        "_RUN_CHAT_DELTA_BUFFER",
+        "_RUN_ASSISTANT_TEXT_BUFFER",
+        "_PENDING_FINAL_MESSAGE_FALLBACKS",
+    ):
+        value = getattr(handler, attr_name, None)
+        if isinstance(value, dict):
+            value.clear()
+
+    await handler._handle_event(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        {
+            "event": "agent",
+            "payload": {
+                "sessionKey": "session-final-arrives",
+                "runId": "run-final-arrives-1",
+                "seq": 7,
+                "ts": 1700000000030,
+                "stream": "assistant",
+                "data": {"text": "旧的缓冲内容"},
+            },
+        },
+    )
+    await handler._handle_event(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        {
+            "event": "agent",
+            "payload": {
+                "sessionKey": "session-final-arrives",
+                "runId": "run-final-arrives-1",
+                "seq": 8,
+                "ts": 1700000000040,
+                "stream": "lifecycle",
+                "data": {"phase": "end"},
+            },
+        },
+    )
+    await handler._handle_event(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        {
+            "event": "chat",
+            "payload": {
+                "sessionKey": "session-final-arrives",
+                "runId": "run-final-arrives-1",
+                "state": "final",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "最终完整回复"}],
+                },
+            },
+        },
+    )
+    await asyncio.sleep(0.05)
+
+    assert persisted == [{
+        "instance_id": "3a077d99-bc61-4896-ab90-722146f21852",
+        "session_key": "session-final-arrives",
+        "content": "最终完整回复",
+        "run_id": "run-final-arrives-1",
+    }]
+    final_events = [item for item in published if item[2] == "chat.message"]
+    assert final_events == [
+        (
+            "3a077d99-bc61-4896-ab90-722146f21852",
+            "session-final-arrives",
+            "chat.message",
+            {
+                "content": "最终完整回复",
+                "role": "assistant",
+                "sessionKey": "session-final-arrives",
+                "runId": "run-final-arrives-1",
+            },
+        )
+    ]

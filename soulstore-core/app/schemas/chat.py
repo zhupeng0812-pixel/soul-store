@@ -15,6 +15,22 @@ class ChatAttachment(BaseModel):
     mime_type: str | None = None
 
 
+class ChatClientBrowserOpenCapability(BaseModel):
+    enabled: bool = False
+    mode: Literal["confirm"] = "confirm"
+    action_type: Literal["browser.open"] = "browser.open"
+
+
+class ChatClientBrowserCapabilities(BaseModel):
+    open: ChatClientBrowserOpenCapability | None = None
+
+
+class ChatClientCapabilities(BaseModel):
+    client: str
+    virtual_skills: list[str] = Field(default_factory=list)
+    browser: ChatClientBrowserCapabilities | None = None
+
+
 class ChatSendRequest(BaseModel):
     instance_id: uuid.UUID
     message: str
@@ -24,6 +40,7 @@ class ChatSendRequest(BaseModel):
     reasoning_level: Literal["on", "off", "stream"] | None = None
     verbose_level: Literal["off", "on", "full"] | None = None
     attachments: list[ChatAttachment] = Field(default_factory=list)
+    client_capabilities: ChatClientCapabilities | None = None
 
     @field_validator("attachments")
     @classmethod

@@ -68,6 +68,28 @@ function logRemoteChatMainPerf(phase, payload = {}) {
   })
 }
 
+function buildDefaultDesktopChatClientCapabilities(overrides = null) {
+  const nextClient = String(overrides?.client || 'soul-desktop').trim() || 'soul-desktop'
+  const rawVirtualSkills = Array.isArray(overrides?.virtualSkills) ? overrides.virtualSkills : []
+  const virtualSkills = Array.from(
+    new Set(
+      [...rawVirtualSkills.map((item) => String(item || '').trim()).filter(Boolean), 'desktop_browser_open'].filter(Boolean),
+    ),
+  )
+  const rawBrowserOpen = overrides?.browser?.open || {}
+  return {
+    client: nextClient,
+    virtual_skills: virtualSkills,
+    browser: {
+      open: {
+        enabled: rawBrowserOpen.enabled !== false,
+        mode: rawBrowserOpen.mode === 'confirm' ? 'confirm' : 'confirm',
+        type: 'browser.open',
+      },
+    },
+  }
+}
+
 function clearRemoteChatStreamReconnect(channelId) {
   const timer = remoteChatStreamReconnectTimers.get(channelId)
   if (timer) {
@@ -3157,6 +3179,7 @@ export async function sendRemoteChatMessage(payload) {
       thinking: payload.thinking || undefined,
       reasoning_level: payload.reasoningLevel || undefined,
       verbose_level: payload.verboseLevel || undefined,
+      client_capabilities: buildDefaultDesktopChatClientCapabilities(payload.clientCapabilities || null),
       attachments: payload.attachments?.map((item) => ({
         type: item.type,
         path: item.path,

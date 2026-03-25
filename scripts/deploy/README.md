@@ -89,3 +89,21 @@ docker pull ghcr.io/openclaw/openclaw:latest
 7. OpenClaw 实例的运行时仍由实例部署逻辑负责，但 release 包必须包含 `soul-agent/` 与 `soul-bridge-plugin/dist/`，否则 Core 无法在 release 模式下自动构建 sidecar 镜像或挂载 bridge 插件
 8. 如需覆盖 release 自带路径，可在 `soulstore-core.env` 中显式设置 `SOULSTORE_PLUGIN_DIR` 和 `SOULSTORE_SOUL_AGENT_SOURCE_DIR`
 9. 首次在新服务器上部署带 sidecar 的 OpenClaw 实例时，`soul-agent` 可能需要先拉取基础镜像；可通过 `SOULSTORE_SOUL_AGENT_DOCKER_BUILD_TIMEOUT_SECONDS` 放宽 Core 的构建超时
+
+## DingTalk Gateway Vertex 部署
+
+如果要把独立的 DingTalk gateway 部署到 `vertex阿里云转发` 服务器，使用：
+
+```bash
+bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh dry-run
+bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh remote-check
+bash scripts/deploy/deploy-dingtalk-gateway-vertex.sh deploy --note "manual deploy"
+```
+
+约定：
+
+- 目标服务器：`vertex阿里云转发`
+- 远端目录：`/opt/dingtalk-gateway`
+- 暴露端口：`8096`
+- 运行镜像：`core-soulstore-core:latest`（复用远端已缓存 Python/FastAPI runtime，避免首版依赖远端拉 Docker Hub）
+- 部署记录：`docs/skills/dingtalk/deployment-records.md`

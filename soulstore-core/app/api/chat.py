@@ -35,6 +35,31 @@ from app.utils.model_names import derive_instance_runtime_model_refs, resolve_in
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
+def _build_client_capability_prompt(client_capabilities) -> str | None:
+    if not client_capabilities:
+        return None
+
+    client_name = str(getattr(client_capabilities, "client", "") or "").strip().lower()
+    browser_open = getattr(getattr(client_capabilities, "browser", None), "open", None)
+    if client_name != "soul-desktop" or not getattr(browser_open, "enabled", False):
+        return None
+
+    virtual_skills = [str(item).strip() for item in getattr(client_capabilities, "virtual_skills", []) if str(item).strip()]
+    if "desktop_browser_open" not in virtual_skills:
+        virtual_skills.append("desktop_browser_open")
+
+    return "\n".join(
+        [
+            "[Client capability: Soul Desktop]",
+            "You are running inside Soul Desktop for this turn.",
+            f"Desktop-only virtual skills available now: {', '.join(virtual_skills)}.",
+            "The browser open capability is confirmation-based. Do not claim a page is already open or that you have opened it automatically.",
+            'When you want the user to open a page in the embedded browser, output a JSON object like {"type":"browser.open","url":"https://example.com","title":"Optional title","reason":"Why to open it"}.',
+            "Only use browser.open for http or https pages. If browser.open is not needed, answer normally.",
+        ]
+    )
+
+
 def _extract_model_switch_target(message: str | None) -> str | None:
     normalized_message = str(message or "").strip()
     if not normalized_message.startswith("/model"):
@@ -219,6 +244,8 @@ async def send_message(
         metadata["requested_reasoning_level"] = body.reasoning_level
     if body.verbose_level:
         metadata["requested_verbose_level"] = body.verbose_level
+    if body.client_capabilities:
+        metadata["client_capabilities"] = body.client_capabilities.model_dump(exclude_none=True)
     metadata = metadata or None
 
     # Persist user message（附件存入 metadata_json）
@@ -233,7 +260,11 @@ async def send_message(
     await db.commit()
 
     # 构建发送给 AI 的消息内容（附件信息注入到消息文本）
-    ai_message = body.message
+    ai_message_parts = []
+    client_capability_prompt = _build_client_capability_prompt(body.client_capabilities)
+    if client_capability_prompt:
+        ai_message_parts.append(client_capability_prompt)
+    ai_message_parts.append(body.message)
     if body.attachments:
         attachment_notes = []
         for att in body.attachments:
@@ -241,7 +272,8 @@ async def send_message(
                 attachment_notes.append(f"[图片: {att.name} 已上传到 {att.path}]")
             else:
                 attachment_notes.append(f"[文件: {att.name} 已上传到 {att.path}，大小: {att.size} 字节]")
-        ai_message = body.message + "\n\n" + "\n".join(attachment_notes)
+        ai_message_parts.append("\n".join(attachment_notes))
+    ai_message = "\n\n".join(part for part in ai_message_parts if str(part or "").strip())
 
     try:
         if resolved_model:

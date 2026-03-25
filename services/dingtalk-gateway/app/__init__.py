@@ -1,0 +1,2 @@
+"""DingTalk gateway application package."""
+

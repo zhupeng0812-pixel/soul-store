@@ -157,3 +157,28 @@ test('workspace browser quote requests route from file views into the remote ass
   assert.match(quoteUtilSource, /请优先读取该工作区文件以获取页面结构/)
   assert.match(quoteUtilSource, /请基于当前页面继续处理：/)
 })
+
+test('workspace browser open requests route from chat actions into the workbench browser pane', async () => {
+  const commandEventsSource = await fs.readFile(
+    new URL('../src/desktop/commands/command-events.ts', import.meta.url),
+    'utf8',
+  )
+  const workbenchSource = await fs.readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceWorkbenchView.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(commandEventsSource, /export const DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST = 'desktop:workspace-browser-open-requested'/)
+  assert.match(commandEventsSource, /export interface DesktopWorkspaceBrowserOpenRequestDetail \{/)
+  assert.match(commandEventsSource, /url: string/)
+  assert.match(commandEventsSource, /source\?: 'assistant' \| 'user'/)
+
+  assert.match(workbenchSource, /DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST/)
+  assert.match(workbenchSource, /DesktopWorkspaceBrowserOpenRequestDetail/)
+  assert.match(workbenchSource, /normalizeSafeEmbeddedBrowserUrl/)
+  assert.match(workbenchSource, /async function handleWorkspaceBrowserOpen\(request: DesktopWorkspaceBrowserOpenRequestDetail\)/)
+  assert.match(workbenchSource, /context\.updatePreviewState\(\{\s*filePreviewMode: 'browser',\s*lastBrowserUrl: safeUrl,\s*lastBrowserTitle:/)
+  assert.match(workbenchSource, /if \(activeMode\.value === 'chat'\) \{\s*await navigateToMode\('split'\)/)
+  assert.match(workbenchSource, /window\.addEventListener\(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, handleWorkspaceBrowserOpenRequest\)/)
+  assert.match(workbenchSource, /window\.removeEventListener\(DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST, handleWorkspaceBrowserOpenRequest\)/)
+})
