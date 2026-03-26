@@ -1,7 +1,7 @@
 import html
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,14 @@ from app.schemas.auth import (
     UserInfo,
 )
 from app.schemas.dingtalk import (
+    DingtalkDocsAuthorizationStartRequest,
+    DingtalkDocsEditExecutionEventRequest,
+    DingtalkDocsEditExecutionFinishRequest,
+    DingtalkDocsEditExecutionHandoffRequest,
+    DingtalkDocsEditExecutionStartRequest,
+    DingtalkDocsEditSessionCreateRequest,
+    DingtalkDocsEditSessionResultRequest,
+    DingtalkDocsFolderCreateRequest,
     DingtalkDesktopLoginCompleteRequest,
     DingtalkDesktopLoginCompleteResponse,
     DingtalkDesktopLoginExchangeRequest,
@@ -38,6 +46,21 @@ from app.services.dingtalk_desktop_login_service import (
     exchange_dingtalk_desktop_login,
     get_dingtalk_desktop_login_status,
     start_dingtalk_desktop_login,
+)
+from app.services.dingtalk_docs_gateway_service import (
+    append_current_user_dingtalk_docs_edit_execution_event,
+    create_current_user_dingtalk_docs_folder,
+    create_current_user_dingtalk_docs_edit_session,
+    finish_current_user_dingtalk_docs_edit_execution,
+    get_current_user_dingtalk_docs_authorization_request,
+    get_current_user_dingtalk_docs_authorization_status,
+    get_current_user_dingtalk_docs_edit_session,
+    get_current_user_dingtalk_docs_edit_timeline,
+    get_current_user_dingtalk_docs_resource,
+    issue_current_user_dingtalk_docs_edit_execution_handoff,
+    start_current_user_dingtalk_docs_edit_execution,
+    start_current_user_dingtalk_docs_authorization,
+    submit_current_user_dingtalk_docs_edit_session_result,
 )
 from app.services.dingtalk_mobile_login_service import (
     exchange_dingtalk_mobile_login,
@@ -112,6 +135,16 @@ def _render_dingtalk_bridge_page(*, ok: bool, title: str, detail: str) -> HTMLRe
   </body>
 </html>"""
     return HTMLResponse(content=body, status_code=200 if ok else 400)
+
+
+def _parse_docs_capability_set(raw: str) -> list[str]:
+    capability_set = sorted({item.strip() for item in raw.split(",") if item.strip()})
+    if not capability_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="capability_set is required",
+        )
+    return capability_set
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -262,6 +295,201 @@ async def exchange_dingtalk_desktop_auth(
     return result
 
 
+@router.post("/dingtalk/docs/authorizations/start")
+async def start_dingtalk_docs_authorization(
+    body: DingtalkDocsAuthorizationStartRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await start_current_user_dingtalk_docs_authorization(
+        current_user=current_user,
+        capability_set=body.capability_set,
+    )
+
+
+@router.get("/dingtalk/docs/authorizations/status")
+async def get_dingtalk_docs_authorization_status(
+    capability_set: str,
+    current_user: User = Depends(get_current_user),
+):
+    return await get_current_user_dingtalk_docs_authorization_status(
+        current_user=current_user,
+        capability_set=_parse_docs_capability_set(capability_set),
+    )
+
+
+@router.get("/dingtalk/docs/authorizations/{auth_request_id}")
+async def get_dingtalk_docs_authorization_request(
+    auth_request_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    return await get_current_user_dingtalk_docs_authorization_request(
+        current_user=current_user,
+        auth_request_id=auth_request_id,
+    )
+
+
+@router.get("/dingtalk/docs/resources/{resource_id}")
+async def get_dingtalk_docs_resource(
+    resource_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    return await get_current_user_dingtalk_docs_resource(
+        current_user=current_user,
+        resource_id=resource_id,
+    )
+
+
+@router.post("/dingtalk/docs/folders")
+async def create_dingtalk_docs_folder(
+    body: DingtalkDocsFolderCreateRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await create_current_user_dingtalk_docs_folder(
+        current_user=current_user,
+        workspace_id=body.workspace_id,
+        name=body.name,
+        parent_resource_id=body.parent_resource_id,
+    )
+
+
+@router.post("/dingtalk/docs/edit-sessions")
+async def create_dingtalk_docs_edit_session(
+    body: DingtalkDocsEditSessionCreateRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await create_current_user_dingtalk_docs_edit_session(
+        current_user=current_user,
+        resource_id=body.resource_id,
+        workspace_id=body.workspace_id,
+        resource_name=body.resource_name,
+        content_format=body.content_format,
+        source_version=body.source_version,
+        source_content_hash=body.source_content_hash,
+        source_content=body.source_content,
+        change_request=body.change_request,
+        proposed_operations=[item.model_dump(exclude_none=True) for item in body.proposed_operations],
+        trace_id=body.trace_id,
+    )
+
+
+@router.get("/dingtalk/docs/edit-sessions/{edit_session_id}")
+async def get_dingtalk_docs_edit_session(
+    edit_session_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    return await get_current_user_dingtalk_docs_edit_session(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+    )
+
+
+@router.post("/dingtalk/docs/edit-sessions/{edit_session_id}/result")
+async def submit_dingtalk_docs_edit_session_result(
+    edit_session_id: str,
+    body: DingtalkDocsEditSessionResultRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await submit_current_user_dingtalk_docs_edit_session_result(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+        status=body.status,
+        executor=body.executor,
+        result_version=body.result_version,
+        result_content_hash=body.result_content_hash,
+        result_content=body.result_content,
+        result_summary=body.result_summary,
+        conflict_reason=body.conflict_reason,
+        error_message=body.error_message,
+        applied_operations=[item.model_dump(exclude_none=True) for item in body.applied_operations],
+    )
+
+
+@router.post("/dingtalk/docs/edit-sessions/{edit_session_id}/executions")
+async def start_dingtalk_docs_edit_execution(
+    edit_session_id: str,
+    body: DingtalkDocsEditExecutionStartRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await start_current_user_dingtalk_docs_edit_execution(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+        executor=body.executor,
+        execution_mode=body.execution_mode,
+        executor_ref=body.executor_ref,
+        requested_operations=[item.model_dump(exclude_none=True) for item in body.requested_operations],
+        trace_id=body.trace_id,
+    )
+
+
+@router.post("/dingtalk/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff")
+async def issue_dingtalk_docs_edit_execution_handoff(
+    edit_session_id: str,
+    execution_id: str,
+    body: DingtalkDocsEditExecutionHandoffRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await issue_current_user_dingtalk_docs_edit_execution_handoff(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+        execution_id=execution_id,
+        handoff_mode=body.handoff_mode,
+        ttl_seconds=body.ttl_seconds,
+    )
+
+
+@router.post("/dingtalk/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/events")
+async def append_dingtalk_docs_edit_execution_event(
+    edit_session_id: str,
+    execution_id: str,
+    body: DingtalkDocsEditExecutionEventRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await append_current_user_dingtalk_docs_edit_execution_event(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+        execution_id=execution_id,
+        event_type=body.event_type,
+        level=body.level,
+        message=body.message,
+        details=body.details,
+        operations=[item.model_dump(exclude_none=True) for item in body.operations],
+    )
+
+
+@router.post("/dingtalk/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/finish")
+async def finish_dingtalk_docs_edit_execution(
+    edit_session_id: str,
+    execution_id: str,
+    body: DingtalkDocsEditExecutionFinishRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await finish_current_user_dingtalk_docs_edit_execution(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+        execution_id=execution_id,
+        status=body.status,
+        result_version=body.result_version,
+        result_content_hash=body.result_content_hash,
+        result_content=body.result_content,
+        result_summary=body.result_summary,
+        conflict_reason=body.conflict_reason,
+        error_message=body.error_message,
+        applied_operations=[item.model_dump(exclude_none=True) for item in body.applied_operations],
+        result_resource=body.result_resource.model_dump(exclude_none=True) if body.result_resource else None,
+    )
+
+
+@router.get("/dingtalk/docs/edit-sessions/{edit_session_id}/timeline")
+async def get_dingtalk_docs_edit_timeline(
+    edit_session_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    return await get_current_user_dingtalk_docs_edit_timeline(
+        current_user=current_user,
+        edit_session_id=edit_session_id,
+    )
+
+
 @router.post("/dingtalk/mobile/start", response_model=DingtalkMobileLoginStartResponse)
 async def start_dingtalk_mobile_auth(
     body: DingtalkMobileLoginStartRequest,
@@ -308,8 +536,6 @@ async def bind_dingtalk(
     )
     dt_access_token = token_data.get("accessToken") or token_data.get("access_token")
     if not dt_access_token:
-        from fastapi import HTTPException, status
-
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="钉钉授权失败，未返回 access token",

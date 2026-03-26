@@ -14,8 +14,6 @@ import {
   NTooltip,
   useMessage,
 } from 'naive-ui'
-import { Marked } from 'marked'
-import hljs from 'highlight.js'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
@@ -88,6 +86,7 @@ import {
   formatWorkspaceBrowserQuotePreview,
 } from '../utils/workspace-browser-quote'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
+import { renderMarkdownPreview } from '../utils/markdown-preview.ts'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import {
   DesktopLayoutChromeContextKey,
@@ -270,7 +269,6 @@ const router = useRouter()
 const workspaceContext = useDesktopWorkspaceContext()
 const message = useMessage()
 const sidebarCollapsed = computed(() => layoutChrome?.sidebarCollapsed.value ?? false)
-const marked = new Marked()
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
@@ -1116,30 +1114,9 @@ function getSessionDisplayTitle(session: {
   return session.title || session.firstMessage || session.sessionKey
 }
 
-function decodeHtmlEntities(value: string) {
-  const textarea = document.createElement('textarea')
-  textarea.innerHTML = value
-  return textarea.value
-}
-
-function highlightMarkdownCodeBlock(attrs: string, encodedCode: string) {
-  const languageMatch = attrs.match(/language-([a-z0-9_+-]+)/i)
-  const detectedLanguage = languageMatch?.[1]?.toLowerCase() || ''
-  const rawCode = decodeHtmlEntities(encodedCode)
-  const highlighted = detectedLanguage && hljs.getLanguage(detectedLanguage)
-    ? hljs.highlight(rawCode, { language: detectedLanguage }).value
-    : hljs.highlightAuto(rawCode).value
-  const codeClass = detectedLanguage ? `hljs language-${detectedLanguage}` : 'hljs'
-  return `<pre class="code-block-wrapper"><button type="button" class="code-copy-btn" data-copy-code="true">复制</button><code class="${codeClass}">${highlighted}</code></pre>`
-}
-
 function renderMarkdown(content: string) {
   try {
-    const html = marked.parse(content || '') as string
-    return html.replace(
-      /<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g,
-      (_match, attrs, code) => highlightMarkdownCodeBlock(attrs, code),
-    )
+    return renderMarkdownPreview(content || '', { enableCodeCopyButtons: true }).html
   } catch {
     return content
   }

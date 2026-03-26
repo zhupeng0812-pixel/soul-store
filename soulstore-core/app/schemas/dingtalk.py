@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -77,6 +77,95 @@ class DingtalkDesktopLoginStatusResponse(BaseModel):
 class DingtalkDesktopLoginExchangeRequest(BaseModel):
     login_id: uuid.UUID
     poll_token: str
+
+
+class DingtalkDocsAuthorizationStartRequest(BaseModel):
+    capability_set: list[str]
+
+
+class DingtalkDocsFolderCreateRequest(BaseModel):
+    workspace_id: str
+    name: str
+    parent_resource_id: str | None = None
+
+
+class DingtalkDocsEditOperation(BaseModel):
+    op: str
+    sheet: str | None = None
+    range: str | None = None
+    header: list[str] | None = None
+    rows: list[list[Any | None]] | None = None
+    expected_values: list[list[Any | None]] | None = None
+    values: list[list[Any | None]] | None = None
+    selector: str | None = None
+    description: str | None = None
+    content: str | None = None
+
+
+class DingtalkDocsEditSessionCreateRequest(BaseModel):
+    resource_id: str
+    workspace_id: str | None = None
+    resource_name: str | None = None
+    content_format: str | None = None
+    source_version: str | None = None
+    source_content_hash: str | None = None
+    source_content: str
+    change_request: str | None = None
+    proposed_operations: list[DingtalkDocsEditOperation] = Field(default_factory=list)
+    trace_id: str | None = None
+
+
+class DingtalkDocsEditSessionResultRequest(BaseModel):
+    status: str
+    executor: str
+    result_version: str | None = None
+    result_content_hash: str | None = None
+    result_content: str | None = None
+    result_summary: str | None = None
+    conflict_reason: str | None = None
+    error_message: str | None = None
+    applied_operations: list[DingtalkDocsEditOperation] = Field(default_factory=list)
+
+
+class DingtalkDocsEditResultResource(BaseModel):
+    resource_id: str | None = None
+    resource_type: str | None = None
+    workspace_id: str | None = None
+    title: str | None = None
+    url: str | None = None
+
+
+class DingtalkDocsEditExecutionStartRequest(BaseModel):
+    executor: str
+    execution_mode: str = "external"
+    executor_ref: str | None = None
+    requested_operations: list[DingtalkDocsEditOperation] = Field(default_factory=list)
+    trace_id: str | None = None
+
+
+class DingtalkDocsEditExecutionHandoffRequest(BaseModel):
+    handoff_mode: str = "dingtalk_cool_app"
+    ttl_seconds: int | None = None
+
+
+class DingtalkDocsEditExecutionEventRequest(BaseModel):
+    event_type: str
+    level: str = "info"
+    message: str
+    details: dict = Field(default_factory=dict)
+    operations: list[DingtalkDocsEditOperation] = Field(default_factory=list)
+
+
+class DingtalkDocsEditExecutionFinishRequest(BaseModel):
+    status: str
+    result_version: str | None = None
+    result_content_hash: str | None = None
+    result_content: str | None = None
+    result_summary: str | None = None
+    conflict_reason: str | None = None
+    error_message: str | None = None
+    applied_operations: list[DingtalkDocsEditOperation] = Field(default_factory=list)
+    result_resource: DingtalkDocsEditResultResource | None = None
 
 
 class DingtalkMobileLoginStartRequest(BaseModel):

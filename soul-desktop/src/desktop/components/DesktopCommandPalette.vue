@@ -13,7 +13,10 @@ import { useDesktopCommands } from '../commands/command-context'
 import { formatShortcutLabel } from '../commands/keymap'
 import type { DesktopCommandPaletteMode } from '../commands/command-types'
 import type { DesktopSession, DesktopWorkspace } from '../types'
-import { matchesRemoteWorkspaceSession } from '../utils/remote-workspace.mjs'
+import {
+  matchesRemoteWorkspaceSession,
+  normalizeRemoteInstanceId,
+} from '../utils/remote-workspace.mjs'
 import {
   buildWorkspaceCollaborateRouteTarget,
   buildWorkspaceDefaultRouteTarget,
@@ -242,10 +245,31 @@ async function loadQuickOpenTargets() {
       serverOrigin: (cloudSession.loggedIn ? cloudSession.serverUrl : settings.account?.serverUrl) || '',
       accountId: cloudSession.loggedIn ? cloudSession.user?.id || '' : '',
     }
+
+    let visibleRemoteInstanceIds: Set<string> | null = null
+    if (cloudSession.loggedIn) {
+      const remoteWorkspaces = await desktopApi.cloud.listRemoteWorkspaces().catch(() => null)
+      if (remoteWorkspaces) {
+        visibleRemoteInstanceIds = new Set(
+          remoteWorkspaces
+            .map((item) => normalizeRemoteInstanceId(item.workspace.remoteInstanceId))
+            .filter((instanceId) => Boolean(instanceId)),
+        )
+      }
+    }
+
     recentWorkspaces.value = workspaces.filter(
       (workspace) =>
         workspace.workspaceType !== 'remote_shell' || matchesRemoteWorkspaceSession(workspace, remoteSessionScope),
-    )
+    ).filter((workspace) => {
+      if (workspace.workspaceType !== 'remote_shell' || !workspace.remoteInstanceId) {
+        return true
+      }
+      if (visibleRemoteInstanceIds === null) {
+        return true
+      }
+      return visibleRemoteInstanceIds.has(normalizeRemoteInstanceId(workspace.remoteInstanceId))
+    })
     recentSessions.value = [...sessions]
       .sort((left, right) => (right.updatedAt || '').localeCompare(left.updatedAt || ''))
       .slice(0, 8)

@@ -61,6 +61,33 @@ Docs authorization behavior:
   - `GET /api/v1/internal/docs/authorizations/{auth_request_id}`
   - `GET /api/v1/dingtalk/docs/authorizations/callback`
   - `GET /api/v1/internal/docs/resources/{resource_id}`
+  - `POST /api/v1/internal/docs/folders`
+
+Current docs adapter behavior:
+
+- `resources/{resource_id}` now queries DingTalk knowledge-base node metadata with the delegated `user_app_token`
+- `POST /api/v1/internal/docs/folders` now creates a knowledge-base folder inside a workspace
+- both operations require `principal_ref.union_id`, because DingTalk currently uses `operatorId=UnionId`
+- docs write execution now has a first real cool-app workbook path:
+  - `append_rows`
+  - `replace_range_values`
+- rich-text knowledge-doc body rewrite remains a later slice
+
+Cool-app assets now served by the gateway:
+
+- `GET /api/v1/dingtalk/docs/cool-app/manifest.json`
+- `GET /api/v1/dingtalk/docs/cool-app/view.html`
+- `GET /api/v1/dingtalk/docs/cool-app/script-service.html`
+- `GET /api/v1/dingtalk/docs/cool-app/assets/{asset}`
+
+When a docs execution handoff is issued, the response now also includes:
+
+- `manifest_url`
+- `view_url`
+- `script_service_url`
+- `debug_view_url`
+
+`debug_view_url` is the fastest manual smoke entry because it already carries the handoff package in the query string.
 
 OpenClaw runtime skills should receive:
 

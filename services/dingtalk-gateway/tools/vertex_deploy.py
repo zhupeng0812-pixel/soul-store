@@ -18,6 +18,8 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
+COOL_APP_ROOT = REPO_ROOT / "services" / "dingtalk-docs-cool-app"
+COOL_APP_DIST_ROOT = COOL_APP_ROOT / "dist"
 TEMPLATE_PATH = SERVICE_ROOT / "deploy" / "docker-compose.vertex.yml.tmpl"
 DEFAULT_SERVER_NAME = "vertex阿里云转发"
 DEFAULT_REMOTE_ROOT = "/opt/dingtalk-gateway"
@@ -214,13 +216,20 @@ def shell_quote(value: str) -> str:
 
 
 def create_service_archive() -> Path:
+    if not COOL_APP_DIST_ROOT.exists():
+        raise FileNotFoundError(f"cool app dist not found: {COOL_APP_DIST_ROOT}")
     staging = tempfile.NamedTemporaryFile(prefix="dingtalk-gateway-", suffix=".tar.gz", delete=False)
     archive_path = Path(staging.name)
     staging.close()
-    with tarfile.open(archive_path, "w:gz") as tar:
-        for relative_path in ["Dockerfile", "pyproject.toml", "README.md", "app"]:
-            source = SERVICE_ROOT / relative_path
-            tar.add(source, arcname=relative_path)
+    with tempfile.TemporaryDirectory(prefix="dingtalk-gateway-stage-") as staging_dir:
+        stage_root = Path(staging_dir)
+        for relative_path in ["Dockerfile", "pyproject.toml", "README.md"]:
+            shutil.copy2(SERVICE_ROOT / relative_path, stage_root / relative_path)
+        shutil.copytree(SERVICE_ROOT / "app", stage_root / "app")
+        shutil.copytree(COOL_APP_DIST_ROOT, stage_root / "app" / "cool_app_dist")
+        with tarfile.open(archive_path, "w:gz") as tar:
+            for relative_path in ["Dockerfile", "pyproject.toml", "README.md", "app"]:
+                tar.add(stage_root / relative_path, arcname=relative_path)
     return archive_path
 
 

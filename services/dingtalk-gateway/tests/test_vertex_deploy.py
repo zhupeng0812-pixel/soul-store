@@ -142,3 +142,19 @@ def test_compose_rollout_command_removes_orphans_before_start():
     assert "cd /opt/dingtalk-gateway" in command
     assert "docker compose down --remove-orphans" in command
     assert "docker compose up -d" in command
+
+
+def test_create_service_archive_requires_cool_app_dist(monkeypatch, tmp_path: Path):
+    module = _load_module(
+        REPO_ROOT / "services/dingtalk-gateway/tools/vertex_deploy.py",
+        "vertex_deploy_archive",
+    )
+    missing_dist = tmp_path / "missing-dist"
+    monkeypatch.setattr(module, "COOL_APP_DIST_ROOT", missing_dist)
+
+    try:
+        module.create_service_archive()
+    except FileNotFoundError as exc:
+        assert "cool app dist not found" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected FileNotFoundError when cool app dist is missing")

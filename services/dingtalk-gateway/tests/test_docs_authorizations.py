@@ -39,11 +39,50 @@ def _client() -> TestClient:
                 "corpId": "dingcorp-001",
             }
 
+        def get_wiki_node(self, *, node_id: str, operator_id: str, user_access_token: str):
+            assert node_id == "doc-001"
+            assert operator_id == "union-001"
+            assert user_access_token == "user-app-token-001"
+            return {
+                "node": {
+                    "nodeId": "doc-001",
+                    "workspaceId": "workspace-001",
+                    "name": "需求评审",
+                    "type": "file",
+                    "category": "doc",
+                    "url": "https://alidocs.dingtalk.com/i/nodes/doc-001",
+                    "hasChildren": False,
+                }
+            }
+
+        def create_knowledge_doc(
+            self,
+            *,
+            workspace_id: str,
+            operator_id: str,
+            name: str,
+            doc_type: str,
+            parent_node_id: str | None,
+            user_access_token: str,
+        ):
+            assert workspace_id == "workspace-001"
+            assert operator_id == "union-001"
+            assert name == "周会纪要"
+            assert doc_type == "folder"
+            assert parent_node_id == "parent-001"
+            assert user_access_token == "user-app-token-001"
+            return {
+                "workspaceId": "workspace-001",
+                "nodeId": "folder-001",
+                "docKey": "",
+                "url": "https://alidocs.dingtalk.com/i/spaces/workspace-001/nodes/folder-001",
+            }
+
     app.state.dingtalk_client = FakeDingtalkClient()
     return TestClient(app)
 
 
-def _start_docs_authorization(client: TestClient) -> dict:
+def _start_docs_authorization(client: TestClient, *, capability_set: list[str] | None = None) -> dict:
     response = client.post(
         "/api/v1/internal/docs/authorizations/start",
         headers={"Authorization": "Bearer test-internal-token"},
@@ -54,7 +93,7 @@ def _start_docs_authorization(client: TestClient) -> dict:
                 "staff_id": "staff-001",
                 "corp_id": "dingcorp-001",
             },
-            "capability_set": ["docs.read_meta", "docs.overwrite"],
+            "capability_set": capability_set or ["docs.read_meta", "docs.overwrite"],
         },
     )
     assert response.status_code == 201, response.text
@@ -161,4 +200,63 @@ def test_docs_resource_returns_stub_payload_when_authorized():
     body = response.json()["data"]
     assert body["resource_id"] == "doc-001"
     assert body["authorization_status"] == "granted"
-    assert body["mode"] == "stub_pending_adapter"
+    assert body["mode"] == "wiki_node"
+    assert body["resource"]["node_id"] == "doc-001"
+    assert body["resource"]["workspace_id"] == "workspace-001"
+    assert body["resource"]["name"] == "需求评审"
+
+
+def test_docs_folder_create_requires_authorization_when_missing():
+    client = _client()
+
+    response = client.post(
+        "/api/v1/internal/docs/folders",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+            },
+            "workspace_id": "workspace-001",
+            "parent_resource_id": "parent-001",
+            "name": "周会纪要",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "authorization_required"
+
+
+def test_docs_folder_create_returns_created_folder_when_authorized():
+    client = _client()
+    started = _start_docs_authorization(client, capability_set=["docs.create_folder"])
+    state = parse_qs(urlparse(started["auth_url"]).query)["state"][0]
+    callback = client.get(
+        "/api/v1/dingtalk/docs/authorizations/callback",
+        params={"authCode": "docs-auth-code-001", "state": state},
+    )
+    assert callback.status_code == 200, callback.text
+
+    response = client.post(
+        "/api/v1/internal/docs/folders",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "staff-001",
+                "corp_id": "dingcorp-001",
+            },
+            "workspace_id": "workspace-001",
+            "parent_resource_id": "parent-001",
+            "name": "周会纪要",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()["data"]
+    assert body["authorization_status"] == "granted"
+    assert body["mode"] == "knowledge_folder"
+    assert body["folder"]["resource_id"] == "folder-001"
+    assert body["folder"]["workspace_id"] == "workspace-001"
+    assert body["folder"]["name"] == "周会纪要"

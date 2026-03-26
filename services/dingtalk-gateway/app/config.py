@@ -46,6 +46,8 @@ class GatewaySettings(BaseSettings):
     stream_reconnect_delay_seconds: float = 2.0
     docs_auth_redirect_uri: str = ""
     docs_auth_request_ttl_seconds: int = 600
+    docs_execution_handoff_ttl_seconds: int = 900
+    docs_cool_app_dist_path: str = ""
     docs_read_meta_scope: str = ""
     docs_create_folder_scope: str = ""
     docs_overwrite_scope: str = ""

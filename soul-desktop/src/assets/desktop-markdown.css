@@ -1,3 +1,5 @@
+@import "katex/dist/katex.min.css";
+
 .desktop-markdown-preview {
   color: var(--desktop-text);
   font-size: 13px;
@@ -182,6 +184,31 @@
 .desktop-markdown-preview input[type='checkbox'] {
   margin-right: 8px;
   accent-color: var(--desktop-brand);
+}
+
+.desktop-markdown-preview .katex {
+  font-size: 1.02em;
+}
+
+.desktop-markdown-preview .katex-display {
+  margin: 0 0 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.desktop-markdown-preview .desktop-markdown-math-fallback {
+  font-family:
+    "SFMono-Regular",
+    "Cascadia Code",
+    "JetBrains Mono",
+    Consolas,
+    "Liberation Mono",
+    Menlo,
+    monospace;
+  font-size: 0.95em;
+  white-space: pre-wrap;
+  color: var(--desktop-text);
 }
 
 .desktop-markdown-preview .hljs-keyword { color: #569cd6; }

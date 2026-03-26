@@ -8,7 +8,7 @@
 - Port: `8096`
 - Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
 - Last Status: `success`
-- Last Checked At: `2026-03-25 22:59:34 +0800`
+- Last Checked At: `2026-03-26 17:59:43 +0800`
 ## History
 
 ### 2026-03-25 19:24:05 +0800
@@ -108,3 +108,25 @@ Error response from daemon: failed to set up container networking: driver failed
 - Status: `success`
 - Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
 - Notes: fix reply errcode handling and session expiry fallback; env_synced=True
+
+### 2026-03-26 11:23:54 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: rotate internal token and wire root gateway env; env_synced=True
+
+### 2026-03-26 17:59:43 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: serve cool-app assets and manifest for workbook smoke; env_synced=True

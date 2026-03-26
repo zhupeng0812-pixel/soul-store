@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     dingtalk_app_secret: str = ""        # 钉钉应用 AppSecret (client_secret)
     dingtalk_redirect_uri: str = ""      # 钉钉授权回调 URI
     dingtalk_auto_register: bool = True  # 扫码时自动注册新用户
+    dingtalk_gateway_base_url: str = ""  # 独立部署的 DingTalk gateway 服务地址
+    dingtalk_gateway_internal_token: str = ""  # core -> gateway 内部 Bearer Token
 
     # ACR / EventBridge webhook ingest
     acr_openclaw_registry_host: str = ""

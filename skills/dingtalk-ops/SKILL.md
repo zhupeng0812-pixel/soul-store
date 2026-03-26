@@ -53,3 +53,4 @@ python3 /app/skills/dingtalk-ops/tools/gateway_client.py replay-event --event-id
 
 - Do not send user-facing messages from this skill unless an ops workflow explicitly requires it.
 - Prefer `ack-event` only when the upstream workflow has actually consumed the event.
+- The helper resolves gateway config in this order: explicit args, `DINGTALK_GATEWAY_*` env, `SOULSTORE_DINGTALK_GATEWAY_*` env, then local `.env` files at repo root and `services/dingtalk-gateway/.env`.

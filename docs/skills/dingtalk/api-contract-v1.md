@@ -74,12 +74,70 @@
 - `GET /api/v1/internal/docs/authorizations/{auth_request_id}`
 - `GET /api/v1/dingtalk/docs/authorizations/callback`
 - `GET /api/v1/internal/docs/resources/{resource_id}`
+- `POST /api/v1/internal/docs/folders`
+- `POST /api/v1/internal/docs/edit-sessions`
+- `GET /api/v1/internal/docs/edit-sessions/{edit_session_id}`
+- `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/result`
+- `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions`
+- `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff`
+- `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/events`
+- `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/finish`
+- `GET /api/v1/internal/docs/edit-sessions/{edit_session_id}/timeline`
+- `GET /api/v1/dingtalk/docs/executor/executions/{execution_id}`
+- `POST /api/v1/dingtalk/docs/executor/executions/{execution_id}/events`
+- `POST /api/v1/dingtalk/docs/executor/executions/{execution_id}/finish`
 
 当前 phase 2A 语义：
 
 - docs 授权升级复用现有桌面端钉钉身份，但不复用 `openid` 登录结果作为最终资源权限
 - gateway 保存 docs 授权状态和 `user_app_token`
-- `resources/{resource_id}` 当前先提供授权门控和稳定 stub，真实 docs adapter 在下一切片继续接入
+- `resources/{resource_id}` 当前走知识库节点元信息查询，`resource_id` 解释为 DingTalk knowledge-base `nodeId`
+- `POST /api/v1/internal/docs/folders` 当前走知识库目录树创建能力，需要 `workspace_id + principal_ref.union_id`
+- `edit-sessions` 是当前受控写入入口：先保存读取快照、变更请求和结构化操作，再等待执行器回传结果
+- `executions` 是 edit session 下面的实际执行层：一次 OpenClaw/桌面端/酷应用写入尝试对应一个 execution
+- `handoff` 用来给真实执行器签发短时 token；执行器只拿到这枚短时 token，不接触 gateway internal token
+- `events` 用来持续回报执行过程，例如“开始读取文档”“应用第 2 个操作”“检测到版本冲突”
+- `timeline` 返回 session + executions + events，给桌面端或运维侧做服务器可视化记录
+- `GET /api/v1/dingtalk/docs/executor/executions/{execution_id}` 返回执行器上下文，包含当前 handoff、session 快照和 execution 快照
+- 当前已接实一条 DingTalk cool app workbook 执行器链路，支持 `append_rows` 与 `replace_range_values`
+- 富文本知识文档正文改写仍未接到稳定执行器；后续会在同一套 session / execution / timeline 结构上继续扩展
+- 多人协作冲突首版通过 `source_version / source_content_hash` 与执行结果对比来显式落库，不做静默覆盖
+
+当前 workbook operation 形态：
+
+```json
+{
+  "op": "append_rows",
+  "sheet": "需求清单",
+  "header": ["任务", "负责人", "状态"],
+  "rows": [
+    ["整理接口文档", "张三", "待开始"]
+  ]
+}
+```
+
+```json
+{
+  "op": "replace_range_values",
+  "sheet": "需求清单",
+  "range": "B2:C3",
+  "expected_values": [
+    ["张三", "待开始"],
+    ["李四", "待确认"]
+  ],
+  "values": [
+    ["张三", "已完成"],
+    ["李四", "进行中"]
+  ]
+}
+```
+
+当前 workbook 冲突语义：
+
+- `append_rows`
+  - 表头漂移时返回 `header_mismatch`
+- `replace_range_values`
+  - 当前范围值与 `expected_values` 不一致时返回 `stale_values`
 
 ### 2.7 Future Calendar API
 

@@ -1,0 +1,13 @@
+{
+  "name": "OpenClaw Docs Executor",
+  "description": "OpenClaw executor shell for DingTalk Docs collaborative editing.",
+  "version": "0.1.0",
+  "scriptService": {
+    "url": "__SCRIPT_SERVICE_URL__"
+  },
+  "ui": {
+    "sidebar": {
+      "url": "__VIEW_URL__"
+    }
+  }
+}

@@ -105,6 +105,32 @@ contextBridge.exposeInMainWorld('desktop', {
       ipcRenderer.invoke('desktop:cloud:get-dingtalk-desktop-login-status', payload),
     exchangeDingtalkDesktopLogin: (payload) =>
       ipcRenderer.invoke('desktop:cloud:exchange-dingtalk-desktop-login', payload),
+    startDingtalkDocsAuthorization: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:start-dingtalk-docs-authorization', payload),
+    getDingtalkDocsAuthorizationStatus: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-docs-authorization-status', payload),
+    getDingtalkDocsAuthorizationRequest: (authRequestId) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-docs-authorization-request', authRequestId),
+    getDingtalkDocsResource: (resourceId) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-docs-resource', resourceId),
+    createDingtalkDocsFolder: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:create-dingtalk-docs-folder', payload),
+    createDingtalkDocsEditSession: (payload) =>
+      ipcRenderer.invoke('desktop:cloud:create-dingtalk-docs-edit-session', payload),
+    getDingtalkDocsEditSession: (editSessionId) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-docs-edit-session', editSessionId),
+    submitDingtalkDocsEditSessionResult: (editSessionId, payload) =>
+      ipcRenderer.invoke('desktop:cloud:submit-dingtalk-docs-edit-session-result', editSessionId, payload),
+    startDingtalkDocsEditExecution: (editSessionId, payload) =>
+      ipcRenderer.invoke('desktop:cloud:start-dingtalk-docs-edit-execution', editSessionId, payload),
+    issueDingtalkDocsEditExecutionHandoff: (editSessionId, executionId, payload) =>
+      ipcRenderer.invoke('desktop:cloud:issue-dingtalk-docs-edit-execution-handoff', editSessionId, executionId, payload),
+    appendDingtalkDocsEditExecutionEvent: (editSessionId, executionId, payload) =>
+      ipcRenderer.invoke('desktop:cloud:append-dingtalk-docs-edit-execution-event', editSessionId, executionId, payload),
+    finishDingtalkDocsEditExecution: (editSessionId, executionId, payload) =>
+      ipcRenderer.invoke('desktop:cloud:finish-dingtalk-docs-edit-execution', editSessionId, executionId, payload),
+    getDingtalkDocsEditTimeline: (editSessionId) =>
+      ipcRenderer.invoke('desktop:cloud:get-dingtalk-docs-edit-timeline', editSessionId),
     requestRemoteInstance: (payload) => ipcRenderer.invoke('desktop:cloud:request-instance', payload),
     listRemoteModels: () => ipcRenderer.invoke('desktop:cloud:list-models'),
     listRemoteSouls: (limit = 200) => ipcRenderer.invoke('desktop:cloud:list-souls', limit),
