@@ -8,6 +8,9 @@ test('remote assistant composer uses a textarea with bounded autosize', async ()
     'utf8',
   )
 
+  assert.match(source, /const composer = ref\(String\(workspaceContext\.workspaceState\.value\?\.chatComposerDraft \|\| ''\)\)/)
+  assert.match(source, /workspaceContext\.persistWorkspaceState\(\{ chatComposerDraft: value \|\| null \}\)/)
+  assert.match(source, /composer\.value = String\(workspaceContext\.workspaceState\.value\?\.chatComposerDraft \|\| ''\)/)
   assert.match(
     source,
     /<NInput[\s\S]*?v-model:value="composer"[\s\S]*?type="textarea"[\s\S]*?:autosize="\{ minRows: 1, maxRows: 6 \}"/,
@@ -187,6 +190,18 @@ test('remote assistant collapses settled runtime traces instead of hiding them o
   assert.match(source, /class="desktop-remote-chat-trace-action shrink-0"/)
   assert.match(source, /class="desktop-remote-chat-trace-action desktop-remote-chat-trace-link"/)
   assert.match(source, /\.desktop-remote-chat-trace-action \{[\s\S]*font-size: 10px;[\s\S]*font-weight: 500;[\s\S]*color: var\(--desktop-brand-strong\);/)
+})
+
+test('remote assistant allows in-flight runtime traces to be manually collapsed', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteAssistantPanel.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /const collapsedRemoteTraceIds = ref<string\[\]>\(\[\]\)/)
+  assert.match(source, /function canToggleRemoteTrace\(message: DesktopMessage\) \{\s*return isRemoteTraceMessage\(message\)\s*\}/)
+  assert.match(source, /function isCollapsedRemoteTrace\(message: DesktopMessage\) \{[\s\S]*collapsedIds: collapsedRemoteTraceIds\.value/)
+  assert.match(source, /function toggleRemoteTrace\(messageId: string\) \{[\s\S]*collapsedIds: collapsedRemoteTraceIds\.value[\s\S]*collapsedRemoteTraceIds\.value = nextState\.collapsedIds/)
 })
 
 test('remote assistant only auto-scrolls streaming output while the viewport stays near the bottom', async () => {

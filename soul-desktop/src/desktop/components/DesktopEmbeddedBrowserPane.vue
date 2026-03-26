@@ -17,7 +17,7 @@ import {
 } from '../../../shared/external-links.mjs'
 
 const BLANK_EMBEDDED_BROWSER_URL = 'about:blank'
-const DEFAULT_EMBEDDED_BROWSER_URL = 'https://www.baidu.com/'
+const DEFAULT_EMBEDDED_BROWSER_URL = 'https://www.bing.com/'
 const EMBEDDED_BROWSER_PARTITION = 'persist:soul-embedded-browser'
 const EMBEDDED_BROWSER_ABORTED_ERROR = -3
 
@@ -77,6 +77,8 @@ const props = defineProps<{
   initialUrl?: string | null
   initialTitle?: string | null
   quoteEnabled?: boolean
+  sidebarCollapsed?: boolean
+  onToggleSidebar?: () => void
 }>()
 
 const emit = defineEmits<{
@@ -750,8 +752,16 @@ function attachWebviewListeners(target: DesktopWebviewElement) {
   }
   const handleStopLoading = () => {
     loading.value = false
-    pendingNavigationUrl.value = null
     syncNavigationState(target)
+    const pendingUrl = normalizeSafeEmbeddedBrowserUrl(pendingNavigationUrl.value || '')
+    const currentTargetUrl =
+      normalizeSafeEmbeddedBrowserUrl(target.getURL() || BLANK_EMBEDDED_BROWSER_URL)
+      || BLANK_EMBEDDED_BROWSER_URL
+    if (pendingUrl && pendingUrl !== currentTargetUrl) {
+      schedulePendingNavigation(target)
+      return
+    }
+    pendingNavigationUrl.value = null
   }
   const handleNavigate = (event: DesktopWebviewNavigationEvent) => {
     closeBrowserQuoteMenu()
@@ -768,6 +778,11 @@ function attachWebviewListeners(target: DesktopWebviewElement) {
   const handleFailLoad = (event: DesktopWebviewFailLoadEvent) => {
     if (event.errorCode === EMBEDDED_BROWSER_ABORTED_ERROR) {
       return
+    }
+    const failedUrl = normalizeSafeEmbeddedBrowserUrl(event.validatedURL || '')
+    const pendingUrl = normalizeSafeEmbeddedBrowserUrl(pendingNavigationUrl.value || '')
+    if (failedUrl && pendingUrl && failedUrl === pendingUrl) {
+      pendingNavigationUrl.value = null
     }
     lastError.value = event.errorDescription || '页面加载失败'
     syncNavigationState(target)
@@ -884,6 +899,23 @@ defineExpose({
 <template>
   <div class="desktop-panel-strong desktop-embedded-browser-pane flex min-h-0 flex-1 self-stretch flex-col overflow-hidden">
     <div class="desktop-embedded-browser-toolbar flex shrink-0 items-center gap-1.5 border-b border-[var(--desktop-border)] px-2 py-1.5">
+      <NTooltip v-if="props.onToggleSidebar" trigger="hover">
+        <template #trigger>
+          <NButton
+            size="small"
+            quaternary
+            circle
+            class="desktop-workspace-toolbar-button"
+            :aria-label="props.sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files'"
+            @click="props.onToggleSidebar?.()"
+          >
+            <template #icon>
+              <DesktopIcon :name="props.sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="14" />
+            </template>
+          </NButton>
+        </template>
+        {{ props.sidebarCollapsed ? '展开 Remote Files' : '折叠 Remote Files' }}
+      </NTooltip>
       <NTooltip trigger="hover">
         <template #trigger>
           <NButton size="small" quaternary circle :disabled="!canGoBack" aria-label="后退" @click="handleGoBack">
@@ -936,13 +968,10 @@ defineExpose({
             size="small"
             quaternary
             :disabled="!canQuoteCurrentPage"
-            aria-label="交给 OpenClaw"
+            aria-label="引用到对话"
             @click="() => { void continueWithOpenClaw() }"
           >
-            <template #icon>
-              <DesktopIcon name="layout-browser" :size="14" />
-            </template>
-            交给 OpenClaw
+            引用到对话
           </NButton>
         </template>
         生成页面结构快照并带入对话

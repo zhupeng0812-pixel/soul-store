@@ -43,6 +43,7 @@ Configure the service with environment variables from `.env.example`.
 - `DINGTALK_GATEWAY_AGENT_ID` or `SOULSTORE_DINGTALK_AGENT_ID` for proactive work-notice delivery
 - `DINGTALK_GATEWAY_STREAM_LOCAL_IP` (optional) for Stream registration diagnostics
 - `DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI` for docs delegated-authorization callback
+- `DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS` for short-lived cool-app `launch_token`
 - `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE`
 - `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE`
 - `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE`
@@ -61,6 +62,50 @@ Docs authorization behavior:
   - `GET /api/v1/internal/docs/authorizations/{auth_request_id}`
   - `GET /api/v1/dingtalk/docs/authorizations/callback`
   - `GET /api/v1/internal/docs/resources/{resource_id}`
+  - `POST /api/v1/internal/docs/folders`
+
+Current docs adapter behavior:
+
+- `resources/{resource_id}` now queries DingTalk knowledge-base node metadata with the delegated `user_app_token`
+- `POST /api/v1/internal/docs/folders` now creates a knowledge-base folder inside a workspace
+- both operations require `principal_ref.union_id`, because DingTalk currently uses `operatorId=UnionId`
+- docs write execution now has a first real cool-app workbook path:
+  - `append_rows`
+  - `replace_range_values`
+- rich-text knowledge-doc body rewrite remains a later slice
+
+Cool-app assets now served by the gateway:
+
+- `GET /api/v1/dingtalk/docs/cool-app/manifest.json`
+- `POST /api/v1/dingtalk/docs/cool-app/launches/exchange`
+- `GET /api/v1/dingtalk/docs/cool-app/view.html`
+- `GET /api/v1/dingtalk/docs/cool-app/script-service.html`
+- `GET /api/v1/dingtalk/docs/cool-app/assets/{asset}`
+
+The served `manifest.json` now follows DingTalk docs workbook manifest shape:
+
+- top-level `workbook`
+- `workbook.scriptService.url`
+- `workbook.menus[0].action.type = open-side-bar`
+- `workbook.menus[0].action.url = view.html`
+
+When a docs execution handoff is issued, the response now also includes:
+
+- `manifest_url`
+- `view_url`
+- `script_service_url`
+- `launch_token`
+- `launch_url`
+- `debug_view_url`
+
+Current launch behavior:
+
+- `launch_token` is a short-lived bootstrap token intended for URL transport
+- `launch_url` points to `view.html?launch_token=...`
+- the cool-app view exchanges `launch_token` at `POST /api/v1/dingtalk/docs/cool-app/launches/exchange`
+- the exchange response returns the real handoff package used by script-service and public executor routes
+- `debug_view_url` now aliases `launch_url`
+- legacy `?handoff=` URLs still work for local/manual fallback, but no longer need to be the default path
 
 OpenClaw runtime skills should receive:
 

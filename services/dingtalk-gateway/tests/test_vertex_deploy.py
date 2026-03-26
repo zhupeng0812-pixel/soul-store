@@ -51,6 +51,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "DINGTALK_GATEWAY_INTERNAL_TOKEN=svc-token",
                 "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7",
                 "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Drive.Read",
+                "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180",
             ]
         ),
         encoding="utf-8",
@@ -74,10 +75,12 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     assert collected["DINGTALK_GATEWAY_INTERNAL_TOKEN"] == "svc-token"
     assert collected["DINGTALK_GATEWAY_STREAM_LOCAL_IP"] == "10.0.0.7"
     assert collected["DINGTALK_GATEWAY_DOCS_READ_META_SCOPE"] == "Drive.Read"
+    assert collected["DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS"] == "180"
     assert "UNRELATED_ENV" not in collected
     assert "DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3" in rendered
     assert "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7" in rendered
     assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Drive.Read" in rendered
+    assert "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180" in rendered
 
 
 def test_append_deployment_record_creates_markdown_history_entry(tmp_path: Path):
@@ -142,3 +145,19 @@ def test_compose_rollout_command_removes_orphans_before_start():
     assert "cd /opt/dingtalk-gateway" in command
     assert "docker compose down --remove-orphans" in command
     assert "docker compose up -d" in command
+
+
+def test_create_service_archive_requires_cool_app_dist(monkeypatch, tmp_path: Path):
+    module = _load_module(
+        REPO_ROOT / "services/dingtalk-gateway/tools/vertex_deploy.py",
+        "vertex_deploy_archive",
+    )
+    missing_dist = tmp_path / "missing-dist"
+    monkeypatch.setattr(module, "COOL_APP_DIST_ROOT", missing_dist)
+
+    try:
+        module.create_service_archive()
+    except FileNotFoundError as exc:
+        assert "cool app dist not found" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected FileNotFoundError when cool app dist is missing")

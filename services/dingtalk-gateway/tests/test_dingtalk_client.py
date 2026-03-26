@@ -185,6 +185,101 @@ def test_send_work_notice_raises_when_dingtalk_returns_business_error():
         raise AssertionError("expected ValueError when DingTalk returns non-zero errcode")
 
 
+def test_get_wiki_node_uses_user_access_token_and_operator_id():
+    captured: list[dict] = []
+
+    def opener(req):
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": req.data,
+            }
+        )
+        if req.full_url == "https://api.dingtalk.com/v2.0/wiki/nodes/node-001?operatorId=union-001":
+            return FakeResponse({"node": {"nodeId": "node-001", "workspaceId": "workspace-001"}})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.get_wiki_node(
+        node_id="node-001",
+        operator_id="union-001",
+        user_access_token="user-token-001",
+    )
+
+    assert result["node"]["nodeId"] == "node-001"
+    assert captured[0]["method"] == "GET"
+    lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert captured[0]["body"] is None
+
+
+def test_create_knowledge_doc_posts_folder_payload_with_user_access_token():
+    captured: list[dict] = []
+
+    def opener(req):
+        body = json.loads(req.data.decode("utf-8")) if req.data else None
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": body,
+            }
+        )
+        if req.full_url == "https://api.dingtalk.com/v1.0/doc/workspaces/workspace-001/docs":
+            return FakeResponse({"workspaceId": "workspace-001", "nodeId": "folder-001", "docKey": "", "url": "https://alidocs.dingtalk.com/i/spaces/workspace-001/nodes/folder-001"})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.create_knowledge_doc(
+        workspace_id="workspace-001",
+        operator_id="union-001",
+        name="周会纪要",
+        doc_type="folder",
+        parent_node_id="parent-001",
+        user_access_token="user-token-001",
+    )
+
+    assert result["nodeId"] == "folder-001"
+    assert captured[0]["method"] == "POST"
+    lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert captured[0]["body"] == {
+        "name": "周会纪要",
+        "docType": "folder",
+        "operatorId": "union-001",
+        "parentNodeId": "parent-001",
+    }
+
+
 def test_internal_verify_config_reports_token_probe_success(tmp_path):
     app = create_app(
         {

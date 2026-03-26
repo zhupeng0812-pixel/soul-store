@@ -50,6 +50,9 @@ type DesktopThemeSettings = DesktopSettings & {
   themePreset?: string
 }
 
+const DINGTALK_DOCS_PHASE2A_CAPABILITIES = ['docs.read_meta', 'docs.create_folder', 'docs.overwrite']
+const DINGTALK_DOCS_AUTH_POLL_MS = 1500
+
 const router = useRouter()
 const route = useRoute()
 const message = useMessage()
@@ -69,10 +72,15 @@ const settings = ref<DesktopThemeSettings | null>(null)
 const updateInfo = ref<DesktopUpdateCheck | null>(null)
 const localPaths = ref<DesktopAppPaths | null>(null)
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
+const dingtalkDocsAuthorizationStatus = ref<Awaited<ReturnType<typeof desktopApi.cloud.getDingtalkDocsAuthorizationStatus>> | null>(null)
+const dingtalkDocsAuthorizationRequest = ref<Awaited<ReturnType<typeof desktopApi.cloud.getDingtalkDocsAuthorizationRequest>> | null>(null)
+const dingtalkDocsAuthorizationLoading = ref(false)
 const draftApiKeys = ref<Record<string, string>>({})
 const providerApiKeyDraft = ref('')
 const expandedProviders = ref<string[]>([])
 let disposeUpdateListener: (() => void) | null = null
+let dingtalkDocsAuthorizationPollTimer: number | null = null
+let dingtalkDocsAuthorizationFlowToken = 0
 
 const providerModalVisible = ref(false)
 const providerModalTitle = ref('新增 Provider')
@@ -160,6 +168,47 @@ const themeModeLabel = computed(
   () => themeModeOptions.find((item) => item.value === normalizeDesktopThemeMode(settings.value?.theme))?.label || '跟随系统',
 )
 const themeLabel = computed(() => `${activeThemePresetMeta.value.label} · ${themeModeLabel.value}`)
+const dingtalkDocsAuthorizationStatusTag = computed(() => {
+  switch (dingtalkDocsAuthorizationStatus.value?.status || 'missing') {
+    case 'granted':
+      return '已授权'
+    case 'pending':
+      return '待确认'
+    case 'expired':
+      return '已过期'
+    case 'revoked':
+      return '已撤销'
+    default:
+      return '未授权'
+  }
+})
+const dingtalkDocsAuthorizationTagType = computed(() => {
+  switch (dingtalkDocsAuthorizationStatus.value?.status || 'missing') {
+    case 'granted':
+      return 'success'
+    case 'pending':
+      return 'warning'
+    case 'expired':
+    case 'revoked':
+      return 'error'
+    default:
+      return 'default'
+  }
+})
+const dingtalkDocsAuthorizationDetail = computed(() => {
+  switch (dingtalkDocsAuthorizationStatus.value?.status || 'missing') {
+    case 'granted':
+      return 'phase 2A 的钉钉文档委托权限已就绪，后续 docs 读写会复用这次授权。'
+    case 'pending':
+      return '浏览器授权已发起，完成钉钉确认后桌面端会自动刷新状态。'
+    case 'expired':
+      return '上一次钉钉文档授权已过期，需要重新打开浏览器完成授权。'
+    case 'revoked':
+      return '该授权已被撤销，需要重新发起钉钉文档授权。'
+    default:
+      return '为 dingtalk-docs 申请 phase 2A 所需的委托权限：读取元信息、创建文件夹、覆写文档。'
+  }
+})
 
 const settingsSections = computed<SettingsSectionItem[]>(() => [
   {
@@ -265,6 +314,138 @@ function createModelDraft(providerId = ''): DesktopModelConfig {
   }
 }
 
+function clearDingtalkDocsAuthorizationPollTimer() {
+  if (dingtalkDocsAuthorizationPollTimer !== null) {
+    window.clearTimeout(dingtalkDocsAuthorizationPollTimer)
+    dingtalkDocsAuthorizationPollTimer = null
+  }
+}
+
+function resetDingtalkDocsAuthorizationState(clearRequest = false) {
+  dingtalkDocsAuthorizationFlowToken += 1
+  clearDingtalkDocsAuthorizationPollTimer()
+  dingtalkDocsAuthorizationStatus.value = null
+  if (clearRequest) {
+    dingtalkDocsAuthorizationRequest.value = null
+  }
+}
+
+async function loadDingtalkDocsAuthorizationRequest(authRequestId: string) {
+  if (!authRequestId || !cloudSession.value?.loggedIn) return null
+  const request = await desktopApi.cloud.getDingtalkDocsAuthorizationRequest(authRequestId)
+  dingtalkDocsAuthorizationRequest.value = request
+  return request
+}
+
+function scheduleDingtalkDocsAuthorizationPoll(flowToken: number, delayMs = DINGTALK_DOCS_AUTH_POLL_MS) {
+  clearDingtalkDocsAuthorizationPollTimer()
+  dingtalkDocsAuthorizationPollTimer = window.setTimeout(() => {
+    void pollDingtalkDocsAuthorization(flowToken)
+  }, delayMs)
+}
+
+async function pollDingtalkDocsAuthorization(flowToken: number) {
+  if (flowToken !== dingtalkDocsAuthorizationFlowToken || !cloudSession.value?.loggedIn) return
+  try {
+    const status = await desktopApi.cloud.getDingtalkDocsAuthorizationStatus({
+      capabilitySet: DINGTALK_DOCS_PHASE2A_CAPABILITIES,
+    })
+    if (flowToken !== dingtalkDocsAuthorizationFlowToken) return
+    dingtalkDocsAuthorizationStatus.value = status
+    if (status.authRequestId) {
+      await loadDingtalkDocsAuthorizationRequest(status.authRequestId)
+    }
+    if (status.status === 'pending' && status.authRequestId) {
+      scheduleDingtalkDocsAuthorizationPoll(flowToken)
+      return
+    }
+    clearDingtalkDocsAuthorizationPollTimer()
+  } catch (error) {
+    if (flowToken !== dingtalkDocsAuthorizationFlowToken) return
+    console.warn('[desktop-dingtalk-docs-auth] poll failed', error)
+    scheduleDingtalkDocsAuthorizationPoll(flowToken, DINGTALK_DOCS_AUTH_POLL_MS * 2)
+  }
+}
+
+async function loadDingtalkDocsAuthorizationStatus(options: { announceErrors?: boolean } = {}) {
+  if (!cloudSession.value?.loggedIn) {
+    resetDingtalkDocsAuthorizationState(true)
+    return null
+  }
+  dingtalkDocsAuthorizationLoading.value = true
+  try {
+    const status = await desktopApi.cloud.getDingtalkDocsAuthorizationStatus({
+      capabilitySet: DINGTALK_DOCS_PHASE2A_CAPABILITIES,
+    })
+    dingtalkDocsAuthorizationStatus.value = status
+    if (status.authRequestId) {
+      await loadDingtalkDocsAuthorizationRequest(status.authRequestId)
+    } else {
+      dingtalkDocsAuthorizationRequest.value = null
+    }
+    if (status.status === 'pending' && status.authRequestId) {
+      scheduleDingtalkDocsAuthorizationPoll(dingtalkDocsAuthorizationFlowToken)
+    } else {
+      clearDingtalkDocsAuthorizationPollTimer()
+    }
+    return status
+  } catch (error) {
+    if (options.announceErrors) {
+      message.error(error instanceof Error ? error.message : '读取钉钉文档授权状态失败')
+    }
+    return null
+  } finally {
+    dingtalkDocsAuthorizationLoading.value = false
+  }
+}
+
+async function startDingtalkDocsAuthorization() {
+  if (!cloudSession.value?.loggedIn) {
+    message.warning('请先登录云端账号')
+    return
+  }
+  dingtalkDocsAuthorizationLoading.value = true
+  clearDingtalkDocsAuthorizationPollTimer()
+  const flowToken = ++dingtalkDocsAuthorizationFlowToken
+  try {
+    const request = await desktopApi.cloud.startDingtalkDocsAuthorization({
+      capabilitySet: DINGTALK_DOCS_PHASE2A_CAPABILITIES,
+    })
+    if (flowToken !== dingtalkDocsAuthorizationFlowToken) return
+    dingtalkDocsAuthorizationRequest.value = request
+    dingtalkDocsAuthorizationStatus.value = {
+      capabilitySet: request.capabilitySet,
+      status: request.status,
+      authRequestId: request.authRequestId,
+      authorizationId: request.authorizationId || null,
+      expiresAt: request.expiresAt,
+      grantedAt: null,
+      updatedAt: request.requestedAt,
+    }
+    await desktopApi.app.openExternal(request.authUrl)
+    message.info('已在系统默认浏览器打开钉钉文档授权页')
+    scheduleDingtalkDocsAuthorizationPoll(flowToken, 300)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '发起钉钉文档授权失败')
+  } finally {
+    dingtalkDocsAuthorizationLoading.value = false
+  }
+}
+
+async function reopenDingtalkDocsAuthorization() {
+  const request = dingtalkDocsAuthorizationRequest.value
+  if (!request?.authUrl) {
+    await startDingtalkDocsAuthorization()
+    return
+  }
+  try {
+    await desktopApi.app.openExternal(request.authUrl)
+    scheduleDingtalkDocsAuthorizationPoll(dingtalkDocsAuthorizationFlowToken, 300)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '打开钉钉文档授权页失败')
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -285,6 +466,7 @@ async function load() {
     }
     draftApiKeys.value = nextKeys
     expandedProviders.value = nextSettings.modelProviders.map((provider) => provider.providerId)
+    await loadDingtalkDocsAuthorizationStatus()
   } finally {
     loading.value = false
   }
@@ -421,6 +603,7 @@ async function logoutCloud() {
   try {
     await desktopApi.cloud.logout()
     cloudSession.value = await desktopApi.cloud.getSession()
+    resetDingtalkDocsAuthorizationState(true)
     message.success(settingsFeedback.cloudLoggedOut)
   } catch (error) {
     message.error(resolveDesktopFeedbackMessage(error, settingsFeedback.cloudLogoutFailed))
@@ -626,6 +809,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearDingtalkDocsAuthorizationPollTimer()
   disposeUpdateListener?.()
   disposeUpdateListener = null
 })
@@ -943,6 +1127,51 @@ onBeforeUnmount(() => {
                   class="mt-2 break-all text-xs text-stone-400"
                 >
                   {{ cloudSession.serverUrl }}
+                </div>
+              </div>
+              <div class="desktop-panel-muted mt-3 px-3 py-3">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div class="text-sm font-medium text-stone-800">钉钉文档权限</div>
+                    <div class="mt-0.5 text-xs text-stone-500">
+                      {{ dingtalkDocsAuthorizationDetail }}
+                    </div>
+                  </div>
+                  <NTag size="small" :type="dingtalkDocsAuthorizationTagType" :bordered="false">
+                    {{ dingtalkDocsAuthorizationStatusTag }}
+                  </NTag>
+                </div>
+                <div v-if="dingtalkDocsAuthorizationStatus?.expiresAt" class="mt-2 text-xs text-stone-400">
+                  过期时间：{{ dingtalkDocsAuthorizationStatus.expiresAt }}
+                </div>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <NButton
+                    size="small"
+                    tertiary
+                    :loading="dingtalkDocsAuthorizationLoading"
+                    @click="loadDingtalkDocsAuthorizationStatus({ announceErrors: true })"
+                  >
+                    刷新权限
+                  </NButton>
+                  <NButton
+                    size="small"
+                    type="primary"
+                    strong
+                    secondary
+                    :loading="dingtalkDocsAuthorizationLoading"
+                    @click="startDingtalkDocsAuthorization"
+                  >
+                    授权钉钉文档
+                  </NButton>
+                  <NButton
+                    v-if="dingtalkDocsAuthorizationRequest?.authUrl"
+                    size="small"
+                    tertiary
+                    :loading="dingtalkDocsAuthorizationLoading"
+                    @click="reopenDingtalkDocsAuthorization"
+                  >
+                    重新打开浏览器
+                  </NButton>
                 </div>
               </div>
               <div class="mt-auto flex flex-wrap gap-2 pt-3">

@@ -7,11 +7,52 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any, Callable
 from urllib import parse, request
 
 
 ResponseOpener = Callable[[request.Request], Any]
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SERVICE_ROOT = REPO_ROOT / "services" / "dingtalk-gateway"
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    data: dict[str, str] = {}
+    if not path.exists():
+        return data
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        data[key.strip()] = value.strip()
+    return data
+
+
+def _load_gateway_env() -> dict[str, str]:
+    collected: dict[str, str] = {}
+    for path in [SERVICE_ROOT / ".env", REPO_ROOT / ".env"]:
+        for key, value in _parse_env_file(path).items():
+            if key not in collected and value:
+                collected[key] = value
+    return collected
+
+
+def _resolve_gateway_setting(
+    explicit_value: str | None,
+    primary_key: str,
+    alias_key: str,
+    file_values: dict[str, str],
+) -> str:
+    return (
+        explicit_value
+        or os.environ.get(primary_key)
+        or os.environ.get(alias_key)
+        or file_values.get(primary_key)
+        or file_values.get(alias_key)
+        or ""
+    )
 
 
 class GatewayClient:
@@ -22,8 +63,19 @@ class GatewayClient:
         token: str | None = None,
         opener: ResponseOpener | None = None,
     ):
-        self.base_url = (base_url or os.environ.get("DINGTALK_GATEWAY_BASE_URL") or "").rstrip("/")
-        self.token = token or os.environ.get("DINGTALK_GATEWAY_INTERNAL_TOKEN") or ""
+        file_values = _load_gateway_env()
+        self.base_url = _resolve_gateway_setting(
+            base_url,
+            "DINGTALK_GATEWAY_BASE_URL",
+            "SOULSTORE_DINGTALK_GATEWAY_BASE_URL",
+            file_values,
+        ).rstrip("/")
+        self.token = _resolve_gateway_setting(
+            token,
+            "DINGTALK_GATEWAY_INTERNAL_TOKEN",
+            "SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN",
+            file_values,
+        )
         self.opener = opener or request.urlopen
         if not self.base_url:
             raise ValueError("DINGTALK_GATEWAY_BASE_URL is required")

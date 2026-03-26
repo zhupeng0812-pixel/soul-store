@@ -77,6 +77,7 @@ const fileCache = ref<Record<string, DesktopFileContent>>({})
 const previewMode = ref<'file' | 'browser'>('file')
 const browserUrl = ref<string | null>(null)
 const browserTitle = ref<string | null>(null)
+const browserPaneMounted = ref(false)
 
 const activeTab = computed<DesktopEditorTab | null>(
   () => editorState.tabs.find((tab) => tab.filePath === editorState.activePath) || null,
@@ -130,6 +131,7 @@ function emitState() {
 }
 
 function openEmbeddedBrowser() {
+  browserPaneMounted.value = true
   previewMode.value = 'browser'
   emitState()
 }
@@ -367,6 +369,7 @@ async function restoreTabs() {
 watch(
   () => props.adapter.id,
   () => {
+    browserPaneMounted.value = normalizePreviewMode(props.workspaceState?.filePreviewMode) === 'browser'
     restoreTabs().catch(() => {})
   },
   { immediate: true },
@@ -382,6 +385,9 @@ watch(
     previewMode.value = normalizePreviewMode(mode)
     browserUrl.value = nextUrl || null
     browserTitle.value = nextTitle || null
+    if (previewMode.value === 'browser') {
+      browserPaneMounted.value = true
+    }
   },
   { immediate: true },
 )
@@ -426,14 +432,15 @@ defineExpose({
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
     <DesktopEmbeddedBrowserPane
-      v-if="isBrowserMode"
+      v-if="browserPaneMounted"
+      v-show="isBrowserMode"
       ref="browserPaneRef"
       :initial-url="browserUrl"
       :initial-title="browserTitle"
       @close="closeEmbeddedBrowser"
       @state-change="handleBrowserStateChange"
     />
-    <template v-else>
+    <div v-show="!isBrowserMode" class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- 紧凑顶部工具栏 -->
       <div class="desktop-file-preview-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex min-w-0 flex-1 items-center gap-2">
@@ -587,7 +594,7 @@ defineExpose({
           </div>
         </NSpin>
       </div>
-    </template>
+    </div>
     <DesktopConfirmModal
       v-model:show="confirmingClose"
       title="关闭未保存的文件页签"

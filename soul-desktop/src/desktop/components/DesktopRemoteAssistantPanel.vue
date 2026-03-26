@@ -14,8 +14,6 @@ import {
   NTooltip,
   useMessage,
 } from 'naive-ui'
-import { Marked } from 'marked'
-import hljs from 'highlight.js'
 import { desktopApi } from '../api/desktop'
 import type {
   DesktopFileEntry,
@@ -54,6 +52,10 @@ import {
   REMOTE_TRACE_MESSAGE_PREFIX,
 } from '../utils/remote-chat-format.mjs'
 import {
+  isRemoteTraceCollapsedState,
+  toggleRemoteTraceCollapseState,
+} from '../utils/remote-trace-collapse.mjs'
+import {
   buildRemoteChatExportFilename,
   exportRemoteChatAsJson,
   exportRemoteChatAsMarkdown,
@@ -88,6 +90,7 @@ import {
   formatWorkspaceBrowserQuotePreview,
 } from '../utils/workspace-browser-quote'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
+import { renderMarkdownPreview } from '../utils/markdown-preview.ts'
 import { useDesktopWorkspaceContext } from '../workspace/context'
 import {
   DesktopLayoutChromeContextKey,
@@ -270,7 +273,6 @@ const router = useRouter()
 const workspaceContext = useDesktopWorkspaceContext()
 const message = useMessage()
 const sidebarCollapsed = computed(() => layoutChrome?.sidebarCollapsed.value ?? false)
-const marked = new Marked()
 const DEFAULT_REMOTE_REASONING_LEVEL = 'stream'
 const DEFAULT_REMOTE_VERBOSE_LEVEL = 'full'
 const cloudSession = ref<Awaited<ReturnType<typeof desktopApi.cloud.getSession>> | null>(null)
@@ -319,7 +321,7 @@ const stoppingRemoteReply = ref(false)
 const slowRemoteReply = ref(false)
 const pendingReplyMessageId = ref<string | null>(null)
 const pendingReplySessionKey = ref<string | null>(null)
-const composer = ref('')
+const composer = ref(String(workspaceContext.workspaceState.value?.chatComposerDraft || ''))
 const pendingWorkspaceQuotes = ref<PendingWorkspaceQuote[]>([])
 const pendingBrowserQuotes = ref<PendingBrowserQuote[]>([])
 const renameSessionVisible = ref(false)
@@ -476,6 +478,7 @@ const selectedMessages = computed(() =>
 )
 const shareSelectionCount = computed(() => selectedMessageIds.value.length)
 const expandedRemoteTraceIds = ref<string[]>([])
+const collapsedRemoteTraceIds = ref<string[]>([])
 const settledRemoteTraceIds = computed(() => {
   const ids = new Set<string>()
   let assistantSeen = Boolean(String(liveRemoteReply.value || '').trim())
@@ -506,6 +509,27 @@ const currentModelBinding = computed<DesktopRemoteRuntimeModel | null>(() => {
     null
   )
 })
+
+const titlebarConnectionStatus = computed(() => {
+  if (streamStatus.value === 'error') return 'error'
+  if (streamStatus.value === 'connected') return 'connected'
+  if (streamStatus.value === 'connecting') return 'connecting'
+  return 'idle'
+})
+const titlebarWorkspaceSummary = computed(() => ({
+  workspaceName: props.workspace.shellName || props.workspace.name || '远程工作区',
+  connectionStatus: titlebarConnectionStatus.value,
+  connectionStatusType:
+    streamStatus.value === 'error'
+      ? 'error'
+      : streamStatus.value === 'connected'
+        ? 'success'
+        : 'default',
+}))
+
+function syncTitlebarWorkspaceSummary() {
+  layoutChrome?.setTitlebarWorkspaceSummary(titlebarWorkspaceSummary.value)
+}
 
 function isCurrentRemoteModel(model: DesktopRemoteRuntimeModel | null | undefined) {
   if (!model || !currentModelBinding.value) return false
@@ -1027,6 +1051,7 @@ function setCurrentSessionKeySilently(sessionKey: string) {
     return
   }
   expandedRemoteTraceIds.value = []
+  collapsedRemoteTraceIds.value = []
   if (sessionKey) {
     draftingNewSession.value = false
   }
@@ -1116,30 +1141,9 @@ function getSessionDisplayTitle(session: {
   return session.title || session.firstMessage || session.sessionKey
 }
 
-function decodeHtmlEntities(value: string) {
-  const textarea = document.createElement('textarea')
-  textarea.innerHTML = value
-  return textarea.value
-}
-
-function highlightMarkdownCodeBlock(attrs: string, encodedCode: string) {
-  const languageMatch = attrs.match(/language-([a-z0-9_+-]+)/i)
-  const detectedLanguage = languageMatch?.[1]?.toLowerCase() || ''
-  const rawCode = decodeHtmlEntities(encodedCode)
-  const highlighted = detectedLanguage && hljs.getLanguage(detectedLanguage)
-    ? hljs.highlight(rawCode, { language: detectedLanguage }).value
-    : hljs.highlightAuto(rawCode).value
-  const codeClass = detectedLanguage ? `hljs language-${detectedLanguage}` : 'hljs'
-  return `<pre class="code-block-wrapper"><button type="button" class="code-copy-btn" data-copy-code="true">复制</button><code class="${codeClass}">${highlighted}</code></pre>`
-}
-
 function renderMarkdown(content: string) {
   try {
-    const html = marked.parse(content || '') as string
-    return html.replace(
-      /<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g,
-      (_match, attrs, code) => highlightMarkdownCodeBlock(attrs, code),
-    )
+    return renderMarkdownPreview(content || '', { enableCodeCopyButtons: true }).html
   } catch {
     return content
   }
@@ -1235,25 +1239,27 @@ async function copyAssistantBrowserActionUrl(action: AssistantBrowserOpenAction)
 }
 
 function canToggleRemoteTrace(message: DesktopMessage) {
-  return isRemoteTraceMessage(message) && settledRemoteTraceIds.value.has(message.messageId)
-}
-
-function isRemoteTraceExpanded(messageId: string) {
-  return expandedRemoteTraceIds.value.includes(messageId)
+  return isRemoteTraceMessage(message)
 }
 
 function isCollapsedRemoteTrace(message: DesktopMessage) {
-  return canToggleRemoteTrace(message) && !isRemoteTraceExpanded(message.messageId)
+  return canToggleRemoteTrace(message) && isRemoteTraceCollapsedState({
+    messageId: message.messageId,
+    settledIds: settledRemoteTraceIds.value,
+    expandedIds: expandedRemoteTraceIds.value,
+    collapsedIds: collapsedRemoteTraceIds.value,
+  })
 }
 
 function toggleRemoteTrace(messageId: string) {
-  const next = new Set(expandedRemoteTraceIds.value)
-  if (next.has(messageId)) {
-    next.delete(messageId)
-  } else {
-    next.add(messageId)
-  }
-  expandedRemoteTraceIds.value = [...next]
+  const nextState = toggleRemoteTraceCollapseState({
+    messageId,
+    settledIds: settledRemoteTraceIds.value,
+    expandedIds: expandedRemoteTraceIds.value,
+    collapsedIds: collapsedRemoteTraceIds.value,
+  })
+  expandedRemoteTraceIds.value = nextState.expandedIds
+  collapsedRemoteTraceIds.value = nextState.collapsedIds
 }
 
 function scrollToBottom(force = false) {
@@ -3079,6 +3085,7 @@ function clearRemoteTraceState() {
   remoteTraceSnapshots.clear()
   pendingRemoteTraceEvents.length = 0
   expandedRemoteTraceIds.value = []
+  collapsedRemoteTraceIds.value = []
 }
 
 function resetChatPaginationState() {
@@ -4013,7 +4020,7 @@ watch(
     closeSlashSuggestions()
     closeHashSuggestions()
     closeMentionSuggestions()
-    composer.value = ''
+    composer.value = String(workspaceContext.workspaceState.value?.chatComposerDraft || '')
     finishReplyWait()
     desktopApi.cloud.stopChatStream(streamChannelId).catch(() => {})
     void desktopApi.cloud.getSession()
@@ -4057,12 +4064,29 @@ watch(
   { immediate: true },
 )
 
+watch(
+  titlebarWorkspaceSummary,
+  () => {
+    syncTitlebarWorkspaceSummary()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => composer.value,
+  (value) => {
+    if (workspaceContext.workspaceState.value?.chatComposerDraft === value) return
+    workspaceContext.persistWorkspaceState({ chatComposerDraft: value || null })
+  },
+)
+
 onMounted(() => {
   unsubscribeCloud = desktopApi.cloud.onEvent(handleCloudEvent)
 })
 
 onBeforeUnmount(() => {
   revokeObjectUrl(attachmentPdfPreviewUrl.value)
+  layoutChrome?.setTitlebarWorkspaceSummary(null)
   writeWorkspaceCacheSnapshot()
   unsubscribeCloud?.()
   clearReplyTimers()
@@ -4093,7 +4117,7 @@ defineExpose({
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="desktop-remote-chat-toolbar flex items-start border-b border-[var(--desktop-border)] px-2.5 py-2">
+      <div class="desktop-remote-chat-toolbar flex items-start border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
           <button
@@ -4105,15 +4129,6 @@ defineExpose({
           >
             <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
           </button>
-          <DesktopOverflowTooltip
-            class="truncate text-[12px] font-semibold text-[var(--desktop-text)]"
-            :content="workspace.shellName || workspace.name"
-          >
-            {{ workspace.shellName || workspace.name }}
-          </DesktopOverflowTooltip>
-          <NTag size="small" :type="streamStatus === 'error' ? 'error' : streamStatus === 'connected' ? 'success' : 'default'" :bordered="false">
-            {{ streamStatus }}
-          </NTag>
         </div>
         <div v-if="props.showSessionPicker" class="mt-1 flex items-center gap-1.5">
           <NTooltip trigger="hover">

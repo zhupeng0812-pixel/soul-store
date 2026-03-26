@@ -2,6 +2,7 @@
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NEmpty, NInput, NModal, NSpin, NTooltip, NTree, useMessage, type TreeOption } from 'naive-ui'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopSetiFileIcon from './DesktopSetiFileIcon.vue'
 import type { DesktopFileAdapter } from '../files/adapters'
 import type { DesktopFileEntry } from '../types'
 import {
@@ -133,6 +134,13 @@ function getActiveSelectionPath() {
   return selectedKeys.value[0] || props.selectedPath || null
 }
 
+function getFirstChildFileNode(node: FileTreeNode): FileTreeNode | null {
+  if (!node.children?.length) {
+    return null
+  }
+  return node.children.find((child) => !child.isDir) || null
+}
+
 function resolveTargetDirectory(node: FileTreeNode | null) {
   if (!node) return ''
   return node.isDir ? node.relativePath : getParentPath(node.relativePath)
@@ -147,6 +155,11 @@ async function selectNode(node: FileTreeNode | null) {
   selectedKeys.value = [node.key]
   if (node.isDir) {
     await loadChildren(node)
+    const firstFileNode = getFirstChildFileNode(node)
+    if (firstFileNode) {
+      emit('selected', buildEntryFromNode(firstFileNode))
+      return
+    }
   }
   emit('selected', {
     key: node.key,
@@ -408,17 +421,33 @@ function renderLabel({ option }: { option: TreeOption }) {
   }
 
   return h(
-    'span',
+    'div',
     {
-      class: 'block truncate',
-      title: String(node.label || ''),
-      onDblclick: (event: MouseEvent) => {
-        event.preventDefault()
-        event.stopPropagation()
-        startRename(node)
-      },
+      class: 'desktop-file-tree-node-label flex w-full items-center gap-2',
     },
-    String(node.label || ''),
+    [
+      h(DesktopSetiFileIcon, {
+        name: String(node.label || ''),
+        path: node.relativePath,
+        previewKind: node.previewKind,
+        isDir: node.isDir,
+        size: 16,
+        class: 'shrink-0',
+      }),
+      h(
+        'span',
+        {
+          class: 'block flex-1 truncate cursor-default select-none',
+          title: String(node.label || ''),
+          onDblclick: (event: MouseEvent) => {
+            event.preventDefault()
+            event.stopPropagation()
+            startRename(node)
+          },
+        },
+        String(node.label || ''),
+      ),
+    ],
   )
 }
 
@@ -434,18 +463,7 @@ async function onSelect(keys: Array<string | number>) {
     emit('selected', null)
     return
   }
-  if (node.isDir) {
-    await loadChildren(node)
-  }
-  emit('selected', {
-    key: node.key,
-    name: String(node.label),
-    relativePath: node.relativePath,
-    isDir: node.isDir,
-    size: 0,
-    updatedAt: '',
-    previewKind: node.previewKind,
-  })
+  await selectNode(node)
 }
 
 function startCreateFile(node: FileTreeNode | null = getCurrentNode()) {

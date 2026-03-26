@@ -7,6 +7,8 @@ from urllib import parse, request
 from app.config import GatewaySettings
 
 DINGTALK_APP_TOKEN_URL = "https://api.dingtalk.com/v1.0/oauth2/accessToken"
+DINGTALK_KNOWLEDGE_DOCS_URL = "https://api.dingtalk.com/v1.0/doc/workspaces/{workspace_id}/docs"
+DINGTALK_WIKI_NODE_URL = "https://api.dingtalk.com/v2.0/wiki/nodes/{node_id}"
 DINGTALK_OAPI_GETTOKEN_URL = "https://oapi.dingtalk.com/gettoken"
 DINGTALK_OAPI_ASYNC_SEND_MESSAGE_URL = "https://oapi.dingtalk.com/topapi/message/corpconversation/asyncsend_v2"
 
@@ -37,6 +39,17 @@ class DingtalkClient:
 
     def _get_json(self, url: str) -> dict[str, Any]:
         req = request.Request(url=url, method="GET")
+        with self.opener(req) as response:
+            raw = response.read().decode("utf-8")
+        return json.loads(raw) if raw else {}
+
+    def _get_json_with_headers(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        req = request.Request(url=url, headers=headers or {}, method="GET")
         with self.opener(req) as response:
             raw = response.read().decode("utf-8")
         return json.loads(raw) if raw else {}
@@ -152,3 +165,39 @@ class DingtalkClient:
             errmsg = response.get("errmsg") or "unknown error"
             raise ValueError(f"DingTalk work notice failed: errcode={errcode}, errmsg={errmsg}")
         return response
+
+    def get_wiki_node(
+        self,
+        *,
+        node_id: str,
+        operator_id: str,
+        user_access_token: str,
+    ) -> dict[str, Any]:
+        query = parse.urlencode({"operatorId": operator_id})
+        return self._get_json_with_headers(
+            f"{DINGTALK_WIKI_NODE_URL.format(node_id=parse.quote(str(node_id), safe=''))}?{query}",
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )
+
+    def create_knowledge_doc(
+        self,
+        *,
+        workspace_id: str,
+        operator_id: str,
+        name: str,
+        doc_type: str,
+        parent_node_id: str | None,
+        user_access_token: str,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "name": name,
+            "docType": doc_type,
+            "operatorId": operator_id,
+        }
+        if parent_node_id:
+            payload["parentNodeId"] = parent_node_id
+        return self._post_json(
+            DINGTALK_KNOWLEDGE_DOCS_URL.format(workspace_id=parse.quote(str(workspace_id), safe="")),
+            payload,
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )

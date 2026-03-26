@@ -6,14 +6,33 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi.responses import FileResponse
 
 from app.auth import require_internal_token, verify_callback_signature
 from app.config import GatewaySettings, HealthPayload
+from app.cool_app_assets import (
+    build_cool_app_urls,
+    build_debug_view_url,
+    build_launch_view_url,
+    render_cool_app_manifest,
+    resolve_cool_app_asset,
+    resolve_cool_app_dist_path,
+)
 from app.dingtalk_client import DingtalkClient
-from app.docs_service import build_docs_resource_stub
+from app.docs_service import build_docs_resource, create_docs_folder
 from app.ingest import ingest_generic_event_payload, ingest_message_payload
 from app.schemas import (
     DocsAuthorizationStartRequest,
+    DocsCoolAppLaunchExchangeRequest,
+    DocsEditExecutionContext,
+    DocsEditExecutionEventAppendRequest,
+    DocsEditExecutionHandoffRequest,
+    DocsEditExecutionHandoffRecord,
+    DocsEditExecutionFinishRequest,
+    DocsEditExecutionStartRequest,
+    DocsEditSessionCreateRequest,
+    DocsEditSessionResultRequest,
+    DocsFolderCreateRequest,
     DocsPrincipalRef,
     ReplyMessageRequest,
     SendMessageRequest,
@@ -21,6 +40,10 @@ from app.schemas import (
 from app.store import GatewayStore
 
 router = APIRouter()
+
+
+def _public_base_url(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
 
 
 def get_settings(request: Request) -> GatewaySettings:
@@ -68,6 +91,32 @@ def require_internal(
     settings: GatewaySettings = Depends(get_settings),
 ) -> None:
     require_internal_token(authorization, settings)
+
+
+def _parse_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing bearer token")
+    prefix = "Bearer "
+    if not authorization.startswith(prefix):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid bearer token")
+    token = authorization[len(prefix) :].strip()
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid bearer token")
+    return token
+
+
+def require_docs_execution_handoff(
+    execution_id: str,
+    authorization: Annotated[str | None, Header()] = None,
+    store: GatewayStore = Depends(get_store),
+) -> DocsEditExecutionHandoffRecord:
+    handoff = store.get_active_docs_edit_execution_handoff(
+        execution_id=execution_id,
+        raw_token=_parse_bearer_token(authorization),
+    )
+    if handoff is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid docs execution handoff token")
+    return handoff
 
 
 def _is_session_webhook_expired_error(message: str) -> bool:
@@ -338,6 +387,7 @@ def get_docs_resource(
     staff_id: str | None = None,
     corp_id: str | None = None,
     store: GatewayStore = Depends(get_store),
+    dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
 ):
     principal_ref = _build_docs_principal_ref(
         soul_user_id=soul_user_id,
@@ -345,8 +395,9 @@ def get_docs_resource(
         staff_id=staff_id,
         corp_id=corp_id,
     )
-    payload = build_docs_resource_stub(
+    payload = build_docs_resource(
         store=store,
+        dingtalk_client=dingtalk_client,
         principal_ref=principal_ref,
         resource_id=resource_id,
     )
@@ -359,6 +410,365 @@ def get_docs_resource(
             ),
         )
     return {"ok": True, "data": payload}
+
+
+@router.post("/api/v1/internal/docs/folders", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_internal)])
+def create_docs_folder_route(
+    body: DocsFolderCreateRequest,
+    store: GatewayStore = Depends(get_store),
+    dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
+):
+    payload = create_docs_folder(
+        store=store,
+        dingtalk_client=dingtalk_client,
+        body=body,
+    )
+    if payload["mode"] == "authorization_required":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_docs_authorization_error_payload(
+                status_name=str(payload["authorization_status"]),
+                capability="docs.create_folder",
+            ),
+        )
+    return {"ok": True, "data": payload}
+
+
+@router.post("/api/v1/internal/docs/edit-sessions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_internal)])
+def create_docs_edit_session_route(
+    body: DocsEditSessionCreateRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    authorization = store.get_docs_authorization_status(
+        principal_ref=body.principal_ref,
+        capability_set=["docs.overwrite"],
+    )
+    if authorization.status != "granted":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_docs_authorization_error_payload(
+                status_name=str(authorization.status),
+                capability="docs.overwrite",
+            ),
+        )
+    session = store.create_docs_edit_session(
+        principal_ref=body.principal_ref,
+        resource_id=body.resource_id,
+        workspace_id=body.workspace_id,
+        resource_name=body.resource_name,
+        content_format=body.content_format,
+        source_version=body.source_version,
+        source_content_hash=body.source_content_hash,
+        source_content=body.source_content,
+        change_request=body.change_request,
+        proposed_operations=body.proposed_operations,
+        trace_id=body.trace_id,
+    )
+    return {"ok": True, "data": session.model_dump(mode="json")}
+
+
+@router.get("/api/v1/internal/docs/edit-sessions/{edit_session_id}", dependencies=[Depends(require_internal)])
+def get_docs_edit_session_route(
+    edit_session_id: str,
+    store: GatewayStore = Depends(get_store),
+):
+    session = store.get_docs_edit_session(edit_session_id)
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit session not found")
+    return {"ok": True, "data": session.model_dump(mode="json")}
+
+
+@router.post(
+    "/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_internal)],
+)
+def start_docs_edit_execution_route(
+    edit_session_id: str,
+    body: DocsEditExecutionStartRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    execution = store.start_docs_edit_execution(
+        edit_session_id=edit_session_id,
+        executor=body.executor,
+        execution_mode=body.execution_mode,
+        executor_ref=body.executor_ref,
+        requested_operations=body.requested_operations,
+        trace_id=body.trace_id,
+    )
+    if execution is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit session not found")
+    return {"ok": True, "data": execution.model_dump(mode="json")}
+
+
+@router.post(
+    "/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_internal)],
+)
+def create_docs_edit_execution_handoff_route(
+    edit_session_id: str,
+    execution_id: str,
+    body: DocsEditExecutionHandoffRequest,
+    request: Request,
+    store: GatewayStore = Depends(get_store),
+    settings: GatewaySettings = Depends(get_settings),
+):
+    handoff = store.create_docs_edit_execution_handoff(
+        edit_session_id=edit_session_id,
+        execution_id=execution_id,
+        handoff_mode=body.handoff_mode,
+        ttl_seconds=body.ttl_seconds or settings.docs_execution_handoff_ttl_seconds,
+    )
+    if handoff is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    data = handoff.model_dump(mode="json")
+    public_base_url = _public_base_url(request)
+    base_path = f"/api/v1/dingtalk/docs/executor/executions/{execution_id}"
+    data["fetch_url"] = f"{public_base_url}{base_path}"
+    data["append_event_url"] = f"{public_base_url}{base_path}/events"
+    data["finish_url"] = f"{public_base_url}{base_path}/finish"
+    data.update(build_cool_app_urls(public_base_url))
+    handoff_payload = {
+        "handoff_id": data["handoff_id"],
+        "edit_session_id": data["edit_session_id"],
+        "execution_id": data["execution_id"],
+        "handoff_mode": data["handoff_mode"],
+        "token": data["token"],
+        "fetch_url": data["fetch_url"],
+        "append_event_url": data["append_event_url"],
+        "finish_url": data["finish_url"],
+    }
+    legacy_debug_view_url = build_debug_view_url(
+        public_base_url,
+        handoff_payload,
+    )
+    launch = store.create_docs_edit_execution_launch(
+        handoff_id=handoff.handoff_id,
+        execution_id=execution_id,
+        payload=handoff_payload,
+        ttl_seconds=settings.docs_execution_launch_ttl_seconds,
+    )
+    if launch is not None and launch.token:
+        data["launch_token"] = launch.token
+        data["launch_url"] = build_launch_view_url(public_base_url, launch.token)
+        data["debug_view_url"] = data["launch_url"]
+    else:
+        data["debug_view_url"] = legacy_debug_view_url
+    return {"ok": True, "data": data}
+
+
+@router.get("/api/v1/dingtalk/docs/cool-app/manifest.json")
+def get_docs_cool_app_manifest_route(
+    request: Request,
+):
+    return render_cool_app_manifest(_public_base_url(request))
+
+
+@router.post("/api/v1/dingtalk/docs/cool-app/launches/exchange")
+def exchange_docs_cool_app_launch_route(
+    body: DocsCoolAppLaunchExchangeRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    result = store.exchange_docs_edit_execution_launch(body.launch_token)
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid docs execution launch token")
+    _, payload = result
+    return {"ok": True, "data": payload}
+
+
+@router.get("/api/v1/dingtalk/docs/cool-app/view.html")
+def get_docs_cool_app_view_route(
+    settings: GatewaySettings = Depends(get_settings),
+):
+    dist_path = resolve_cool_app_dist_path(settings)
+    asset_path = resolve_cool_app_asset(dist_path, "view.html")
+    return FileResponse(asset_path, media_type="text/html")
+
+
+@router.get("/api/v1/dingtalk/docs/cool-app/script-service.html")
+def get_docs_cool_app_script_service_route(
+    settings: GatewaySettings = Depends(get_settings),
+):
+    dist_path = resolve_cool_app_dist_path(settings)
+    asset_path = resolve_cool_app_asset(dist_path, "script-service.html")
+    return FileResponse(asset_path, media_type="text/html")
+
+
+@router.get("/api/v1/dingtalk/docs/cool-app/assets/{asset_path:path}")
+def get_docs_cool_app_asset_route(
+    asset_path: str,
+    settings: GatewaySettings = Depends(get_settings),
+):
+    dist_path = resolve_cool_app_dist_path(settings)
+    target_path = resolve_cool_app_asset(dist_path, f"assets/{asset_path}")
+    return FileResponse(target_path)
+
+
+@router.get("/api/v1/dingtalk/docs/executor/executions/{execution_id}")
+def get_docs_executor_execution_context_route(
+    execution_id: str,
+    handoff: DocsEditExecutionHandoffRecord = Depends(require_docs_execution_handoff),
+    store: GatewayStore = Depends(get_store),
+):
+    session = store.get_docs_edit_session(handoff.edit_session_id)
+    execution = store.get_docs_edit_execution_detail(execution_id)
+    if session is None or execution is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    context = DocsEditExecutionContext(handoff=handoff, session=session, execution=execution)
+    return {"ok": True, "data": context.model_dump(mode="json")}
+
+
+@router.post(
+    "/api/v1/dingtalk/docs/executor/executions/{execution_id}/events",
+    status_code=status.HTTP_201_CREATED,
+)
+def append_docs_executor_execution_event_route(
+    execution_id: str,
+    body: DocsEditExecutionEventAppendRequest,
+    handoff: DocsEditExecutionHandoffRecord = Depends(require_docs_execution_handoff),
+    store: GatewayStore = Depends(get_store),
+):
+    event = store.append_docs_edit_execution_event(
+        edit_session_id=handoff.edit_session_id,
+        execution_id=execution_id,
+        event_type=body.event_type,
+        level=body.level,
+        message=body.message,
+        details=body.details,
+        operations=body.operations,
+    )
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    return {"ok": True, "data": event.model_dump(mode="json")}
+
+
+@router.post("/api/v1/dingtalk/docs/executor/executions/{execution_id}/finish")
+def finish_docs_executor_execution_route(
+    execution_id: str,
+    body: DocsEditExecutionFinishRequest,
+    handoff: DocsEditExecutionHandoffRecord = Depends(require_docs_execution_handoff),
+    store: GatewayStore = Depends(get_store),
+):
+    result = store.finish_docs_edit_execution(
+        edit_session_id=handoff.edit_session_id,
+        execution_id=execution_id,
+        status=body.status,
+        result_version=body.result_version,
+        result_content_hash=body.result_content_hash,
+        result_content=body.result_content,
+        result_summary=body.result_summary,
+        conflict_reason=body.conflict_reason,
+        error_message=body.error_message,
+        applied_operations=body.applied_operations,
+        result_resource=body.result_resource,
+    )
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    store.complete_docs_edit_execution_handoff(handoff.handoff_id)
+    session, execution = result
+    return {
+        "ok": True,
+        "data": {
+            "session": session.model_dump(mode="json"),
+            "execution": execution.model_dump(mode="json"),
+        },
+    }
+
+
+@router.post(
+    "/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/events",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_internal)],
+)
+def append_docs_edit_execution_event_route(
+    edit_session_id: str,
+    execution_id: str,
+    body: DocsEditExecutionEventAppendRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    event = store.append_docs_edit_execution_event(
+        edit_session_id=edit_session_id,
+        execution_id=execution_id,
+        event_type=body.event_type,
+        level=body.level,
+        message=body.message,
+        details=body.details,
+        operations=body.operations,
+    )
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    return {"ok": True, "data": event.model_dump(mode="json")}
+
+
+@router.post(
+    "/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/finish",
+    dependencies=[Depends(require_internal)],
+)
+def finish_docs_edit_execution_route(
+    edit_session_id: str,
+    execution_id: str,
+    body: DocsEditExecutionFinishRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    result = store.finish_docs_edit_execution(
+        edit_session_id=edit_session_id,
+        execution_id=execution_id,
+        status=body.status,
+        result_version=body.result_version,
+        result_content_hash=body.result_content_hash,
+        result_content=body.result_content,
+        result_summary=body.result_summary,
+        conflict_reason=body.conflict_reason,
+        error_message=body.error_message,
+        applied_operations=body.applied_operations,
+        result_resource=body.result_resource,
+    )
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    session, execution = result
+    return {
+        "ok": True,
+        "data": {
+            "session": session.model_dump(mode="json"),
+            "execution": execution.model_dump(mode="json"),
+        },
+    }
+
+
+@router.get("/api/v1/internal/docs/edit-sessions/{edit_session_id}/timeline", dependencies=[Depends(require_internal)])
+def get_docs_edit_timeline_route(
+    edit_session_id: str,
+    store: GatewayStore = Depends(get_store),
+):
+    timeline = store.get_docs_edit_timeline(edit_session_id)
+    if timeline is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit session not found")
+    return {"ok": True, "data": timeline.model_dump(mode="json")}
+
+
+@router.post("/api/v1/internal/docs/edit-sessions/{edit_session_id}/result", dependencies=[Depends(require_internal)])
+def complete_docs_edit_session_route(
+    edit_session_id: str,
+    body: DocsEditSessionResultRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    session = store.complete_docs_edit_session(
+        edit_session_id=edit_session_id,
+        status=body.status,
+        executor=body.executor,
+        result_version=body.result_version,
+        result_content_hash=body.result_content_hash,
+        result_content=body.result_content,
+        result_summary=body.result_summary,
+        conflict_reason=body.conflict_reason,
+        error_message=body.error_message,
+        applied_operations=body.applied_operations,
+        result_resource=body.result_resource,
+    )
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit session not found")
+    return {"ok": True, "data": session.model_dump(mode="json")}
 
 
 @router.post("/api/v1/internal/messages/send", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_internal)])

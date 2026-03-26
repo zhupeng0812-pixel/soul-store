@@ -27,6 +27,19 @@
 - 内部健康检查与运维仍使用 `healthz`
 - `stream worker` 会通过应用凭证主动连到钉钉 Stream 通道
 
+当前 workbook cool-app 入口：
+
+- manifest：`https://ding-gateway.example.com/api/v1/dingtalk/docs/cool-app/manifest.json`
+- view：`https://ding-gateway.example.com/api/v1/dingtalk/docs/cool-app/view.html`
+- script service：`https://ding-gateway.example.com/api/v1/dingtalk/docs/cool-app/script-service.html`
+
+当前 manifest 形态已经对齐 DingTalk 文档 workbook cool-app 要求：
+
+- 顶层为 `workbook`
+- `workbook.scriptService.url` 指向 script-service 页面
+- `workbook.menus[0].action.type` 为 `open-side-bar`
+- `workbook.menus[0].action.url` 指向 view 页面
+
 ## 4. Gateway Env Checklist
 
 在 gateway 部署环境中配置：
@@ -47,6 +60,17 @@
 
 - `DINGTALK_GATEWAY_BASE_URL`
 - `DINGTALK_GATEWAY_INTERNAL_TOKEN`
+
+在 `soulstore-core` 环境中配置：
+
+- `SOULSTORE_DINGTALK_GATEWAY_BASE_URL`
+- `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN`
+
+原因：desktop phase 2A 的 docs 授权升级不直接调用 gateway internal API，而是走：
+
+- `desktop -> soulstore-core -> dingtalk-gateway`
+
+这样内部 token 只保留在服务端。
 
 ## 5. Skill Install Checklist
 
@@ -93,6 +117,28 @@ phase 1 只做配置预留：
 6. 通过内部 API `POST /api/v1/internal/events/{event_id}/ack` 能正常更新状态
 7. `POST /api/v1/internal/messages/reply` 优先走 `sessionWebhook`；如果会话已过期，应能看到 `work_notice_fallback`
 
+### 7.1 Workbook Cool-App Smoke
+
+当 workbook execution 已接实后，再补这 4 个验证：
+
+1. 创建一个 docs edit session，`content_format=dingtalk_workbook`
+2. 创建 execution 并调用 handoff，确认响应里有：
+   - `manifest_url`
+   - `view_url`
+   - `script_service_url`
+   - `launch_token`
+   - `launch_url`
+   - `debug_view_url`
+3. 优先打开 `launch_url`，确认页面能加载 execution context
+4. 如需只读验证 bootstrap，可先调用：
+   - `POST /api/v1/dingtalk/docs/cool-app/launches/exchange`
+   - body: `{ "launch_token": "..." }`
+   - 预期：返回真正的 handoff package，其中包含 `token / fetch_url / append_event_url / finish_url`
+5. 执行 workbook operation 后，`timeline` 中能看到：
+   - `execution_context_loaded`
+   - `operation_applied`
+   - 或 `conflict_detected`
+
 ## 8. Vertex Server Deploy
 
 当前独立部署目标固定为：
@@ -120,3 +166,45 @@ phase 1 只做配置预留：
 - 钉钉生产侧的真实签名算法、加密模式和事件字段仍需要在企业应用配置时对照官方文档做最终对齐
 - 文档与日程的高敏感操作授权升级链路仍在后续 phase 中
 - 主动发送已经接到企业工作通知链路，但真实 smoke 仍需要一个可用的 `staff_id` 作为接收目标
+
+## 10. Desktop Docs Auth Slice
+
+当前 desktop 已新增一个最小 docs 授权入口，位置是：
+
+- `设置 -> 账号与云端 -> 钉钉文档权限`
+
+当前动作：
+
+1. 点击“授权钉钉文档”
+2. desktop 调 `soulstore-core` 的 docs 授权代理接口
+3. core 再调用 `dingtalk-gateway` 内部 docs 授权接口
+4. desktop 用系统浏览器打开钉钉授权页
+5. desktop 轮询授权状态，直到 `granted / expired / revoked`
+
+phase 2A 当前一次性申请的 capability set 为：
+
+- `docs.read_meta`
+- `docs.create_folder`
+- `docs.overwrite`
+
+当前已接实的 docs 执行面：
+
+- `docs.read_meta`
+  gateway 会用已授权用户的 `user_app_token` 调 DingTalk knowledge-base 节点查询接口
+- `docs.create_folder`
+  gateway 会在指定 `workspace_id` 下创建知识库文件夹
+- 两个动作都依赖 `union_id`，因为服务端 API 需要 `operatorId`
+
+当前已经打通到 desktop bridge 的接口：
+
+- `GET /api/v1/auth/dingtalk/docs/resources/{resource_id}`
+- `POST /api/v1/auth/dingtalk/docs/folders`
+
+因此后续真正的 docs UI 或工作流入口，不需要直接接 gateway internal token，只需要复用：
+
+- `desktop -> soul-desktop cloud bridge -> soulstore-core -> dingtalk-gateway`
+
+当前尚未接实：
+
+- 富文本知识文档 `docs.overwrite`
+  服务端 / cool-app 的富文本正文执行器仍在下一切片

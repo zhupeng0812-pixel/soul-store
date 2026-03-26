@@ -127,6 +127,7 @@ const htmlPreviewRevision = ref(0)
 const previewMode = ref<'file' | 'browser'>('file')
 const browserUrl = ref<string | null>(null)
 const browserTitle = ref<string | null>(null)
+const browserPaneMounted = ref(false)
 const fileCascaderVisible = ref(false)
 const fileCascaderLoading = ref(false)
 const fileCascaderOptions = ref<RemoteFileCascaderOption[]>([])
@@ -215,6 +216,7 @@ function emitBrowserState() {
 }
 
 function openEmbeddedBrowser() {
+  browserPaneMounted.value = true
   previewMode.value = 'browser'
   emitBrowserState()
 }
@@ -912,8 +914,18 @@ watch(
     previewMode.value = normalizePreviewMode(mode)
     browserUrl.value = nextUrl || null
     browserTitle.value = nextTitle || null
+    if (previewMode.value === 'browser') {
+      browserPaneMounted.value = true
+    }
   },
   { immediate: true },
+)
+
+watch(
+  () => `${props.workspaceId || ''}:${props.instanceId}`,
+  () => {
+    browserPaneMounted.value = normalizePreviewMode(props.workspaceState?.filePreviewMode) === 'browser'
+  },
 )
 
 watch(
@@ -966,17 +978,20 @@ defineExpose({
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col">
     <DesktopEmbeddedBrowserPane
-      v-if="isBrowserMode"
+      v-if="browserPaneMounted"
+      v-show="isBrowserMode"
       ref="browserPaneRef"
       :initial-url="browserUrl"
       :initial-title="browserTitle"
+      :sidebar-collapsed="sidebarCollapsed"
+      :on-toggle-sidebar="onToggleSidebar"
       quote-enabled
       @close="closeEmbeddedBrowser"
       @continue-browser="(payload) => { void handleBrowserContinuation(payload) }"
       @quote-browser="(payload) => { void handleBrowserQuote(payload) }"
       @state-change="handleBrowserStateChange"
     />
-    <template v-else>
+    <div v-show="!isBrowserMode" class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
         <div class="flex min-w-0 flex-1 items-center gap-1.5">
           <button
@@ -1383,7 +1398,7 @@ defineExpose({
           </div>
         </NSpin>
       </div>
-    </template>
+    </div>
 
     <NModal
       :show="saveCopyModalVisible"

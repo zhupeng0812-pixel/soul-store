@@ -14,6 +14,7 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopSetiFileIcon from './DesktopSetiFileIcon.vue'
 import type { DesktopFileEntry } from '../types'
 import {
   deriveInitialExpandedKeys,
@@ -279,6 +280,13 @@ function getCurrentNode() {
   return currentKey ? findNode(treeData.value, currentKey) : null
 }
 
+function getFirstChildFileNode(node: FileTreeNode): FileTreeNode | null {
+  if (!node.children?.length) {
+    return null
+  }
+  return node.children.find((child) => !child.isDir) || null
+}
+
 function getActiveSelectionPath() {
   return selectedKeys.value[0] || props.selectedPath || null
 }
@@ -297,6 +305,11 @@ async function selectNode(node: FileTreeNode | null) {
   selectedKeys.value = [node.key]
   if (node.isDir) {
     await loadChildren(node)
+    const firstFileNode = getFirstChildFileNode(node)
+    if (firstFileNode) {
+      emit('selected', buildEntryFromNode(firstFileNode))
+      return
+    }
   }
   emit('selected', {
     key: node.key,
@@ -1166,10 +1179,18 @@ function renderLabel({ option }: { option: TreeOption }) {
       class: 'desktop-remote-file-tree-node-label flex w-full items-center gap-2',
     },
     [
+      h(DesktopSetiFileIcon, {
+        name: String(node.label || ''),
+        path: node.relativePath,
+        previewKind: node.previewKind,
+        isDir: node.isDir,
+        size: 16,
+        class: 'shrink-0',
+      }),
       h(
         'span',
         {
-          class: 'block flex-1 truncate cursor-text',
+          class: 'block flex-1 truncate cursor-default select-none',
           title: String(node.label || ''),
           onDblclick: (event: MouseEvent) => {
             event.preventDefault()

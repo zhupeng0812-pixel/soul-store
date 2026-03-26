@@ -152,6 +152,7 @@ function normalizeWorkspaceViewState(input = {}) {
     openTabs: asArray(input.openTabs).map(String),
     activeTab: input.activeTab || null,
     lastSessionId: input.lastSessionId || null,
+    chatComposerDraft: typeof input.chatComposerDraft === 'string' ? input.chatComposerDraft : null,
     lastWorkbenchMode: normalizeWorkbenchMode(input.lastWorkbenchMode),
     workspaceSidebarCollapsed: asOptionalBoolean(input.workspaceSidebarCollapsed),
     fileSidebarCollapsed: asOptionalBoolean(input.fileSidebarCollapsed),
