@@ -137,3 +137,65 @@ def test_dingtalk_ops_gateway_client_builds_verify_config_request():
     assert captured["method"] == "GET"
     assert captured["headers"]["Authorization"] == "Bearer internal-token"
     assert captured["body"] is None
+
+
+def test_dingtalk_docs_gateway_client_builds_start_auth_request():
+    captured: dict = {}
+    module = _load_module(REPO_ROOT / "skills/dingtalk-docs/tools/gateway_client.py", "dingtalk_docs_gateway_client")
+
+    def opener(req):
+        captured["url"] = req.full_url
+        captured["method"] = req.get_method()
+        captured["headers"] = dict(req.header_items())
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return FakeResponse({"ok": True, "data": {"auth_request_id": "docauthreq-001"}})
+
+    client = module.GatewayClient(
+        base_url="http://gateway.local",
+        token="internal-token",
+        opener=opener,
+    )
+
+    response = client.start_authorization(
+        soul_user_id="user-001",
+        capability_set=["docs.read_meta", "docs.overwrite"],
+        union_id="union-001",
+    )
+
+    assert response["ok"] is True
+    assert captured["url"] == "http://gateway.local/api/v1/internal/docs/authorizations/start"
+    assert captured["method"] == "POST"
+    assert captured["headers"]["Authorization"] == "Bearer internal-token"
+    assert captured["body"]["principal_ref"]["soul_user_id"] == "user-001"
+    assert captured["body"]["principal_ref"]["union_id"] == "union-001"
+    assert captured["body"]["capability_set"] == ["docs.read_meta", "docs.overwrite"]
+
+
+def test_dingtalk_docs_gateway_client_builds_get_resource_request():
+    captured: dict = {}
+    module = _load_module(REPO_ROOT / "skills/dingtalk-docs/tools/gateway_client.py", "dingtalk_docs_gateway_client_resource")
+
+    def opener(req):
+        captured["url"] = req.full_url
+        captured["method"] = req.get_method()
+        captured["headers"] = dict(req.header_items())
+        captured["body"] = req.data
+        return FakeResponse({"ok": True, "data": {"resource_id": "doc-001"}})
+
+    client = module.GatewayClient(
+        base_url="http://gateway.local",
+        token="internal-token",
+        opener=opener,
+    )
+
+    response = client.get_resource(
+        resource_id="doc-001",
+        soul_user_id="user-001",
+        staff_id="staff-001",
+    )
+
+    assert response["ok"] is True
+    assert captured["url"] == "http://gateway.local/api/v1/internal/docs/resources/doc-001?soul_user_id=user-001&staff_id=staff-001"
+    assert captured["method"] == "GET"
+    assert captured["headers"]["Authorization"] == "Bearer internal-token"
+    assert captured["body"] is None

@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+from urllib.parse import parse_qs, urlparse
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+
+def _client() -> TestClient:
+    app = create_app(
+        {
+            "database_path": ":memory:",
+            "internal_token": "test-internal-token",
+            "callback_signing_secret": "",
+            "app_key": "docs-app-key",
+            "app_secret": "docs-app-secret",
+            "docs_auth_redirect_uri": "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
+            "docs_read_meta_scope": "Drive.Read",
+            "docs_create_folder_scope": "Drive.Write",
+            "docs_overwrite_scope": "Doc.Write",
+        }
+    )
+
+    class FakeDingtalkClient:
+        def build_user_authorization_url(self, *, redirect_uri: str, state: str, scope_codes: list[str]):
+            scope = "%20".join(scope_codes)
+            return (
+                "https://login.dingtalk.com/oauth2/auth?"
+                f"client_id=docs-app-key&redirect_uri={redirect_uri}&state={state}&response_type=code&prompt=consent&scope={scope}"
+            )
+
+        def exchange_user_access_token(self, auth_code: str):
+            assert auth_code == "docs-auth-code-001"
+            return {
+                "accessToken": "user-app-token-001",
+                "refreshToken": "refresh-token-001",
+                "expireIn": 7200,
+                "corpId": "dingcorp-001",
+            }
+
+    app.state.dingtalk_client = FakeDingtalkClient()
+    return TestClient(app)
+
+
+def _start_docs_authorization(client: TestClient) -> dict:
+    response = client.post(
+        "/api/v1/internal/docs/authorizations/start",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "staff-001",
+                "corp_id": "dingcorp-001",
+            },
+            "capability_set": ["docs.read_meta", "docs.overwrite"],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+def test_start_docs_authorization_creates_pending_request_and_status(tmp_path):
+    client = _client()
+
+    started = _start_docs_authorization(client)
+
+    assert started["status"] == "pending"
+    assert started["auth_request_id"]
+    assert "login.dingtalk.com/oauth2/auth" in started["auth_url"]
+
+    request_detail = client.get(
+        f"/api/v1/internal/docs/authorizations/{started['auth_request_id']}",
+        headers={"Authorization": "Bearer test-internal-token"},
+    )
+    assert request_detail.status_code == 200, request_detail.text
+    assert request_detail.json()["data"]["status"] == "pending"
+
+    status_response = client.get(
+        "/api/v1/internal/docs/authorizations/status",
+        headers={"Authorization": "Bearer test-internal-token"},
+        params={
+            "soul_user_id": "user-001",
+            "union_id": "union-001",
+            "staff_id": "staff-001",
+            "corp_id": "dingcorp-001",
+            "capability_set": "docs.read_meta,docs.overwrite",
+        },
+    )
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json()["data"]["status"] == "pending"
+
+
+def test_docs_authorization_callback_marks_request_granted_and_stores_token():
+    client = _client()
+    started = _start_docs_authorization(client)
+    auth_url = started["auth_url"]
+    state = parse_qs(urlparse(auth_url).query)["state"][0]
+
+    callback = client.get(
+        "/api/v1/dingtalk/docs/authorizations/callback",
+        params={"authCode": "docs-auth-code-001", "state": state},
+    )
+    assert callback.status_code == 200, callback.text
+    assert "docs authorization completed" in callback.text.lower()
+
+    status_response = client.get(
+        "/api/v1/internal/docs/authorizations/status",
+        headers={"Authorization": "Bearer test-internal-token"},
+        params={
+            "soul_user_id": "user-001",
+            "union_id": "union-001",
+            "staff_id": "staff-001",
+            "corp_id": "dingcorp-001",
+            "capability_set": "docs.read_meta,docs.overwrite",
+        },
+    )
+    assert status_response.status_code == 200, status_response.text
+    body = status_response.json()["data"]
+    assert body["status"] == "granted"
+    assert body["principal_ref"]["soul_user_id"] == "user-001"
+    assert body["capability_set"] == ["docs.overwrite", "docs.read_meta"]
+
+
+def test_docs_resource_requires_authorization_when_missing():
+    client = _client()
+
+    response = client.get(
+        "/api/v1/internal/docs/resources/doc-001",
+        headers={"Authorization": "Bearer test-internal-token"},
+        params={"soul_user_id": "user-001"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "authorization_required"
+
+
+def test_docs_resource_returns_stub_payload_when_authorized():
+    client = _client()
+    started = _start_docs_authorization(client)
+    state = parse_qs(urlparse(started["auth_url"]).query)["state"][0]
+    callback = client.get(
+        "/api/v1/dingtalk/docs/authorizations/callback",
+        params={"authCode": "docs-auth-code-001", "state": state},
+    )
+    assert callback.status_code == 200, callback.text
+
+    response = client.get(
+        "/api/v1/internal/docs/resources/doc-001",
+        headers={"Authorization": "Bearer test-internal-token"},
+        params={
+            "soul_user_id": "user-001",
+            "union_id": "union-001",
+            "staff_id": "staff-001",
+            "corp_id": "dingcorp-001",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()["data"]
+    assert body["resource_id"] == "doc-001"
+    assert body["authorization_status"] == "granted"
+    assert body["mode"] == "stub_pending_adapter"

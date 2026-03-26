@@ -195,7 +195,7 @@ const settingsSections = computed<SettingsSectionItem[]>(() => [
     label: '关于',
     eyebrow: 'About',
     description: '版本、目录和环境信息。',
-    summary: updateInfo.value?.currentVersion || '0.1.5',
+    summary: updateInfo.value?.currentVersion || '0.1.6',
   },
 ])
 

@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 
 from app.auth import require_internal_token, verify_callback_signature
 from app.config import GatewaySettings, HealthPayload
 from app.dingtalk_client import DingtalkClient
+from app.docs_service import build_docs_resource_stub
 from app.ingest import ingest_generic_event_payload, ingest_message_payload
-from app.schemas import ReplyMessageRequest, SendMessageRequest
+from app.schemas import (
+    DocsAuthorizationStartRequest,
+    DocsPrincipalRef,
+    ReplyMessageRequest,
+    SendMessageRequest,
+)
 from app.store import GatewayStore
 
 router = APIRouter()
@@ -65,6 +73,45 @@ def require_internal(
 def _is_session_webhook_expired_error(message: str) -> bool:
     lowered = message.lower()
     return "300001" in lowered or "session 已过期" in message or "session expired" in lowered
+
+
+def _build_docs_principal_ref(
+    *,
+    soul_user_id: str,
+    union_id: str | None = None,
+    staff_id: str | None = None,
+    corp_id: str | None = None,
+) -> DocsPrincipalRef:
+    if not soul_user_id.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="soul_user_id is required",
+        )
+    return DocsPrincipalRef(
+        soul_user_id=soul_user_id,
+        union_id=union_id,
+        staff_id=staff_id,
+        corp_id=corp_id,
+    )
+
+
+def _parse_capability_set(raw: str) -> list[str]:
+    items = sorted({item.strip() for item in raw.split(",") if item.strip()})
+    if not items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="capability_set is required",
+        )
+    return items
+
+
+def _docs_authorization_error_payload(*, status_name: str, capability: str) -> dict[str, object]:
+    code = "authorization_required" if status_name == "missing" else status_name
+    return {
+        "code": code,
+        "capability": capability,
+        "message": f"DingTalk docs authorization status is {status_name}",
+    }
 
 
 @router.get("/healthz")
@@ -137,6 +184,120 @@ def verify_internal_dingtalk_config(
     }
 
 
+@router.post("/api/v1/internal/docs/authorizations/start", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_internal)])
+def start_docs_authorization(
+    body: DocsAuthorizationStartRequest,
+    store: GatewayStore = Depends(get_store),
+    settings: GatewaySettings = Depends(get_settings),
+    dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
+):
+    if dingtalk_client is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="DingTalk client is not configured",
+        )
+    try:
+        scope_codes = settings.docs_scope_codes_for_capabilities(body.capability_set)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    state_token = f"docauthstate-{uuid4().hex}"
+    auth_url = dingtalk_client.build_user_authorization_url(
+        redirect_uri=settings.docs_auth_redirect_uri,
+        state=state_token,
+        scope_codes=scope_codes,
+    )
+    request_record = store.create_docs_authorization_request(
+        principal_ref=body.principal_ref,
+        capability_set=body.capability_set,
+        scope_codes=scope_codes,
+        auth_url=auth_url,
+        state_token=state_token,
+        expires_at=datetime.now(UTC) + timedelta(seconds=settings.docs_auth_request_ttl_seconds),
+    )
+    return {"ok": True, "data": request_record.model_dump(mode="json")}
+
+
+@router.get("/api/v1/internal/docs/authorizations/status", dependencies=[Depends(require_internal)])
+def get_docs_authorization_status(
+    soul_user_id: str,
+    capability_set: str,
+    union_id: str | None = None,
+    staff_id: str | None = None,
+    corp_id: str | None = None,
+    store: GatewayStore = Depends(get_store),
+):
+    principal_ref = _build_docs_principal_ref(
+        soul_user_id=soul_user_id,
+        union_id=union_id,
+        staff_id=staff_id,
+        corp_id=corp_id,
+    )
+    status_record = store.get_docs_authorization_status(
+        principal_ref=principal_ref,
+        capability_set=_parse_capability_set(capability_set),
+    )
+    return {"ok": True, "data": status_record.model_dump(mode="json")}
+
+
+@router.get("/api/v1/internal/docs/authorizations/{auth_request_id}", dependencies=[Depends(require_internal)])
+def get_docs_authorization_request(
+    auth_request_id: str,
+    store: GatewayStore = Depends(get_store),
+):
+    request_record = store.get_docs_authorization_request(auth_request_id)
+    if request_record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs authorization request not found")
+    return {"ok": True, "data": request_record.model_dump(mode="json")}
+
+
+@router.get("/api/v1/dingtalk/docs/authorizations/callback")
+def complete_docs_authorization_callback(
+    state: str,
+    authCode: str | None = None,
+    error: str | None = None,
+    store: GatewayStore = Depends(get_store),
+    dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
+):
+    request_record = store.get_docs_authorization_request_by_state(state)
+    if request_record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs authorization request not found")
+    if request_record.expires_at <= datetime.now(UTC):
+        store.complete_docs_authorization_request(
+            auth_request_id=request_record.auth_request_id,
+            status="expired",
+            error_message="docs authorization request expired",
+        )
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="docs authorization request expired")
+    if error:
+        store.complete_docs_authorization_request(
+            auth_request_id=request_record.auth_request_id,
+            status="revoked",
+            error_message=error,
+        )
+        return Response(content="Docs authorization failed", media_type="text/plain")
+    if not authCode or dingtalk_client is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="authCode is required")
+    token_data = dingtalk_client.exchange_user_access_token(authCode)
+    expires_in = token_data.get("expireIn") or token_data.get("expiresIn") or token_data.get("expires_in") or 3600
+    expires_at = datetime.now(UTC) + timedelta(seconds=int(expires_in))
+    authorization = store.upsert_docs_authorization(
+        principal_ref=request_record.principal_ref,
+        capability_set=request_record.capability_set,
+        scope_codes=request_record.scope_codes,
+        access_token=str(token_data.get("accessToken") or token_data.get("access_token") or ""),
+        refresh_token=str(token_data.get("refreshToken") or token_data.get("refresh_token") or ""),
+        expires_at=expires_at,
+        corp_id=str(token_data.get("corpId") or request_record.principal_ref.corp_id or "") or None,
+        status="granted",
+    )
+    store.complete_docs_authorization_request(
+        auth_request_id=request_record.auth_request_id,
+        status="granted",
+        authorization_id=authorization.authorization_id,
+    )
+    return Response(content="Docs authorization completed", media_type="text/plain")
+
+
 @router.get("/api/v1/internal/events/{event_id}", dependencies=[Depends(require_internal)])
 def get_internal_event(event_id: str, store: GatewayStore = Depends(get_store)):
     event = store.get_event(event_id)
@@ -167,6 +328,37 @@ def get_internal_message_context(message_id: str, store: GatewayStore = Depends(
     if message is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="message not found")
     return {"ok": True, "data": message.model_dump(mode="json")}
+
+
+@router.get("/api/v1/internal/docs/resources/{resource_id}", dependencies=[Depends(require_internal)])
+def get_docs_resource(
+    resource_id: str,
+    soul_user_id: str,
+    union_id: str | None = None,
+    staff_id: str | None = None,
+    corp_id: str | None = None,
+    store: GatewayStore = Depends(get_store),
+):
+    principal_ref = _build_docs_principal_ref(
+        soul_user_id=soul_user_id,
+        union_id=union_id,
+        staff_id=staff_id,
+        corp_id=corp_id,
+    )
+    payload = build_docs_resource_stub(
+        store=store,
+        principal_ref=principal_ref,
+        resource_id=resource_id,
+    )
+    if payload["mode"] == "authorization_required":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_docs_authorization_error_payload(
+                status_name=str(payload["authorization_status"]),
+                capability="docs.read_meta",
+            ),
+        )
+    return {"ok": True, "data": payload}
 
 
 @router.post("/api/v1/internal/messages/send", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_internal)])

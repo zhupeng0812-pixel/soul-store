@@ -72,6 +72,56 @@ class ApiEnvelope(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
+class DocsPrincipalRef(BaseModel):
+    soul_user_id: str
+    union_id: str | None = None
+    staff_id: str | None = None
+    corp_id: str | None = None
+
+
+class DocsAuthorizationStartRequest(BaseModel):
+    principal_ref: DocsPrincipalRef
+    capability_set: list[str]
+
+
+class DocsAuthorizationStatusRecord(BaseModel):
+    principal_ref: DocsPrincipalRef
+    capability_set: list[str]
+    scope_codes: list[str] = Field(default_factory=list)
+    status: str
+    auth_request_id: str | None = None
+    authorization_id: str | None = None
+    expires_at: datetime | None = None
+    granted_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class DocsAuthorizationRequestRecord(BaseModel):
+    auth_request_id: str
+    principal_ref: DocsPrincipalRef
+    capability_set: list[str]
+    scope_codes: list[str]
+    status: str
+    auth_url: str
+    expires_at: datetime
+    requested_at: datetime
+    completed_at: datetime | None = None
+    authorization_id: str | None = None
+    error_message: str | None = None
+
+
+class DocsFolderCreateRequest(BaseModel):
+    principal_ref: DocsPrincipalRef
+    name: str
+    parent_resource_id: str | None = None
+
+
+class DocsOverwriteRequest(BaseModel):
+    principal_ref: DocsPrincipalRef
+    content: str
+    trace_id: str | None = None
+
+
 class SendMessageRequest(BaseModel):
     conversation_ref: ConversationRef = Field(default_factory=ConversationRef)
     user_ref: UserRef = Field(default_factory=UserRef)

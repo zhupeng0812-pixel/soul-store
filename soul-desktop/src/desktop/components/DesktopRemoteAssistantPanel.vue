@@ -493,10 +493,14 @@ const settledRemoteTraceIds = computed(() => {
   return ids
 })
 
-const currentModelBinding = computed(() => {
+const currentModelBinding = computed<DesktopRemoteRuntimeModel | null>(() => {
   if (!remoteInstanceModels.value.length) return null
+  const matchedModel = findRemoteModelBindingByTarget(
+    remoteInstanceModels.value,
+    currentModelFullName.value,
+  ) as DesktopRemoteRuntimeModel | null
   return (
-    findRemoteModelBindingByTarget(remoteInstanceModels.value, currentModelFullName.value) ||
+    matchedModel ||
     remoteInstanceModels.value.find((item) => item.isDefault) ||
     remoteInstanceModels.value[0] ||
     null
@@ -4030,7 +4034,9 @@ watch(
       ) {
         void startStream(currentSessionKey.value).catch(() => {})
       }
-      void refresh().catch(() => {})
+      void refreshSessionList()
+        .then(() => refreshCurrentChat({ forceScrollToBottom: true }))
+        .catch(() => {})
       return
     }
     hydrateFromLocalCache()

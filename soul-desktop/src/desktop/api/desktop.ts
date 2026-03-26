@@ -352,6 +352,7 @@ export const desktopApi = {
         limit?: number
         beforeMessageId?: string | null
         afterMessageId?: string | null
+        summaryFingerprint?: string | null
       },
     ) => bridge().cloud.listChatMessages(instanceId, sessionKey, options ? toPlainJson(options) : undefined),
     sendChatMessage: (payload: {

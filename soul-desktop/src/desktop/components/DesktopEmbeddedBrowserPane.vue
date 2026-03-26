@@ -562,6 +562,8 @@ function handleWebviewContextMenu(event: DesktopWebviewContextMenuEvent) {
     menuWidth: BROWSER_QUOTE_MENU_WIDTH,
     menuHeight: getBrowserQuoteMenuHeight(),
     margin: BROWSER_QUOTE_MENU_MARGIN,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
   })
   browserQuoteMenuX.value = position.left
   browserQuoteMenuY.value = position.top

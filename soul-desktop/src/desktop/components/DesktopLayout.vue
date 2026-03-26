@@ -289,9 +289,14 @@ async function resolveGlobalWorkspaceTargets() {
     return
   }
 
+  const resolvedModeWorkspaceId =
+    modeWorkspace && typeof (modeWorkspace as DesktopWorkspace).workspaceId === 'string'
+      ? (modeWorkspace as DesktopWorkspace).workspaceId
+      : null
+
   globalTitlebarWorkspace.value = modeWorkspace
   globalRemoteToolWorkspace.value = remoteWorkspace
-  globalWorkspaceModeWorkspaceId.value = modeWorkspace?.workspaceId || null
+  globalWorkspaceModeWorkspaceId.value = resolvedModeWorkspaceId
 }
 
 function refreshGlobalWorkspaceModeWorkspaceId() {

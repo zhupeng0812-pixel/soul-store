@@ -50,6 +50,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "DINGTALK_GATEWAY_APP_KEY=svc-app-key",
                 "DINGTALK_GATEWAY_INTERNAL_TOKEN=svc-token",
                 "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7",
+                "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Drive.Read",
             ]
         ),
         encoding="utf-8",
@@ -72,9 +73,11 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     assert collected["DINGTALK_GATEWAY_APP_SECRET"] == "root-app-secret"
     assert collected["DINGTALK_GATEWAY_INTERNAL_TOKEN"] == "svc-token"
     assert collected["DINGTALK_GATEWAY_STREAM_LOCAL_IP"] == "10.0.0.7"
+    assert collected["DINGTALK_GATEWAY_DOCS_READ_META_SCOPE"] == "Drive.Read"
     assert "UNRELATED_ENV" not in collected
     assert "DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3" in rendered
     assert "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7" in rendered
+    assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Drive.Read" in rendered
 
 
 def test_append_deployment_record_creates_markdown_history_entry(tmp_path: Path):

@@ -42,9 +42,25 @@ Configure the service with environment variables from `.env.example`.
 - `DINGTALK_GATEWAY_APP_SECRET` or `SOULSTORE_DINGTALK_APP_SECRET`
 - `DINGTALK_GATEWAY_AGENT_ID` or `SOULSTORE_DINGTALK_AGENT_ID` for proactive work-notice delivery
 - `DINGTALK_GATEWAY_STREAM_LOCAL_IP` (optional) for Stream registration diagnostics
+- `DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI` for docs delegated-authorization callback
+- `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE`
 
 For container deployments, set `DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3`.
 The vertex deploy script normalizes this automatically and persists it on the host at `/opt/dingtalk-gateway/data`.
+
+Docs authorization behavior:
+
+- desktop login still proves identity only
+- docs resource access uses a separate delegated-authorization upgrade
+- gateway owns docs authorization state and stores `user_app_token`
+- phase 2A exposes:
+  - `POST /api/v1/internal/docs/authorizations/start`
+  - `GET /api/v1/internal/docs/authorizations/status`
+  - `GET /api/v1/internal/docs/authorizations/{auth_request_id}`
+  - `GET /api/v1/dingtalk/docs/authorizations/callback`
+  - `GET /api/v1/internal/docs/resources/{resource_id}`
 
 OpenClaw runtime skills should receive:
 

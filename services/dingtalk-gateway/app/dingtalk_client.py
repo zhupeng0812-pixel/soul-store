@@ -54,6 +54,44 @@ class DingtalkClient:
             raise ValueError("DingTalk app access token response missing token")
         return str(token)
 
+    def build_user_authorization_url(
+        self,
+        *,
+        redirect_uri: str,
+        state: str,
+        scope_codes: list[str],
+    ) -> str:
+        if not redirect_uri.strip():
+            raise ValueError("DingTalk docs authorization redirect URI is required")
+        query = parse.urlencode(
+            {
+                "client_id": self.settings.app_key,
+                "redirect_uri": redirect_uri,
+                "state": state,
+                "response_type": "code",
+                "prompt": "consent",
+                "scope": " ".join(scope_codes),
+            },
+            quote_via=parse.quote,
+        )
+        return f"https://login.dingtalk.com/oauth2/auth?{query}"
+
+    def exchange_user_access_token(self, auth_code: str) -> dict[str, Any]:
+        response = self._post_json(
+            DINGTALK_APP_TOKEN_URL.replace("/accessToken", "/userAccessToken"),
+            {
+                "clientId": self.settings.app_key,
+                "clientSecret": self.settings.app_secret,
+                "code": auth_code,
+                "refreshToken": "",
+                "grantType": "authorization_code",
+            },
+        )
+        token = response.get("accessToken") or response.get("access_token")
+        if not token:
+            raise ValueError("DingTalk user access token response missing token")
+        return response
+
     def get_oapi_access_token(self) -> str:
         query = parse.urlencode(
             {

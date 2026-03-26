@@ -67,12 +67,19 @@
 - `POST /api/v1/internal/authorizations/request`
 - `GET /api/v1/internal/authorizations/{auth_request_id}`
 
-### 2.6 Future Docs API
+### 2.6 Docs API
 
-- `GET /api/v1/internal/docs/{resource_id}`
-- `POST /api/v1/internal/docs/search`
-- `POST /api/v1/internal/docs/patch`
-- `POST /api/v1/internal/docs/files`
+- `POST /api/v1/internal/docs/authorizations/start`
+- `GET /api/v1/internal/docs/authorizations/status`
+- `GET /api/v1/internal/docs/authorizations/{auth_request_id}`
+- `GET /api/v1/dingtalk/docs/authorizations/callback`
+- `GET /api/v1/internal/docs/resources/{resource_id}`
+
+当前 phase 2A 语义：
+
+- docs 授权升级复用现有桌面端钉钉身份，但不复用 `openid` 登录结果作为最终资源权限
+- gateway 保存 docs 授权状态和 `user_app_token`
+- `resources/{resource_id}` 当前先提供授权门控和稳定 stub，真实 docs adapter 在下一切片继续接入
 
 ### 2.7 Future Calendar API
 

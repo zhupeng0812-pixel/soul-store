@@ -44,6 +44,11 @@ class GatewaySettings(BaseSettings):
         validation_alias=AliasChoices("DINGTALK_GATEWAY_STREAM_LOCAL_IP", "SOULSTORE_DINGTALK_STREAM_LOCAL_IP"),
     )
     stream_reconnect_delay_seconds: float = 2.0
+    docs_auth_redirect_uri: str = ""
+    docs_auth_request_ttl_seconds: int = 600
+    docs_read_meta_scope: str = ""
+    docs_create_folder_scope: str = ""
+    docs_overwrite_scope: str = ""
 
     @classmethod
     def from_overrides(cls, overrides: Mapping[str, Any] | None = None) -> "GatewaySettings":
@@ -51,6 +56,20 @@ class GatewaySettings(BaseSettings):
         if not overrides:
             return base
         return base.model_copy(update=dict(overrides))
+
+    def docs_scope_codes_for_capabilities(self, capability_set: list[str]) -> list[str]:
+        mapping = {
+            "docs.read_meta": self.docs_read_meta_scope.strip(),
+            "docs.create_folder": self.docs_create_folder_scope.strip(),
+            "docs.overwrite": self.docs_overwrite_scope.strip(),
+        }
+        missing = sorted(capability for capability in capability_set if capability not in mapping or not mapping[capability])
+        if missing:
+            raise ValueError(f"Missing DingTalk docs scope mapping for capabilities: {', '.join(missing)}")
+        scope_codes = ["openid", "corpid"]
+        for capability in sorted(set(capability_set)):
+            scope_codes.append(mapping[capability])
+        return list(dict.fromkeys(scope_codes))
 
 
 class HealthPayload(BaseModel):
