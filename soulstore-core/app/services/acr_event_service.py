@@ -13,6 +13,7 @@ from app.config import settings
 from app.models.openclaw_image import OpenClawImage
 from app.schemas.openclaw_image import OpenClawImageCreate, OpenClawImageUpdate
 from app.services import openclaw_image_service as image_svc
+from app.utils.acr_registry import preferred_public_registry_host
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +169,7 @@ async def ingest_event(
 
 
 def _build_image_ref(event: ACRArtifactEvent) -> str:
-    registry_host = settings.acr_openclaw_registry_host.strip().rstrip("/")
+    registry_host = preferred_public_registry_host(settings.acr_openclaw_registry_host)
     repository = f"{registry_host}/{event.namespace}/{event.repo_name}"
     digest = _normalize_digest(event.digest)
     if event.event_type == "cr:Artifact:PushCompleted" and digest:

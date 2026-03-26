@@ -84,7 +84,7 @@ async def test_acr_build_success_registers_registry_image(
     assert body["status"] == "registered"
     assert body["name"] == f"openclaw-runtime-devtools:{tag}"
     assert body["image_ref"] == (
-        "acr-ciqtek-registry-vpc.cn-hangzhou.cr.aliyuncs.com/"
+        "acr-ciqtek-registry.cn-hangzhou.cr.aliyuncs.com/"
         f"soulstore-openclaw/openclaw-runtime-devtools:{tag}"
     )
 
@@ -167,7 +167,7 @@ async def test_acr_push_completed_updates_image_ref_to_digest(
     body = push_resp.json()
     assert body["status"] == "updated"
     assert body["image_ref"] == (
-        "acr-ciqtek-registry-vpc.cn-hangzhou.cr.aliyuncs.com/"
+        "acr-ciqtek-registry.cn-hangzhou.cr.aliyuncs.com/"
         "soulstore-openclaw/openclaw-runtime-browser"
         f"@sha256:{digest}"
     )

@@ -38,6 +38,12 @@ from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
 from app.services import soul_service
 from app.services import ssh_service
+from app.utils.acr_registry import (
+    extract_registry_host,
+    preferred_public_registry_host,
+    registry_host_aliases,
+    rewrite_image_ref_to_public_host,
+)
 from app.utils.crypto import decrypt_credential, encrypt_credential
 from app.utils.model_names import derive_instance_runtime_model_refs, derive_openclaw_model_ref
 
@@ -128,27 +134,26 @@ def _sidecar_host_port(uid: uuid.UUID) -> int:
 
 
 def _resolve_instance_image_ref(instance: OpenClawInstance) -> str:
-    return instance.image.image_ref if instance.image and instance.image.image_ref else IMAGE
+    from app.config import settings as app_settings
+
+    image_ref = instance.image.image_ref if instance.image and instance.image.image_ref else IMAGE
+    return rewrite_image_ref_to_public_host(image_ref, app_settings.acr_openclaw_registry_host)
 
 
 def _extract_registry_host(image_ref: str) -> str | None:
-    ref = (image_ref or "").strip()
-    if not ref:
-        return None
-    first = ref.split("/", 1)[0]
-    if "." in first or ":" in first or first == "localhost":
-        return first
-    return None
+    return extract_registry_host(image_ref)
 
 
 def _should_auto_login_registry(image_ref: str) -> bool:
     from app.config import settings as app_settings
 
     configured_host = app_settings.acr_openclaw_registry_host.strip()
-    if not configured_host:
+    aliases = registry_host_aliases(configured_host)
+    if not aliases:
         return False
-    registry_host = _extract_registry_host(image_ref)
-    if registry_host != configured_host:
+    normalized_image_ref = rewrite_image_ref_to_public_host(image_ref, configured_host)
+    registry_host = _extract_registry_host(normalized_image_ref)
+    if registry_host not in aliases and registry_host != preferred_public_registry_host(configured_host):
         return False
     return bool(
         app_settings.acr_openclaw_registry_username.strip()
@@ -163,10 +168,15 @@ async def _ensure_registry_login_on_ecs(
 ) -> None:
     from app.config import settings as app_settings
 
-    if not _should_auto_login_registry(image_ref):
+    normalized_image_ref = rewrite_image_ref_to_public_host(
+        image_ref,
+        app_settings.acr_openclaw_registry_host,
+    )
+
+    if not _should_auto_login_registry(normalized_image_ref):
         return
 
-    registry_host = _extract_registry_host(image_ref)
+    registry_host = _extract_registry_host(normalized_image_ref)
     if not registry_host:
         return
 
