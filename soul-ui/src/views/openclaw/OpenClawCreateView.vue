@@ -23,7 +23,7 @@ import {
   useDialog,
   useMessage,
 } from 'naive-ui'
-import { createOpenClawInstance, deployOpenClawInstance, patchOpenClawInstance } from '../../api/openclaw'
+import { createOpenClawInstance, deployOpenClawInstance } from '../../api/openclaw'
 import { listOpenClawImages } from '../../api/openclawImages'
 import { listEcs } from '../../api/ecs'
 import { listModels, setInstanceModels } from '../../api/models'
@@ -86,6 +86,7 @@ const form = reactive({
   model_id: '',
   api_key: '',
   browser_enabled: true,
+  kimi_web_search_enabled: false,
 })
 
 const createModeOptions = [
@@ -420,6 +421,8 @@ async function handleCreate(deploy: boolean) {
         soulId: form.soul_id,
         ecsId: form.ecs_id,
         imageId: form.image_id || undefined,
+        browserEnabled: creatingLocalManual ? undefined : form.browser_enabled,
+        kimiWebSearchEnabled: creatingLocalManual ? undefined : form.kimi_web_search_enabled,
         llmAccessMode: creatingLocalManual ? undefined : form.llm_access_mode,
         modelProvider: creatingLocalManual ? undefined : modelProvider,
         modelName: creatingLocalManual ? undefined : modelName,
@@ -437,14 +440,6 @@ async function handleCreate(deploy: boolean) {
         await setInstanceModels(created.id, { models: items })
       } catch {
         message.warning('实例已创建，但模型绑定失败，可在详情页重新配置')
-      }
-    }
-
-    if (!creatingLocalManual) {
-      try {
-        await patchOpenClawInstance(created.id, { browser_enabled: form.browser_enabled })
-      } catch {
-        message.warning('实例已创建，但浏览器设置保存失败，可在详情页重新配置')
       }
     }
 
@@ -829,7 +824,9 @@ onMounted(async () => {
             <div class="font-medium">3. 运行时设置</div>
           </template>
           <template #header-extra>
-            <div class="text-xs text-slate-400">浏览器：{{ form.browser_enabled ? '开启' : '关闭' }}</div>
+            <div class="text-xs text-slate-400">
+              浏览器：{{ form.browser_enabled ? '开启' : '关闭' }} · Kimi Web Search：{{ form.kimi_web_search_enabled ? '开启' : '关闭' }}
+            </div>
           </template>
 
           <NForm label-placement="left" label-width="120" class="mt-2">
@@ -838,6 +835,14 @@ onMounted(async () => {
                 <NSwitch v-model:value="form.browser_enabled" />
                 <span class="text-sm text-slate-500">
                   {{ form.browser_enabled ? '已开启，Agent 可以使用浏览器访问网页' : '已关闭，Agent 无法使用浏览器' }}
+                </span>
+              </div>
+            </NFormItem>
+            <NFormItem label="Kimi Web Search">
+              <div class="flex items-center gap-3">
+                <NSwitch v-model:value="form.kimi_web_search_enabled" />
+                <span class="text-sm text-slate-500">
+                  {{ form.kimi_web_search_enabled ? '部署时为该实例写入 Kimi Web Search 配置' : '不为该实例新增 Web Search 配置' }}
                 </span>
               </div>
             </NFormItem>
@@ -897,6 +902,11 @@ onMounted(async () => {
               <NDescriptionsItem v-if="platformMode" label="浏览器工具">
                 <NTag :type="form.browser_enabled ? 'success' : 'default'" size="small">
                   {{ form.browser_enabled ? '开启' : '关闭' }}
+                </NTag>
+              </NDescriptionsItem>
+              <NDescriptionsItem v-if="platformMode" label="Kimi Web Search">
+                <NTag :type="form.kimi_web_search_enabled ? 'success' : 'default'" size="small">
+                  {{ form.kimi_web_search_enabled ? '开启' : '关闭' }}
                 </NTag>
               </NDescriptionsItem>
               <NDescriptionsItem v-if="localManualMode" label="创建后下一步">

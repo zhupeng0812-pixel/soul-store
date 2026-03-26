@@ -33,4 +33,26 @@ describe('openclaw local manual helpers', () => {
     expect(payload).not.toHaveProperty('ecs_id')
     expect(payload).not.toHaveProperty('image_id')
   })
+
+  it('includes runtime toggles in platform create payload', () => {
+    const payload = buildOpenClawCreatePayload({
+      createMode: 'platform',
+      name: 'managed-agent',
+      ecsId: 'ecs-1',
+      imageId: 'image-1',
+      browserEnabled: false,
+      kimiWebSearchEnabled: true,
+      llmAccessMode: 'gateway',
+      modelProvider: 'google',
+      modelName: 'google/gemini-2.5-flash',
+    })
+
+    expect(payload).toMatchObject({
+      source: 'platform',
+      ecs_id: 'ecs-1',
+      image_id: 'image-1',
+      browser_enabled: false,
+      kimi_web_search_enabled: true,
+    })
+  })
 })

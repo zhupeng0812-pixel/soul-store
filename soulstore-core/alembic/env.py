@@ -29,6 +29,7 @@ from app.models.skill import Skill, InstanceSkill
 from app.models.llm_gateway import LLMClientKey, LLMGatewayRequest, LLMModelRoute
 from app.models.token_usage import TokenUsage
 from app.models.org_dingtalk_config import OrgDingtalkConfig
+from app.models.org_openclaw_web_search_config import OrgOpenClawWebSearchConfig
 from app.models.dingtalk_sync_job import DingtalkSyncJob
 from app.models.dingtalk_desktop_login import DingtalkDesktopLogin
 from app.models.client_release import ClientRelease

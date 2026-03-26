@@ -36,6 +36,7 @@ from app.services import model_service as model_svc
 from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
+from app.services import org_openclaw_web_search_service as org_web_search_svc
 from app.services import soul_service
 from app.services import ssh_service
 from app.utils.acr_registry import (
@@ -110,6 +111,14 @@ def _short_id(uid: uuid.UUID) -> str:
 def _inst_short_id(uid: uuid.UUID) -> str:
     """12-char short id (no hyphens) used for soul-agent container names."""
     return str(uid).replace("-", "")[:12]
+
+
+def _is_kimi_web_search_enabled(instance: OpenClawInstance) -> bool:
+    return bool(
+        ((getattr(instance, "provision", None) or {}).get("openclaw_settings") or {})
+        .get("runtime", {})
+        .get("kimi_web_search_enabled", False)
+    )
 
 
 def _ecs_network_name(uid: uuid.UUID) -> str:
@@ -421,6 +430,28 @@ def _extract_runtime_secret_values(
             runtime_env.setdefault("OPENCLAW_GATEWAY_TOKEN", gateway_token_value)
             dingtalk["gatewayToken"] = _env_placeholder("OPENCLAW_GATEWAY_TOKEN")
 
+    plugins = runtime_config.get("plugins", {})
+    if isinstance(plugins, dict):
+        entries = plugins.get("entries", {})
+        if isinstance(entries, dict):
+            for entry in entries.values():
+                if not isinstance(entry, dict):
+                    continue
+                entry_config = entry.get("config")
+                if not isinstance(entry_config, dict):
+                    continue
+                web_search = entry_config.get("webSearch")
+                if not isinstance(web_search, dict):
+                    continue
+                api_key = web_search.get("apiKey")
+                if not isinstance(api_key, str) or not api_key or api_key.startswith("${"):
+                    continue
+                provider_env_name = web_search.get("apiKeyEnv") or "WEB_SEARCH_API_KEY"
+                env_name = _sanitize_env_name(str(provider_env_name))
+                runtime_env[env_name] = api_key
+                web_search["apiKey"] = _env_placeholder(env_name)
+                web_search["apiKeyEnv"] = env_name
+
 
 def _set_nested_value(mapping: dict, path: tuple[str, ...], value: str) -> bool:
     current: object = mapping
@@ -485,6 +516,7 @@ def _build_runtime_config_artifacts(
         )
 
     _extract_runtime_secret_values(runtime_config, runtime_env)
+    _merge_seed_runtime_env(runtime_env, runtime_config, seed_runtime_env)
 
     return runtime_config, runtime_env
 
@@ -1044,6 +1076,7 @@ def generate_openclaw_config(
     instance_models: list | None = None,
     llm_client_key_secret: str | None = None,
     instance_skills: list[InstanceSkill] | None = None,
+    web_search_config: org_web_search_svc.ResolvedOpenClawWebSearchConfig | None = None,
 ) -> dict:
     """生成 openclaw.json 配置。
 
@@ -1054,6 +1087,11 @@ def generate_openclaw_config(
     gateway_token = decrypt_credential(instance.gateway_token or "")
     inst_short = _short_id(instance.id)
     from app.config import settings
+
+    web_provider = (
+        (web_search_config.provider if web_search_config else settings.openclaw_web_search_provider) or "kimi"
+    ).strip().lower() or "kimi"
+    kimi_web_search_enabled = _is_kimi_web_search_enabled(instance)
 
     config: dict = {
         "models": {"mode": "merge", "providers": {}},
@@ -1122,6 +1160,29 @@ def generate_openclaw_config(
         },
         "commands": {"native": "auto", "nativeSkills": "auto"},
     }
+
+    if kimi_web_search_enabled:
+        plugin_id = web_search_config.plugin_id if web_search_config else ("moonshot" if web_provider == "kimi" else web_provider)
+        plugin_allow = config["plugins"].setdefault("allow", [])
+        if plugin_id not in plugin_allow:
+            plugin_allow.append(plugin_id)
+        config["tools"]["web"] = {
+            "search": {
+                "enabled": True,
+                "provider": web_provider,
+            }
+        }
+        plugin_entry = config["plugins"]["entries"].setdefault(plugin_id, {})
+        plugin_config = plugin_entry.setdefault("config", {})
+        web_search_plugin_config: dict[str, object] = {}
+        if web_search_config and web_search_config.api_env_name and web_search_config.api_key:
+            web_search_plugin_config["apiKey"] = _env_placeholder(web_search_config.api_env_name)
+        if web_search_config and web_search_config.base_url:
+            web_search_plugin_config["baseUrl"] = web_search_config.base_url
+        if web_search_config and web_search_config.model:
+            web_search_plugin_config["model"] = web_search_config.model
+        if web_search_plugin_config:
+            plugin_config["webSearch"] = web_search_plugin_config
 
     diagnostics_enabled = (
         settings.openclaw_diagnostics_enabled
@@ -1394,12 +1455,17 @@ async def build_generated_openclaw_config(
         )
     if (instance.llm_access_mode or "gateway") == "gateway" and not llm_client_key_secret:
         raise RuntimeError("gateway mode requires an instance owner and managed llm client key")
+    web_search_config = await org_web_search_svc.resolve_effective_config(
+        db,
+        getattr(instance, "org_id", None),
+    )
     return generate_openclaw_config(
         instance,
         core_bridge_ws_url,
         im_list or None,
         llm_client_key_secret=llm_client_key_secret,
         instance_skills=instance_skills,
+        web_search_config=web_search_config,
     )
 
 
@@ -1414,6 +1480,28 @@ async def resolve_effective_openclaw_config(
     if mode == "manual" and manual_config is not None:
         return "manual", generated_config, manual_config, manual_config
     return "generated", generated_config, manual_config, generated_config
+
+
+async def resolve_instance_runtime_seed_env(
+    db: AsyncSession,
+    instance: OpenClawInstance,
+    *,
+    mode: str,
+    generated_config: dict,
+    effective_config: dict,
+) -> dict[str, str] | None:
+    web_search_config = await org_web_search_svc.resolve_effective_config(
+        db,
+        getattr(instance, "org_id", None),
+    )
+    web_search_env = org_web_search_svc.build_runtime_env(web_search_config)
+    if mode != "manual":
+        return web_search_env or None
+
+    manual_env = update_manual_secret_env(instance, effective_config, generated_config)
+    merged_env = dict(web_search_env)
+    merged_env.update(manual_env)
+    return merged_env or None
 
 
 def _instance_runtime_paths(base_dir: str, instance_id: uuid.UUID) -> dict[str, str]:
@@ -2323,9 +2411,13 @@ async def deploy_instance(
         effective_configs: dict[uuid.UUID, tuple[str, dict]] = {}
         for inst in all_instances:
             mode, generated_config, _, effective_config = await resolve_effective_openclaw_config(db, inst, actual_bridge_url)
-            seed_runtime_env = None
-            if mode == "manual":
-                seed_runtime_env = update_manual_secret_env(inst, effective_config, generated_config)
+            seed_runtime_env = await resolve_instance_runtime_seed_env(
+                db,
+                inst,
+                mode=mode,
+                generated_config=generated_config,
+                effective_config=effective_config,
+            )
             effective_configs[inst.id] = (mode, effective_config)
             sidecar_env = _build_sidecar_runtime_env(inst, soul_agent_tokens.get(inst.id, ""), core_url)
             remote_path, remote_error = await _write_instance_runtime_files_to_remote(

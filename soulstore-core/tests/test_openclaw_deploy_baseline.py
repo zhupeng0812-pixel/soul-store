@@ -110,6 +110,56 @@ def test_generate_openclaw_config_respects_saved_bundled_skill_disable():
     assert config["skills"]["entries"]["summarize"] == {"enabled": False}
 
 
+def test_generate_openclaw_config_omits_web_search_by_default():
+    instance = _make_instance()
+
+    config = deploy_service.generate_openclaw_config(
+        instance,
+        "ws://core.example/api/v1/bridge/ws",
+        instance_models=None,
+    )
+
+    assert "web" not in config["tools"]
+
+
+def test_generate_openclaw_config_includes_kimi_web_search_when_enabled():
+    instance = _make_instance(
+        provision={
+            "openclaw_settings": {
+                "runtime": {
+                    "kimi_web_search_enabled": True,
+                }
+            }
+        }
+    )
+
+    config = deploy_service.generate_openclaw_config(
+        instance,
+        "ws://core.example/api/v1/bridge/ws",
+        instance_models=None,
+        web_search_config=deploy_service.org_web_search_svc.ResolvedOpenClawWebSearchConfig(
+            provider="kimi",
+            plugin_id="moonshot",
+            api_env_name="MOONSHOT_API_KEY",
+            api_key="kimi-org-key",
+            base_url="https://api.moonshot.cn/v1",
+            model="moonshot-v1-128k",
+            source="org",
+        ),
+    )
+
+    assert config["tools"]["web"]["search"] == {
+        "enabled": True,
+        "provider": "kimi",
+    }
+    assert "moonshot" in config["plugins"]["allow"]
+    assert config["plugins"]["entries"]["moonshot"]["config"]["webSearch"] == {
+        "apiKey": "${MOONSHOT_API_KEY}",
+        "baseUrl": "https://api.moonshot.cn/v1",
+        "model": "moonshot-v1-128k",
+    }
+
+
 def test_generate_compose_uses_tcp_healthcheck_for_openclaw_gateway():
     instance = _make_instance()
 
@@ -193,6 +243,46 @@ def test_build_runtime_config_artifacts_extracts_generated_secrets_into_env():
     assert runtime_config["channels"]["feishu"]["accounts"][config_svc.FEISHU_DEFAULT_ACCOUNT_ID]["appSecret"] == "${OPENCLAW_FEISHU_DEFAULT_APP_SECRET}"
     assert runtime_config["channels"]["discord"]["token"] == "${OPENCLAW_DISCORD_TOKEN}"
     assert runtime_config["channels"][config_svc.DINGTALK_CONNECTOR_NAME]["clientSecret"] == "${OPENCLAW_DINGTALK_CLIENT_SECRET}"
+
+
+def test_build_runtime_config_artifacts_merges_generated_seed_env_placeholders():
+    instance = _make_instance()
+    config = {
+        "tools": {
+            "web": {
+                "search": {
+                    "enabled": True,
+                    "provider": "kimi",
+                }
+            }
+        },
+        "plugins": {
+            "allow": ["moonshot"],
+            "entries": {
+                "moonshot": {
+                    "config": {
+                        "webSearch": {
+                            "apiKey": "${MOONSHOT_API_KEY}",
+                            "baseUrl": "https://api.moonshot.cn/v1",
+                            "model": "moonshot-v1-128k",
+                        }
+                    }
+                }
+            }
+        },
+    }
+
+    runtime_config, runtime_env = deploy_service._build_runtime_config_artifacts(
+        instance,
+        config,
+        "generated",
+        seed_runtime_env={"MOONSHOT_API_KEY": "org-kimi-key"},
+    )
+
+    assert runtime_env["MOONSHOT_API_KEY"] == "org-kimi-key"
+    assert runtime_config["plugins"]["entries"]["moonshot"]["config"]["webSearch"]["apiKey"] == "${MOONSHOT_API_KEY}"
+    assert runtime_config["plugins"]["entries"]["moonshot"]["config"]["webSearch"]["baseUrl"] == "https://api.moonshot.cn/v1"
+    assert runtime_config["plugins"]["entries"]["moonshot"]["config"]["webSearch"]["model"] == "moonshot-v1-128k"
 
 
 def test_build_channel_plugin_bootstrap_config_strips_external_plugin_refs():
@@ -825,6 +915,125 @@ async def test_patch_browser_enabled_persists_into_generated_openclaw_config(
         "enabled": True,
         "noSandbox": True,
         "headless": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_openclaw_instance_persists_runtime_settings_into_generated_openclaw_config(
+    client_with_auth: AsyncClient,
+):
+    suffix = str(uuid.uuid4())[:8]
+    ecs_resp = await client_with_auth.post(
+        "/api/v1/ecs",
+        json={
+            "name": f"runtime-settings-ecs-{suffix}",
+            "provider": "aliyun",
+            "ssh": {
+                "host": "10.0.0.3",
+                "port": 22,
+                "username": "root",
+                "auth_type": "password",
+                "password": "test123",
+            },
+        },
+    )
+    assert ecs_resp.status_code in (200, 201), ecs_resp.text
+    ecs_id = ecs_resp.json()["id"]
+
+    resp = await client_with_auth.post(
+        "/api/v1/shells/openclaw",
+        json={
+            "name": "runtime-settings-create",
+            "ecs_id": ecs_id,
+            "browser_enabled": False,
+            "kimi_web_search_enabled": True,
+        },
+    )
+
+    assert resp.status_code in (200, 201), resp.text
+    payload = resp.json()
+    assert payload["provision"]["openclaw_settings"]["agent_defaults"]["browser_enabled"] is False
+    assert payload["provision"]["openclaw_settings"]["runtime"]["kimi_web_search_enabled"] is True
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(payload["id"])))
+        ).scalar_one()
+        assert reloaded.provision["openclaw_settings"]["agent_defaults"]["browser_enabled"] is False
+        assert reloaded.provision["openclaw_settings"]["runtime"]["kimi_web_search_enabled"] is True
+
+        config = deploy_service.generate_openclaw_config(
+            reloaded,
+            "ws://core.example/api/v1/bridge/ws",
+            instance_models=None,
+            web_search_config=deploy_service.org_web_search_svc.ResolvedOpenClawWebSearchConfig(
+                provider="kimi",
+                plugin_id="moonshot",
+                api_env_name="MOONSHOT_API_KEY",
+                api_key="platform-kimi-key",
+                base_url="https://api.moonshot.cn/v1",
+                model="moonshot-v1-128k",
+                source="platform",
+            ),
+        )
+
+    assert config["browser"]["enabled"] is False
+    assert config["tools"]["web"]["search"] == {
+        "enabled": True,
+        "provider": "kimi",
+    }
+    assert "moonshot" in config["plugins"]["allow"]
+    assert config["plugins"]["entries"]["moonshot"]["config"]["webSearch"] == {
+        "apiKey": "${MOONSHOT_API_KEY}",
+        "baseUrl": "https://api.moonshot.cn/v1",
+        "model": "moonshot-v1-128k",
+    }
+
+
+@pytest.mark.asyncio
+async def test_patch_kimi_web_search_enabled_persists_into_generated_openclaw_config(
+    client_with_auth: AsyncClient,
+):
+    instance_id = await _create_openclaw_instance(client_with_auth)
+
+    resp = await client_with_auth.patch(
+        f"/api/v1/shells/openclaw/{instance_id}",
+        json={"kimi_web_search_enabled": True},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provision"]["openclaw_settings"]["runtime"]["kimi_web_search_enabled"] is True
+
+    async with async_session() as db:
+        reloaded = (
+            await db.execute(select(OpenClawInstance).where(OpenClawInstance.id == uuid.UUID(instance_id)))
+        ).scalar_one()
+        assert reloaded.provision["openclaw_settings"]["runtime"]["kimi_web_search_enabled"] is True
+
+        config = deploy_service.generate_openclaw_config(
+            reloaded,
+            "ws://core.example/api/v1/bridge/ws",
+            instance_models=None,
+            web_search_config=deploy_service.org_web_search_svc.ResolvedOpenClawWebSearchConfig(
+                provider="kimi",
+                plugin_id="moonshot",
+                api_env_name="MOONSHOT_API_KEY",
+                api_key="platform-kimi-key",
+                base_url="https://api.moonshot.cn/v1",
+                model="moonshot-v1-128k",
+                source="platform",
+            ),
+        )
+
+    assert config["tools"]["web"]["search"] == {
+        "enabled": True,
+        "provider": "kimi",
+    }
+    assert "moonshot" in config["plugins"]["allow"]
+    assert config["plugins"]["entries"]["moonshot"]["config"]["webSearch"] == {
+        "apiKey": "${MOONSHOT_API_KEY}",
+        "baseUrl": "https://api.moonshot.cn/v1",
+        "model": "moonshot-v1-128k",
     }
 
 

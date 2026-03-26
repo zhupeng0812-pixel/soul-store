@@ -109,6 +109,13 @@ class Settings(BaseSettings):
     openclaw_diagnostics_export_metrics: bool = True
     openclaw_diagnostics_export_logs: bool = True
     openclaw_diagnostics_sample_rate: float = 1.0
+    openclaw_web_search_provider: str = "kimi"
+    openclaw_web_search_moonshot_api_key: str = ""
+    openclaw_web_search_moonshot_base_url: str = ""
+    openclaw_web_search_moonshot_model: str = ""
+    openclaw_web_search_kimi_api_key: str = ""
+    openclaw_web_search_kimi_base_url: str = "https://api.moonshot.cn/v1"
+    openclaw_web_search_kimi_model: str = "moonshot-v1-128k"
 
     # Token governance / quota
     token_governance_enabled: bool = True

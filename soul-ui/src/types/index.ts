@@ -513,6 +513,23 @@ export interface OrgDingtalkConfigUpsert {
   corp_id?: string | null
 }
 
+export interface OrgOpenClawWebSearchConfigResponse {
+  id: string
+  org_id: string
+  enabled: boolean
+  provider: string
+  has_api_key: boolean
+  api_key_masked: string
+  created_at: string
+  updated_at: string
+}
+
+export interface OrgOpenClawWebSearchConfigUpsert {
+  enabled: boolean
+  provider: string
+  api_key?: string | null
+}
+
 export interface DingtalkConfigVerifyResponse {
   ok: boolean
   detail: string
@@ -616,6 +633,8 @@ export interface OpenClawInstanceCreate {
   model_provider?: string
   model_name?: string
   api_key?: string
+  browser_enabled?: boolean
+  kimi_web_search_enabled?: boolean
 }
 
 export interface OpenClawInstanceUpdate {
@@ -627,6 +646,7 @@ export interface OpenClawInstanceUpdate {
   model_name?: string
   api_key?: string
   browser_enabled?: boolean
+  kimi_web_search_enabled?: boolean
 }
 
 export interface OpenClawInstanceResponse {

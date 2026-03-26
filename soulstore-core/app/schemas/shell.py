@@ -104,6 +104,8 @@ class OpenClawInstanceCreate(BaseModel):
     network: dict = {}
     capabilities: dict = {}
     hardware: dict = {}
+    browser_enabled: bool | None = None
+    kimi_web_search_enabled: bool | None = None
 
 
 class OpenClawInstanceUpdate(BaseModel):
@@ -116,6 +118,7 @@ class OpenClawInstanceUpdate(BaseModel):
     api_key: str | None = None
     model_base_url: str | None = None
     browser_enabled: bool | None = None
+    kimi_web_search_enabled: bool | None = None
 
 
 class OpenClawLocalRegistrationRequest(BaseModel):

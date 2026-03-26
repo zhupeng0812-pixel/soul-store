@@ -22,8 +22,12 @@ from app.schemas.dingtalk import (
     OrgDingtalkConfigResponse,
     OrgDingtalkConfigUpsert,
 )
+from app.schemas.openclaw_web_search import (
+    OrgOpenClawWebSearchConfigResponse,
+    OrgOpenClawWebSearchConfigUpsert,
+)
 from app.services import org_service as svc
-from app.services import dingtalk_sync_service, org_dingtalk_service
+from app.services import dingtalk_sync_service, org_dingtalk_service, org_openclaw_web_search_service
 
 router = APIRouter(prefix="/orgs", tags=["orgs"])
 
@@ -151,6 +155,35 @@ async def update_org_dingtalk_config(
     )
     await db.refresh(config)
     return org_dingtalk_service.to_response(config)
+
+
+@router.get("/{org_id}/openclaw/web-search/config", response_model=OrgOpenClawWebSearchConfigResponse)
+async def get_org_openclaw_web_search_config(
+    org_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_user()),
+):
+    _ensure_org_scope(current_user, org_id)
+    config = await org_openclaw_web_search_service.get_org_config_or_404(db, org_id)
+    return org_openclaw_web_search_service.to_response(config)
+
+
+@router.put("/{org_id}/openclaw/web-search/config", response_model=OrgOpenClawWebSearchConfigResponse)
+async def update_org_openclaw_web_search_config(
+    org_id: uuid.UUID,
+    body: OrgOpenClawWebSearchConfigUpsert,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_user()),
+):
+    _ensure_org_scope(current_user, org_id)
+    config = await org_openclaw_web_search_service.upsert_org_config(
+        db,
+        org_id,
+        body,
+        actor_id=current_user.id,
+    )
+    await db.refresh(config)
+    return org_openclaw_web_search_service.to_response(config)
 
 
 @router.post("/{org_id}/dingtalk/config/verify", response_model=DingtalkConfigVerifyResponse)

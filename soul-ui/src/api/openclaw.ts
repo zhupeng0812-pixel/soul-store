@@ -99,6 +99,7 @@ export async function patchOpenClawInstance(
     soul_id?: string | null
     image_id?: string | null
     browser_enabled?: boolean
+    kimi_web_search_enabled?: boolean
     llm_access_mode?: 'gateway' | 'direct'
   },
 ): Promise<OpenClawInstanceResponse> {

@@ -28,11 +28,13 @@ import {
   deleteOrg,
   getOrgDingtalkSyncJob,
   getOrgDingtalkConfig,
+  getOrgOpenClawWebSearchConfig,
   listDepartments,
   listOrgDingtalkSyncJobs,
   listOrgs,
   syncOrgDingtalk,
   updateOrgDingtalkConfig,
+  updateOrgOpenClawWebSearchConfig,
   verifyOrgDingtalkConfig,
 } from '../../api/orgs'
 import { useAuthStore } from '../../stores/auth'
@@ -41,6 +43,7 @@ import type {
   DingtalkSyncJobResponse,
   OrgDingtalkConfigUpsert,
   OrgListResponse,
+  OrgOpenClawWebSearchConfigUpsert,
 } from '../../types'
 import { formatDate } from '../../utils/format'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
@@ -65,6 +68,16 @@ const newOrgName = ref('')
 const newDeptName = ref('')
 const selectedOrgId = ref<string | null>(null)
 const createLoading = ref(false)
+const webSearchLoading = ref(false)
+const webSearchSaving = ref(false)
+const webSearchSecretInput = ref('')
+const webSearchForm = ref<OrgOpenClawWebSearchConfigUpsert>({
+  enabled: false,
+  provider: 'kimi',
+  api_key: null,
+})
+const webSearchHasApiKey = ref(false)
+const webSearchApiKeyMasked = ref('')
 const dingtalkLoading = ref(false)
 const dingtalkSaving = ref(false)
 const dingtalkVerifying = ref(false)
@@ -186,6 +199,29 @@ const orgPanelTitle = computed(() => (isSuperAdmin.value ? '组织列表' : '当
 const orgContextLabel = computed(() => (isSuperAdmin.value ? '当前选中组织' : '当前组织'))
 const visibleOrgCountLabel = computed(() => `${visibleOrgs.value.length} 个组织`)
 const departmentCountLabel = computed(() => `${departments.value.length} 个部门`)
+const webSearchProviderLabel = computed(() =>
+  webSearchForm.value.provider === 'kimi' ? 'Kimi' : webSearchForm.value.provider,
+)
+const webSearchStatusMeta = computed(() => {
+  if (!selectedOrg.value) {
+    return {
+      description: '先选择一个组织，再决定是否启用组织级 Web Search 覆盖。',
+    }
+  }
+  if (!webSearchForm.value.enabled) {
+    return {
+      description: '当前未启用组织级覆盖，OpenClaw 实例会继续继承平台默认的 Web Search 配置。',
+    }
+  }
+  if (!webSearchHasApiKey.value) {
+    return {
+      description: '已启用组织级覆盖，但当前仍依赖平台默认 API Key。',
+    }
+  }
+  return {
+    description: '当前组织已保存独立的 Web Search API Key，运行时会优先使用该覆盖配置。',
+  }
+})
 const latestDingtalkJob = computed(() => dingtalkJobs.value[0] ?? null)
 const dingtalkPolicyLabel = computed(() =>
   dingtalkForm.value.login_policy === 'auto_create_within_org'
@@ -230,6 +266,13 @@ const latestDingtalkJobSummary = computed(() => {
 const dingtalkPolicyOptions = [
   { label: '仅允许已同步成员登录', value: 'synced_only' },
   { label: '允许组织内自动建号登录', value: 'auto_create_within_org' },
+]
+const webSearchProviderOptions = [
+  { label: 'Kimi', value: 'kimi' },
+]
+const webSearchModeOptions = [
+  { label: '继承平台默认', value: 'inherit' },
+  { label: '启用组织覆盖', value: 'override' },
 ]
 let syncJobPollTimer: number | null = null
 
@@ -299,6 +342,17 @@ function resetDingtalkForm() {
   dingtalkLastVerifyResult.value = {}
 }
 
+function resetWebSearchForm() {
+  webSearchForm.value = {
+    enabled: false,
+    provider: 'kimi',
+    api_key: null,
+  }
+  webSearchHasApiKey.value = false
+  webSearchApiKeyMasked.value = ''
+  webSearchSecretInput.value = ''
+}
+
 function applyDingtalkConfig(config: {
   enabled: boolean
   app_key: string
@@ -323,6 +377,22 @@ function applyDingtalkConfig(config: {
   dingtalkSecretInput.value = ''
   dingtalkLastVerifiedAt.value = config.last_verified_at ?? null
   dingtalkLastVerifyResult.value = config.last_verified_result_json ?? {}
+}
+
+function applyWebSearchConfig(config: {
+  enabled: boolean
+  provider: string
+  has_api_key: boolean
+  api_key_masked: string
+}) {
+  webSearchForm.value = {
+    enabled: config.enabled,
+    provider: config.provider || 'kimi',
+    api_key: null,
+  }
+  webSearchHasApiKey.value = config.has_api_key
+  webSearchApiKeyMasked.value = config.api_key_masked
+  webSearchSecretInput.value = ''
 }
 
 function resolveNextSelectedOrg(preferredId?: string | null) {
@@ -380,6 +450,27 @@ async function loadDingtalk(orgId: string) {
     message.error('加载钉钉配置失败')
   } finally {
     dingtalkLoading.value = false
+  }
+}
+
+async function loadWebSearch(orgId: string) {
+  webSearchLoading.value = true
+  try {
+    try {
+      const config = await getOrgOpenClawWebSearchConfig(orgId)
+      applyWebSearchConfig(config)
+    } catch (e: unknown) {
+      const err = e as { response?: { status?: number } }
+      if (err.response?.status === 404) {
+        resetWebSearchForm()
+        return
+      }
+      throw e
+    }
+  } catch {
+    message.error('加载 Web Search 覆盖配置失败')
+  } finally {
+    webSearchLoading.value = false
   }
 }
 
@@ -441,7 +532,7 @@ async function selectOrg(orgId: string) {
   activeSyncJob.value = null
   selectedOrgId.value = orgId
   deptSearch.value = ''
-  await Promise.all([loadDepts(orgId), loadDingtalk(orgId)])
+  await Promise.all([loadDepts(orgId), loadDingtalk(orgId), loadWebSearch(orgId)])
 }
 
 async function loadOrgs(preferredId?: string | null) {
@@ -457,10 +548,11 @@ async function loadOrgs(preferredId?: string | null) {
     activeSyncJob.value = null
     syncDetailJob.value = null
     resetDingtalkForm()
+    resetWebSearchForm()
     return
   }
 
-  await Promise.all([loadDepts(nextOrgId), loadDingtalk(nextOrgId)])
+  await Promise.all([loadDepts(nextOrgId), loadDingtalk(nextOrgId), loadWebSearch(nextOrgId)])
 }
 
 const deptColumns: DataTableColumns<DepartmentTreeRow> = [
@@ -656,6 +748,26 @@ async function handleSaveDingtalk() {
   }
 }
 
+async function handleSaveWebSearch() {
+  if (!selectedOrgId.value) return
+  webSearchSaving.value = true
+  try {
+    const payload: OrgOpenClawWebSearchConfigUpsert = {
+      enabled: webSearchForm.value.enabled,
+      provider: (webSearchForm.value.provider || 'kimi').trim().toLowerCase(),
+      api_key: webSearchSecretInput.value.trim() ? webSearchSecretInput.value.trim() : null,
+    }
+    const config = await updateOrgOpenClawWebSearchConfig(selectedOrgId.value, payload)
+    applyWebSearchConfig(config)
+    message.success('Web Search 覆盖配置已保存')
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { detail?: string } } }
+    message.error(err.response?.data?.detail ?? '保存 Web Search 覆盖配置失败')
+  } finally {
+    webSearchSaving.value = false
+  }
+}
+
 async function handleVerifyDingtalk() {
   if (!selectedOrgId.value) return
   dingtalkVerifying.value = true
@@ -821,6 +933,90 @@ onBeforeUnmount(() => {
                 </NTag>
               </div>
             </div>
+          </NCard>
+
+          <NCard class="overflow-hidden">
+            <template #header>
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="font-medium text-gray-900">OpenClaw Kimi Web Search</div>
+                  <div v-if="selectedOrg" class="text-sm text-gray-500">
+                    为组织「{{ selectedOrg.name }}」提供实例启用 Kimi Web Search 时使用的凭证
+                  </div>
+                </div>
+                <NTag size="small" :type="webSearchForm.enabled ? 'success' : 'default'" :bordered="false">
+                  {{ webSearchForm.enabled ? '组织覆盖已启用' : '继承平台默认' }}
+                </NTag>
+              </div>
+            </template>
+
+            <NEmpty v-if="!selectedOrg" description="请先选择组织" />
+            <NSpin v-else :show="webSearchLoading">
+              <div class="grid gap-6 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
+                <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div class="mb-4">
+                    <div class="text-sm font-medium text-slate-900">组织级覆盖</div>
+                    <div class="mt-1 text-sm text-slate-500">
+                      这里不直接启用实例能力，只决定实例打开 Kimi Web Search 开关后使用哪套凭证。
+                    </div>
+                  </div>
+                  <NForm label-placement="top">
+                    <NFormItem label="是否启用组织覆盖">
+                      <NSelect
+                        :value="webSearchForm.enabled ? 'override' : 'inherit'"
+                        :options="webSearchModeOptions"
+                        @update:value="(value) => { webSearchForm.enabled = value === 'override' }"
+                      />
+                    </NFormItem>
+                    <NFormItem label="Provider">
+                      <NSelect
+                        v-model:value="webSearchForm.provider"
+                        :options="webSearchProviderOptions"
+                      />
+                    </NFormItem>
+                    <NFormItem label="Kimi / Moonshot API Key">
+                      <NInput
+                        v-model:value="webSearchSecretInput"
+                        type="password"
+                        show-password-on="click"
+                        :placeholder="webSearchHasApiKey ? '留空则保持现有密钥不变' : '请输入组织级 Kimi / Moonshot API Key'"
+                      />
+                      <div v-if="webSearchHasApiKey" class="mt-2 text-xs text-gray-500">
+                        当前已保存密钥：{{ webSearchApiKeyMasked }}
+                      </div>
+                    </NFormItem>
+                    <NFormItem>
+                      <NButton type="primary" :loading="webSearchSaving" @click="handleSaveWebSearch">
+                        保存覆盖配置
+                      </NButton>
+                    </NFormItem>
+                  </NForm>
+                </div>
+
+                <div class="space-y-4">
+                  <div class="grid gap-3 md:grid-cols-2">
+                    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <div class="text-xs font-medium uppercase tracking-[0.12em] text-slate-400">当前状态</div>
+                      <p class="mt-3 text-sm leading-6 text-slate-600">{{ webSearchStatusMeta.description }}</p>
+                    </div>
+                    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <div class="text-xs font-medium uppercase tracking-[0.12em] text-slate-400">当前 Provider</div>
+                      <div class="mt-3 text-lg font-semibold text-slate-900">{{ webSearchProviderLabel }}</div>
+                      <p class="mt-3 text-sm leading-6 text-slate-600">
+                        实例只有在显式开启 Kimi Web Search 后，才会读取这里的组织级凭证；否则不会写入额外的 web_search 配置。
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                    <div class="font-medium text-slate-900">生效顺序</div>
+                    <div class="mt-2">实例开启 Kimi Web Search 且组织覆盖启用并提供密钥时：优先使用组织级 Kimi API Key。</div>
+                    <div class="mt-1">实例开启 Kimi Web Search 但组织未覆盖时：回退到平台默认 Kimi 凭证。</div>
+                    <div class="mt-1">实例未开启 Kimi Web Search 时：不会额外写入 Kimi 的 web_search 配置。</div>
+                  </div>
+                </div>
+              </div>
+            </NSpin>
           </NCard>
 
           <NCard class="overflow-hidden">

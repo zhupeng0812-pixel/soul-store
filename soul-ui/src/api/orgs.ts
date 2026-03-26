@@ -6,6 +6,8 @@ import type {
   OrgDingtalkConfigResponse,
   OrgDingtalkConfigUpsert,
   OrgListResponse,
+  OrgOpenClawWebSearchConfigResponse,
+  OrgOpenClawWebSearchConfigUpsert,
   OrgResponse,
 } from '../types'
 
@@ -91,6 +93,19 @@ export async function updateOrgDingtalkConfig(
 
 export async function verifyOrgDingtalkConfig(orgId: string): Promise<DingtalkConfigVerifyResponse> {
   const { data } = await apiClient.post<DingtalkConfigVerifyResponse>(`/api/v1/orgs/${orgId}/dingtalk/config/verify`)
+  return data
+}
+
+export async function getOrgOpenClawWebSearchConfig(orgId: string): Promise<OrgOpenClawWebSearchConfigResponse> {
+  const { data } = await apiClient.get<OrgOpenClawWebSearchConfigResponse>(`/api/v1/orgs/${orgId}/openclaw/web-search/config`)
+  return data
+}
+
+export async function updateOrgOpenClawWebSearchConfig(
+  orgId: string,
+  body: OrgOpenClawWebSearchConfigUpsert,
+): Promise<OrgOpenClawWebSearchConfigResponse> {
+  const { data } = await apiClient.put<OrgOpenClawWebSearchConfigResponse>(`/api/v1/orgs/${orgId}/openclaw/web-search/config`, body)
   return data
 }
 

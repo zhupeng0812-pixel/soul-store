@@ -19,6 +19,23 @@ from app.services import openclaw_image_service as image_svc
 from app.utils.crypto import encrypt_credential
 
 
+def _apply_runtime_setting_overrides(
+    provision: dict | None,
+    *,
+    browser_enabled: bool | None = None,
+    kimi_web_search_enabled: bool | None = None,
+) -> dict:
+    next_provision = deepcopy(provision or {})
+    settings = next_provision.setdefault("openclaw_settings", {})
+    if browser_enabled is not None:
+        agent_defaults = settings.setdefault("agent_defaults", {})
+        agent_defaults["browser_enabled"] = browser_enabled
+    if kimi_web_search_enabled is not None:
+        runtime_settings = settings.setdefault("runtime", {})
+        runtime_settings["kimi_web_search_enabled"] = kimi_web_search_enabled
+    return next_provision
+
+
 def _apply_soul_binding_update(
     instance: OpenClawInstance,
     soul_id: uuid.UUID | None,
@@ -112,12 +129,18 @@ async def create_openclaw_instance(
     if image is None:
         image = await image_svc.get_default_image(db)
 
+    provision = _apply_runtime_setting_overrides(
+        data.provision,
+        browser_enabled=data.browser_enabled,
+        kimi_web_search_enabled=data.kimi_web_search_enabled,
+    )
+
     instance = OpenClawInstance(
         name=data.name,
         shell_type="openclaw",
         agent_type="openclaw",
         source=data.source,
-        provision=data.provision or {},
+        provision=provision,
         endpoints=endpoints,
         network=data.network or {},
         capabilities=data.capabilities or {},
@@ -367,11 +390,17 @@ async def patch_openclaw_instance(
         eps["model_base_url"] = data.model_base_url
         instance.endpoints = eps
     if "browser_enabled" in fields_set and data.browser_enabled is not None:
-        provision = deepcopy(instance.provision or {})
-        settings = provision.setdefault("openclaw_settings", {})
-        agent_defaults = settings.setdefault("agent_defaults", {})
-        agent_defaults["browser_enabled"] = data.browser_enabled
-        instance.provision = provision
+        instance.provision = _apply_runtime_setting_overrides(
+            instance.provision,
+            browser_enabled=data.browser_enabled,
+        )
+        instance.deploy_status = "needs_redeploy"
+    if "kimi_web_search_enabled" in fields_set and data.kimi_web_search_enabled is not None:
+        instance.provision = _apply_runtime_setting_overrides(
+            instance.provision,
+            kimi_web_search_enabled=data.kimi_web_search_enabled,
+        )
+        instance.deploy_status = "needs_redeploy"
     if owner_id is not None:
         instance.owner_id = owner_id
     await db.flush()

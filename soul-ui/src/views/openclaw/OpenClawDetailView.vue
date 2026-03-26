@@ -315,6 +315,11 @@ const browserEnabled = computed(() => {
   return provision?.openclaw_settings?.agent_defaults?.browser_enabled ?? false
 })
 const browserSaving = ref(false)
+const kimiWebSearchEnabled = computed(() => {
+  const provision = instance.value?.provision as Record<string, any> | null
+  return provision?.openclaw_settings?.runtime?.kimi_web_search_enabled ?? false
+})
+const kimiWebSearchSaving = ref(false)
 
 async function toggleBrowser(val: boolean) {
   browserSaving.value = true
@@ -327,6 +332,20 @@ async function toggleBrowser(val: boolean) {
     message.error('保存失败')
   } finally {
     browserSaving.value = false
+  }
+}
+
+async function toggleKimiWebSearch(val: boolean) {
+  kimiWebSearchSaving.value = true
+  try {
+    const updated = await patchOpenClawInstance(instanceId, { kimi_web_search_enabled: val })
+    instance.value = updated
+    redeployNotice.value = 'Kimi Web Search 设置已更新，实例需重新部署才能生效。'
+    message.success(val ? '已为实例启用 Kimi Web Search' : '已关闭实例级 Kimi Web Search')
+  } catch {
+    message.error('保存失败')
+  } finally {
+    kimiWebSearchSaving.value = false
   }
 }
 
@@ -1231,16 +1250,29 @@ onUnmounted(() => {
             </NCard>
 
             <NCard title="运行时设置" size="small" class="mt-3">
-              <div class="flex items-center gap-3">
-                <span class="text-sm text-gray-600">浏览器工具</span>
-                <NSwitch
-                  :value="browserEnabled"
-                  :loading="browserSaving"
-                  @update:value="toggleBrowser"
-                />
-                <span class="text-xs text-gray-400">
-                  {{ browserEnabled ? 'Agent 可使用浏览器访问网页' : 'Agent 无法使用浏览器' }}
-                </span>
+              <div class="space-y-3">
+                <div class="flex items-center gap-3">
+                  <span class="text-sm text-gray-600">浏览器工具</span>
+                  <NSwitch
+                    :value="browserEnabled"
+                    :loading="browserSaving"
+                    @update:value="toggleBrowser"
+                  />
+                  <span class="text-xs text-gray-400">
+                    {{ browserEnabled ? 'Agent 可使用浏览器访问网页' : 'Agent 无法使用浏览器' }}
+                  </span>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="text-sm text-gray-600">Kimi Web Search</span>
+                  <NSwitch
+                    :value="kimiWebSearchEnabled"
+                    :loading="kimiWebSearchSaving"
+                    @update:value="toggleKimiWebSearch"
+                  />
+                  <span class="text-xs text-gray-400">
+                    {{ kimiWebSearchEnabled ? '部署时会为该实例写入 Kimi Web Search 配置' : '不会为该实例新增 Web Search 配置' }}
+                  </span>
+                </div>
               </div>
             </NCard>
 

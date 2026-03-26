@@ -13,6 +13,8 @@ export interface BuildOpenClawCreatePayloadInput {
   soulId?: string | null
   ecsId?: string | null
   imageId?: string | null
+  browserEnabled?: boolean
+  kimiWebSearchEnabled?: boolean
   llmAccessMode?: 'gateway' | 'direct'
   modelProvider?: string | null
   modelName?: string | null
@@ -95,6 +97,10 @@ export function buildOpenClawCreatePayload(
   if (input.createMode === 'platform') {
     if (input.ecsId) payload.ecs_id = input.ecsId
     if (input.imageId) payload.image_id = input.imageId
+    if (typeof input.browserEnabled === 'boolean') payload.browser_enabled = input.browserEnabled
+    if (typeof input.kimiWebSearchEnabled === 'boolean') {
+      payload.kimi_web_search_enabled = input.kimiWebSearchEnabled
+    }
     if (input.llmAccessMode) payload.llm_access_mode = input.llmAccessMode
     if (input.modelProvider) payload.model_provider = input.modelProvider
     if (input.modelName) payload.model_name = input.modelName
