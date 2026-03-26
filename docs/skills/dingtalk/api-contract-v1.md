@@ -83,6 +83,7 @@
 - `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/events`
 - `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/finish`
 - `GET /api/v1/internal/docs/edit-sessions/{edit_session_id}/timeline`
+- `POST /api/v1/dingtalk/docs/cool-app/launches/exchange`
 - `GET /api/v1/dingtalk/docs/executor/executions/{execution_id}`
 - `POST /api/v1/dingtalk/docs/executor/executions/{execution_id}/events`
 - `POST /api/v1/dingtalk/docs/executor/executions/{execution_id}/finish`
@@ -96,6 +97,8 @@
 - `edit-sessions` 是当前受控写入入口：先保存读取快照、变更请求和结构化操作，再等待执行器回传结果
 - `executions` 是 edit session 下面的实际执行层：一次 OpenClaw/桌面端/酷应用写入尝试对应一个 execution
 - `handoff` 用来给真实执行器签发短时 token；执行器只拿到这枚短时 token，不接触 gateway internal token
+- `launch_token` 是面向 URL 入口的更短时 bootstrap token；cool-app view 先用它交换出真正的 handoff，再开始 execution
+- `POST /api/v1/dingtalk/docs/cool-app/launches/exchange` 不需要 internal token，但要求有效的 `launch_token`
 - `events` 用来持续回报执行过程，例如“开始读取文档”“应用第 2 个操作”“检测到版本冲突”
 - `timeline` 返回 session + executions + events，给桌面端或运维侧做服务器可视化记录
 - `GET /api/v1/dingtalk/docs/executor/executions/{execution_id}` 返回执行器上下文，包含当前 handoff、session 快照和 execution 快照
@@ -138,6 +141,21 @@
   - 表头漂移时返回 `header_mismatch`
 - `replace_range_values`
   - 当前范围值与 `expected_values` 不一致时返回 `stale_values`
+
+当前 handoff / launch 返回补充字段：
+
+- `manifest_url`
+- `view_url`
+- `script_service_url`
+- `launch_token`
+- `launch_url`
+- `debug_view_url`
+
+约定：
+
+- `launch_url` 默认形如 `.../view.html?launch_token=...`
+- `debug_view_url` 当前与 `launch_url` 等价
+- 旧的 `?handoff=` base64url 方式仅保留为兼容回退，不再作为默认挂载入口
 
 ### 2.7 Future Calendar API
 

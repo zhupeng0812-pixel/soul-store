@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NDropdown, NTooltip, useMessage } from 'naive-ui'
+import { NDropdown, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { useDesktopCommands } from '../commands/command-context'
-import { DesktopLayoutChromeContextKey } from '../layout/context'
+import {
+  DesktopLayoutChromeContextKey,
+  type DesktopTitlebarWorkspaceSummary,
+} from '../layout/context'
 import {
   DesktopTitlebarContextKey,
   type DesktopTitlebarAction,
@@ -35,6 +38,7 @@ const globalWorkspaceModeWorkspaceId = ref<string | null>(null)
 let globalWorkspaceModeResolveToken = 0
 const sidebarCollapsed = ref(true)
 const sidebarStorageKey = 'soul-desktop.sidebar-collapsed'
+const titlebarWorkspaceSummary = shallowRef<DesktopTitlebarWorkspaceSummary | null>(null)
 const feedbackFormUrl = normalizeSafeExternalUrl(
   'https://alidocs.dingtalk.com/notable/share/form/v01J9LnW6j6Q7MEZlvD_2vM99EP_ciphHVL',
 )
@@ -312,6 +316,10 @@ provide(DesktopTitlebarContextKey, {
 provide(DesktopLayoutChromeContextKey, {
   sidebarCollapsed,
   toggleSidebar,
+  titlebarWorkspaceSummary,
+  setTitlebarWorkspaceSummary: (summary) => {
+    titlebarWorkspaceSummary.value = summary
+  },
 })
 
 onMounted(() => {
@@ -354,6 +362,26 @@ watch(
         class="w-[76px] shrink-0"
         style="-webkit-app-region: no-drag"
       />
+
+      <div
+        v-if="titlebarWorkspaceSummary"
+        class="desktop-titlebar-leading-shell flex min-w-0 items-center gap-1.5 px-1"
+        style="-webkit-app-region: no-drag"
+      >
+        <div
+          class="desktop-titlebar-workspace-name min-w-0 shrink overflow-hidden text-[12px] font-semibold text-[var(--desktop-text)]"
+          :title="titlebarWorkspaceSummary.workspaceName"
+        >
+          {{ titlebarWorkspaceSummary.workspaceName }}
+        </div>
+        <NTag
+          size="tiny"
+          :type="titlebarWorkspaceSummary.connectionStatusType"
+          :bordered="false"
+        >
+          {{ titlebarWorkspaceSummary.connectionStatus }}
+        </NTag>
+      </div>
 
       <div
         class="desktop-titlebar-actions-shell mx-0.5 flex min-w-0 flex-1 items-center justify-center"
@@ -485,6 +513,16 @@ watch(
   border-radius: 0;
   padding: 0;
   background: transparent;
+}
+
+.desktop-titlebar-leading-shell {
+  flex: 1 1 auto;
+  max-width: min(38vw, 430px);
+}
+
+.desktop-titlebar-workspace-name {
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .desktop-shell-main {

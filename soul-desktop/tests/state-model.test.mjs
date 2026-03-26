@@ -35,6 +35,7 @@ test('mergeState normalizes workspace view state and user layout settings', () =
       selectedFile: 'materials/brief.md',
       openTabs: ['materials/brief.md'],
       activeTab: 'materials/brief.md',
+      chatComposerDraft: '继续分析这个文件',
       lastWorkbenchMode: 'split',
       workspaceSidebarCollapsed: true,
       fileSidebarCollapsed: false,
@@ -57,6 +58,7 @@ test('mergeState normalizes workspace view state and user layout settings', () =
   assert.equal(merged.workspaces[0].primary, true)
   assert.equal(merged.workspaceStates[0].workspaceId, 'ws-1')
   assert.equal(merged.workspaceStates[0].selectedFile, 'materials/brief.md')
+  assert.equal(merged.workspaceStates[0].chatComposerDraft, '继续分析这个文件')
   assert.equal(merged.workspaceStates[0].filePreviewMode, 'file')
   assert.equal(merged.workspaceStates[0].lastBrowserUrl, null)
   assert.equal(merged.workspaceStates[0].lastWorkbenchMode, 'split')
@@ -201,6 +203,7 @@ test('updateWorkspaceViewStateInMemory creates and updates persisted workspace v
     expandedKeys: ['materials'],
     openTabs: ['outputs/result.md'],
     activeTab: 'outputs/result.md',
+    chatComposerDraft: '分析下这个结果',
     lastWorkbenchMode: 'chat',
     workspaceSidebarCollapsed: false,
     fileSidebarCollapsed: true,
@@ -213,6 +216,7 @@ test('updateWorkspaceViewStateInMemory creates and updates persisted workspace v
   assert.equal(created.selectedFile, 'outputs/result.md')
   assert.deepEqual(created.expandedKeys, ['materials'])
   assert.deepEqual(created.openTabs, ['outputs/result.md'])
+  assert.equal(created.chatComposerDraft, '分析下这个结果')
   assert.equal(created.filePreviewMode, 'file')
   assert.equal(created.lastBrowserUrl, null)
   assert.equal(created.lastWorkbenchMode, 'chat')
@@ -224,10 +228,12 @@ test('updateWorkspaceViewStateInMemory creates and updates persisted workspace v
 
   const updated = updateWorkspaceViewStateInMemory(state, 'ws-1', {
     selectedFile: 'materials/brief.md',
+    chatComposerDraft: '继续追问',
     filePreviewMode: 'browser',
     lastBrowserUrl: 'https://example.com',
   })
   assert.equal(updated.selectedFile, 'materials/brief.md')
+  assert.equal(updated.chatComposerDraft, '继续追问')
   assert.equal(updated.filePreviewMode, 'browser')
   assert.equal(updated.lastBrowserUrl, 'https://example.com')
   assert.equal(state.workspaceStates.length, 1)

@@ -225,6 +225,7 @@ export interface DesktopWorkspaceViewState {
   openTabs: string[]
   activeTab: string | null
   lastSessionId: string | null
+  chatComposerDraft: string | null
   lastWorkbenchMode: DesktopWorkbenchMode | null
   workspaceSidebarCollapsed: boolean | null
   fileSidebarCollapsed: boolean | null

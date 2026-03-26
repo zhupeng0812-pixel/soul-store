@@ -262,6 +262,17 @@ class DocsEditExecutionHandoffRecord(BaseModel):
     token: str | None = None
 
 
+class DocsEditExecutionLaunchRecord(BaseModel):
+    launch_id: str
+    handoff_id: str
+    execution_id: str
+    status: str
+    expires_at: datetime
+    created_at: datetime
+    last_used_at: datetime | None = None
+    token: str | None = None
+
+
 class DocsEditSessionRecord(BaseModel):
     edit_session_id: str
     principal_ref: DocsPrincipalRef
@@ -305,6 +316,10 @@ class DocsOverwriteRequest(BaseModel):
     principal_ref: DocsPrincipalRef
     content: str
     trace_id: str | None = None
+
+
+class DocsCoolAppLaunchExchangeRequest(BaseModel):
+    launch_token: str
 
 
 class SendMessageRequest(BaseModel):

@@ -33,6 +33,13 @@
 - view：`https://ding-gateway.example.com/api/v1/dingtalk/docs/cool-app/view.html`
 - script service：`https://ding-gateway.example.com/api/v1/dingtalk/docs/cool-app/script-service.html`
 
+当前 manifest 形态已经对齐 DingTalk 文档 workbook cool-app 要求：
+
+- 顶层为 `workbook`
+- `workbook.scriptService.url` 指向 script-service 页面
+- `workbook.menus[0].action.type` 为 `open-side-bar`
+- `workbook.menus[0].action.url` 指向 view 页面
+
 ## 4. Gateway Env Checklist
 
 在 gateway 部署环境中配置：
@@ -119,9 +126,15 @@ phase 1 只做配置预留：
    - `manifest_url`
    - `view_url`
    - `script_service_url`
+   - `launch_token`
+   - `launch_url`
    - `debug_view_url`
-3. 打开 `debug_view_url`，确认页面能加载 execution context
-4. 执行 workbook operation 后，`timeline` 中能看到：
+3. 优先打开 `launch_url`，确认页面能加载 execution context
+4. 如需只读验证 bootstrap，可先调用：
+   - `POST /api/v1/dingtalk/docs/cool-app/launches/exchange`
+   - body: `{ "launch_token": "..." }`
+   - 预期：返回真正的 handoff package，其中包含 `token / fetch_url / append_event_url / finish_url`
+5. 执行 workbook operation 后，`timeline` 中能看到：
    - `execution_context_loaded`
    - `operation_applied`
    - 或 `conflict_detected`

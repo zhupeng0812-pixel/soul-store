@@ -420,7 +420,23 @@ def test_docs_edit_execution_handoff_and_public_executor_flow():
     assert handoff_body["manifest_url"].endswith("/api/v1/dingtalk/docs/cool-app/manifest.json")
     assert handoff_body["view_url"].endswith("/api/v1/dingtalk/docs/cool-app/view.html")
     assert handoff_body["script_service_url"].endswith("/api/v1/dingtalk/docs/cool-app/script-service.html")
-    assert "handoff=" in handoff_body["debug_view_url"]
+    assert handoff_body["launch_token"]
+    assert "launch_token=" in handoff_body["launch_url"]
+    assert handoff_body["debug_view_url"] == handoff_body["launch_url"]
+
+    exchange = client.post(
+        "/api/v1/dingtalk/docs/cool-app/launches/exchange",
+        json={
+            "launch_token": handoff_body["launch_token"],
+        },
+    )
+    assert exchange.status_code == 200, exchange.text
+    exchange_body = exchange.json()["data"]
+    assert exchange_body["handoff_id"] == handoff_body["handoff_id"]
+    assert exchange_body["execution_id"] == execution_id
+    assert exchange_body["token"] == handoff_body["token"]
+    assert exchange_body["fetch_url"].endswith(f"/api/v1/dingtalk/docs/executor/executions/{execution_id}")
+    assert exchange_body["finish_url"].endswith(f"/api/v1/dingtalk/docs/executor/executions/{execution_id}/finish")
 
     executor_headers = {"Authorization": f"Bearer {handoff_body['token']}"}
 
@@ -596,8 +612,14 @@ def test_docs_cool_app_manifest_and_assets_routes(tmp_path: Path):
     manifest = client.get("/api/v1/dingtalk/docs/cool-app/manifest.json")
     assert manifest.status_code == 200, manifest.text
     manifest_body = manifest.json()
-    assert manifest_body["scriptService"]["url"].endswith("/api/v1/dingtalk/docs/cool-app/script-service.html")
-    assert manifest_body["ui"]["sidebar"]["url"].endswith("/api/v1/dingtalk/docs/cool-app/view.html")
+    assert manifest_body["workbook"]["scriptService"]["url"].endswith(
+        "/api/v1/dingtalk/docs/cool-app/script-service.html"
+    )
+    assert manifest_body["workbook"]["menus"][0]["name"] == "启动"
+    assert manifest_body["workbook"]["menus"][0]["action"]["type"] == "open-side-bar"
+    assert manifest_body["workbook"]["menus"][0]["action"]["url"].endswith(
+        "/api/v1/dingtalk/docs/cool-app/view.html"
+    )
 
     view = client.get("/api/v1/dingtalk/docs/cool-app/view.html")
     assert view.status_code == 200, view.text

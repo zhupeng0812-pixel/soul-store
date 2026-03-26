@@ -13,6 +13,7 @@ from app.config import GatewaySettings, HealthPayload
 from app.cool_app_assets import (
     build_cool_app_urls,
     build_debug_view_url,
+    build_launch_view_url,
     render_cool_app_manifest,
     resolve_cool_app_asset,
     resolve_cool_app_dist_path,
@@ -22,6 +23,7 @@ from app.docs_service import build_docs_resource, create_docs_folder
 from app.ingest import ingest_generic_event_payload, ingest_message_payload
 from app.schemas import (
     DocsAuthorizationStartRequest,
+    DocsCoolAppLaunchExchangeRequest,
     DocsEditExecutionContext,
     DocsEditExecutionEventAppendRequest,
     DocsEditExecutionHandoffRequest,
@@ -527,15 +529,32 @@ def create_docs_edit_execution_handoff_route(
     data["append_event_url"] = f"{public_base_url}{base_path}/events"
     data["finish_url"] = f"{public_base_url}{base_path}/finish"
     data.update(build_cool_app_urls(public_base_url))
-    data["debug_view_url"] = build_debug_view_url(
+    handoff_payload = {
+        "handoff_id": data["handoff_id"],
+        "edit_session_id": data["edit_session_id"],
+        "execution_id": data["execution_id"],
+        "handoff_mode": data["handoff_mode"],
+        "token": data["token"],
+        "fetch_url": data["fetch_url"],
+        "append_event_url": data["append_event_url"],
+        "finish_url": data["finish_url"],
+    }
+    legacy_debug_view_url = build_debug_view_url(
         public_base_url,
-        {
-            "token": data["token"],
-            "fetch_url": data["fetch_url"],
-            "append_event_url": data["append_event_url"],
-            "finish_url": data["finish_url"],
-        },
+        handoff_payload,
     )
+    launch = store.create_docs_edit_execution_launch(
+        handoff_id=handoff.handoff_id,
+        execution_id=execution_id,
+        payload=handoff_payload,
+        ttl_seconds=settings.docs_execution_launch_ttl_seconds,
+    )
+    if launch is not None and launch.token:
+        data["launch_token"] = launch.token
+        data["launch_url"] = build_launch_view_url(public_base_url, launch.token)
+        data["debug_view_url"] = data["launch_url"]
+    else:
+        data["debug_view_url"] = legacy_debug_view_url
     return {"ok": True, "data": data}
 
 
@@ -544,6 +563,18 @@ def get_docs_cool_app_manifest_route(
     request: Request,
 ):
     return render_cool_app_manifest(_public_base_url(request))
+
+
+@router.post("/api/v1/dingtalk/docs/cool-app/launches/exchange")
+def exchange_docs_cool_app_launch_route(
+    body: DocsCoolAppLaunchExchangeRequest,
+    store: GatewayStore = Depends(get_store),
+):
+    result = store.exchange_docs_edit_execution_launch(body.launch_token)
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid docs execution launch token")
+    _, payload = result
+    return {"ok": True, "data": payload}
 
 
 @router.get("/api/v1/dingtalk/docs/cool-app/view.html")

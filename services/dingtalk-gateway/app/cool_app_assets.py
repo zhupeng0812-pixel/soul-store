@@ -58,18 +58,26 @@ def build_debug_view_url(public_base_url: str, handoff_payload: dict) -> str:
     return f"{urls['view_url']}?handoff={encoded}"
 
 
+def build_launch_view_url(public_base_url: str, launch_token: str) -> str:
+    urls = build_cool_app_urls(public_base_url)
+    return f"{urls['view_url']}?launch_token={launch_token}"
+
+
 def render_cool_app_manifest(public_base_url: str) -> dict:
     urls = build_cool_app_urls(public_base_url)
     return {
-        "name": "OpenClaw Docs Executor",
-        "description": "OpenClaw executor shell for DingTalk Docs collaborative editing.",
-        "version": "0.1.0",
-        "scriptService": {
-            "url": urls["script_service_url"],
-        },
-        "ui": {
-            "sidebar": {
-                "url": urls["view_url"],
-            }
-        },
+        "workbook": {
+            "scriptService": {
+                "url": urls["script_service_url"],
+            },
+            "menus": [
+                {
+                    "name": "启动",
+                    "action": {
+                        "type": "open-side-bar",
+                        "url": urls["view_url"],
+                    },
+                }
+            ],
+        }
     }

@@ -47,6 +47,7 @@ class GatewaySettings(BaseSettings):
     docs_auth_redirect_uri: str = ""
     docs_auth_request_ttl_seconds: int = 600
     docs_execution_handoff_ttl_seconds: int = 900
+    docs_execution_launch_ttl_seconds: int = 300
     docs_cool_app_dist_path: str = ""
     docs_read_meta_scope: str = ""
     docs_create_folder_scope: str = ""

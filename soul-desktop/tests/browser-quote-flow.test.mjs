@@ -16,7 +16,7 @@ test('browser quote design document records v1 scope and snapshot storage', asyn
   assert.match(source, /`DesktopWorkspaceBrowserQuoteRequest`/)
   assert.match(source, /`webview` 的 `context-menu` 事件/)
   assert.match(source, /\.soul\/browser\//)
-  assert.match(source, /交给 OpenClaw/)
+  assert.match(source, /引用到对话/)
   assert.match(source, /发送时会把这个 JSON 快照作为聊天附件发送/)
   assert.match(source, /如果输入框当前为空，会自动填入一段默认提示词/)
 })
@@ -51,7 +51,7 @@ test('desktop embedded browser pane exposes quote menu actions from webview cont
   assert.doesNotMatch(source, /\(surfaceBounds\?\.left \|\| 0\) \+ Number\(params\?\.x \|\| 0\)/)
   assert.match(source, /class="desktop-embedded-browser-context-menu absolute overflow-hidden rounded-\[16px\] border border-\[var\(--desktop-border\)\]"/)
   assert.match(source, /页面引用/)
-  assert.match(source, /aria-label="交给 OpenClaw"/)
+  assert.match(source, /aria-label="引用到对话"/)
   assert.match(source, /@click="void handleBrowserQuoteMenuAction\(item\.key\)"/)
 })
 

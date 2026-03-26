@@ -448,10 +448,14 @@ async def issue_current_user_dingtalk_docs_edit_execution_handoff(
             "script_service_url",
             _build_gateway_url("/api/v1/dingtalk/docs/cool-app/script-service.html"),
         )
-        data.setdefault(
-            "debug_view_url",
-            f"{data['view_url']}?handoff={_encode_handoff_payload({'token': data['token'], 'fetch_url': data['fetch_url'], 'append_event_url': data['append_event_url'], 'finish_url': data['finish_url']})}",
-        )
+        if str(data.get("launch_token") or "").strip():
+            data.setdefault("launch_url", f"{data['view_url']}?launch_token={data['launch_token']}")
+        else:
+            fallback_launch_url = (
+                f"{data['view_url']}?handoff={_encode_handoff_payload({'token': data['token'], 'fetch_url': data['fetch_url'], 'append_event_url': data['append_event_url'], 'finish_url': data['finish_url']})}"
+            )
+            data.setdefault("launch_url", fallback_launch_url)
+        data.setdefault("debug_view_url", data["launch_url"])
     return response
 
 

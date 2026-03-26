@@ -725,6 +725,8 @@ async def test_issue_current_user_docs_edit_execution_handoff_posts_payload_afte
                     "execution_id": "docexec-001",
                     "handoff_mode": "dingtalk_cool_app",
                     "token": "handoff-token-001",
+                    "launch_token": "launch-token-001",
+                    "launch_url": "http://gateway.test/api/v1/dingtalk/docs/cool-app/view.html?launch_token=launch-token-001",
                 },
             },
         )
@@ -752,8 +754,12 @@ async def test_issue_current_user_docs_edit_execution_handoff_posts_payload_afte
     assert payload["data"]["script_service_url"] == (
         "http://gateway.test/api/v1/dingtalk/docs/cool-app/script-service.html"
     )
+    assert payload["data"]["launch_token"] == "launch-token-001"
+    assert payload["data"]["launch_url"] == (
+        "http://gateway.test/api/v1/dingtalk/docs/cool-app/view.html?launch_token=launch-token-001"
+    )
     assert payload["data"]["debug_view_url"].startswith(
-        "http://gateway.test/api/v1/dingtalk/docs/cool-app/view.html?handoff="
+        "http://gateway.test/api/v1/dingtalk/docs/cool-app/view.html?"
     )
     assert calls[0] == ("GET", "http://gateway.test/api/v1/internal/docs/edit-sessions/docedit-001")
     assert (

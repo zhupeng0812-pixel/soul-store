@@ -21,6 +21,13 @@ test('file tree components expose silent selection sync for rollback', async () 
   assert.match(localTreeSource, /await syncSelection\(targetPath, emitSelection\)/)
   assert.match(localTreeSource, /if \(!emitSelection\) \{\s*return\s*\}/)
   assert.match(localTreeSource, /defineExpose\(\{\s*refresh: loadRoot,\s*focusTree,\s*syncSelection,/)
+
+  assert.match(localTreeSource, /function getFirstChildFileNode\(node: FileTreeNode\)/)
+  assert.match(localTreeSource, /await selectNode\(node\)/)
+  assert.match(localTreeSource, /if \(firstFileNode\) \{\s*emit\('selected', buildEntryFromNode\(firstFileNode\)\)/)
+
+  assert.match(remoteTreeSource, /function getFirstChildFileNode\(node: FileTreeNode\)/)
+  assert.match(remoteTreeSource, /if \(firstFileNode\) \{\s*emit\('selected', buildEntryFromNode\(firstFileNode\)\)/)
 })
 
 test('workspace views roll file tree selection back when silent save blocks switching', async () => {

@@ -4,7 +4,7 @@ Minimal cool-app executor shell for the OpenClaw DingTalk docs workflow.
 
 Current scope:
 
-- accepts a gateway handoff package
+- accepts a gateway handoff package or a short-lived `launch_token`
 - loads execution context from the gateway
 - reports progress events back to the gateway
 - supports workbook execution for:
@@ -37,12 +37,31 @@ npm run build
 
 ## Handoff Input
 
-The current debug shell accepts handoff data either as:
+The current shell accepts bootstrap data in three forms:
 
-- query params: `token`, `fetch_url`, `append_event_url`, `finish_url`
-- or one `handoff` query param containing base64url-encoded JSON
+- `launch_token` in the query string
+- direct query params: `token`, `fetch_url`, `append_event_url`, `finish_url`
+- one `handoff` query param containing base64url-encoded JSON
 
-This is a temporary launch mechanism for the shell. The next slice should bind a real DingTalk docs launch path to the gateway-issued handoff package.
+Recommended path now:
+
+1. gateway issues `launch_token` and `launch_url`
+2. `view.html` reads `launch_token`
+3. `view.html` calls `POST /api/v1/dingtalk/docs/cool-app/launches/exchange`
+4. gateway returns the real handoff package
+5. view/script-service use that handoff package for `fetch / events / finish`
+
+The older `?handoff=` launch style remains only as a compatibility fallback.
+
+## Manifest Shape
+
+The manifest template now targets DingTalk docs workbook manifest format:
+
+- top-level `workbook`
+- `workbook.scriptService.url`
+- one sidebar menu using `action.type = open-side-bar`
+
+This matches the workbook cool-app structure expected by DingTalk docs integration.
 
 ## Current Workbook Semantics
 

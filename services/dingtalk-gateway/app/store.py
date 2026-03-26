@@ -14,6 +14,7 @@ from app.schemas import (
     DocsAuthorizationCredentialRecord,
     ConversationRef,
     DocsEditExecutionDetail,
+    DocsEditExecutionLaunchRecord,
     DocsEditExecutionHandoffRecord,
     DocsEditExecutionEventRecord,
     DocsEditExecutionRecord,
@@ -238,6 +239,17 @@ class GatewayStore:
                     executor TEXT NOT NULL,
                     handoff_mode TEXT NOT NULL,
                     token_hash TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS docs_edit_execution_launches (
+                    launch_id TEXT PRIMARY KEY,
+                    handoff_id TEXT NOT NULL,
+                    execution_id TEXT NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    payload_json TEXT NOT NULL,
                     status TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
                     created_at TEXT NOT NULL,
@@ -1046,6 +1058,17 @@ class GatewayStore:
             last_used_at=datetime.fromisoformat(str(row["last_used_at"])) if row["last_used_at"] else None,
         )
 
+    def _docs_edit_execution_launch_from_row(self, row: sqlite3.Row) -> DocsEditExecutionLaunchRecord:
+        return DocsEditExecutionLaunchRecord(
+            launch_id=str(row["launch_id"]),
+            handoff_id=str(row["handoff_id"]),
+            execution_id=str(row["execution_id"]),
+            status=str(row["status"]),
+            expires_at=datetime.fromisoformat(str(row["expires_at"])),
+            created_at=datetime.fromisoformat(str(row["created_at"])),
+            last_used_at=datetime.fromisoformat(str(row["last_used_at"])) if row["last_used_at"] else None,
+        )
+
     def start_docs_edit_execution(
         self,
         *,
@@ -1505,6 +1528,143 @@ class GatewayStore:
                     ("completed", _utcnow().isoformat(), handoff_id),
                 )
         return self.get_docs_edit_execution_handoff(handoff_id)
+
+    def create_docs_edit_execution_launch(
+        self,
+        *,
+        handoff_id: str,
+        execution_id: str,
+        payload: dict,
+        ttl_seconds: int,
+    ) -> DocsEditExecutionLaunchRecord | None:
+        now = _utcnow()
+        raw_token = secrets.token_urlsafe(24)
+        launch_id = f"doclaunch-{uuid4().hex}"
+        with self._lock:
+            handoff_row = self._conn.execute(
+                """
+                SELECT handoff_id, execution_id, status, expires_at
+                FROM docs_edit_execution_handoffs
+                WHERE handoff_id = ?
+                """,
+                (handoff_id,),
+            ).fetchone()
+            if handoff_row is None:
+                return None
+            if str(handoff_row["execution_id"]) != execution_id:
+                return None
+            handoff_expires_at = datetime.fromisoformat(str(handoff_row["expires_at"]))
+            if str(handoff_row["status"]) != "active" or handoff_expires_at <= now:
+                return None
+            expires_at = min(
+                handoff_expires_at,
+                datetime.fromtimestamp(now.timestamp() + max(int(ttl_seconds), 60), UTC),
+            )
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO docs_edit_execution_launches (
+                        launch_id, handoff_id, execution_id, token_hash, payload_json,
+                        status, expires_at, created_at, last_used_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        launch_id,
+                        handoff_id,
+                        execution_id,
+                        _token_hash(raw_token),
+                        json.dumps(payload or {}, ensure_ascii=True, sort_keys=True),
+                        "active",
+                        expires_at.isoformat(),
+                        now.isoformat(),
+                        None,
+                    ),
+                )
+            self._append_audit(
+                action="docs_edit_execution_launch_created",
+                details={
+                    "launch_id": launch_id,
+                    "handoff_id": handoff_id,
+                    "execution_id": execution_id,
+                },
+            )
+        record = self.get_docs_edit_execution_launch(launch_id)
+        if record is None:
+            return None
+        return record.model_copy(update={"token": raw_token})
+
+    def get_docs_edit_execution_launch(self, launch_id: str) -> DocsEditExecutionLaunchRecord | None:
+        row = self._conn.execute(
+            "SELECT * FROM docs_edit_execution_launches WHERE launch_id = ?",
+            (launch_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return self._docs_edit_execution_launch_from_row(row)
+
+    def exchange_docs_edit_execution_launch(self, raw_token: str) -> tuple[DocsEditExecutionLaunchRecord, dict] | None:
+        now = _utcnow()
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT *
+                FROM docs_edit_execution_launches
+                WHERE token_hash = ? AND status = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (_token_hash(raw_token), "active"),
+            ).fetchone()
+            if row is None:
+                return None
+            record = self._docs_edit_execution_launch_from_row(row)
+            if record.expires_at <= now:
+                with self._conn:
+                    self._conn.execute(
+                        """
+                        UPDATE docs_edit_execution_launches
+                        SET status = ?
+                        WHERE launch_id = ?
+                        """,
+                        ("expired", record.launch_id),
+                    )
+                return None
+            handoff_row = self._conn.execute(
+                """
+                SELECT status, expires_at
+                FROM docs_edit_execution_handoffs
+                WHERE handoff_id = ?
+                """,
+                (record.handoff_id,),
+            ).fetchone()
+            if handoff_row is None:
+                return None
+            handoff_expires_at = datetime.fromisoformat(str(handoff_row["expires_at"]))
+            if str(handoff_row["status"]) != "active" or handoff_expires_at <= now:
+                with self._conn:
+                    self._conn.execute(
+                        """
+                        UPDATE docs_edit_execution_launches
+                        SET status = ?
+                        WHERE launch_id = ?
+                        """,
+                        ("expired", record.launch_id),
+                    )
+                return None
+            with self._conn:
+                self._conn.execute(
+                    """
+                    UPDATE docs_edit_execution_launches
+                    SET last_used_at = ?
+                    WHERE launch_id = ?
+                    """,
+                    (now.isoformat(), record.launch_id),
+                )
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        launch = self.get_docs_edit_execution_launch(record.launch_id)
+        if launch is None:
+            return None
+        return launch, payload
 
     def get_docs_edit_execution_context(
         self,

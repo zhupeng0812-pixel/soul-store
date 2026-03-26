@@ -275,6 +275,7 @@ function persistWorkspaceState(patch: Partial<DesktopWorkspaceViewState>) {
     openTabs: currentState?.openTabs || [],
     activeTab: currentState?.activeTab || null,
     lastSessionId: currentState?.lastSessionId || null,
+    chatComposerDraft: currentState?.chatComposerDraft || null,
     lastWorkbenchMode: currentState?.lastWorkbenchMode || null,
     workspaceSidebarCollapsed: currentState?.workspaceSidebarCollapsed ?? null,
     fileSidebarCollapsed: currentState?.fileSidebarCollapsed ?? null,
