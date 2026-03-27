@@ -40,6 +40,12 @@
 - `workbook.menus[0].action.type` 为 `open-side-bar`
 - `workbook.menus[0].action.url` 指向 view 页面
 
+当前 workbook 主执行面：
+
+- 主线改为 gateway 直连 DingTalk workbook OpenAPI
+- cool-app 对 workbook 改写已降为可选增强路径
+- 因此即使文档 cool-app 入口暂时不可见，workbook 读写仍可继续开发和验证
+
 ## 4. Gateway Env Checklist
 
 在 gateway 部署环境中配置：
@@ -50,6 +56,22 @@
 - `DINGTALK_GATEWAY_APP_KEY`
 - `DINGTALK_GATEWAY_APP_SECRET`
 - `DINGTALK_GATEWAY_AGENT_ID`
+- `DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI`
+- `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE`
+
+当前建议直接填写：
+
+- `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read`
+- `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE=Document.WorkspaceDocument.Write`
+- `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE=Document.Document.Write`
+
+原因：
+
+- `docs.read_meta` 当前实际走的是 wiki node 查询接口
+- `docs.create_folder` 当前实际走的是 `POST /v1.0/doc/workspaces/{workspaceId}/docs` 且 `docType=folder`
+- `docs.overwrite` 当前仍保留为“以委托权限方式覆写全文”的预留授权
 
 容器化部署注意：
 
@@ -65,6 +87,13 @@
 
 - `SOULSTORE_DINGTALK_GATEWAY_BASE_URL`
 - `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN`
+
+如果你把 docs 授权相关配置统一放在 repo root `.env`，gateway 现在也支持这些别名：
+
+- `SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI`
+- `SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE`
+- `SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE`
+- `SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE`
 
 原因：desktop phase 2A 的 docs 授权升级不直接调用 gateway internal API，而是走：
 
@@ -107,19 +136,25 @@ phase 1 只做配置预留：
 
 ## 7. Smoke Test
 
-完成配置后至少做这 6 个验证：
+完成配置后至少做这 8 个验证：
 
 1. `GET /healthz` 返回 `ok=true`
 2. `GET /api/v1/internal/dingtalk/verify-config` 返回 `token_probe_ok=true`
 3. `GET /healthz` 中 `work_notice_ready=true`
-4. 给机器人发送一条测试消息，gateway 生成一条 `message.received`
-5. 通过内部 API `GET /api/v1/internal/events` 能看到该事件
-6. 通过内部 API `POST /api/v1/internal/events/{event_id}/ack` 能正常更新状态
-7. `POST /api/v1/internal/messages/reply` 优先走 `sessionWebhook`；如果会话已过期，应能看到 `work_notice_fallback`
+4. 如果要走 docs 授权，`verify-config` 中还要看到：
+   - `docs_auth_redirect_uri_present=true`
+   - `docs_read_meta_scope_present=true`
+   - `docs_create_folder_scope_present=true`
+   - `docs_overwrite_scope_present=true`
+   - `docs_auth_ready=true`
+5. 给机器人发送一条测试消息，gateway 生成一条 `message.received`
+6. 通过内部 API `GET /api/v1/internal/events` 能看到该事件
+7. 通过内部 API `POST /api/v1/internal/events/{event_id}/ack` 能正常更新状态
+8. `POST /api/v1/internal/messages/reply` 优先走 `sessionWebhook`；如果会话已过期，应能看到 `work_notice_fallback`
 
 ### 7.1 Workbook Cool-App Smoke
 
-当 workbook execution 已接实后，再补这 4 个验证：
+当需要验证 cool-app 执行器时，再补这 4 个验证：
 
 1. 创建一个 docs edit session，`content_format=dingtalk_workbook`
 2. 创建 execution 并调用 handoff，确认响应里有：
@@ -138,6 +173,27 @@ phase 1 只做配置预留：
    - `execution_context_loaded`
    - `operation_applied`
    - 或 `conflict_detected`
+
+### 7.2 Workbook OpenAPI Smoke
+
+当前 workbook 推荐先做这条主线验证：
+
+1. 创建一个 docs edit session，`content_format=dingtalk_workbook`
+2. 调 `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions`
+   - `executor=dingtalk_gateway`
+   - `execution_mode=dingtalk_workbook_openapi`
+3. 预期该请求返回的 execution 状态直接落为：
+   - `applied`
+   - 或 `conflicted`
+   - 或 `failed`
+4. 再查 `GET /api/v1/internal/docs/edit-sessions/{edit_session_id}/timeline`
+5. 预期 timeline 至少出现：
+   - `execution_context_loaded`
+   - `sheet_resolved`
+   - `operation_applied`
+   - 或 `conflict_detected`
+
+这条 smoke 不依赖文档 cool-app 入口是否在钉钉客户端中显示。
 
 ## 8. Vertex Server Deploy
 
@@ -190,9 +246,11 @@ phase 2A 当前一次性申请的 capability set 为：
 当前已接实的 docs 执行面：
 
 - `docs.read_meta`
-  gateway 会用已授权用户的 `user_app_token` 调 DingTalk knowledge-base 节点查询接口
+  gateway 会用已授权用户的 `user_app_token` 调 DingTalk knowledge-base 节点查询接口，对应推荐 scope 为 `Wiki.Node.Read`
 - `docs.create_folder`
-  gateway 会在指定 `workspace_id` 下创建知识库文件夹
+  gateway 会在指定 `workspace_id` 下创建知识库文件夹，对应推荐 scope 为 `Document.WorkspaceDocument.Write`
+- workbook `docs.overwrite`
+  gateway 已可直接用 DingTalk workbook OpenAPI 执行 `append_rows / replace_range_values`；富文本覆写预留 `Document.Document.Write`
 - 两个动作都依赖 `union_id`，因为服务端 API 需要 `operatorId`
 
 当前已经打通到 desktop bridge 的接口：

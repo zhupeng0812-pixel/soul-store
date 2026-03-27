@@ -31,6 +31,10 @@ import {
   resolveRemoteSessionCacheStatus,
 } from '../src/desktop/utils/remote-chat-cache.mjs'
 import { mapDingtalkDocsHttpError } from '../src/desktop/utils/dingtalk-docs-errors.mjs'
+import {
+  formatCloudErrorDetail,
+  mapCloudHttpError,
+} from '../src/shared/cloud-http-errors.mjs'
 import { guessPreviewKindFromPath } from '../shared/file-language.mjs'
 
 const ACCESS_KEY = 'desktop_cloud_access_token'
@@ -212,34 +216,11 @@ function requireInstanceId(instanceId) {
 }
 
 function mapHttpError(status, detail) {
-  const formattedDetail = formatErrorDetail(detail)
-  if (status === 401) return '登录已过期，请重新登录'
-  if (status === 403) return '你没有权限访问该远程资源'
-  if (status === 404) return '远程资源不存在或当前账号不可见'
-  if (status === 503 && /soul-agent/i.test(formattedDetail)) {
-    return '远程文件服务未就绪，请刷新远程或重新部署实例'
-  }
-  if (status === 503) return '远程实例离线或桥接未连接'
-  return formattedDetail || `请求失败: HTTP ${status}`
+  return mapCloudHttpError(status, detail)
 }
 
 function formatErrorDetail(detail) {
-  if (detail == null) return ''
-  if (typeof detail === 'string') return detail
-  if (Array.isArray(detail)) {
-    return detail.map((item) => formatErrorDetail(item)).filter(Boolean).join('; ')
-  }
-  if (typeof detail === 'object') {
-    if (typeof detail.detail === 'string') return detail.detail
-    if (detail.detail != null) return formatErrorDetail(detail.detail)
-    if (typeof detail.message === 'string') return detail.message
-    try {
-      return JSON.stringify(detail, null, 2)
-    } catch {
-      return String(detail)
-    }
-  }
-  return String(detail)
+  return formatCloudErrorDetail(detail)
 }
 
 async function getCloudAuthContext() {

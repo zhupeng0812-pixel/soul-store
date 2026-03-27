@@ -44,14 +44,38 @@ class GatewaySettings(BaseSettings):
         validation_alias=AliasChoices("DINGTALK_GATEWAY_STREAM_LOCAL_IP", "SOULSTORE_DINGTALK_STREAM_LOCAL_IP"),
     )
     stream_reconnect_delay_seconds: float = 2.0
-    docs_auth_redirect_uri: str = ""
+    docs_auth_redirect_uri: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI",
+            "SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI",
+        ),
+    )
     docs_auth_request_ttl_seconds: int = 600
     docs_execution_handoff_ttl_seconds: int = 900
     docs_execution_launch_ttl_seconds: int = 300
     docs_cool_app_dist_path: str = ""
-    docs_read_meta_scope: str = ""
-    docs_create_folder_scope: str = ""
-    docs_overwrite_scope: str = ""
+    docs_read_meta_scope: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE",
+            "SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE",
+        ),
+    )
+    docs_create_folder_scope: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE",
+            "SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE",
+        ),
+    )
+    docs_overwrite_scope: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE",
+            "SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE",
+        ),
+    )
 
     @classmethod
     def from_overrides(cls, overrides: Mapping[str, Any] | None = None) -> "GatewaySettings":
@@ -60,15 +84,52 @@ class GatewaySettings(BaseSettings):
             return base
         return base.model_copy(update=dict(overrides))
 
+    def docs_authorization_readiness(self) -> dict[str, bool]:
+        redirect_uri_present = bool(self.docs_auth_redirect_uri.strip())
+        read_meta_scope_present = bool(self.docs_read_meta_scope.strip())
+        create_folder_scope_present = bool(self.docs_create_folder_scope.strip())
+        overwrite_scope_present = bool(self.docs_overwrite_scope.strip())
+        return {
+            "docs_auth_redirect_uri_present": redirect_uri_present,
+            "docs_read_meta_scope_present": read_meta_scope_present,
+            "docs_create_folder_scope_present": create_folder_scope_present,
+            "docs_overwrite_scope_present": overwrite_scope_present,
+            "docs_auth_ready": (
+                redirect_uri_present
+                and read_meta_scope_present
+                and create_folder_scope_present
+                and overwrite_scope_present
+            ),
+        }
+
+    def require_docs_auth_redirect_uri(self) -> str:
+        redirect_uri = self.docs_auth_redirect_uri.strip()
+        if not redirect_uri:
+            raise ValueError(
+                "Missing DingTalk docs authorization redirect URI: "
+                "set DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI "
+                "(or SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI)"
+            )
+        return redirect_uri
+
     def docs_scope_codes_for_capabilities(self, capability_set: list[str]) -> list[str]:
         mapping = {
             "docs.read_meta": self.docs_read_meta_scope.strip(),
             "docs.create_folder": self.docs_create_folder_scope.strip(),
             "docs.overwrite": self.docs_overwrite_scope.strip(),
         }
+        env_names = {
+            "docs.read_meta": "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE",
+            "docs.create_folder": "DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE",
+            "docs.overwrite": "DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE",
+        }
         missing = sorted(capability for capability in capability_set if capability not in mapping or not mapping[capability])
         if missing:
-            raise ValueError(f"Missing DingTalk docs scope mapping for capabilities: {', '.join(missing)}")
+            missing_settings = ", ".join(f"{capability} -> {env_names.get(capability, 'unknown')}" for capability in missing)
+            raise ValueError(
+                "Missing DingTalk docs scope mapping for capabilities: "
+                f"{', '.join(missing)}. Configure {missing_settings}"
+            )
         scope_codes = ["openid", "corpid"]
         for capability in sorted(set(capability_set)):
             scope_codes.append(mapping[capability])

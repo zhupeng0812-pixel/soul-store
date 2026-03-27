@@ -26,6 +26,7 @@ Current responsibilities:
 - create doc edit sessions for auditable write workflows
 - inspect edit session state
 - start auditable execution runs for one edit session
+- run workbook edits directly inside the gateway through DingTalk OpenAPI
 - issue a short-lived handoff package for a cool-app executor
 - append structured execution events while the writer is working
 - inspect the full execution timeline from the gateway
@@ -36,7 +37,19 @@ Current real write support:
 - workbook / 工作表执行器已支持：
   - `append_rows`
   - `replace_range_values`
+  - 推荐执行模式：`dingtalk_workbook_openapi`
 - 富文本知识文档正文改写还未接实
+
+Current execution guidance:
+
+- workbook / 工作表：
+  - 优先使用 gateway 直连 DingTalk OpenAPI
+  - `start-edit-execution --executor dingtalk_gateway --execution-mode dingtalk_workbook_openapi`
+- cool-app：
+  - 保留为可选执行器和未来增强路径
+  - 不再是 workbook 写入的前置依赖
+- 富文本知识文档：
+  - 仍处于读取/规划/替代稿阶段，原地正文改写未接实
 
 Example commands:
 
@@ -66,6 +79,10 @@ python3 /app/skills/dingtalk-docs/tools/gateway_client.py create-edit-session --
 
 ```bash
 python3 /app/skills/dingtalk-docs/tools/gateway_client.py get-edit-session --edit-session-id <edit-session-id>
+```
+
+```bash
+python3 /app/skills/dingtalk-docs/tools/gateway_client.py start-edit-execution --edit-session-id <edit-session-id> --executor dingtalk_gateway --execution-mode dingtalk_workbook_openapi --requested-operation-json '{"op":"append_rows","sheet":"需求清单","header":["任务","负责人","状态"],"rows":[["整理接口文档","张三","待开始"],["补充测试用例","李四","进行中"]]}' --requested-operation-json '{"op":"replace_range_values","sheet":"需求清单","range":"B2:C3","expected_values":[["张三","待开始"],["李四","待确认"]],"values":[["张三","已完成"],["李四","进行中"]]}'
 ```
 
 ```bash

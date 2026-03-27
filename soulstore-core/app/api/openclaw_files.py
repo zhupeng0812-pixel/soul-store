@@ -630,6 +630,13 @@ function emit(payload) {{
   process.stdout.write(JSON.stringify(payload));
 }}
 
+function isSkippableFsError(error) {{
+  return Boolean(
+    error
+    && (error.code === "ENOENT" || error.code === "EACCES" || error.code === "EPERM")
+  );
+}}
+
 function parseDescription(content) {{
   const normalized = String(content || "")
     .replace(/^\\uFEFF/, "")
@@ -653,7 +660,7 @@ try {{
     try {{
       stat = fs.statSync(root.path);
     }} catch (error) {{
-      if (error && error.code === "ENOENT") {{
+      if (isSkippableFsError(error)) {{
         return {{ ...root, exists: false, entries: [] }};
       }}
       throw error;
@@ -663,12 +670,29 @@ try {{
       return {{ ...root, exists: false, entries: [] }};
     }}
 
-    const entries = fs
-      .readdirSync(root.path, {{ withFileTypes: true }})
+    let directoryEntries;
+    try {{
+      directoryEntries = fs.readdirSync(root.path, {{ withFileTypes: true }});
+    }} catch (error) {{
+      if (isSkippableFsError(error)) {{
+        return {{ ...root, exists: false, entries: [] }};
+      }}
+      throw error;
+    }}
+
+    const entries = directoryEntries
       .filter((entry) => entry.isDirectory())
       .map((entry) => {{
         const fullPath = `${{root.path}}/${{entry.name}}`;
-        const entryStat = fs.statSync(fullPath);
+        let entryStat;
+        try {{
+          entryStat = fs.statSync(fullPath);
+        }} catch (error) {{
+          if (isSkippableFsError(error)) {{
+            return null;
+          }}
+          throw error;
+        }}
         let description = null;
         const skillMdPath = `${{fullPath}}/SKILL.md`;
         if (fs.existsSync(skillMdPath)) {{
@@ -687,6 +711,7 @@ try {{
           source_root: root.path,
         }};
       }})
+      .filter(Boolean)
       .sort((left, right) => left.slug.localeCompare(right.slug));
 
     return {{ ...root, exists: true, entries }};

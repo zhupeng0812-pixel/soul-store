@@ -42,11 +42,11 @@ Configure the service with environment variables from `.env.example`.
 - `DINGTALK_GATEWAY_APP_SECRET` or `SOULSTORE_DINGTALK_APP_SECRET`
 - `DINGTALK_GATEWAY_AGENT_ID` or `SOULSTORE_DINGTALK_AGENT_ID` for proactive work-notice delivery
 - `DINGTALK_GATEWAY_STREAM_LOCAL_IP` (optional) for Stream registration diagnostics
-- `DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI` for docs delegated-authorization callback
+- `DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI` or `SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI` for docs delegated-authorization callback
 - `DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS` for short-lived cool-app `launch_token`
-- `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE`
-- `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE`
-- `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE` or `SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE` or `SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE` or `SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE`
 
 For container deployments, set `DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3`.
 The vertex deploy script normalizes this automatically and persists it on the host at `/opt/dingtalk-gateway/data`.
@@ -56,6 +56,10 @@ Docs authorization behavior:
 - desktop login still proves identity only
 - docs resource access uses a separate delegated-authorization upgrade
 - gateway owns docs authorization state and stores `user_app_token`
+- current recommended DingTalk delegated scopes are:
+  - `docs.read_meta -> Wiki.Node.Read`
+  - `docs.create_folder -> Document.WorkspaceDocument.Write`
+  - `docs.overwrite -> Document.Document.Write`
 - phase 2A exposes:
   - `POST /api/v1/internal/docs/authorizations/start`
   - `GET /api/v1/internal/docs/authorizations/status`
@@ -68,6 +72,10 @@ Current docs adapter behavior:
 
 - `resources/{resource_id}` now queries DingTalk knowledge-base node metadata with the delegated `user_app_token`
 - `POST /api/v1/internal/docs/folders` now creates a knowledge-base folder inside a workspace
+- the current scope mapping follows the concrete APIs in use:
+  - `resources/{resource_id}` uses the wiki node API, so `Wiki.Node.Read` is the matching delegated scope
+  - `POST /api/v1/internal/docs/folders` uses `POST /v1.0/doc/workspaces/{workspaceId}/docs` with `docType=folder`, so `Document.WorkspaceDocument.Write` is the matching delegated scope
+  - rich-text `docs.overwrite` still reserves `Document.Document.Write`
 - both operations require `principal_ref.union_id`, because DingTalk currently uses `operatorId=UnionId`
 - docs write execution now has a first real cool-app workbook path:
   - `append_rows`
@@ -126,6 +134,16 @@ When proactive work notices are ready, the payload will report:
 - `agent_id_present = true`
 - `token_probe_ok = true`
 - `work_notice_ready = true`
+
+When docs delegated authorization is ready, the payload will also report:
+
+- `docs_auth_redirect_uri_present = true`
+- `docs_read_meta_scope_present = true`
+- `docs_create_folder_scope_present = true`
+- `docs_overwrite_scope_present = true`
+- `docs_auth_ready = true`
+
+If `POST /api/v1/internal/docs/authorizations/start` returns `409`, check `verify-config` first. The response now tells you whether the blocker is the docs redirect URI or one of the docs scope mappings.
 
 ## Vertex Deploy
 

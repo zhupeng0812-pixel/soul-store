@@ -2,9 +2,21 @@
 
 ## Goal
 
-为 `dingtalk-docs` 增加第一条真实可写入的 cool-app 执行器链路，目标对象是钉钉工作表 / workbook。
+为 `dingtalk-docs` 增加第一条真实可写入的 workbook 执行链路，目标对象是钉钉工作表 / workbook。
 
 这一刀不追求“所有文档都能改”，只交付一条可审计、可冲突检测、可回放的工作表写入路径。
+
+## Current Pivot
+
+`2026-03-27` 起，workbook 主线从“优先依赖 DingTalk 文档 cool-app 入口”切换为“gateway 直连 DingTalk workbook OpenAPI”。
+
+原因：
+
+- 官方 workbook OpenAPI 已有稳定的 `sheets / ranges / insertRowsBefore` 服务端接口
+- cool-app 入口虽然开发文档明确，但企业内发布后入口显隐排障成本过高
+- 用户真正要的是“可读取、可修改、可审计、可处理冲突”，不是必须从 cool-app 入口触发
+
+因此本设计保留 cool-app，但不再把它当 workbook 写入的阻塞条件。
 
 ## Why Workbook First
 
@@ -33,7 +45,8 @@
 1. gateway 继续保存 session / execution / timeline
 2. core 继续做代理与当前用户绑定
 3. desktop / skill 继续只面向用户态 API
-4. cool-app executor 负责真正连 DingTalk workbook 运行时执行写入
+4. gateway 负责真正连 DingTalk workbook OpenAPI 执行写入
+5. cool-app executor 保留为可选执行器和未来增强路径
 
 ## Scope
 
@@ -112,22 +125,18 @@
 
 ## Runtime Flow
 
-1. `prepareExecution`
-   - 拉 execution context
-   - 校验 `workbook` 是否可用
-   - 记录 `executor_ready`
-2. `execution runner`
-   - 逐条读取 `requested_operations`
-   - 解析为 workbook operation
-3. `operation executor`
-   - `append_rows` 先校验 `sheet/header`
-   - `replace_range_values` 先读当前 `range`
-4. `timeline`
-   - 每一步都回报 gateway
-5. `finish`
-   - `applied`
-   - `conflicted`
-   - `failed`
+### Preferred: Gateway OpenAPI Execution
+
+1. `start execution`
+   - `execution_mode = dingtalk_workbook_openapi`
+2. gateway 拉 execution context
+3. gateway 用 docs 委托凭证读取 workbook 当前状态
+4. gateway 逐条执行 workbook operation
+5. gateway 写入 timeline 并完成 execution
+
+### Optional: Cool-App Execution
+
+保留已有 `handoff / launch_token / cool-app` 机制，但它不再是 workbook 主线。
 
 ## Conflict Model
 
@@ -149,18 +158,20 @@
 
 ## Executor Modules
 
-`services/dingtalk-docs-cool-app/src/lib/` 下新增五个模块：
+当前主执行模块：
 
-- `workbook-context-loader.mjs`
-  - 从 execution context 中解析 workbook operation
-- `workbook-operation-schema.mjs`
-  - 负责 operation 规范化与校验
-- `workbook-helpers.mjs`
-  - workbook / sheet / range 读写适配
-- `workbook-operation-executor.mjs`
-  - 执行 `append_rows` 和 `replace_range_values`
-- `workbook-execution-runner.mjs`
-  - 串联 load -> apply -> timeline -> finish
+- `services/dingtalk-gateway/app/dingtalk_client.py`
+  - workbook OpenAPI client
+- `services/dingtalk-gateway/app/workbook_executor.py`
+  - server-side workbook execution runner
+- `services/dingtalk-gateway/app/api.py`
+  - execution mode 分流
+
+当前保留的可选执行模块：
+
+- `services/dingtalk-docs-cool-app/src/lib/workbook-operation-schema.mjs`
+- `services/dingtalk-docs-cool-app/src/lib/workbook-operation-executor.mjs`
+- `services/dingtalk-docs-cool-app/src/lib/workbook-execution-runner.mjs`
 
 ## Contract Updates
 
@@ -196,10 +207,10 @@
 
 本切片需要至少验证：
 
-- cool-app 新模块的 node tests
-- script registry 与运行时集成测试
-- gateway / core / desktop 因 operation schema 扩展而保持回归通过
-- cool-app build 继续可产出
+- gateway workbook OpenAPI client tests
+- gateway edit session / execution route tests
+- gateway compileall
+- cool-app 现有壳仍能构建，不阻塞 workbook 主线
 
 ## References
 

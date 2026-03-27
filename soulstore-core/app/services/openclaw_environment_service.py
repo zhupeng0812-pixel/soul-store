@@ -83,9 +83,15 @@ APT_GET_CMD = (
     "apt-get "
     "-o APT::Sandbox::User=root "
     "-o DPkg::Lock::Timeout=600 "
+    "-o Acquire::ForceIPv4=true "
+    "-o Acquire::http::Timeout=30 "
+    "-o Acquire::https::Timeout=30 "
     f"-o Dir::Cache::archives={APT_TEMP_ROOT}/archives "
     f"-o Dir::State::lists={APT_TEMP_ROOT}/lists"
 )
+DEFAULT_GO_FALLBACK_VERSION = "1.24.1"
+REMOTE_INSTALL_TIMEOUT_GRACE_SECONDS = 15
+REMOTE_INSTALL_FORCE_KILL_DELAY_SECONDS = 10
 
 RECIPE_SPECS: dict[str, dict[str, Any]] = {
     "install-python-runtime": {
@@ -167,15 +173,12 @@ if ! {APT_GET_CMD} install -y --no-install-recommends golang-go; then
       exit 1
       ;;
   esac
-  go_version="${{SOULSTORE_GO_VERSION:-}}"
-  if [ -z "$go_version" ]; then
-    go_version="$(curl -fsSL https://go.dev/VERSION?m=text | head -n 1 | sed 's/^go//')"
-  fi
+  go_version="${{SOULSTORE_GO_VERSION:-{DEFAULT_GO_FALLBACK_VERSION}}}"
   if [ -z "$go_version" ]; then
     echo "failed to resolve Go version" >&2
     exit 1
   fi
-  curl -fsSL "https://go.dev/dl/go${{go_version}}.linux-${{go_arch}}.tar.gz" -o /tmp/soulstore-go.tgz
+  curl -4 -fsSL "https://dl.google.com/go/go${{go_version}}.linux-${{go_arch}}.tar.gz" -o /tmp/soulstore-go.tgz
   rm -rf /usr/local/go
   tar -C /usr/local -xzf /tmp/soulstore-go.tgz
   rm -f /tmp/soulstore-go.tgz
@@ -430,12 +433,24 @@ process.stdout.write(JSON.stringify({{ package_manager: packageManager, platform
     return f"{SSH_PATH_PREFIX} && docker exec {shlex.quote(container_name)} node -e {shlex.quote(script)}"
 
 
-def _build_install_command(container_name: str, recipe_key: str) -> str:
+def _build_install_command(container_name: str, recipe_key: str, *, timeout_seconds: int = 900) -> str:
     recipe = RECIPE_SPECS[recipe_key]
     script = recipe["script"]
-    return (
-        f"{SSH_PATH_PREFIX} && docker exec -u 0 {shlex.quote(container_name)} "
+    base_command = (
+        f"docker exec -u 0 {shlex.quote(container_name)} "
         f"sh -lc {shlex.quote(script)}"
+    )
+    if timeout_seconds <= 0:
+        return f"{SSH_PATH_PREFIX} && {base_command}"
+
+    enforced_timeout_seconds = max(timeout_seconds - REMOTE_INSTALL_TIMEOUT_GRACE_SECONDS, 30)
+    return (
+        f"{SSH_PATH_PREFIX} && "
+        "if command -v timeout >/dev/null 2>&1; then "
+        f"timeout --signal=TERM --kill-after={REMOTE_INSTALL_FORCE_KILL_DELAY_SECONDS}s "
+        f"{enforced_timeout_seconds}s {base_command}; "
+        f"else {base_command}; "
+        "fi"
     )
 
 
@@ -771,7 +786,11 @@ async def _run_environment_task(task_id: str, instance_id: uuid.UUID) -> None:
         task.status = "running"
         task.started_at = datetime.now(timezone.utc).isoformat()
         await _append_task_log(task, f"开始执行环境 recipe：{task.recipe_label}")
-        command = _build_install_command(_get_container_name(instance.id), task.recipe_key)
+        command = _build_install_command(
+            _get_container_name(instance.id),
+            task.recipe_key,
+            timeout_seconds=900,
+        )
         await _append_task_log(task, "通过 Core 受控执行环境安装命令，目标容器为运行中的 OpenClaw 实例。")
         result = await ssh_service.execute_command(db, instance.ecs_id, command, timeout=900)
         stdout = (result.stdout or "").strip()
@@ -781,6 +800,8 @@ async def _run_environment_task(task_id: str, instance_id: uuid.UUID) -> None:
                 await _append_task_log(task, line[:500])
         if result.exit_code != 0:
             task.status = "failed"
+            if result.exit_code == 124 and not stderr:
+                stderr = "Command timed out"
             task.error = stderr or stdout or f"命令执行失败，退出码 {result.exit_code}"
             task.finished_at = datetime.now(timezone.utc).isoformat()
             if stderr:

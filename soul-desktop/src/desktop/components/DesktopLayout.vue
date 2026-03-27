@@ -126,6 +126,20 @@ const titlebarMenuOptions = computed<TitlebarMenuOption[]>(() => {
     label: formatTitlebarActionMenuLabel(action),
     disabled: Boolean(action.disabled || action.loading),
   }))
+  if (globalRemoteToolWorkspace.value) {
+    const remoteSkillsOption: TitlebarMenuOption = {
+      key: 'remote-skills',
+      label: route.name === 'DesktopWorkspaceSkills' ? '技能中心（当前）' : '技能中心',
+    }
+    const runtimeActionIndex = actionOptions.findIndex(
+      (option) => option.key === 'action:workspace-remote-runtime',
+    )
+    if (runtimeActionIndex >= 0) {
+      actionOptions.splice(runtimeActionIndex, 0, remoteSkillsOption)
+    } else {
+      actionOptions.push(remoteSkillsOption)
+    }
+  }
   const toolOptions: TitlebarMenuOption[] = [
     { key: 'command-palette', label: '命令面板' },
     { key: 'quick-open', label: '快速打开' },
@@ -138,13 +152,19 @@ const titlebarMenuOptions = computed<TitlebarMenuOption[]>(() => {
     : toolOptions
 })
 
-function handleTitlebarMenuSelect(selectedKey: string | number) {
+async function handleTitlebarMenuSelect(selectedKey: string | number) {
   const key = String(selectedKey || '')
   if (key.startsWith('action:')) {
     const actionId = key.slice('action:'.length)
     const action = rightTitlebarActions.value.find((item) => item.id === actionId)
     if (!action || action.disabled || action.loading) return
     void action.onClick()
+    return
+  }
+  if (key === 'remote-skills') {
+    const targetWorkspaceId = await resolveRemoteSkillsWorkspaceId()
+    if (!targetWorkspaceId) return
+    void router.push(`/desktop/workspaces/${targetWorkspaceId}/skills`)
     return
   }
   if (key === 'command-palette') {
@@ -207,6 +227,17 @@ function resolveActionIcon(action: DesktopTitlebarAction) {
 
 function isRemoteToolWorkspaceCandidate(workspace: DesktopWorkspace | null | undefined) {
   return Boolean(workspace && workspace.workspaceType === 'remote_shell')
+}
+
+async function resolveRemoteSkillsWorkspaceId() {
+  const routeWorkspaceId = typeof route.params.workspaceId === 'string' ? route.params.workspaceId.trim() : ''
+  if (routeWorkspaceId) {
+    const routeWorkspace = await desktopApi.workspaces.get(routeWorkspaceId).catch(() => null)
+    if (isRemoteToolWorkspaceCandidate(routeWorkspace)) {
+      return routeWorkspace.workspaceId
+    }
+  }
+  return globalRemoteToolWorkspace.value?.workspaceId || null
 }
 
 async function resolveGlobalWorkspaceTargets() {

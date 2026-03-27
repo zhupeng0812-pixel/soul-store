@@ -102,7 +102,9 @@
 - `events` 用来持续回报执行过程，例如“开始读取文档”“应用第 2 个操作”“检测到版本冲突”
 - `timeline` 返回 session + executions + events，给桌面端或运维侧做服务器可视化记录
 - `GET /api/v1/dingtalk/docs/executor/executions/{execution_id}` 返回执行器上下文，包含当前 handoff、session 快照和 execution 快照
-- 当前已接实一条 DingTalk cool app workbook 执行器链路，支持 `append_rows` 与 `replace_range_values`
+- 当前 workbook 主执行面已切到 gateway 直连 DingTalk workbook OpenAPI，支持 `append_rows` 与 `replace_range_values`
+- 当 `execution_mode=dingtalk_workbook_openapi` 时，gateway 会在 `POST /api/v1/internal/docs/edit-sessions/{edit_session_id}/executions` 内同步完成一次 server-side 执行，返回状态可以直接是 `applied / conflicted / failed`
+- 当前 cool-app workbook 执行器保留为可选执行模式，不再是 workbook 改写的必经链路
 - 富文本知识文档正文改写仍未接到稳定执行器；后续会在同一套 session / execution / timeline 结构上继续扩展
 - 多人协作冲突首版通过 `source_version / source_content_hash` 与执行结果对比来显式落库，不做静默覆盖
 
@@ -139,8 +141,18 @@
 
 - `append_rows`
   - 表头漂移时返回 `header_mismatch`
+  - 行宽与表头不一致时返回 `column_count_mismatch`
+  - sheet 不存在时返回 `sheet_not_found`
 - `replace_range_values`
   - 当前范围值与 `expected_values` 不一致时返回 `stale_values`
+
+当前 workbook server-side 执行事件：
+
+- `execution_context_loaded`
+- `sheet_resolved`
+- `operation_applied`
+- `conflict_detected`
+- `execution_failed`
 
 当前 handoff / launch 返回补充字段：
 

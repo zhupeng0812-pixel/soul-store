@@ -35,6 +35,11 @@ def test_healthz_reports_service_ready(tmp_path: Path):
     assert response.json()["dingtalk"]["agent_id_present"] is False
     assert response.json()["dingtalk"]["token_probe_ok"] is False
     assert response.json()["dingtalk"]["work_notice_ready"] is False
+    assert response.json()["dingtalk"]["docs_auth_redirect_uri_present"] is False
+    assert response.json()["dingtalk"]["docs_read_meta_scope_present"] is False
+    assert response.json()["dingtalk"]["docs_create_folder_scope_present"] is False
+    assert response.json()["dingtalk"]["docs_overwrite_scope_present"] is False
+    assert response.json()["dingtalk"]["docs_auth_ready"] is False
 
 
 def test_healthz_reports_dingtalk_readiness_when_client_is_available(tmp_path: Path):
@@ -46,6 +51,10 @@ def test_healthz_reports_dingtalk_readiness_when_client_is_available(tmp_path: P
             "app_key": "real-app-key",
             "app_secret": "real-app-secret",
             "agent_id": "",
+            "docs_auth_redirect_uri": "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
+            "docs_read_meta_scope": "Wiki.Node.Read",
+            "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
+            "docs_overwrite_scope": "Document.Document.Write",
         }
     )
 
@@ -64,6 +73,11 @@ def test_healthz_reports_dingtalk_readiness_when_client_is_available(tmp_path: P
     assert body["dingtalk"]["agent_id_present"] is False
     assert body["dingtalk"]["token_probe_ok"] is True
     assert body["dingtalk"]["work_notice_ready"] is False
+    assert body["dingtalk"]["docs_auth_redirect_uri_present"] is True
+    assert body["dingtalk"]["docs_read_meta_scope_present"] is True
+    assert body["dingtalk"]["docs_create_folder_scope_present"] is True
+    assert body["dingtalk"]["docs_overwrite_scope_present"] is True
+    assert body["dingtalk"]["docs_auth_ready"] is True
     assert body["dingtalk"]["error_message"] is None
 
 

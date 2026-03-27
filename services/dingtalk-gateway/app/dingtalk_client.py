@@ -9,6 +9,14 @@ from app.config import GatewaySettings
 DINGTALK_APP_TOKEN_URL = "https://api.dingtalk.com/v1.0/oauth2/accessToken"
 DINGTALK_KNOWLEDGE_DOCS_URL = "https://api.dingtalk.com/v1.0/doc/workspaces/{workspace_id}/docs"
 DINGTALK_WIKI_NODE_URL = "https://api.dingtalk.com/v2.0/wiki/nodes/{node_id}"
+DINGTALK_WORKBOOK_SHEETS_URL = "https://api.dingtalk.com/v1.0/doc/workbooks/{workbook_id}/sheets"
+DINGTALK_WORKBOOK_SHEET_URL = "https://api.dingtalk.com/v1.0/doc/workbooks/{workbook_id}/sheets/{sheet_id}"
+DINGTALK_WORKBOOK_RANGE_URL = (
+    "https://api.dingtalk.com/v1.0/doc/workbooks/{workbook_id}/sheets/{sheet_id}/ranges/{range_address}"
+)
+DINGTALK_WORKBOOK_INSERT_ROWS_URL = (
+    "https://api.dingtalk.com/v1.0/doc/workbooks/{workbook_id}/sheets/{sheet_id}/insertRowsBefore"
+)
 DINGTALK_OAPI_GETTOKEN_URL = "https://oapi.dingtalk.com/gettoken"
 DINGTALK_OAPI_ASYNC_SEND_MESSAGE_URL = "https://oapi.dingtalk.com/topapi/message/corpconversation/asyncsend_v2"
 
@@ -27,11 +35,21 @@ class DingtalkClient:
         *,
         headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        return self._send_json("POST", url, payload, headers=headers)
+
+    def _send_json(
+        self,
+        method: str,
+        url: str,
+        payload: dict[str, Any],
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         req = request.Request(
             url=url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={"Content-Type": "application/json", **(headers or {})},
-            method="POST",
+            method=method,
         )
         with self.opener(req) as response:
             raw = response.read().decode("utf-8")
@@ -199,5 +217,105 @@ class DingtalkClient:
         return self._post_json(
             DINGTALK_KNOWLEDGE_DOCS_URL.format(workspace_id=parse.quote(str(workspace_id), safe="")),
             payload,
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )
+
+    def list_workbook_sheets(
+        self,
+        *,
+        workbook_id: str,
+        operator_id: str,
+        user_access_token: str,
+    ) -> dict[str, Any]:
+        query = parse.urlencode({"operatorId": operator_id})
+        return self._get_json_with_headers(
+            f"{DINGTALK_WORKBOOK_SHEETS_URL.format(workbook_id=parse.quote(str(workbook_id), safe=''))}?{query}",
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )
+
+    def get_workbook_sheet(
+        self,
+        *,
+        workbook_id: str,
+        sheet_id: str,
+        operator_id: str,
+        user_access_token: str,
+    ) -> dict[str, Any]:
+        query = parse.urlencode({"operatorId": operator_id})
+        return self._get_json_with_headers(
+            DINGTALK_WORKBOOK_SHEET_URL.format(
+                workbook_id=parse.quote(str(workbook_id), safe=""),
+                sheet_id=parse.quote(str(sheet_id), safe=""),
+            )
+            + f"?{query}",
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )
+
+    def get_workbook_range(
+        self,
+        *,
+        workbook_id: str,
+        sheet_id: str,
+        range_address: str,
+        operator_id: str,
+        user_access_token: str,
+        select: list[str] | None = None,
+    ) -> dict[str, Any]:
+        query_payload: dict[str, str] = {}
+        if select:
+            query_payload["select"] = ",".join(str(item).strip() for item in select if str(item).strip())
+        query_payload["operatorId"] = operator_id
+        query = parse.urlencode(query_payload)
+        return self._get_json_with_headers(
+            DINGTALK_WORKBOOK_RANGE_URL.format(
+                workbook_id=parse.quote(str(workbook_id), safe=""),
+                sheet_id=parse.quote(str(sheet_id), safe=""),
+                range_address=parse.quote(str(range_address), safe=""),
+            )
+            + f"?{query}",
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )
+
+    def update_workbook_range(
+        self,
+        *,
+        workbook_id: str,
+        sheet_id: str,
+        range_address: str,
+        operator_id: str,
+        user_access_token: str,
+        values: list[list[Any | None]],
+    ) -> dict[str, Any]:
+        query = parse.urlencode({"operatorId": operator_id})
+        return self._send_json(
+            "PUT",
+            DINGTALK_WORKBOOK_RANGE_URL.format(
+                workbook_id=parse.quote(str(workbook_id), safe=""),
+                sheet_id=parse.quote(str(sheet_id), safe=""),
+                range_address=parse.quote(str(range_address), safe=""),
+            )
+            + f"?{query}",
+            {"values": values},
+            headers={"x-acs-dingtalk-access-token": user_access_token},
+        )
+
+    def insert_workbook_rows(
+        self,
+        *,
+        workbook_id: str,
+        sheet_id: str,
+        operator_id: str,
+        user_access_token: str,
+        row: int,
+        row_count: int,
+    ) -> dict[str, Any]:
+        query = parse.urlencode({"operatorId": operator_id})
+        return self._post_json(
+            DINGTALK_WORKBOOK_INSERT_ROWS_URL.format(
+                workbook_id=parse.quote(str(workbook_id), safe=""),
+                sheet_id=parse.quote(str(sheet_id), safe=""),
+            )
+            + f"?{query}",
+            {"row": int(row), "rowCount": int(row_count)},
             headers={"x-acs-dingtalk-access-token": user_access_token},
         )

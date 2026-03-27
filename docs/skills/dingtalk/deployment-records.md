@@ -8,7 +8,7 @@
 - Port: `8096`
 - Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
 - Last Status: `success`
-- Last Checked At: `2026-03-26 22:27:26 +0800`
+- Last Checked At: `2026-03-27 13:47:42 +0800`
 ## History
 
 ### 2026-03-25 19:24:05 +0800
@@ -152,3 +152,25 @@ Error response from daemon: failed to set up container networking: driver failed
 - Status: `success`
 - Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
 - Notes: workbook manifest shape for docs cool-app; env_synced=True
+
+### 2026-03-27 10:18:16 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":false,"docs_read_meta_scope_present":false,"docs_create_folder_scope_present":false,"docs_overwrite_scope_present":false,"docs_auth_ready":false}}`
+- Notes: docs scope readiness and alias support; env_synced=True
+
+### 2026-03-27 13:47:42 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_auth_ready":true}}`
+- Notes: add docs auth scopes; env_synced=True

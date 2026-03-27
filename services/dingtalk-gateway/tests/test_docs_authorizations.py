@@ -3,7 +3,9 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
+import pytest
 
+from app.config import GatewaySettings
 from app.main import create_app
 
 
@@ -16,9 +18,9 @@ def _client() -> TestClient:
             "app_key": "docs-app-key",
             "app_secret": "docs-app-secret",
             "docs_auth_redirect_uri": "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
-            "docs_read_meta_scope": "Drive.Read",
-            "docs_create_folder_scope": "Drive.Write",
-            "docs_overwrite_scope": "Doc.Write",
+            "docs_read_meta_scope": "Wiki.Node.Read",
+            "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
+            "docs_overwrite_scope": "Document.Document.Write",
         }
     )
 
@@ -173,6 +175,97 @@ def test_docs_resource_requires_authorization_when_missing():
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "authorization_required"
+
+
+def test_start_docs_authorization_reports_missing_scope_setting_names():
+    app = create_app(
+        {
+            "database_path": ":memory:",
+            "internal_token": "test-internal-token",
+            "callback_signing_secret": "",
+            "app_key": "docs-app-key",
+            "app_secret": "docs-app-secret",
+            "docs_auth_redirect_uri": "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
+        }
+    )
+
+    class FakeDingtalkClient:
+        def build_user_authorization_url(self, *, redirect_uri: str, state: str, scope_codes: list[str]):
+            return "https://example.com/auth"
+
+    app.state.dingtalk_client = FakeDingtalkClient()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/internal/docs/authorizations/start",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+            },
+            "capability_set": ["docs.read_meta", "docs.overwrite"],
+        },
+    )
+
+    assert response.status_code == 409
+    detail = str(response.json()["detail"])
+    assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE" in detail
+    assert "DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE" in detail
+
+
+def test_start_docs_authorization_reports_missing_redirect_uri_setting():
+    app = create_app(
+        {
+            "database_path": ":memory:",
+            "internal_token": "test-internal-token",
+            "callback_signing_secret": "",
+            "app_key": "docs-app-key",
+            "app_secret": "docs-app-secret",
+            "docs_read_meta_scope": "Wiki.Node.Read",
+            "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
+            "docs_overwrite_scope": "Document.Document.Write",
+        }
+    )
+
+    class FakeDingtalkClient:
+        def build_user_authorization_url(self, *, redirect_uri: str, state: str, scope_codes: list[str]):
+            return "https://example.com/auth"
+
+    app.state.dingtalk_client = FakeDingtalkClient()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/internal/docs/authorizations/start",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+            },
+            "capability_set": ["docs.read_meta"],
+        },
+    )
+
+    assert response.status_code == 409
+    assert "DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI" in str(response.json()["detail"])
+
+
+def test_gateway_settings_accept_soulstore_docs_aliases(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(
+        "SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI",
+        "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
+    )
+    monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE", "Wiki.Node.Read")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE", "Document.WorkspaceDocument.Write")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE", "Document.Document.Write")
+
+    settings = GatewaySettings()
+
+    assert settings.docs_auth_redirect_uri == "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback"
+    assert settings.docs_read_meta_scope == "Wiki.Node.Read"
+    assert settings.docs_create_folder_scope == "Document.WorkspaceDocument.Write"
+    assert settings.docs_overwrite_scope == "Document.Document.Write"
 
 
 def test_docs_resource_returns_stub_payload_when_authorized():

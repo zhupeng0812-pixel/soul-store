@@ -280,6 +280,193 @@ def test_create_knowledge_doc_posts_folder_payload_with_user_access_token():
     }
 
 
+def test_list_workbook_sheets_uses_user_access_token_and_operator_id():
+    captured: list[dict] = []
+
+    def opener(req):
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": req.data,
+            }
+        )
+        if req.full_url == "https://api.dingtalk.com/v1.0/doc/workbooks/workbook-001/sheets?operatorId=union-001":
+            return FakeResponse({"value": [{"id": "sheet-001", "name": "需求清单"}]})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.list_workbook_sheets(
+        workbook_id="workbook-001",
+        operator_id="union-001",
+        user_access_token="user-token-001",
+    )
+
+    assert result["value"][0]["id"] == "sheet-001"
+    assert captured[0]["method"] == "GET"
+    lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert captured[0]["body"] is None
+
+
+def test_get_workbook_range_uses_select_query_and_user_access_token():
+    captured: list[dict] = []
+
+    def opener(req):
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": req.data,
+            }
+        )
+        if (
+            req.full_url
+            == "https://api.dingtalk.com/v1.0/doc/workbooks/workbook-001/sheets/sheet-001/ranges/B2%3AC3?select=values&operatorId=union-001"
+        ):
+            return FakeResponse({"values": [["张三", "待开始"], ["李四", "待确认"]]})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.get_workbook_range(
+        workbook_id="workbook-001",
+        sheet_id="sheet-001",
+        range_address="B2:C3",
+        operator_id="union-001",
+        user_access_token="user-token-001",
+        select=["values"],
+    )
+
+    assert result["values"][1] == ["李四", "待确认"]
+    assert captured[0]["method"] == "GET"
+    lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+
+
+def test_update_workbook_range_puts_values_payload_with_user_access_token():
+    captured: list[dict] = []
+
+    def opener(req):
+        body = json.loads(req.data.decode("utf-8")) if req.data else None
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": body,
+            }
+        )
+        if req.full_url == "https://api.dingtalk.com/v1.0/doc/workbooks/workbook-001/sheets/sheet-001/ranges/B2%3AC3?operatorId=union-001":
+            return FakeResponse({})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.update_workbook_range(
+        workbook_id="workbook-001",
+        sheet_id="sheet-001",
+        range_address="B2:C3",
+        operator_id="union-001",
+        user_access_token="user-token-001",
+        values=[["张三", "已完成"], ["李四", "进行中"]],
+    )
+
+    assert result == {}
+    assert captured[0]["method"] == "PUT"
+    lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert captured[0]["body"] == {
+        "values": [["张三", "已完成"], ["李四", "进行中"]],
+    }
+
+
+def test_insert_workbook_rows_posts_row_and_row_count_with_user_access_token():
+    captured: list[dict] = []
+
+    def opener(req):
+        body = json.loads(req.data.decode("utf-8")) if req.data else None
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": body,
+            }
+        )
+        if req.full_url == "https://api.dingtalk.com/v1.0/doc/workbooks/workbook-001/sheets/sheet-001/insertRowsBefore?operatorId=union-001":
+            return FakeResponse({})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.insert_workbook_rows(
+        workbook_id="workbook-001",
+        sheet_id="sheet-001",
+        operator_id="union-001",
+        user_access_token="user-token-001",
+        row=4,
+        row_count=2,
+    )
+
+    assert result == {}
+    assert captured[0]["method"] == "POST"
+    lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert captured[0]["body"] == {"row": 4, "rowCount": 2}
+
+
 def test_internal_verify_config_reports_token_probe_success(tmp_path):
     app = create_app(
         {
@@ -289,6 +476,10 @@ def test_internal_verify_config_reports_token_probe_success(tmp_path):
             "app_key": "real-app-key",
             "app_secret": "real-app-secret",
             "agent_id": "",
+            "docs_auth_redirect_uri": "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
+            "docs_read_meta_scope": "Wiki.Node.Read",
+            "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
+            "docs_overwrite_scope": "Document.Document.Write",
         }
     )
 
@@ -311,6 +502,11 @@ def test_internal_verify_config_reports_token_probe_success(tmp_path):
     assert body["agent_id_present"] is False
     assert body["token_probe_ok"] is True
     assert body["work_notice_ready"] is False
+    assert body["docs_auth_redirect_uri_present"] is True
+    assert body["docs_read_meta_scope_present"] is True
+    assert body["docs_create_folder_scope_present"] is True
+    assert body["docs_overwrite_scope_present"] is True
+    assert body["docs_auth_ready"] is True
 
 
 def test_internal_verify_config_reports_missing_credentials(tmp_path):
@@ -338,3 +534,8 @@ def test_internal_verify_config_reports_missing_credentials(tmp_path):
     assert body["agent_id_present"] is False
     assert body["token_probe_ok"] is False
     assert body["work_notice_ready"] is False
+    assert body["docs_auth_redirect_uri_present"] is False
+    assert body["docs_read_meta_scope_present"] is False
+    assert body["docs_create_folder_scope_present"] is False
+    assert body["docs_overwrite_scope_present"] is False
+    assert body["docs_auth_ready"] is False

@@ -121,6 +121,32 @@ test('workspace titlebar and sidebar use Chinese labels for remote tools', async
   assert.match(routerSource, /meta: \{ title: '定时任务面板' \}/)
 })
 
+test('desktop titlebar dropdown exposes skills center above runtime for remote workspaces', async () => {
+  const layoutSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopLayout.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(layoutSource, /key: 'remote-skills'/)
+  assert.match(layoutSource, /label: route\.name === 'DesktopWorkspaceSkills' \? '技能中心（当前）' : '技能中心'/)
+  assert.match(layoutSource, /actionOptions\.splice\(runtimeActionIndex, 0, remoteSkillsOption\)/)
+  assert.match(layoutSource, /if \(key === 'remote-skills'\) \{[\s\S]*resolveRemoteSkillsWorkspaceId\(\)/)
+})
+
+test('desktop titlebar remote skills navigation prefers the current route workspace before cached fallback', async () => {
+  const layoutSource = await fs.readFile(
+    new URL('../src/desktop/components/DesktopLayout.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(layoutSource, /async function resolveRemoteSkillsWorkspaceId\(\)/)
+  assert.match(layoutSource, /const routeWorkspaceId = typeof route\.params\.workspaceId === 'string' \? route\.params\.workspaceId\.trim\(\) : ''/)
+  assert.match(layoutSource, /const routeWorkspace = await desktopApi\.workspaces\.get\(routeWorkspaceId\)\.catch\(\(\) => null\)/)
+  assert.match(layoutSource, /if \(isRemoteToolWorkspaceCandidate\(routeWorkspace\)\) \{\s*return routeWorkspace\.workspaceId\s*\}/)
+  assert.match(layoutSource, /const targetWorkspaceId = await resolveRemoteSkillsWorkspaceId\(\)/)
+  assert.match(layoutSource, /void router\.push\(`\/desktop\/workspaces\/\$\{targetWorkspaceId\}\/skills`\)/)
+})
+
 test('desktop titlebar uses a more compact height token', async () => {
   const mainCssSource = await fs.readFile(
     new URL('../src/assets/main.css', import.meta.url),

@@ -38,6 +38,7 @@ from app.schemas import (
     SendMessageRequest,
 )
 from app.store import GatewayStore
+from app.workbook_executor import run_workbook_openapi_execution
 
 router = APIRouter()
 
@@ -75,7 +76,7 @@ def build_dingtalk_readiness(
         except Exception as exc:  # pragma: no cover - exercised by integration path
             error_message = str(exc)
     work_notice_ready = app_key_present and app_secret_present and agent_id_present
-    return {
+    readiness = {
         "credentials_present": app_key_present and app_secret_present,
         "app_key_present": app_key_present,
         "app_secret_present": app_secret_present,
@@ -84,6 +85,8 @@ def build_dingtalk_readiness(
         "work_notice_ready": work_notice_ready,
         "error_message": error_message,
     }
+    readiness.update(settings.docs_authorization_readiness())
+    return readiness
 
 
 def require_internal(
@@ -228,6 +231,11 @@ def verify_internal_dingtalk_config(
             "agent_id_present": readiness["agent_id_present"],
             "token_probe_ok": readiness["token_probe_ok"],
             "work_notice_ready": readiness["work_notice_ready"],
+            "docs_auth_redirect_uri_present": readiness["docs_auth_redirect_uri_present"],
+            "docs_read_meta_scope_present": readiness["docs_read_meta_scope_present"],
+            "docs_create_folder_scope_present": readiness["docs_create_folder_scope_present"],
+            "docs_overwrite_scope_present": readiness["docs_overwrite_scope_present"],
+            "docs_auth_ready": readiness["docs_auth_ready"],
             "error_message": readiness["error_message"],
         },
     }
@@ -246,12 +254,13 @@ def start_docs_authorization(
             detail="DingTalk client is not configured",
         )
     try:
+        redirect_uri = settings.require_docs_auth_redirect_uri()
         scope_codes = settings.docs_scope_codes_for_capabilities(body.capability_set)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     state_token = f"docauthstate-{uuid4().hex}"
     auth_url = dingtalk_client.build_user_authorization_url(
-        redirect_uri=settings.docs_auth_redirect_uri,
+        redirect_uri=redirect_uri,
         state=state_token,
         scope_codes=scope_codes,
     )
@@ -487,6 +496,7 @@ def start_docs_edit_execution_route(
     edit_session_id: str,
     body: DocsEditExecutionStartRequest,
     store: GatewayStore = Depends(get_store),
+    dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
 ):
     execution = store.start_docs_edit_execution(
         edit_session_id=edit_session_id,
@@ -498,6 +508,16 @@ def start_docs_edit_execution_route(
     )
     if execution is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit session not found")
+    if body.execution_mode == "dingtalk_workbook_openapi":
+        execution_detail = run_workbook_openapi_execution(
+            store=store,
+            dingtalk_client=dingtalk_client,
+            edit_session_id=edit_session_id,
+            execution_id=execution.execution_id,
+        )
+        if execution_detail is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+        return {"ok": True, "data": execution_detail.model_dump(mode="json")}
     return {"ok": True, "data": execution.model_dump(mode="json")}
 
 

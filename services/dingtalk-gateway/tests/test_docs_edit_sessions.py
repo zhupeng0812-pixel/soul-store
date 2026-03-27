@@ -16,9 +16,9 @@ def _client(extra_overrides: dict | None = None) -> TestClient:
         "app_key": "docs-app-key",
         "app_secret": "docs-app-secret",
         "docs_auth_redirect_uri": "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
-        "docs_read_meta_scope": "Drive.Read",
-        "docs_create_folder_scope": "Drive.Write",
-        "docs_overwrite_scope": "Doc.Write",
+        "docs_read_meta_scope": "Wiki.Node.Read",
+        "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
+        "docs_overwrite_scope": "Document.Document.Write",
     }
     if extra_overrides:
         overrides.update(extra_overrides)
@@ -592,6 +592,310 @@ def test_docs_edit_session_preserves_workbook_operation_fields():
     started_body = started.json()["data"]
     assert started_body["requested_operations"][0]["sheet"] == "需求清单"
     assert started_body["requested_operations"][0]["range"] == "B2:C3"
+
+
+def test_docs_edit_execution_workbook_openapi_applies_operations_server_side():
+    client = _client()
+    _grant_docs_authorization(client, capability_set=["docs.overwrite"])
+
+    class FakeWorkbookDingtalkClient:
+        def __init__(self):
+            self.calls: list[tuple] = []
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, user_access_token: str):
+            self.calls.append(("list_workbook_sheets", workbook_id, operator_id, user_access_token))
+            return {"value": [{"id": "sheet-001", "name": "需求清单"}]}
+
+        def get_workbook_sheet(self, *, workbook_id: str, sheet_id: str, operator_id: str, user_access_token: str):
+            self.calls.append(("get_workbook_sheet", workbook_id, sheet_id, operator_id, user_access_token))
+            return {
+                "id": "sheet-001",
+                "name": "需求清单",
+                "lastNonEmptyRow": 3,
+                "lastNonEmptyColumn": 3,
+                "rowCount": 100,
+                "columnCount": 10,
+            }
+
+        def get_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            user_access_token: str,
+            select: list[str] | None = None,
+        ):
+            self.calls.append(("get_workbook_range", workbook_id, sheet_id, range_address, tuple(select or ())))
+            if range_address == "A1:C1":
+                return {"values": [["任务", "负责人", "状态"]]}
+            if range_address == "B2:C3":
+                return {"values": [["张三", "待开始"], ["李四", "待确认"]]}
+            raise AssertionError(f"unexpected range: {range_address}")
+
+        def insert_workbook_rows(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            operator_id: str,
+            user_access_token: str,
+            row: int,
+            row_count: int,
+        ):
+            self.calls.append(("insert_workbook_rows", workbook_id, sheet_id, row, row_count))
+            return {}
+
+        def update_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            user_access_token: str,
+            values: list[list[str]],
+        ):
+            self.calls.append(("update_workbook_range", workbook_id, sheet_id, range_address, values))
+            return {}
+
+    workbook_client = FakeWorkbookDingtalkClient()
+    client.app.state.dingtalk_client = workbook_client
+
+    created = client.post(
+        "/api/v1/internal/docs/edit-sessions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "staff-001",
+                "corp_id": "dingcorp-001",
+            },
+            "resource_id": "workbook-001",
+            "workspace_id": "workspace-001",
+            "resource_name": "需求清单",
+            "content_format": "dingtalk_workbook",
+            "source_version": "v1",
+            "source_content_hash": "sha256:workbook-source-002",
+            "source_content": '{"sheets":["需求清单"]}',
+            "change_request": "追加两行并更新状态",
+            "proposed_operations": [
+                {
+                    "op": "append_rows",
+                    "sheet": "需求清单",
+                    "header": ["任务", "负责人", "状态"],
+                    "rows": [
+                        ["整理接口文档", "张三", "待开始"],
+                        ["补充测试用例", "李四", "进行中"],
+                    ],
+                },
+                {
+                    "op": "replace_range_values",
+                    "sheet": "需求清单",
+                    "range": "B2:C3",
+                    "expected_values": [
+                        ["张三", "待开始"],
+                        ["李四", "待确认"],
+                    ],
+                    "values": [
+                        ["张三", "已完成"],
+                        ["李四", "进行中"],
+                    ],
+                },
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    edit_session_id = created.json()["data"]["edit_session_id"]
+
+    started = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "executor": "dingtalk_gateway",
+            "execution_mode": "dingtalk_workbook_openapi",
+            "requested_operations": [
+                {
+                    "op": "append_rows",
+                    "sheet": "需求清单",
+                    "header": ["任务", "负责人", "状态"],
+                    "rows": [
+                        ["整理接口文档", "张三", "待开始"],
+                        ["补充测试用例", "李四", "进行中"],
+                    ],
+                },
+                {
+                    "op": "replace_range_values",
+                    "sheet": "需求清单",
+                    "range": "B2:C3",
+                    "expected_values": [
+                        ["张三", "待开始"],
+                        ["李四", "待确认"],
+                    ],
+                    "values": [
+                        ["张三", "已完成"],
+                        ["李四", "进行中"],
+                    ],
+                },
+            ],
+            "trace_id": "trace-workbook-openapi-001",
+        },
+    )
+    assert started.status_code == 201, started.text
+    started_body = started.json()["data"]
+    assert started_body["status"] == "applied"
+    assert started_body["execution_mode"] == "dingtalk_workbook_openapi"
+    assert started_body["applied_operations"][0]["op"] == "append_rows"
+    assert started_body["applied_operations"][1]["op"] == "replace_range_values"
+    assert ("insert_workbook_rows", "workbook-001", "sheet-001", 4, 2) in workbook_client.calls
+    assert (
+        "update_workbook_range",
+        "workbook-001",
+        "sheet-001",
+        "A4:C5",
+        [["整理接口文档", "张三", "待开始"], ["补充测试用例", "李四", "进行中"]],
+    ) in workbook_client.calls
+    assert (
+        "update_workbook_range",
+        "workbook-001",
+        "sheet-001",
+        "B2:C3",
+        [["张三", "已完成"], ["李四", "进行中"]],
+    ) in workbook_client.calls
+
+    timeline = client.get(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/timeline",
+        headers={"Authorization": "Bearer test-internal-token"},
+    )
+    assert timeline.status_code == 200, timeline.text
+    timeline_body = timeline.json()["data"]
+    assert timeline_body["session"]["status"] == "applied"
+    assert timeline_body["executions"][0]["status"] == "applied"
+    assert timeline_body["executions"][0]["events"][0]["event_type"] == "execution_context_loaded"
+    assert timeline_body["executions"][0]["events"][-1]["event_type"] == "operation_applied"
+
+
+def test_docs_edit_execution_workbook_openapi_marks_conflict_when_range_is_stale():
+    client = _client()
+    _grant_docs_authorization(client, capability_set=["docs.overwrite"])
+
+    class FakeWorkbookDingtalkClient:
+        def __init__(self):
+            self.calls: list[tuple] = []
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, user_access_token: str):
+            self.calls.append(("list_workbook_sheets", workbook_id))
+            return {"value": [{"id": "sheet-001", "name": "需求清单"}]}
+
+        def get_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            user_access_token: str,
+            select: list[str] | None = None,
+        ):
+            self.calls.append(("get_workbook_range", range_address))
+            if range_address == "B2:C3":
+                return {"values": [["张三", "进行中"], ["李四", "待确认"]]}
+            raise AssertionError(f"unexpected range: {range_address}")
+
+        def update_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            user_access_token: str,
+            values: list[list[str]],
+        ):
+            self.calls.append(("update_workbook_range", range_address, values))
+            return {}
+
+    workbook_client = FakeWorkbookDingtalkClient()
+    client.app.state.dingtalk_client = workbook_client
+
+    created = client.post(
+        "/api/v1/internal/docs/edit-sessions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "staff-001",
+                "corp_id": "dingcorp-001",
+            },
+            "resource_id": "workbook-001",
+            "workspace_id": "workspace-001",
+            "resource_name": "需求清单",
+            "content_format": "dingtalk_workbook",
+            "source_version": "v1",
+            "source_content_hash": "sha256:workbook-source-003",
+            "source_content": '{"sheets":["需求清单"]}',
+            "change_request": "更新状态范围",
+            "proposed_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "需求清单",
+                    "range": "B2:C3",
+                    "expected_values": [
+                        ["张三", "待开始"],
+                        ["李四", "待确认"],
+                    ],
+                    "values": [
+                        ["张三", "已完成"],
+                        ["李四", "进行中"],
+                    ],
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    edit_session_id = created.json()["data"]["edit_session_id"]
+
+    started = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "executor": "dingtalk_gateway",
+            "execution_mode": "dingtalk_workbook_openapi",
+            "requested_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "需求清单",
+                    "range": "B2:C3",
+                    "expected_values": [
+                        ["张三", "待开始"],
+                        ["李四", "待确认"],
+                    ],
+                    "values": [
+                        ["张三", "已完成"],
+                        ["李四", "进行中"],
+                    ],
+                }
+            ],
+            "trace_id": "trace-workbook-openapi-002",
+        },
+    )
+    assert started.status_code == 201, started.text
+    started_body = started.json()["data"]
+    assert started_body["status"] == "conflicted"
+    assert started_body["conflict_reason"] == "stale_values"
+    assert not any(call[0] == "update_workbook_range" for call in workbook_client.calls)
+
+    timeline = client.get(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/timeline",
+        headers={"Authorization": "Bearer test-internal-token"},
+    )
+    assert timeline.status_code == 200, timeline.text
+    timeline_body = timeline.json()["data"]
+    assert timeline_body["session"]["status"] == "conflicted"
+    assert timeline_body["executions"][0]["events"][-1]["event_type"] == "conflict_detected"
 
 
 def test_docs_cool_app_manifest_and_assets_routes(tmp_path: Path):
