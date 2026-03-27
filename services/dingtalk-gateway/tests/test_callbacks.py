@@ -39,6 +39,8 @@ def test_healthz_reports_service_ready(tmp_path: Path):
     assert response.json()["dingtalk"]["docs_read_meta_scope_present"] is False
     assert response.json()["dingtalk"]["docs_create_folder_scope_present"] is False
     assert response.json()["dingtalk"]["docs_overwrite_scope_present"] is False
+    assert response.json()["dingtalk"]["docs_workbook_read_scope_present"] is False
+    assert response.json()["dingtalk"]["docs_workbook_write_scope_present"] is False
     assert response.json()["dingtalk"]["docs_auth_ready"] is False
 
 
@@ -55,6 +57,8 @@ def test_healthz_reports_dingtalk_readiness_when_client_is_available(tmp_path: P
             "docs_read_meta_scope": "Wiki.Node.Read",
             "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
             "docs_overwrite_scope": "Document.Document.Write",
+            "docs_workbook_read_scope": "Document.Workbook.Read",
+            "docs_workbook_write_scope": "Document.Workbook.Write",
         }
     )
 
@@ -77,6 +81,8 @@ def test_healthz_reports_dingtalk_readiness_when_client_is_available(tmp_path: P
     assert body["dingtalk"]["docs_read_meta_scope_present"] is True
     assert body["dingtalk"]["docs_create_folder_scope_present"] is True
     assert body["dingtalk"]["docs_overwrite_scope_present"] is True
+    assert body["dingtalk"]["docs_workbook_read_scope_present"] is True
+    assert body["dingtalk"]["docs_workbook_write_scope_present"] is True
     assert body["dingtalk"]["docs_auth_ready"] is True
     assert body["dingtalk"]["error_message"] is None
 

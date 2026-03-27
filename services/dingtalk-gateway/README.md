@@ -47,6 +47,8 @@ Configure the service with environment variables from `.env.example`.
 - `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE` or `SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE`
 - `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE` or `SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE`
 - `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE` or `SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE` or `SOULSTORE_DINGTALK_DOCS_WORKBOOK_READ_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE` or `SOULSTORE_DINGTALK_DOCS_WORKBOOK_WRITE_SCOPE`
 
 For container deployments, set `DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3`.
 The vertex deploy script normalizes this automatically and persists it on the host at `/opt/dingtalk-gateway/data`.
@@ -60,6 +62,8 @@ Docs authorization behavior:
   - `docs.read_meta -> Wiki.Node.Read`
   - `docs.create_folder -> Document.WorkspaceDocument.Write`
   - `docs.overwrite -> Document.Document.Write`
+  - `workbook read -> Document.Workbook.Read`
+  - `workbook write -> Document.Workbook.Write`
 - phase 2A exposes:
   - `POST /api/v1/internal/docs/authorizations/start`
   - `GET /api/v1/internal/docs/authorizations/status`
@@ -76,6 +80,9 @@ Current docs adapter behavior:
   - `resources/{resource_id}` uses the wiki node API, so `Wiki.Node.Read` is the matching delegated scope
   - `POST /api/v1/internal/docs/folders` uses `POST /v1.0/doc/workspaces/{workspaceId}/docs` with `docType=folder`, so `Document.WorkspaceDocument.Write` is the matching delegated scope
   - rich-text `docs.overwrite` still reserves `Document.Document.Write`
+  - workbook execution also needs delegated workbook scopes because the server-side executor calls workbook sheet/range OpenAPI directly:
+    - `Document.Workbook.Read`
+    - `Document.Workbook.Write`
 - both operations require `principal_ref.union_id`, because DingTalk currently uses `operatorId=UnionId`
 - docs write execution now has a first real cool-app workbook path:
   - `append_rows`
@@ -141,6 +148,8 @@ When docs delegated authorization is ready, the payload will also report:
 - `docs_read_meta_scope_present = true`
 - `docs_create_folder_scope_present = true`
 - `docs_overwrite_scope_present = true`
+- `docs_workbook_read_scope_present = true`
+- `docs_workbook_write_scope_present = true`
 - `docs_auth_ready = true`
 
 If `POST /api/v1/internal/docs/authorizations/start` returns `409`, check `verify-config` first. The response now tells you whether the blocker is the docs redirect URI or one of the docs scope mappings.

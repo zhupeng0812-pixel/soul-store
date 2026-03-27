@@ -55,6 +55,7 @@ import {
   isRemoteTraceCollapsedState,
   toggleRemoteTraceCollapseState,
 } from '../utils/remote-trace-collapse.mjs'
+import { extractDroppedLocalPathsFromTransfer } from '../utils/remote-chat-drop-upload.mjs'
 import {
   buildRemoteChatExportFilename,
   exportRemoteChatAsJson,
@@ -2389,24 +2390,7 @@ function findUnsupportedAttachments(attachments: ComposerAttachment[]) {
 }
 
 async function extractDroppedLocalPaths(event: DragEvent) {
-  const items = Array.from(event.dataTransfer?.items || [])
-  const directoryKeys = new Set<string>()
-  for (const item of items) {
-    const entry =
-      typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null
-    if (entry?.isDirectory) {
-      directoryKeys.add(entry.name)
-    }
-  }
-
-  const files = Array.from(event.dataTransfer?.files || [])
-  return files
-    .map((file) => ({
-      path: String((file as File & { path?: string }).path || ''),
-      name: file.name,
-    }))
-    .filter((item) => item.path && !directoryKeys.has(item.name))
-    .map((item) => item.path)
+  return extractDroppedLocalPathsFromTransfer(event.dataTransfer || null)
 }
 
 async function uploadLocalPaths(localPaths: string[]) {

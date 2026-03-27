@@ -51,6 +51,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "DINGTALK_GATEWAY_INTERNAL_TOKEN=svc-token",
                 "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7",
                 "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read",
+                "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read",
                 "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180",
             ]
         ),
@@ -63,6 +64,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "DINGTALK_GATEWAY_APP_SECRET=root-app-secret",
                 "SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI=https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
                 "SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE=Document.WorkspaceDocument.Write",
+                "SOULSTORE_DINGTALK_DOCS_WORKBOOK_WRITE_SCOPE=Document.Workbook.Write",
                 "UNRELATED_ENV=ignore-me",
             ]
         ),
@@ -77,21 +79,25 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     assert collected["DINGTALK_GATEWAY_INTERNAL_TOKEN"] == "svc-token"
     assert collected["DINGTALK_GATEWAY_STREAM_LOCAL_IP"] == "10.0.0.7"
     assert collected["DINGTALK_GATEWAY_DOCS_READ_META_SCOPE"] == "Wiki.Node.Read"
+    assert collected["DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE"] == "Document.Workbook.Read"
     assert (
         collected["DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI"]
         == "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback"
     )
     assert collected["DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE"] == "Document.WorkspaceDocument.Write"
+    assert collected["DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE"] == "Document.Workbook.Write"
     assert collected["DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS"] == "180"
     assert "UNRELATED_ENV" not in collected
     assert "DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3" in rendered
     assert "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7" in rendered
     assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read" in rendered
+    assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read" in rendered
     assert (
         "DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI="
         "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback"
     ) in rendered
     assert "DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE=Document.WorkspaceDocument.Write" in rendered
+    assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE=Document.Workbook.Write" in rendered
     assert "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180" in rendered
 
 

@@ -235,6 +235,8 @@ def verify_internal_dingtalk_config(
             "docs_read_meta_scope_present": readiness["docs_read_meta_scope_present"],
             "docs_create_folder_scope_present": readiness["docs_create_folder_scope_present"],
             "docs_overwrite_scope_present": readiness["docs_overwrite_scope_present"],
+            "docs_workbook_read_scope_present": readiness["docs_workbook_read_scope_present"],
+            "docs_workbook_write_scope_present": readiness["docs_workbook_write_scope_present"],
             "docs_auth_ready": readiness["docs_auth_ready"],
             "error_message": readiness["error_message"],
         },

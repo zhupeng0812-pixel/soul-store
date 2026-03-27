@@ -10,5 +10,6 @@ test('remote assistant chat markdown renderer reuses shared markdown preview pip
 
   assert.match(source, /import \{ renderMarkdownPreview \} from '\.\.\/utils\/markdown-preview\.ts'/)
   assert.match(source, /return renderMarkdownPreview\(content \|\| '', \{ enableCodeCopyButtons: true \}\)\.html/)
+  assert.doesNotMatch(source, /allowHtml:\s*true/)
   assert.doesNotMatch(source, /marked\.parse\(/)
 })

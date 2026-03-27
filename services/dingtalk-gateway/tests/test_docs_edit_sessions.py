@@ -19,6 +19,8 @@ def _client(extra_overrides: dict | None = None) -> TestClient:
         "docs_read_meta_scope": "Wiki.Node.Read",
         "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
         "docs_overwrite_scope": "Document.Document.Write",
+        "docs_workbook_read_scope": "Document.Workbook.Read",
+        "docs_workbook_write_scope": "Document.Workbook.Write",
     }
     if extra_overrides:
         overrides.update(extra_overrides)

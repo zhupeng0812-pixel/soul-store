@@ -480,6 +480,8 @@ def test_internal_verify_config_reports_token_probe_success(tmp_path):
             "docs_read_meta_scope": "Wiki.Node.Read",
             "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
             "docs_overwrite_scope": "Document.Document.Write",
+            "docs_workbook_read_scope": "Document.Workbook.Read",
+            "docs_workbook_write_scope": "Document.Workbook.Write",
         }
     )
 
@@ -506,6 +508,8 @@ def test_internal_verify_config_reports_token_probe_success(tmp_path):
     assert body["docs_read_meta_scope_present"] is True
     assert body["docs_create_folder_scope_present"] is True
     assert body["docs_overwrite_scope_present"] is True
+    assert body["docs_workbook_read_scope_present"] is True
+    assert body["docs_workbook_write_scope_present"] is True
     assert body["docs_auth_ready"] is True
 
 
@@ -538,4 +542,6 @@ def test_internal_verify_config_reports_missing_credentials(tmp_path):
     assert body["docs_read_meta_scope_present"] is False
     assert body["docs_create_folder_scope_present"] is False
     assert body["docs_overwrite_scope_present"] is False
+    assert body["docs_workbook_read_scope_present"] is False
+    assert body["docs_workbook_write_scope_present"] is False
     assert body["docs_auth_ready"] is False

@@ -8,6 +8,7 @@ export interface MarkdownPreviewRenderResult {
 
 export interface MarkdownPreviewRenderOptions {
   enableCodeCopyButtons?: boolean
+  allowHtml?: boolean
 }
 
 function escapeHtml(value: string) {
@@ -177,41 +178,48 @@ const pluginSourceMap = (md: MarkdownIt) => {
   }
 }
 
-const markdown = new MarkdownIt({
-  html: true,
-  linkify: true,
-  typographer: false,
-  highlight: (code: string, language?: string): string => {
-    const normalizedLanguage = normalizeHighlightLang(language)
-    if (normalizedLanguage && hljs.getLanguage(normalizedLanguage)) {
-      try {
-        return hljs.highlight(code, {
-          language: normalizedLanguage,
-          ignoreIllegals: true,
-        }).value
-      } catch {
-        // Fallback to escaped text below.
+function createMarkdownRenderer(allowHtml: boolean) {
+  const renderer = new MarkdownIt({
+    html: allowHtml,
+    linkify: true,
+    typographer: false,
+    highlight: (code: string, language?: string): string => {
+      const normalizedLanguage = normalizeHighlightLang(language)
+      if (normalizedLanguage && hljs.getLanguage(normalizedLanguage)) {
+        try {
+          return hljs.highlight(code, {
+            language: normalizedLanguage,
+            ignoreIllegals: true,
+          }).value
+        } catch {
+          // Fallback to escaped text below.
+        }
       }
-    }
-    return escapeHtml(code)
-  },
-})
+      return escapeHtml(code)
+    },
+  })
 
-markdown.use(pluginMath)
-markdown.use(pluginSourceMap)
+  renderer.use(pluginMath)
+  renderer.use(pluginSourceMap)
+  return renderer
+}
+
+const safeMarkdown = createMarkdownRenderer(false)
+const trustedMarkdown = createMarkdownRenderer(true)
 
 export function renderMarkdownPreview(content: string, options: MarkdownPreviewRenderOptions = {}): MarkdownPreviewRenderResult {
   const source = String(content || '')
+  const renderer = options.allowHtml === true ? trustedMarkdown : safeMarkdown
 
   try {
     return {
-      html: markdown.render(source, {
+      html: renderer.render(source, {
         enableCodeCopyButtons: options.enableCodeCopyButtons === true,
       }),
     }
   } catch {
     return {
-      html: source,
+      html: escapeHtml(source),
     }
   }
 }

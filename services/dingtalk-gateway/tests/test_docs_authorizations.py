@@ -21,6 +21,8 @@ def _client() -> TestClient:
             "docs_read_meta_scope": "Wiki.Node.Read",
             "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
             "docs_overwrite_scope": "Document.Document.Write",
+            "docs_workbook_read_scope": "Document.Workbook.Read",
+            "docs_workbook_write_scope": "Document.Workbook.Write",
         }
     )
 
@@ -110,6 +112,14 @@ def test_start_docs_authorization_creates_pending_request_and_status(tmp_path):
     assert started["status"] == "pending"
     assert started["auth_request_id"]
     assert "login.dingtalk.com/oauth2/auth" in started["auth_url"]
+    assert started["scope_codes"] == [
+        "openid",
+        "corpid",
+        "Document.Document.Write",
+        "Document.Workbook.Read",
+        "Document.Workbook.Write",
+        "Wiki.Node.Read",
+    ]
 
     request_detail = client.get(
         f"/api/v1/internal/docs/authorizations/{started['auth_request_id']}",
@@ -212,6 +222,8 @@ def test_start_docs_authorization_reports_missing_scope_setting_names():
     detail = str(response.json()["detail"])
     assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE" in detail
     assert "DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE" in detail
+    assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE" in detail
+    assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE" in detail
 
 
 def test_start_docs_authorization_reports_missing_redirect_uri_setting():
@@ -225,6 +237,8 @@ def test_start_docs_authorization_reports_missing_redirect_uri_setting():
             "docs_read_meta_scope": "Wiki.Node.Read",
             "docs_create_folder_scope": "Document.WorkspaceDocument.Write",
             "docs_overwrite_scope": "Document.Document.Write",
+            "docs_workbook_read_scope": "Document.Workbook.Read",
+            "docs_workbook_write_scope": "Document.Workbook.Write",
         }
     )
 
@@ -259,6 +273,8 @@ def test_gateway_settings_accept_soulstore_docs_aliases(monkeypatch: pytest.Monk
     monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE", "Wiki.Node.Read")
     monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE", "Document.WorkspaceDocument.Write")
     monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE", "Document.Document.Write")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_WORKBOOK_READ_SCOPE", "Document.Workbook.Read")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_DOCS_WORKBOOK_WRITE_SCOPE", "Document.Workbook.Write")
 
     settings = GatewaySettings()
 
@@ -266,6 +282,8 @@ def test_gateway_settings_accept_soulstore_docs_aliases(monkeypatch: pytest.Monk
     assert settings.docs_read_meta_scope == "Wiki.Node.Read"
     assert settings.docs_create_folder_scope == "Document.WorkspaceDocument.Write"
     assert settings.docs_overwrite_scope == "Document.Document.Write"
+    assert settings.docs_workbook_read_scope == "Document.Workbook.Read"
+    assert settings.docs_workbook_write_scope == "Document.Workbook.Write"
 
 
 def test_docs_resource_returns_stub_payload_when_authorized():

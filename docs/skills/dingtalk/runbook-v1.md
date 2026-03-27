@@ -60,18 +60,23 @@
 - `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE`
 - `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE`
 - `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE`
+- `DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE`
 
 当前建议直接填写：
 
 - `DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read`
 - `DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE=Document.WorkspaceDocument.Write`
 - `DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE=Document.Document.Write`
+- `DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read`
+- `DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE=Document.Workbook.Write`
 
 原因：
 
 - `docs.read_meta` 当前实际走的是 wiki node 查询接口
 - `docs.create_folder` 当前实际走的是 `POST /v1.0/doc/workspaces/{workspaceId}/docs` 且 `docType=folder`
 - `docs.overwrite` 当前仍保留为“以委托权限方式覆写全文”的预留授权
+- workbook OpenAPI 主执行面还会直接读写工作表，所以还要额外配置 `Document.Workbook.Read / Document.Workbook.Write`
 
 容器化部署注意：
 
@@ -94,6 +99,8 @@
 - `SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE`
 - `SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE`
 - `SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE`
+- `SOULSTORE_DINGTALK_DOCS_WORKBOOK_READ_SCOPE`
+- `SOULSTORE_DINGTALK_DOCS_WORKBOOK_WRITE_SCOPE`
 
 原因：desktop phase 2A 的 docs 授权升级不直接调用 gateway internal API，而是走：
 
@@ -146,6 +153,8 @@ phase 1 只做配置预留：
    - `docs_read_meta_scope_present=true`
    - `docs_create_folder_scope_present=true`
    - `docs_overwrite_scope_present=true`
+   - `docs_workbook_read_scope_present=true`
+   - `docs_workbook_write_scope_present=true`
    - `docs_auth_ready=true`
 5. 给机器人发送一条测试消息，gateway 生成一条 `message.received`
 6. 通过内部 API `GET /api/v1/internal/events` 能看到该事件
@@ -250,7 +259,7 @@ phase 2A 当前一次性申请的 capability set 为：
 - `docs.create_folder`
   gateway 会在指定 `workspace_id` 下创建知识库文件夹，对应推荐 scope 为 `Document.WorkspaceDocument.Write`
 - workbook `docs.overwrite`
-  gateway 已可直接用 DingTalk workbook OpenAPI 执行 `append_rows / replace_range_values`；富文本覆写预留 `Document.Document.Write`
+  gateway 已可直接用 DingTalk workbook OpenAPI 执行 `append_rows / replace_range_values`；对应还需要 `Document.Workbook.Read / Document.Workbook.Write`，富文本覆写预留 `Document.Document.Write`
 - 两个动作都依赖 `union_id`，因为服务端 API 需要 `operatorId`
 
 当前已经打通到 desktop bridge 的接口：
