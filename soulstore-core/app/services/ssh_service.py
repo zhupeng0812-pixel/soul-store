@@ -6,6 +6,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import AsyncIterable
 from urllib.parse import quote, urlsplit
 
 import asyncssh
@@ -284,7 +285,8 @@ async def proxy_file_request(
     container_port: int,
     method: str,
     path: str,
-    body: bytes = b"",
+    body: bytes | AsyncIterable[bytes] = b"",
+    content_length: int | None = None,
     extra_headers: dict[str, str] | None = None,
     display_name: str | None = None,
 ) -> tuple[int, str, bytes]:
@@ -339,10 +341,24 @@ async def proxy_file_request(
                 detail=f"soul-agent is offline: cannot connect to {label}",
             )
 
+    if isinstance(body, (bytes, bytearray, memoryview)):
+        body_bytes = bytes(body)
+        body_stream: AsyncIterable[bytes] | None = None
+        resolved_content_length = len(body_bytes) if content_length is None else max(0, int(content_length))
+    else:
+        body_bytes = None
+        body_stream = body
+        if content_length is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Streaming proxy request is missing Content-Length",
+            )
+        resolved_content_length = max(0, int(content_length))
+
     # Build raw HTTP/1.0 request
     headers: dict[str, str] = {
         "Host": f"{container_name}:{container_port}",
-        "Content-Length": str(len(body)),
+        "Content-Length": str(resolved_content_length),
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -355,9 +371,17 @@ async def proxy_file_request(
         path_encoded = f"{path_encoded}?{parsed.query}"
     header_lines = "\r\n".join(f"{k}: {v}" for k, v in headers.items())
     request_line = f"{method.upper()} {path_encoded} HTTP/1.0\r\n{header_lines}\r\n\r\n"
-    request_bytes = request_line.encode("utf-8") + body
-
-    writer.write(request_bytes)
+    writer.write(request_line.encode("utf-8"))
+    await writer.drain()
+    if body_bytes:
+        writer.write(body_bytes)
+        await writer.drain()
+    elif body_stream is not None:
+        async for chunk in body_stream:
+            if not chunk:
+                continue
+            writer.write(chunk)
+            await writer.drain()
     # 不调用 write_eof()：HTTP/1.0 服务端根据 Content-Length 判断请求结束，
     # 而 SSH channel 上发 EOF 会导致某些 HTTP 服务器提前关闭连接、返回空响应。
 

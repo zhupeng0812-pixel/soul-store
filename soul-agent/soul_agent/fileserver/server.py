@@ -32,7 +32,7 @@ def _ensure_shared_dir_mode(path: Path) -> Path:
 
 def create_app(
     root_paths: List[str] | None = None,
-    max_upload_mb: int = 50,
+    max_upload_mb: int = 512,
 ) -> FastAPI:
     app = FastAPI(title="Soul-Agent File API")
     app.include_router(router)
@@ -43,7 +43,7 @@ def create_app(
     return app
 
 
-def run_server(host: str = "0.0.0.0", port: int = 8081, root_paths: List[str] | None = None, max_upload_mb: int = 50) -> None:
+def run_server(host: str = "0.0.0.0", port: int = 8081, root_paths: List[str] | None = None, max_upload_mb: int = 512) -> None:
     import uvicorn
     app = create_app(root_paths=root_paths, max_upload_mb=max_upload_mb)
     uvicorn.run(app, host=host, port=port)

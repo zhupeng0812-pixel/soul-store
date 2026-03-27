@@ -68,7 +68,7 @@ default_path: ~/.openclaw
 file_service:
   root_paths:
     - ~/.openclaw
-  max_upload_mb: 50
+  max_upload_mb: 512
 ```
 
 注意：

@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import path from 'node:path'
 import {
   appendMessage,
@@ -41,6 +43,7 @@ const ACCESS_KEY = 'desktop_cloud_access_token'
 const REFRESH_KEY = 'desktop_cloud_refresh_token'
 const USER_KEY = 'desktop_cloud_user'
 const streamControllers = new Map()
+const remoteUploadEntries = new Map()
 let broadcastEvent = () => {}
 const remoteChatStreamPerf = new Map()
 const remoteChatStreamReconnectTimers = new Map()
@@ -71,6 +74,31 @@ function logRemoteChatMainPerf(phase, payload = {}) {
     phase,
     ts: new Date().toISOString(),
     ...payload,
+  })
+}
+
+function buildRemoteUploadChannelId(uploadId) {
+  return `upload:${String(uploadId || '').trim()}`
+}
+
+function normalizeUploadProgress(value) {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return 0
+  return Math.min(1, Math.max(0, numeric))
+}
+
+function broadcastRemoteUploadStatus(instanceId, uploadId, payload = {}) {
+  if (!uploadId) return
+  broadcastEvent({
+    channelId: buildRemoteUploadChannelId(uploadId),
+    instanceId: String(instanceId || ''),
+    sessionKey: '',
+    type: 'status',
+    payload: {
+      topic: 'upload',
+      uploadId,
+      ...payload,
+    },
   })
 }
 
@@ -2668,29 +2696,182 @@ export async function deleteRemoteFile(instanceId, relativePath) {
 }
 
 export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') {
+  const options = arguments[3] || {}
   const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedLocalPaths = Array.isArray(localPaths)
+    ? localPaths.map((item) => String(item || '').trim()).filter(Boolean)
+    : []
+  if (!normalizedLocalPaths.length) {
+    return { ok: true, uploaded: [] }
+  }
+
+  const stats = await Promise.all(normalizedLocalPaths.map((localPath) => fs.stat(localPath)))
+  const totalBytes = stats.reduce((sum, stat) => sum + Math.max(0, Number(stat.size || 0)), 0)
+  const fileCount = normalizedLocalPaths.length
   const uploaded = []
-  for (const localPath of localPaths) {
+  let completedBytes = 0
+  let completedCount = 0
+  let lastProgressAt = 0
+
+  function emitProgress(payload = {}, force = false) {
+    if (typeof options.onProgress !== 'function') return
+    const now = Date.now()
+    if (!force && now - lastProgressAt < 48) return
+    lastProgressAt = now
+    const nextUploadedBytes = Number(payload.uploadedBytes ?? completedBytes)
+    options.onProgress({
+      phase: payload.phase || 'uploading',
+      progress: normalizeUploadProgress(
+        Number(payload.progress ?? (totalBytes > 0 ? nextUploadedBytes / totalBytes : completedCount / fileCount)),
+      ),
+      uploadedBytes: nextUploadedBytes,
+      totalBytes,
+      completedCount: Number(payload.completedCount ?? completedCount),
+      fileCount,
+      targetPath: payload.targetPath ? String(payload.targetPath) : null,
+    })
+  }
+
+  emitProgress({ phase: 'uploading', uploadedBytes: 0, completedCount: 0 }, true)
+
+  for (let index = 0; index < normalizedLocalPaths.length; index += 1) {
+    const localPath = normalizedLocalPaths[index]
+    const fileStat = stats[index]
     const filename = path.basename(localPath)
     const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
-    const buffer = await fs.readFile(localPath)
-    const response = await authorizedFetch(
-      `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(targetPath)}`,
-      {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-        },
-        body: buffer,
-      },
-    )
-    const detail = await readJsonResponse(response)
-    if (!response.ok) {
-      throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+    const fileSize = Math.max(0, Number(fileStat?.size || 0))
+    const fileStream = createReadStream(localPath)
+    let fileUploadedBytes = 0
+
+    const abortHandler = () => {
+      fileStream.destroy(new Error('Upload aborted'))
     }
+    options.signal?.addEventListener('abort', abortHandler, { once: true })
+
+    fileStream.on('data', (chunk) => {
+      fileUploadedBytes += chunk.length
+      emitProgress(
+        {
+          phase: 'uploading',
+          uploadedBytes: completedBytes + fileUploadedBytes,
+          targetPath,
+          completedCount,
+        },
+        false,
+      )
+    })
+
+    try {
+      const response = await authorizedFetch(
+        `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(targetPath)}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(fileSize),
+          },
+          body: fileStream,
+          duplex: 'half',
+          signal: options.signal,
+        },
+      )
+      const detail = await readJsonResponse(response)
+      if (!response.ok) {
+        throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+      }
+    } finally {
+      options.signal?.removeEventListener('abort', abortHandler)
+    }
+
+    completedBytes += fileSize
+    completedCount += 1
     uploaded.push(targetPath)
+    emitProgress(
+      {
+        phase: completedCount === fileCount ? 'finalizing' : 'uploading',
+        uploadedBytes: completedBytes,
+        completedCount,
+        targetPath,
+      },
+      true,
+    )
   }
+
+  emitProgress(
+    {
+      phase: 'finalizing',
+      uploadedBytes: totalBytes,
+      completedCount,
+      progress: 1,
+    },
+    true,
+  )
+
   return { ok: true, uploaded }
+}
+
+export async function startRemoteFileUpload(instanceId, localPaths, targetDir = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const uploadId = randomUUID()
+  const controller = new AbortController()
+  const promise = (async () => {
+    try {
+      const result = await uploadRemoteFiles(normalizedInstanceId, localPaths, targetDir, {
+        signal: controller.signal,
+        onProgress: (payload) => {
+          broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, payload)
+        },
+      })
+      broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, {
+        phase: 'completed',
+        progress: 1,
+        uploadedBytes: null,
+        totalBytes: null,
+        completedCount: result.uploaded.length,
+        fileCount: result.uploaded.length,
+        uploaded: result.uploaded,
+      })
+      return result
+    } catch (error) {
+      if (controller.signal.aborted) {
+        broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, {
+          phase: 'canceled',
+        })
+      } else {
+        broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, {
+          phase: 'error',
+          error: error instanceof Error ? error.message : '上传失败',
+        })
+      }
+      throw error
+    } finally {
+      remoteUploadEntries.delete(uploadId)
+    }
+  })()
+
+  remoteUploadEntries.set(uploadId, {
+    controller,
+    promise,
+  })
+
+  return { uploadId }
+}
+
+export async function waitForRemoteFileUpload(uploadId) {
+  const entry = remoteUploadEntries.get(String(uploadId || '').trim())
+  if (!entry) {
+    throw new Error('上传任务不存在或已结束')
+  }
+  return entry.promise
+}
+
+export async function cancelRemoteFileUpload(uploadId) {
+  const entry = remoteUploadEntries.get(String(uploadId || '').trim())
+  if (!entry) {
+    return { ok: true }
+  }
+  entry.controller.abort()
+  return { ok: true }
 }
 
 export async function downloadRemoteFile(instanceId, relativePath, targetDir) {
@@ -3357,30 +3538,180 @@ export async function deleteRemoteFile(instanceId, relativePath) {
   return { ok: true }
 }
 
-export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') {
+export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '', options = {}) {
   const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedLocalPaths = Array.isArray(localPaths)
+    ? localPaths.map((item) => String(item || '').trim()).filter(Boolean)
+    : []
+  if (!normalizedLocalPaths.length) {
+    return { ok: true, uploaded: [] }
+  }
+
+  const stats = await Promise.all(normalizedLocalPaths.map((localPath) => fs.stat(localPath)))
+  const totalBytes = stats.reduce((sum, stat) => sum + Math.max(0, Number(stat.size || 0)), 0)
+  const fileCount = normalizedLocalPaths.length
   const uploaded = []
-  for (const localPath of localPaths) {
+  let completedBytes = 0
+  let completedCount = 0
+  let lastProgressAt = 0
+
+  function emitProgress(payload = {}, force = false) {
+    if (typeof options.onProgress !== 'function') return
+    const now = Date.now()
+    if (!force && now - lastProgressAt < 48) return
+    lastProgressAt = now
+    const nextUploadedBytes = Number(payload.uploadedBytes ?? completedBytes)
+    options.onProgress({
+      phase: payload.phase || 'uploading',
+      progress: normalizeUploadProgress(
+        Number(payload.progress ?? (totalBytes > 0 ? nextUploadedBytes / totalBytes : completedCount / fileCount)),
+      ),
+      uploadedBytes: nextUploadedBytes,
+      totalBytes,
+      completedCount: Number(payload.completedCount ?? completedCount),
+      fileCount,
+      targetPath: payload.targetPath ? String(payload.targetPath) : null,
+    })
+  }
+
+  emitProgress({ phase: 'uploading', uploadedBytes: 0, completedCount: 0 }, true)
+
+  for (let index = 0; index < normalizedLocalPaths.length; index += 1) {
+    const localPath = normalizedLocalPaths[index]
+    const fileStat = stats[index]
     const filename = path.basename(localPath)
     const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
-    const buffer = await fs.readFile(localPath)
-    const response = await authorizedFetch(
-      `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(targetPath)}`,
-      {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-        },
-        body: buffer,
-      },
-    )
-    const detail = await readJsonResponse(response)
-    if (!response.ok) {
-      throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+    const fileSize = Math.max(0, Number(fileStat?.size || 0))
+    const fileStream = createReadStream(localPath)
+    let fileUploadedBytes = 0
+
+    const abortHandler = () => {
+      fileStream.destroy(new Error('Upload aborted'))
     }
+    options.signal?.addEventListener('abort', abortHandler, { once: true })
+
+    fileStream.on('data', (chunk) => {
+      fileUploadedBytes += chunk.length
+      emitProgress(
+        {
+          phase: 'uploading',
+          uploadedBytes: completedBytes + fileUploadedBytes,
+          targetPath,
+          completedCount,
+        },
+        false,
+      )
+    })
+
+    try {
+      const response = await authorizedFetch(
+        `/api/v1/openclaw/${normalizedInstanceId}/files/${encodePath(targetPath)}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(fileSize),
+          },
+          body: fileStream,
+          duplex: 'half',
+          signal: options.signal,
+        },
+      )
+      const detail = await readJsonResponse(response)
+      if (!response.ok) {
+        throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
+      }
+    } finally {
+      options.signal?.removeEventListener('abort', abortHandler)
+    }
+
+    completedBytes += fileSize
+    completedCount += 1
     uploaded.push(targetPath)
+    emitProgress(
+      {
+        phase: completedCount === fileCount ? 'finalizing' : 'uploading',
+        uploadedBytes: completedBytes,
+        completedCount,
+        targetPath,
+      },
+      true,
+    )
   }
+
+  emitProgress(
+    {
+      phase: 'finalizing',
+      uploadedBytes: totalBytes,
+      completedCount,
+      progress: 1,
+    },
+    true,
+  )
+
   return { ok: true, uploaded }
+}
+
+export async function startRemoteFileUpload(instanceId, localPaths, targetDir = '') {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const uploadId = randomUUID()
+  const controller = new AbortController()
+  const promise = (async () => {
+    try {
+      const result = await uploadRemoteFiles(normalizedInstanceId, localPaths, targetDir, {
+        signal: controller.signal,
+        onProgress: (payload) => {
+          broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, payload)
+        },
+      })
+      broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, {
+        phase: 'completed',
+        progress: 1,
+        completedCount: result.uploaded.length,
+        fileCount: result.uploaded.length,
+        uploaded: result.uploaded,
+      })
+      return result
+    } catch (error) {
+      if (controller.signal.aborted) {
+        broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, {
+          phase: 'canceled',
+        })
+      } else {
+        broadcastRemoteUploadStatus(normalizedInstanceId, uploadId, {
+          phase: 'error',
+          error: error instanceof Error ? error.message : '上传失败',
+        })
+      }
+      throw error
+    } finally {
+      remoteUploadEntries.delete(uploadId)
+    }
+  })()
+
+  remoteUploadEntries.set(uploadId, {
+    controller,
+    promise,
+  })
+
+  return { uploadId }
+}
+
+export async function waitForRemoteFileUpload(uploadId) {
+  const entry = remoteUploadEntries.get(String(uploadId || '').trim())
+  if (!entry) {
+    throw new Error('上传任务不存在或已结束')
+  }
+  return entry.promise
+}
+
+export async function cancelRemoteFileUpload(uploadId) {
+  const entry = remoteUploadEntries.get(String(uploadId || '').trim())
+  if (!entry) {
+    return { ok: true }
+  }
+  entry.controller.abort()
+  return { ok: true }
 }
 
 export async function downloadRemoteFile(instanceId, relativePath, targetDir) {

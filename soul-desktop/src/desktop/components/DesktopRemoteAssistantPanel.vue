@@ -26,9 +26,11 @@ import type {
   DesktopWorkspace,
 } from '../types'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
+import DesktopInlineUploadBar from './DesktopInlineUploadBar.vue'
 import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopIcon from './DesktopIcon.vue'
+import { isDesktopUploadAbortError, useDesktopInlineUploadBar } from '../composables/useDesktopInlineUploadBar'
 import {
   deriveRemoteUploadDir,
   resolveRemoteSessionId,
@@ -297,7 +299,8 @@ const refreshingSessionList = ref(false)
 const refreshingCurrentChat = ref(false)
 const loadingModels = ref(false)
 const sending = ref(false)
-const uploading = ref(false)
+const uploadBar = useDesktopInlineUploadBar()
+const uploading = computed(() => uploadBar.state.value.active)
 const streamStatus = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
 const activeStreamSessionKey = ref('')
 interface RemoteReplyPerfTrace {
@@ -2399,16 +2402,17 @@ async function uploadLocalPaths(localPaths: string[]) {
   const { uploadablePaths, skippedImageNames } = filterUploadableLocalPaths(localPaths)
   notifySkippedImageUploads(skippedImageNames)
   if (!uploadablePaths.length) return
-  uploading.value = true
   try {
     const targetDir = deriveRemoteUploadDir(
       props.currentEntry || null,
       props.workspace.remoteRootPath || '',
     )
-    const result = await desktopApi.cloud.uploadFiles(
-      props.workspace.remoteInstanceId,
-      uploadablePaths,
-      targetDir,
+    const result = await uploadBar.runUpload(() =>
+      desktopApi.cloud.startUploadFiles(
+        props.workspace.remoteInstanceId!,
+        uploadablePaths,
+        targetDir,
+      ),
     )
     pendingAttachments.value = [
       ...pendingAttachments.value,
@@ -2418,9 +2422,8 @@ async function uploadLocalPaths(localPaths: string[]) {
     emit('files-changed')
     message.success(`已上传 ${result.uploaded.length} 个文件`)
   } catch (error) {
+    if (isDesktopUploadAbortError(error)) return
     message.error(error instanceof Error ? error.message : '上传失败')
-  } finally {
-    uploading.value = false
   }
 }
 
@@ -4693,6 +4696,14 @@ defineExpose({
             >
               {{ attachment.name }}
             </NTag>
+          </div>
+          <div v-if="uploadBar.state.value.visible" class="mb-2 flex justify-end">
+            <DesktopInlineUploadBar
+              :visible="uploadBar.state.value.visible"
+              :progress="uploadBar.state.value.progress"
+              :finalizing="uploadBar.state.value.finalizing"
+              @cancel="void uploadBar.cancel()"
+            />
           </div>
           <div ref="composerFieldRef" class="relative" @paste.capture="handleComposerPaste">
             <div

@@ -20,7 +20,7 @@ def _default_home() -> Path:
 class FileServiceConfig(BaseModel):
     port: int = 8081
     root_paths: list[str] = Field(default_factory=lambda: ["~/.openclaw"])
-    max_upload_mb: int = 50
+    max_upload_mb: int = 512
 
 
 class AgentConfig(BaseModel):

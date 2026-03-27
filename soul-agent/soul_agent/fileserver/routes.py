@@ -1,6 +1,7 @@
 """File API routes: GET/PUT/POST/PATCH/DELETE /files."""
 import shutil
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -87,15 +88,31 @@ async def put_file(request: Request, path: str):
     abs_path = resolve_allowed_path(roots, path)
     if abs_path is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Path not allowed")
-    body = await request.body()
-    max_mb = getattr(request.app.state, "file_max_upload_mb", 50)
-    if len(body) > max_mb * 1024 * 1024:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File too large")
+    max_mb = getattr(request.app.state, "file_max_upload_mb", 512)
+    max_bytes = max_mb * 1024 * 1024
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     default_dir_mode = _to_int_mode(getattr(request.app.state, "public_dir_mode", None), PUBLIC_DIR_MODE)
     default_file_mode = getattr(request.app.state, "public_file_mode", None)
     _ensure_public_mode(abs_path.parent, default_dir_mode)
-    abs_path.write_bytes(body)
+    temp_path = abs_path.parent / f".{abs_path.name}.upload-{uuid4().hex}.tmp"
+    written_bytes = 0
+    try:
+        with temp_path.open("wb") as handle:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                written_bytes += len(chunk)
+                if written_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail="File too large",
+                    )
+                handle.write(chunk)
+        temp_path.replace(abs_path)
+    except Exception:
+        if temp_path.exists():
+            temp_path.unlink(missing_ok=True)
+        raise
     _ensure_public_mode(abs_path, _to_int_mode(default_file_mode, PUBLIC_FILE_MODE))
     return {"path": path, "status": "ok"}
 

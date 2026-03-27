@@ -14,8 +14,10 @@ import {
 } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopInlineUploadBar from './DesktopInlineUploadBar.vue'
 import DesktopSetiFileIcon from './DesktopSetiFileIcon.vue'
 import type { DesktopFileEntry } from '../types'
+import { isDesktopUploadAbortError, useDesktopInlineUploadBar } from '../composables/useDesktopInlineUploadBar'
 import {
   deriveInitialExpandedKeys,
   filterDefaultWorkspaceEntries,
@@ -87,7 +89,8 @@ const dragTargetNodeKey = ref<string | null>(null)
 const creatingEntryMode = ref<'file' | 'directory' | null>(null)
 const creatingEntryIn = ref<string | null>(null)
 const newEntryName = ref('')
-const uploading = ref(false)
+const uploadBar = useDesktopInlineUploadBar()
+const uploading = computed(() => uploadBar.state.value.active)
 const contextMenuVisible = ref(false)
 const contextMenuX = ref(0)
 const contextMenuY = ref(0)
@@ -1072,16 +1075,16 @@ async function triggerUpload(node: FileTreeNode | null = getCurrentNode()) {
   if (!localPaths.length) return
   const targetDir = resolveTargetDirectory(node)
   const preservedSelectionPath = getActiveSelectionPath()
-  uploading.value = true
   try {
-    const result = await desktopApi.cloud.uploadFiles(props.instanceId, localPaths, targetDir)
+    const result = await uploadBar.runUpload(() =>
+      desktopApi.cloud.startUploadFiles(props.instanceId, localPaths, targetDir),
+    )
     await refreshDirectory(targetDir, preservedSelectionPath)
     emit('changed')
     message.success(`已上传 ${result.uploaded.length} 个文件`)
   } catch (error) {
+    if (isDesktopUploadAbortError(error)) return
     message.error(error instanceof Error ? error.message : '上传失败')
-  } finally {
-    uploading.value = false
   }
 }
 
@@ -1340,6 +1343,14 @@ defineExpose({
           {{ showAllEntries ? '恢复默认隐藏项' : '显示更多文件' }}
         </NTooltip>
       </div>
+    </div>
+    <div v-if="uploadBar.state.value.visible" class="flex justify-end px-2.5 pb-2 pt-2">
+      <DesktopInlineUploadBar
+        :visible="uploadBar.state.value.visible"
+        :progress="uploadBar.state.value.progress"
+        :finalizing="uploadBar.state.value.finalizing"
+        @cancel="void uploadBar.cancel()"
+      />
     </div>
     <div
       ref="treeBodyRef"

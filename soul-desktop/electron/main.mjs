@@ -133,6 +133,9 @@ import {
   submitDingtalkDocsEditSessionResult,
   updateRemoteInstanceSkill,
   updateRemoteRuntimeSkill,
+  startRemoteFileUpload,
+  waitForRemoteFileUpload,
+  cancelRemoteFileUpload,
   uploadRemoteFiles,
   writeRemoteFile,
   deleteRemoteFile,
@@ -1108,6 +1111,15 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:mkdir', (_event, instanceId, relativePath) => mkdirRemoteFile(instanceId, relativePath))
   ipcMain.handle('desktop:cloud:rename-file', (_event, instanceId, fromRelativePath, toRelativePath) => renameRemoteFile(instanceId, fromRelativePath, toRelativePath))
   ipcMain.handle('desktop:cloud:delete-file', (_event, instanceId, relativePath) => deleteRemoteFile(instanceId, relativePath))
+  ipcMain.handle('desktop:cloud:start-upload-files', (_event, instanceId, localPaths, targetDir) =>
+    startRemoteFileUpload(instanceId, localPaths, targetDir),
+  )
+  ipcMain.handle('desktop:cloud:wait-for-upload', (_event, uploadId) =>
+    waitForRemoteFileUpload(uploadId),
+  )
+  ipcMain.handle('desktop:cloud:cancel-upload', (_event, uploadId) =>
+    cancelRemoteFileUpload(uploadId),
+  )
   ipcMain.handle('desktop:cloud:upload-files', (_event, instanceId, localPaths, targetDir) => uploadRemoteFiles(instanceId, localPaths, targetDir))
   ipcMain.handle('desktop:cloud:download-file', (_event, instanceId, relativePath, targetDir) => downloadRemoteFile(instanceId, relativePath, targetDir))
   ipcMain.handle('desktop:cloud:create-html-preview', (_event, instanceId, relativePath) =>

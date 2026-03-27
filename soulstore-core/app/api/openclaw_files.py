@@ -1750,7 +1750,19 @@ async def put_instance_file(
             content=response_payload.model_dump(mode="json"),
         )
 
-    body = await request.body()
+    content_length_header = request.headers.get("content-length")
+    parsed_content_length: int | None = None
+    if content_length_header:
+        try:
+            parsed_content_length = max(0, int(content_length_header))
+        except ValueError:
+            parsed_content_length = None
+
+    if parsed_content_length is None:
+        body: bytes | Any = await request.body()
+        parsed_content_length = len(body)
+    else:
+        body = request.stream()
 
     status_code, resp_content_type, resp_body = await ssh_service.proxy_file_request(
         db,
@@ -1760,6 +1772,7 @@ async def put_instance_file(
         method="PUT",
         path=f"/files/{path}",
         body=body,
+        content_length=parsed_content_length,
         extra_headers={"Content-Type": content_type_header},
         display_name=container_name,
     )

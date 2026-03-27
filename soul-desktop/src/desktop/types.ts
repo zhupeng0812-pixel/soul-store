@@ -1490,6 +1490,9 @@ export interface DesktopBridge {
     mkdir(instanceId: string, relativePath: string): Promise<{ ok: true }>
     renameFile(instanceId: string, fromRelativePath: string, toRelativePath: string): Promise<{ ok: true }>
     deleteFile(instanceId: string, relativePath: string): Promise<{ ok: true }>
+    startUploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ uploadId: string }>
+    waitForUpload(uploadId: string): Promise<{ ok: true; uploaded: string[] }>
+    cancelUpload(uploadId: string): Promise<{ ok: true }>
     uploadFiles(instanceId: string, localPaths: string[], targetDir?: string): Promise<{ ok: true; uploaded: string[] }>
     downloadFile(instanceId: string, relativePath: string, targetDir: string): Promise<{ ok: true; savedTo: string }>
     createRemoteHtmlPreview(instanceId: string, relativePath: string): Promise<DesktopRemoteHtmlPreviewSession>

@@ -451,6 +451,10 @@ export const desktopApi = {
     mkdir: (instanceId: string, relativePath: string) => bridge().cloud.mkdir(instanceId, relativePath),
     renameFile: (instanceId: string, fromRelativePath: string, toRelativePath: string) => bridge().cloud.renameFile(instanceId, fromRelativePath, toRelativePath),
     deleteFile: (instanceId: string, relativePath: string) => bridge().cloud.deleteFile(instanceId, relativePath),
+    startUploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) =>
+      requireCloudMethod('startUploadFiles')(instanceId, localPaths, targetDir),
+    waitForUpload: (uploadId: string) => requireCloudMethod('waitForUpload')(uploadId),
+    cancelUpload: (uploadId: string) => requireCloudMethod('cancelUpload')(uploadId),
     uploadFiles: (instanceId: string, localPaths: string[], targetDir?: string) => bridge().cloud.uploadFiles(instanceId, localPaths, targetDir),
     downloadFile: (instanceId: string, relativePath: string, targetDir: string) => bridge().cloud.downloadFile(instanceId, relativePath, targetDir),
     createRemoteHtmlPreview: (instanceId: string, relativePath: string) =>
