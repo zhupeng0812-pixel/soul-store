@@ -42,6 +42,7 @@ The current shell accepts bootstrap data in three forms:
 - `launch_token` in the query string
 - direct query params: `token`, `fetch_url`, `append_event_url`, `finish_url`
 - one `handoff` query param containing base64url-encoded JSON
+- pasted `launch_url` or bare `launch_token` inside the sidebar UI
 
 Recommended path now:
 
@@ -52,6 +53,10 @@ Recommended path now:
 5. view/script-service use that handoff package for `fetch / events / finish`
 
 The older `?handoff=` launch style remains only as a compatibility fallback.
+
+If the DingTalk workbook menu opens the static `view.html` without any query parameters, paste the
+`launch_url` or `launch_token` into the sidebar, click `Apply Launch Bootstrap`, then continue with
+`Load Context`, `Prepare Execution`, or `Run Workbook Execution`.
 
 ## Manifest Shape
 

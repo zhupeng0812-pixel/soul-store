@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from pathlib import Path
 
 from fastapi import HTTPException, status
@@ -33,9 +34,32 @@ def resolve_cool_app_dist_path(settings: GatewaySettings) -> Path:
 
 def resolve_cool_app_asset(dist_path: Path, relative_path: str) -> Path:
     target = (dist_path / relative_path).resolve()
-    if not str(target).startswith(str(dist_path.resolve())) or not target.exists() or not target.is_file():
+    resolved_root = dist_path.resolve()
+    if not str(target).startswith(str(resolved_root)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="cool app asset not found")
-    return target
+    if target.exists() and target.is_file():
+        return target
+
+    fallback = _resolve_hashed_asset_fallback(dist_path=dist_path, relative_path=relative_path)
+    if fallback is not None:
+        return fallback
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="cool app asset not found")
+
+
+def _resolve_hashed_asset_fallback(*, dist_path: Path, relative_path: str) -> Path | None:
+    normalized = relative_path.replace("\\", "/")
+    match = re.fullmatch(r"assets/(view|scriptService|loadScript)-[^/]+\.js", normalized)
+    if match is None:
+        return None
+    asset_prefix = f"{match.group(1)}-"
+    assets_dir = (dist_path / "assets").resolve()
+    if not assets_dir.exists() or not assets_dir.is_dir():
+        return None
+    candidates = sorted(path for path in assets_dir.glob(f"{asset_prefix}*.js") if path.is_file())
+    if len(candidates) != 1:
+        return None
+    return candidates[0].resolve()
 
 
 def build_cool_app_urls(public_base_url: str) -> dict[str, str]:
