@@ -33,6 +33,7 @@ export interface BridgeServiceOptions {
   config: PluginConfig;
   logger?: Logger;
   version?: string;
+  shouldForwardGatewayFrame?: (frame: Record<string, unknown>) => boolean;
 }
 
 interface RelayClient {
@@ -173,6 +174,11 @@ export class BridgeService {
 
     // Skip connect response
     if (frameType === 'res' && frame.id === 'connect') {
+      return;
+    }
+
+    if (this.options.shouldForwardGatewayFrame && !this.options.shouldForwardGatewayFrame(frame)) {
+      this.options.logger?.info('[gw->bridge] frame filtered before forwarding');
       return;
     }
 

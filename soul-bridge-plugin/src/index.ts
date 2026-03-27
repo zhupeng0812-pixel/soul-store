@@ -33,6 +33,9 @@ const DEFAULT_RETRY: PluginConfig['retry'] = {
   maxAttempts: 0,
 };
 
+const HEARTBEAT_MESSAGE_PROVIDERS = new Set(['heartbeat', 'exec-event', 'cron-event']);
+const HEARTBEAT_RUN_CLEANUP_DELAY_MS = 5000;
+
 function resolveConfig(pluginConfig: Record<string, unknown>): PluginConfig {
   const bridge = pluginConfig.bridge as Record<string, unknown> | undefined;
   const gateway = pluginConfig.gateway as Record<string, unknown> | undefined;
@@ -89,7 +92,64 @@ function createPlugin() {
         throw err;
       }
 
-      service = new BridgeService({ config, logger, version: '1.0.0' });
+      const heartbeatRunIds = new Set<string>();
+
+      function readRunId(source: unknown): string | null {
+        if (!source || typeof source !== 'object') return null;
+        const runId = (source as Record<string, unknown>).runId;
+        if (typeof runId !== 'string') return null;
+        const normalized = runId.trim();
+        return normalized || null;
+      }
+
+      function isHeartbeatProvider(provider: unknown): boolean {
+        if (typeof provider !== 'string') return false;
+        return HEARTBEAT_MESSAGE_PROVIDERS.has(provider.trim());
+      }
+
+      function rememberHeartbeatRun(event: unknown, ctx: unknown): string | null {
+        if (!ctx || typeof ctx !== 'object') return null;
+        const provider = (ctx as Record<string, unknown>).messageProvider;
+        if (!isHeartbeatProvider(provider)) {
+          return null;
+        }
+        const runId = readRunId(event);
+        if (!runId) {
+          return null;
+        }
+        heartbeatRunIds.add(runId);
+        logger.info(
+          `[soul-bridge] heartbeat run detected: runId=${runId}, provider=${String(provider)}`,
+        );
+        return runId;
+      }
+
+      function scheduleHeartbeatRunCleanup(runId: string | null): void {
+        if (!runId || !heartbeatRunIds.has(runId)) {
+          return;
+        }
+        setTimeout(() => {
+          heartbeatRunIds.delete(runId);
+        }, HEARTBEAT_RUN_CLEANUP_DELAY_MS);
+      }
+
+      service = new BridgeService({
+        config,
+        logger,
+        version: '1.0.0',
+        shouldForwardGatewayFrame(frame) {
+          const payload = frame.payload;
+          if (!payload || typeof payload !== 'object') {
+            return true;
+          }
+          const runId = readRunId(payload);
+          if (!runId || !heartbeatRunIds.has(runId)) {
+            return true;
+          }
+          logger.info(`[soul-bridge] skipping gateway frame for heartbeat runId=${runId}`);
+          return false;
+        },
+      });
 
       api.registerService({
         id: 'soul-bridge',
@@ -106,10 +166,19 @@ function createPlugin() {
       // SEC-008: Register llm_output hook to capture token usage and report to Core
       const registerHook = api.on ?? api.registerHook;
       if (typeof registerHook === 'function') {
+        registerHook('llm_input', (event: unknown, ctx: unknown) => {
+          try {
+            rememberHeartbeatRun(event, ctx);
+          } catch (err) {
+            logger.warn(`[soul-bridge] llm_input hook error: ${err}`);
+          }
+        }, { name: 'soul-bridge-heartbeat-llm-input' });
+
         registerHook('llm_output', (event: unknown, ctx: unknown) => {
           try {
             const e = event as Record<string, unknown>;
             const c = ctx as Record<string, unknown>;
+            scheduleHeartbeatRunCleanup(rememberHeartbeatRun(event, ctx) ?? readRunId(event));
             const usage = e.usage as Record<string, unknown> | undefined;
             if (!usage) return;
             const normalizedUsage = normalizeTokenUsage(usage);
@@ -146,6 +215,14 @@ function createPlugin() {
             logger.warn(`[soul-bridge] llm_output hook error: ${err}`);
           }
         }, { name: 'soul-bridge-token-usage' });
+
+        registerHook('agent_end', (event: unknown, ctx: unknown) => {
+          try {
+            scheduleHeartbeatRunCleanup(rememberHeartbeatRun(event, ctx) ?? readRunId(event));
+          } catch (err) {
+            logger.warn(`[soul-bridge] agent_end hook error: ${err}`);
+          }
+        }, { name: 'soul-bridge-heartbeat-agent-end' });
         logger.info('[soul-bridge] llm_output hook registered');
       } else {
         logger.warn('[soul-bridge] no hook API available — token usage reporting disabled');
