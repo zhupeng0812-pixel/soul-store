@@ -96,6 +96,7 @@ import { useDesktopWorkspaceContext } from '../workspace/context'
 import {
   DesktopLayoutChromeContextKey,
   type DesktopLayoutChromeContextValue,
+  type DesktopTitlebarWorkspaceSummary,
 } from '../layout/context'
 import {
   DESKTOP_WORKSPACE_BROWSER_OPEN_REQUEST,
@@ -517,7 +518,7 @@ const titlebarConnectionStatus = computed(() => {
   if (streamStatus.value === 'connecting') return 'connecting'
   return 'idle'
 })
-const titlebarWorkspaceSummary = computed(() => ({
+const titlebarWorkspaceSummary = computed<DesktopTitlebarWorkspaceSummary>(() => ({
   workspaceName: props.workspace.shellName || props.workspace.name || '远程工作区',
   connectionStatus: titlebarConnectionStatus.value,
   connectionStatusType:

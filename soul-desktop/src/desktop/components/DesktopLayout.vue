@@ -121,7 +121,7 @@ function formatTitlebarActionMenuLabel(action: DesktopTitlebarAction) {
 }
 
 const titlebarMenuOptions = computed<TitlebarMenuOption[]>(() => {
-  const actionOptions = rightTitlebarActions.value.map((action) => ({
+  const actionOptions: TitlebarMenuOption[] = rightTitlebarActions.value.map((action) => ({
     key: `action:${action.id}`,
     label: formatTitlebarActionMenuLabel(action),
     disabled: Boolean(action.disabled || action.loading),
@@ -225,7 +225,9 @@ function resolveActionIcon(action: DesktopTitlebarAction) {
   return action.icon || fallbackActionIcons[action.id] || null
 }
 
-function isRemoteToolWorkspaceCandidate(workspace: DesktopWorkspace | null | undefined) {
+function isRemoteToolWorkspaceCandidate(
+  workspace: DesktopWorkspace | null | undefined,
+): workspace is DesktopWorkspace {
   return Boolean(workspace && workspace.workspaceType === 'remote_shell')
 }
 
@@ -415,8 +417,7 @@ watch(
       </div>
 
       <div
-        class="desktop-titlebar-actions-shell mx-0.5 flex min-w-0 flex-1 items-center justify-center"
-        style="-webkit-app-region: drag"
+        class="desktop-titlebar-actions-shell"
       >
         <div
           v-if="centerTitlebarActions.length"
@@ -534,6 +535,7 @@ watch(
 }
 
 .titlebar {
+  position: relative;
   background: var(--desktop-titlebar-bg);
   box-shadow: inset 0 -1px 0 var(--desktop-titlebar-border);
 }
@@ -549,11 +551,27 @@ watch(
 .desktop-titlebar-leading-shell {
   flex: 1 1 auto;
   max-width: min(38vw, 430px);
+  position: relative;
+  z-index: 1;
 }
 
 .desktop-titlebar-workspace-name {
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.desktop-titlebar-actions-shell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: clamp(120px, 22vw, 320px);
+  pointer-events: none;
+}
+
+.desktop-titlebar-actions-shell .desktop-titlebar-actions {
+  pointer-events: auto;
 }
 
 .desktop-shell-main {
@@ -562,8 +580,11 @@ watch(
 }
 
 .desktop-titlebar-right-shell {
+  margin-left: auto;
   min-width: 0;
   gap: 5px;
+  position: relative;
+  z-index: 1;
 }
 
 .desktop-titlebar-tools {
