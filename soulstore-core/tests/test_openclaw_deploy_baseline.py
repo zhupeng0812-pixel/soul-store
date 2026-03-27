@@ -388,7 +388,7 @@ async def test_write_instance_runtime_files_flushes_content_before_local_upload(
     async def fake_execute_command(*args, **kwargs):
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
-    async def fake_upload_file(db, ecs_id, local_path, remote_path):
+    async def fake_upload_file(db, ecs_id, local_path, remote_path, **kwargs):
         uploads[remote_path] = open(local_path, encoding="utf-8").read()
 
     monkeypatch.setattr(deploy_service, "_resolve_base_dir", fake_resolve_base_dir)
@@ -453,7 +453,7 @@ async def test_ensure_channel_plugins_ready_uses_bundled_feishu_and_cleans_stale
     instance = _make_instance(ecs_id=uuid.uuid4())
     executed: list[str] = []
 
-    async def fake_execute_command(db, ecs_id, command, timeout=0):
+    async def fake_execute_command(db, ecs_id, command, timeout=0, **kwargs):
         executed.append(command)
         if f"rm -rf /opt/soulstore/instances/{instance.id}/config/extensions/feishu" in command:
             return SimpleNamespace(exit_code=0, stdout="", stderr="")
@@ -482,7 +482,7 @@ async def test_ensure_channel_plugins_ready_installs_missing_external_plugin(mon
     executed: list[str] = []
     seen = {"dingtalk": False}
 
-    async def fake_execute_command(db, ecs_id, command, timeout=0):
+    async def fake_execute_command(db, ecs_id, command, timeout=0, **kwargs):
         executed.append(command)
         if f"rm -f /opt/soulstore/instances/{instance.id}/config/openclaw.plugins-bootstrap.json" in command:
             return SimpleNamespace(exit_code=0, stdout="", stderr="")
@@ -500,7 +500,7 @@ async def test_ensure_channel_plugins_ready_installs_missing_external_plugin(mon
     monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
     uploaded: dict[str, dict] = {}
 
-    async def fake_upload_file(db, ecs_id, local_path, remote_path):
+    async def fake_upload_file(db, ecs_id, local_path, remote_path, **kwargs):
         uploaded[remote_path] = json.loads(open(local_path, encoding="utf-8").read())
 
     monkeypatch.setattr(deploy_service.ssh_service, "upload_file", fake_upload_file)

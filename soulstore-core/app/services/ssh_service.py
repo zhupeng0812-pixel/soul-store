@@ -11,6 +11,7 @@ from urllib.parse import quote, urlsplit
 import asyncssh
 from fastapi import HTTPException, status
 
+from app.db.database import async_session
 from app.schemas.ecs import SshExecResponse, SshTestResult
 from app.services import ecs_service as ecs_svc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -227,14 +228,25 @@ async def _build_conn_kw(
     return conn_kw
 
 
+async def _build_conn_kw_isolated(ecs_id: uuid.UUID) -> dict:
+    async with async_session() as lookup_db:
+        return await _build_conn_kw(lookup_db, ecs_id)
+
+
 async def execute_command(
     db: AsyncSession,
     ecs_id: uuid.UUID,
     command: str,
     timeout: int = 30,
     working_directory: str | None = None,
+    *,
+    isolated_credential_lookup: bool = False,
 ) -> SshExecResponse:
-    conn_kw = await _build_conn_kw(db, ecs_id)
+    conn_kw = (
+        await _build_conn_kw_isolated(ecs_id)
+        if isolated_credential_lookup
+        else await _build_conn_kw(db, ecs_id)
+    )
     if _is_local_conn_kw(conn_kw):
         return await _run_local_command(command, timeout=timeout, working_directory=working_directory)
     if "client_keys" not in conn_kw and "password" not in conn_kw:
@@ -287,6 +299,8 @@ async def proxy_file_request(
     body: bytes = b"",
     extra_headers: dict[str, str] | None = None,
     display_name: str | None = None,
+    *,
+    isolated_credential_lookup: bool = False,
 ) -> tuple[int, str, bytes]:
     """Proxy an HTTP request to a container's HTTP server via SSH direct-tcpip.
 
@@ -301,7 +315,11 @@ async def proxy_file_request(
     """
     label = display_name or f"{container_name}:{container_port}"
     ecs_key = str(ecs_id)
-    conn_kw = await _build_conn_kw(db, ecs_id)
+    conn_kw = (
+        await _build_conn_kw_isolated(ecs_id)
+        if isolated_credential_lookup
+        else await _build_conn_kw(db, ecs_id)
+    )
     if not _is_local_conn_kw(conn_kw) and "client_keys" not in conn_kw and "password" not in conn_kw:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -414,9 +432,15 @@ async def upload_file(
     ecs_id: uuid.UUID,
     local_path: str,
     remote_path: str,
+    *,
+    isolated_credential_lookup: bool = False,
 ) -> None:
     """Upload a single local file to the remote ECS via SFTP."""
-    conn_kw = await _build_conn_kw(db, ecs_id)
+    conn_kw = (
+        await _build_conn_kw_isolated(ecs_id)
+        if isolated_credential_lookup
+        else await _build_conn_kw(db, ecs_id)
+    )
     if _is_local_conn_kw(conn_kw):
         target = Path(remote_path)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -442,9 +466,15 @@ async def upload_directory(
     ecs_id: uuid.UUID,
     local_path: str,
     remote_path: str,
+    *,
+    isolated_credential_lookup: bool = False,
 ) -> None:
     """Upload a local directory to the remote ECS via SFTP."""
-    conn_kw = await _build_conn_kw(db, ecs_id)
+    conn_kw = (
+        await _build_conn_kw_isolated(ecs_id)
+        if isolated_credential_lookup
+        else await _build_conn_kw(db, ecs_id)
+    )
     if _is_local_conn_kw(conn_kw):
         src = Path(local_path)
         dst_root = Path(remote_path)
