@@ -862,6 +862,20 @@ function sanitizeExportFilename(filename) {
   return `${safeBase}${safeExt}`
 }
 
+function createUniqueFilename(filename, usedNames) {
+  const parsed = path.parse(filename)
+  const safeBase = parsed.name || 'file'
+  const safeExt = parsed.ext || ''
+  let attempt = 0
+  let candidate = `${safeBase}${safeExt}`
+  while (usedNames.has(candidate)) {
+    attempt += 1
+    candidate = `${safeBase}-${attempt}${safeExt}`
+  }
+  usedNames.add(candidate)
+  return candidate
+}
+
 function registerHandlers() {
   ipcMain.handle('desktop:app:get-version', () => app.getVersion())
   ipcMain.handle('desktop:app:get-launch-state', () => getLaunchState())
@@ -912,6 +926,44 @@ function registerHandlers() {
       ok: true,
       savedTo: targetPath,
     }
+  })
+  ipcMain.handle('desktop:app:materialize-dropped-files', async (_event, files) => {
+    const normalizedFiles = Array.isArray(files) ? files : []
+    if (!normalizedFiles.length) {
+      return []
+    }
+
+    const tempDir = path.join(
+      app.getPath('temp'),
+      'soul-desktop',
+      'dropped-files',
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    )
+    await fs.mkdir(tempDir, { recursive: true })
+
+    const usedNames = new Set()
+    const savedPaths = []
+
+    for (let index = 0; index < normalizedFiles.length; index += 1) {
+      const file = normalizedFiles[index]
+      const safeFilename = createUniqueFilename(
+        sanitizeExportFilename(file?.name || `dropped-${index + 1}.bin`),
+        usedNames,
+      )
+      const rawBytes = file?.bytes
+      const buffer = rawBytes instanceof Uint8Array
+        ? Buffer.from(rawBytes)
+        : rawBytes instanceof ArrayBuffer
+          ? Buffer.from(rawBytes)
+          : ArrayBuffer.isView(rawBytes)
+            ? Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+            : Buffer.from([])
+      const targetPath = path.join(tempDir, safeFilename)
+      await fs.writeFile(targetPath, buffer)
+      savedPaths.push(targetPath)
+    }
+
+    return savedPaths
   })
   ipcMain.handle('desktop:app:open-path', async (_event, targetPath) => shell.openPath(targetPath))
   ipcMain.handle('desktop:app:open-external', async (_event, targetUrl) => {

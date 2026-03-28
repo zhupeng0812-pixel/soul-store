@@ -804,6 +804,15 @@ async def _persist_assistant_message(
     content: str,
     run_id: str | None = None,
 ) -> None:
+    if chat_service.is_internal_heartbeat_chatter(content):
+        logger.info(
+            "[event-handler] skip persisting internal heartbeat chatter "
+            "instance=%s session=%s run=%s",
+            instance_id,
+            session_key,
+            run_id,
+        )
+        return
     try:
         async with async_session() as db:
             owner_id, _ = await quota_svc.resolve_chat_owner(

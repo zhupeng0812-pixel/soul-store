@@ -175,3 +175,69 @@ async def test_create_or_update_message_updates_existing_run_message():
     assert len(rows) == 1
     assert first.id == second.id == rows[0].id
     assert rows[0].content == "final complete answer"
+
+
+@pytest.mark.anyio
+async def test_list_messages_filters_internal_heartbeat_chatter():
+    heartbeat_content = (
+        '我需要先处理heartbeat检查。read工具被全局断路器阻止了，因为之前有30次相同的无进展结果。'
+        '根据之前的记录，我知道HEARTBEAT.md文件只包含注释，没有需要处理的任务。'
+        '根据指令，当文件只包含注释时，我应该回复HEARTBEAT_OK。'
+    )
+
+    async with async_session() as db:
+        admin = (
+            await db.execute(select(User).where(User.username == "admin"))
+        ).scalar_one()
+        shell = Shell(
+            name=f"chat-heartbeat-filter-{uuid.uuid4().hex[:8]}",
+            owner_id=admin.id,
+            org_id=admin.org_id,
+        )
+        db.add(shell)
+        await db.flush()
+
+        await chat_service.ensure_session(
+            db,
+            instance_id=shell.id,
+            session_key="session-heartbeat-filter",
+            owner_id=admin.id,
+        )
+
+        await chat_service.create_message(
+            db,
+            instance_id=shell.id,
+            session_key="session-heartbeat-filter",
+            role="user",
+            content="请检查一下远程状态",
+        )
+        await chat_service.create_message(
+            db,
+            instance_id=shell.id,
+            session_key="session-heartbeat-filter",
+            role="assistant",
+            content=heartbeat_content,
+            run_id="run-heartbeat-filter",
+        )
+        await chat_service.create_message(
+            db,
+            instance_id=shell.id,
+            session_key="session-heartbeat-filter",
+            role="assistant",
+            content="远程状态正常",
+            run_id="run-heartbeat-visible",
+        )
+        await db.commit()
+
+        rows = await chat_service.list_messages(
+            db,
+            instance_id=shell.id,
+            session_key="session-heartbeat-filter",
+            limit=10,
+        )
+
+        await db.delete(shell)
+        await db.commit()
+
+    assert [row.role for row in rows] == ["user", "assistant"]
+    assert [row.content for row in rows] == ["请检查一下远程状态", "远程状态正常"]

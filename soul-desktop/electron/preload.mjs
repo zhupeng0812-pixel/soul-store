@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 contextBridge.exposeInMainWorld('desktop', {
   env: {
@@ -19,6 +19,14 @@ contextBridge.exposeInMainWorld('desktop', {
     },
     selectDirectory: () => ipcRenderer.invoke('desktop:app:select-directory'),
     selectFiles: () => ipcRenderer.invoke('desktop:app:select-files'),
+    getPathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file)
+      } catch {
+        return ''
+      }
+    },
+    materializeDroppedFiles: (files) => ipcRenderer.invoke('desktop:app:materialize-dropped-files', files),
     saveClipboardImage: (filename = null) => ipcRenderer.invoke('desktop:app:save-clipboard-image', filename),
     writeTextFile: (targetDir, filename, content) =>
       ipcRenderer.invoke('desktop:app:write-text-file', targetDir, filename, content),

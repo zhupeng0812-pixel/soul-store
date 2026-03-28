@@ -1198,6 +1198,10 @@ export interface DesktopBridge {
     onUpdate(listener: (payload: DesktopUpdateCheck) => void): () => void
     selectDirectory(): Promise<string | null>
     selectFiles(): Promise<string[]>
+    getPathForFile(file: File): string
+    materializeDroppedFiles(
+      files: Array<{ name: string; bytes: Uint8Array | ArrayBuffer }>,
+    ): Promise<string[]>
     saveClipboardImage(filename?: string | null): Promise<string | null>
     writeTextFile(
       targetDir: string,

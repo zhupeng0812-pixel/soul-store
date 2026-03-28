@@ -59,7 +59,6 @@ router = APIRouter(prefix="/openclaw", tags=["openclaw-files"])
 APP_SKILLS_ROOT = "/app/skills"
 DEFAULT_OPENCLAW_HOME_CANDIDATES = (
     "/home/node/.openclaw",
-    "/root/.openclaw",
 )
 OPENCLAW_CONFIG_MISSING_SENTINEL = "__SOULSTORE_OPENCLAW_CONFIG_MISSING__"
 ONLYOFFICE_CALLBACK_SAVE_STATUSES = {2, 6}
@@ -631,9 +630,23 @@ function emit(payload) {{
 }}
 
 function isSkippableFsError(error) {{
+  const code = typeof error?.code === "string" ? error.code.toUpperCase() : "";
+  const errno = typeof error?.errno === "number" ? error.errno : null;
+  const message = String(error?.message || "").toLowerCase();
   return Boolean(
     error
-    && (error.code === "ENOENT" || error.code === "EACCES" || error.code === "EPERM")
+    && (
+      code === "ENOENT"
+      || code === "EACCES"
+      || code === "EPERM"
+      || errno === -2
+      || errno === -13
+      || errno === -1
+      || message.includes("no such file or directory")
+      || message.includes("permission denied")
+      || message.includes("eacces")
+      || message.includes("eperm")
+    )
   );
 }}
 

@@ -57,7 +57,10 @@ import {
   isRemoteTraceCollapsedState,
   toggleRemoteTraceCollapseState,
 } from '../utils/remote-trace-collapse.mjs'
-import { extractDroppedLocalPathsFromTransfer } from '../utils/remote-chat-drop-upload.mjs'
+import {
+  extractDroppedFilesFromTransfer,
+  extractDroppedLocalPathsFromTransfer,
+} from '../utils/remote-chat-drop-upload.mjs'
 import {
   buildRemoteChatExportFilename,
   exportRemoteChatAsJson,
@@ -249,6 +252,44 @@ interface RemoteAssistantWorkspaceCache {
 }
 
 const remoteAssistantWorkspaceCache = new Map<string, RemoteAssistantWorkspaceCache>()
+const INTERNAL_HEARTBEAT_WHITESPACE_RE = /\s+/g
+const INTERNAL_HEARTBEAT_PROCESS_MARKERS = [
+  '我需要先处理heartbeat检查',
+  '根据之前的记录',
+  '根据指令',
+  'read工具被全局断路器阻止了',
+  '全局断路器',
+  'i need to handle heartbeat',
+  'based on the previous record',
+  'according to the instruction',
+  'global circuit breaker',
+  'read tool',
+] as const
+const INTERNAL_HEARTBEAT_CONTEXT_MARKERS = [
+  'heartbeat.md',
+  'heartbeat检查',
+  '心跳检查',
+  'heartbeat poll',
+  '心跳轮询',
+  'heartbeat check',
+] as const
+const INTERNAL_HEARTBEAT_RESPONSE_MARKERS = [
+  'heartbeat_ok',
+  '回复heartbeat_ok',
+  'reply heartbeat_ok',
+  '只包含注释',
+  'only contains comments',
+  '没有需要处理的任务',
+  'nothing needs attention',
+] as const
+const INTERNAL_HEARTBEAT_PARTIAL_MARKERS = [
+  '我需要先处理heartbeat检查',
+  'read工具被全局断路器阻止了',
+  '根据指令，当文件只包含注释时',
+  'i need to handle heartbeat',
+  'read tool was blocked by the global circuit breaker',
+  'when the file only contains comments',
+] as const
 
 function clonePlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -292,6 +333,7 @@ const loadedMessageSessionKey = ref('')
 const currentModelFullName = ref<string | null>(null)
 const chatMessages = ref<DesktopMessage[]>([])
 const liveRemoteReply = ref('')
+const liveRemoteReplyScope = ref('')
 const shareMode = ref(false)
 const selectedMessageIds = ref<string[]>([])
 const loading = ref(false)
@@ -319,6 +361,8 @@ interface RemoteReplyPerfTrace {
 let remoteReplyPerfTrace: RemoteReplyPerfTrace | null = null
 const remoteReasoningBuffers = new Map<string, string>()
 const remoteTraceSnapshots = new Map<string, RemoteTraceSnapshot>()
+const remoteTokenBuffers = new Map<string, string>()
+const ignoredInternalHeartbeatTraceScopes = new Set<string>()
 const pendingRemoteTraceEvents: RemoteCloudEvent[] = []
 let suppressNextComposerSuggestionRefresh = false
 const awaitingRemoteReply = ref(false)
@@ -912,10 +956,11 @@ function restoreMessagesFromWorkspaceCache(sessionKey: string) {
   if (!cached) return false
   const messages = cached.messagesBySessionKey.get(sessionKey)
   if (!messages) return false
+  const visibleMessages = filterVisibleRemoteChatMessages(messages)
   clearRemoteTraceState()
-  chatMessages.value = messages
+  chatMessages.value = visibleMessages
   loadedMessageSessionKey.value = sessionKey
-  hasMoreMessages.value = messages.length >= PAGE_SIZE
+  hasMoreMessages.value = visibleMessages.length >= PAGE_SIZE
   syncSelectedSession()
   scrollToBottom(true)
   return true
@@ -993,7 +1038,9 @@ function syncCurrentModelForSession(sessionKey: string | null | undefined) {
 async function hydrateMessagesFromLocalSession(sessionKey: string) {
   const localSession = localSessions.value.find((item) => item.backendSessionKey === sessionKey) || null
   if (!localSession) return false
-  const messages = await desktopApi.sessions.listMessages(localSession.sessionId)
+  const messages = filterVisibleRemoteChatMessages(
+    await desktopApi.sessions.listMessages(localSession.sessionId),
+  )
   if (currentSessionKey.value !== sessionKey) {
     return false
   }
@@ -1035,7 +1082,9 @@ function hydrateFromWorkspaceCache() {
   syncCurrentModelForSession(nextSessionKey)
 
   if (nextSessionKey && cached.messagesBySessionKey.has(nextSessionKey)) {
-    chatMessages.value = cached.messagesBySessionKey.get(nextSessionKey) || []
+    chatMessages.value = filterVisibleRemoteChatMessages(
+      cached.messagesBySessionKey.get(nextSessionKey) || [],
+    )
     loadedMessageSessionKey.value = nextSessionKey
     hasMoreMessages.value = chatMessages.value.length >= PAGE_SIZE
     scrollToBottom(true)
@@ -1088,7 +1137,7 @@ async function hydrateFromLocalCache() {
   if (nextSessionKey) {
     const cachedSession = cachedSessions.find((item) => item.backendSessionKey === nextSessionKey) || null
     chatMessages.value = cachedSession
-      ? await desktopApi.sessions.listMessages(cachedSession.sessionId)
+      ? filterVisibleRemoteChatMessages(await desktopApi.sessions.listMessages(cachedSession.sessionId))
       : []
     loadedMessageSessionKey.value = chatMessages.value.length ? nextSessionKey : ''
     if (chatMessages.value.length) {
@@ -2397,6 +2446,18 @@ async function extractDroppedLocalPaths(event: DragEvent) {
   return extractDroppedLocalPathsFromTransfer(event.dataTransfer || null)
 }
 
+async function materializeDroppedFiles(event: DragEvent) {
+  const files = await extractDroppedFilesFromTransfer(event.dataTransfer || null)
+  if (!files.length) return []
+
+  const payload = await Promise.all(files.map(async (file: File) => ({
+    name: String(file.name || ''),
+    bytes: new Uint8Array(await file.arrayBuffer()),
+  })))
+
+  return desktopApi.app.materializeDroppedFiles(payload)
+}
+
 async function uploadLocalPaths(localPaths: string[]) {
   if (!props.workspace.remoteInstanceId || !localPaths.length) return
   const { uploadablePaths, skippedImageNames } = filterUploadableLocalPaths(localPaths)
@@ -2497,7 +2558,10 @@ async function handleComposerDrop(event: DragEvent) {
   if (!isFileDrag(event) || !cloudSession.value?.loggedIn || uploading.value) return
   event.preventDefault()
   resetDropzone()
-  const localPaths = await extractDroppedLocalPaths(event)
+  let localPaths = await extractDroppedLocalPaths(event)
+  if (!localPaths.length) {
+    localPaths = await materializeDroppedFiles(event)
+  }
   if (!localPaths.length) {
     message.warning('当前只支持拖入本地文件，文件夹请先展开后拖入具体文件')
     return
@@ -2637,12 +2701,12 @@ async function loadRemoteMessages(options?: {
   const viewport = messageViewportRef.value
   const previousScrollHeight = loadingOlder ? viewport?.scrollHeight || 0 : 0
   const previousScrollTop = loadingOlder ? viewport?.scrollTop || 0 : 0
-  const messages = await desktopApi.cloud.listChatMessages(instanceId, sessionKey, {
+  const messages = filterVisibleRemoteChatMessages(await desktopApi.cloud.listChatMessages(instanceId, sessionKey, {
     limit: PAGE_SIZE,
     beforeMessageId,
     afterMessageId,
     summaryFingerprint: options?.summaryFingerprint || null,
-  })
+  }))
   if (props.workspace.remoteInstanceId !== instanceId || currentSessionKey.value !== sessionKey) {
     return
   }
@@ -2844,6 +2908,9 @@ function completeRemoteReplyPerf(
 }
 
 function appendOptimisticRemoteMessage(message: DesktopMessage) {
+  if (shouldHideRemoteChatMessage(message)) {
+    return
+  }
   if (currentSessionKey.value) {
     loadedMessageSessionKey.value = currentSessionKey.value
   }
@@ -2908,9 +2975,48 @@ function buildRemoteTraceMessageId(
   return parts.join(':')
 }
 
+function normalizeInternalHeartbeatText(value: unknown) {
+  return String(value || '')
+    .replace(/`/g, '')
+    .replace(INTERNAL_HEARTBEAT_WHITESPACE_RE, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function isInternalHeartbeatLeakText(value: unknown) {
+  const normalized = normalizeInternalHeartbeatText(value)
+  if (!normalized) return false
+  if (normalized === 'heartbeat_ok') return true
+  const hasContext = INTERNAL_HEARTBEAT_CONTEXT_MARKERS.some((marker) => normalized.includes(marker))
+  const hasResponse = INTERNAL_HEARTBEAT_RESPONSE_MARKERS.some((marker) => normalized.includes(marker))
+  if (!hasContext || !hasResponse) return false
+  return INTERNAL_HEARTBEAT_PROCESS_MARKERS.some((marker) => normalized.includes(marker))
+}
+
+function isPotentialInternalHeartbeatLeakText(value: unknown) {
+  if (isInternalHeartbeatLeakText(value)) return true
+  const normalized = normalizeInternalHeartbeatText(value)
+  if (!normalized) return false
+  return INTERNAL_HEARTBEAT_PARTIAL_MARKERS.some((marker) => normalized.includes(marker))
+}
+
 function normalizeRemoteTraceText(value: unknown) {
   const text = String(value || '').trim()
   return text || ''
+}
+
+function shouldHideRemoteChatMessage(message: Pick<DesktopMessage, 'role' | 'content'>) {
+  if (message.role === 'assistant') {
+    return isInternalHeartbeatLeakText(message.content)
+  }
+  if (message.role === 'system') {
+    return isPotentialInternalHeartbeatLeakText(message.content)
+  }
+  return false
+}
+
+function filterVisibleRemoteChatMessages(messages: DesktopMessage[]) {
+  return messages.filter((item) => !shouldHideRemoteChatMessage(item))
 }
 
 function getRemoteTraceTimestamp(payload: Record<string, unknown>) {
@@ -2949,6 +3055,66 @@ function getRemoteTraceScopeFromMessageId(messageId: string) {
   return String(messageId || '').split(':')[3] || ''
 }
 
+function clearPendingRemoteTraceEventsForScope(scope: string) {
+  for (let index = pendingRemoteTraceEvents.length - 1; index >= 0; index -= 1) {
+    const event = pendingRemoteTraceEvents[index]
+    if (!event) continue
+    if (getRemoteTraceScope(event.payload) === scope) {
+      pendingRemoteTraceEvents.splice(index, 1)
+    }
+  }
+}
+
+function isIgnoredInternalHeartbeatScope(scope: string) {
+  return ignoredInternalHeartbeatTraceScopes.has(scope || 'active')
+}
+
+function suppressInternalHeartbeatScope(
+  scope: string,
+  options: {
+    completeReply?: boolean
+  } = {},
+) {
+  const normalizedScope = scope || 'active'
+  ignoredInternalHeartbeatTraceScopes.add(normalizedScope)
+  remoteTokenBuffers.delete(normalizedScope)
+  clearPendingRemoteTraceEventsForScope(normalizedScope)
+  const traceMessageId = buildRemoteTraceMessageId('trace', normalizedScope)
+  remoteTraceSnapshots.delete(traceMessageId)
+  remoteReasoningBuffers.delete(traceMessageId)
+  removeRemoteTraceMessagesForScope(normalizedScope, '')
+  const filteredMessages = filterVisibleRemoteChatMessages(chatMessages.value)
+  if (filteredMessages.length !== chatMessages.value.length) {
+    chatMessages.value = filteredMessages
+  }
+  if (!liveRemoteReplyScope.value || liveRemoteReplyScope.value === normalizedScope) {
+    liveRemoteReply.value = ''
+    liveRemoteReplyScope.value = ''
+  }
+  if (options.completeReply && awaitingRemoteReply.value) {
+    completeRemoteReplyPerf('reply.completed', { source: 'heartbeat.filtered' })
+    finishReplyWait()
+  }
+  writeWorkspaceCacheSnapshot()
+}
+
+function getRemoteTraceEventLeakCandidate(event: RemoteCloudEvent) {
+  if (event.type === 'reasoning') {
+    return String(event.payload.delta || event.payload.text || '')
+  }
+  if (event.type === 'status') {
+    return String(event.payload.message || event.payload.phase || event.payload.rawPhase || '')
+  }
+  if (event.type === 'tool') {
+    return [
+      event.payload.toolName,
+      event.payload.argsSummary,
+      event.payload.resultSummary,
+    ].filter(Boolean).join(' ')
+  }
+  return ''
+}
+
 function ensureRemoteTraceSnapshot(scope: string) {
   const messageId = buildRemoteTraceMessageId('trace', scope)
   const existing = remoteTraceSnapshots.get(messageId)
@@ -2979,15 +3145,20 @@ function removeRemoteTraceMessagesForScope(scope: string, keepMessageId: string)
 }
 
 function syncRemoteTraceSnapshot(snapshot: RemoteTraceSnapshot, updatedAt: string) {
+  const content = buildRemoteTraceMarkdown({
+    statusLabel: snapshot.statusLabel,
+    statusDetail: snapshot.statusDetail,
+    reasoning: snapshot.reasoning,
+    tools: [...snapshot.tools.values()],
+  })
+  if (isPotentialInternalHeartbeatLeakText(content)) {
+    suppressInternalHeartbeatScope(snapshot.scope)
+    return
+  }
   removeRemoteTraceMessagesForScope(snapshot.scope, snapshot.messageId)
   upsertRemoteTraceMessage({
     messageId: snapshot.messageId,
-    content: buildRemoteTraceMarkdown({
-      statusLabel: snapshot.statusLabel,
-      statusDetail: snapshot.statusDetail,
-      reasoning: snapshot.reasoning,
-      tools: [...snapshot.tools.values()],
-    }),
+    content,
     updatedAt,
   })
 }
@@ -3069,9 +3240,12 @@ function flushPendingRemoteTraceEvents() {
 }
 
 function clearRemoteTraceState() {
+  remoteTokenBuffers.clear()
   remoteReasoningBuffers.clear()
   remoteTraceSnapshots.clear()
+  ignoredInternalHeartbeatTraceScopes.clear()
   pendingRemoteTraceEvents.length = 0
+  liveRemoteReplyScope.value = ''
   expandedRemoteTraceIds.value = []
   collapsedRemoteTraceIds.value = []
 }
@@ -3227,6 +3401,8 @@ async function startStream(sessionKey = currentSessionKey.value) {
   activeStreamSessionKey.value = sessionKey
   streamStatus.value = 'connecting'
   liveRemoteReply.value = ''
+  liveRemoteReplyScope.value = ''
+  remoteTokenBuffers.clear()
   await desktopApi.cloud.startChatStream(
     props.workspace.remoteInstanceId,
     sessionKey,
@@ -3812,15 +3988,36 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     return
   }
   if (event.type === 'token') {
+    const scope = getRemoteTraceScope(event.payload)
+    if (isIgnoredInternalHeartbeatScope(scope)) {
+      return
+    }
+    const delta = String(event.payload.delta || event.payload.content || event.payload.text || '')
+    const nextBuffer = `${remoteTokenBuffers.get(scope) || ''}${delta}`
+    if (isPotentialInternalHeartbeatLeakText(nextBuffer)) {
+      suppressInternalHeartbeatScope(scope)
+      streamStatus.value = 'connected'
+      return
+    }
     streamStatus.value = 'connected'
     markRemoteReplyFirstToken()
-    liveRemoteReply.value += String(
-      event.payload.delta || event.payload.content || event.payload.text || '',
-    )
+    remoteTokenBuffers.set(scope, nextBuffer)
+    if (liveRemoteReplyScope.value && liveRemoteReplyScope.value !== scope) {
+      liveRemoteReply.value = ''
+    }
+    liveRemoteReplyScope.value = scope
+    liveRemoteReply.value += delta
     scrollToBottom()
     return
   }
   if (event.type === 'message') {
+    const scope = getRemoteTraceScope(event.payload)
+    remoteTokenBuffers.delete(scope)
+    if (isIgnoredInternalHeartbeatScope(scope)) {
+      suppressInternalHeartbeatScope(scope, { completeReply: true })
+      streamStatus.value = 'connected'
+      return
+    }
     const attachments = Array.isArray(event.payload.attachments)
       ? event.payload.attachments.map((attachment) => ({
           type: attachment.type,
@@ -3831,6 +4028,11 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
         }))
       : []
     const content = String(event.payload.content || event.payload.text || '')
+    if (content && isInternalHeartbeatLeakText(content)) {
+      suppressInternalHeartbeatScope(scope, { completeReply: true })
+      streamStatus.value = 'connected'
+      return
+    }
     if (content || attachments.length) {
       appendOptimisticRemoteMessage(
         buildOptimisticRemoteMessage({
@@ -3848,6 +4050,7 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     })
     pendingRemoteTraceEvents.length = 0
     liveRemoteReply.value = ''
+    liveRemoteReplyScope.value = ''
     streamStatus.value = 'connected'
     if (hasReplyAfterPending()) {
       finishReplyWait()
@@ -3857,6 +4060,20 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     return
   }
   if (event.type === 'status' || event.type === 'tool' || event.type === 'reasoning') {
+    const scope = getRemoteTraceScope(event.payload)
+    const terminalIgnoredStatus =
+      event.type === 'status' && ['end', 'error'].includes(normalizeRemoteTraceText(event.payload.phase))
+    if (isIgnoredInternalHeartbeatScope(scope)) {
+      if (terminalIgnoredStatus) {
+        suppressInternalHeartbeatScope(scope, { completeReply: true })
+      }
+      return
+    }
+    const leakCandidate = getRemoteTraceEventLeakCandidate(event)
+    if (leakCandidate && isPotentialInternalHeartbeatLeakText(leakCandidate)) {
+      suppressInternalHeartbeatScope(scope)
+      return
+    }
     if (!pendingReplyMessageId.value && sending.value) {
       pendingRemoteTraceEvents.push({
         ...event,
@@ -3875,6 +4092,7 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
       error: String(event.payload.message || 'remote_stream_error'),
     })
     finishReplyWait()
+    liveRemoteReplyScope.value = ''
     message.error(String(event.payload.message || '远程消息流异常'))
   }
 }

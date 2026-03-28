@@ -1,4 +1,5 @@
 """聊天消息持久化服务。"""
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -6,6 +7,55 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import AgentRun, ChatMessage, ChatSession
+
+_WHITESPACE_RE = re.compile(r"\s+")
+_INTERNAL_HEARTBEAT_PROCESS_MARKERS = (
+    "我需要先处理heartbeat检查",
+    "根据之前的记录",
+    "根据指令",
+    "read工具被全局断路器阻止了",
+    "全局断路器",
+    "i need to handle heartbeat",
+    "based on the previous record",
+    "according to the instruction",
+    "global circuit breaker",
+    "read tool",
+)
+_INTERNAL_HEARTBEAT_CONTEXT_MARKERS = (
+    "heartbeat.md",
+    "heartbeat检查",
+    "心跳检查",
+    "heartbeat poll",
+    "心跳轮询",
+    "heartbeat check",
+)
+_INTERNAL_HEARTBEAT_RESPONSE_MARKERS = (
+    "heartbeat_ok",
+    "回复heartbeat_ok",
+    "reply heartbeat_ok",
+    "只包含注释",
+    "only contains comments",
+    "没有需要处理的任务",
+    "nothing needs attention",
+)
+
+
+def _normalize_internal_message_text(content: str | None) -> str:
+    return _WHITESPACE_RE.sub(" ", str(content or "")).strip().lower().replace("`", "")
+
+
+def is_internal_heartbeat_chatter(content: str | None) -> bool:
+    normalized = _normalize_internal_message_text(content)
+    if not normalized:
+        return False
+    if normalized == "heartbeat_ok":
+        return True
+
+    has_context = any(marker in normalized for marker in _INTERNAL_HEARTBEAT_CONTEXT_MARKERS)
+    has_response = any(marker in normalized for marker in _INTERNAL_HEARTBEAT_RESPONSE_MARKERS)
+    if not (has_context and has_response):
+        return False
+    return any(marker in normalized for marker in _INTERNAL_HEARTBEAT_PROCESS_MARKERS)
 
 
 async def create_message(
@@ -201,7 +251,15 @@ async def list_messages(
 
     query = base_query.order_by(ChatMessage.created_at.desc()).limit(limit)
     result = await db.execute(query)
-    return list(reversed(result.scalars().all()))
+    messages = list(reversed(result.scalars().all()))
+    return [
+        message
+        for message in messages
+        if not (
+            message.role == "assistant"
+            and is_internal_heartbeat_chatter(message.content)
+        )
+    ]
 
 
 async def list_sessions(

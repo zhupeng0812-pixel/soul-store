@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import path from 'node:path'
 import {
   appendMessage,
@@ -17,6 +16,7 @@ import {
   upsertRemoteWorkspace,
   writeState,
 } from './state.mjs'
+import { createRetriableFileUploadBodyFactory } from './upload-stream.mjs'
 import { normalizeRemoteRootEntry } from '../src/desktop/utils/remote-files.mjs'
 import { normalizeRemoteChannelSettingsResponse } from '../src/desktop/utils/remote-channel.mjs'
 import { normalizeRemoteOpenClawConfigResponse } from '../src/desktop/utils/remote-openclaw-config.mjs'
@@ -304,26 +304,47 @@ async function authorizedFetch(pathname, options = {}, retry = true) {
   if (!auth.serverUrl || !auth.accessToken) {
     throw new Error('请先在设置页登录云端账号')
   }
-  const response = await fetch(buildUrl(auth.serverUrl, pathname), {
-    ...options,
-    headers: {
-      ...(options.headers || {}),
-      Authorization: `Bearer ${auth.accessToken}`,
-    },
-  })
+  const { bodyFactory, ...fetchOptions } = options || {}
+  let bodyCleanup = null
+  try {
+    const builtBody = typeof bodyFactory === 'function'
+      ? await bodyFactory()
+      : fetchOptions.body
+    let requestBody = builtBody
+    if (
+      builtBody
+      && typeof builtBody === 'object'
+      && !Array.isArray(builtBody)
+      && Object.prototype.hasOwnProperty.call(builtBody, 'body')
+    ) {
+      requestBody = builtBody.body
+      bodyCleanup = typeof builtBody.cleanup === 'function' ? builtBody.cleanup : null
+    }
 
-  if (response.status === 401 && retry && auth.refreshToken) {
-    const nextTokens = await refreshAccessToken(auth.serverUrl, auth.refreshToken)
-    await persistCloudSession({
-      serverUrl: auth.serverUrl,
-      accessToken: nextTokens.access_token,
-      refreshToken: nextTokens.refresh_token,
-      user: auth.user,
+    const response = await fetch(buildUrl(auth.serverUrl, pathname), {
+      ...fetchOptions,
+      body: requestBody,
+      headers: {
+        ...(fetchOptions.headers || {}),
+        Authorization: `Bearer ${auth.accessToken}`,
+      },
     })
-    return authorizedFetch(pathname, options, false)
-  }
 
-  return response
+    if (response.status === 401 && retry && auth.refreshToken) {
+      const nextTokens = await refreshAccessToken(auth.serverUrl, auth.refreshToken)
+      await persistCloudSession({
+        serverUrl: auth.serverUrl,
+        accessToken: nextTokens.access_token,
+        refreshToken: nextTokens.refresh_token,
+        user: auth.user,
+      })
+      return authorizedFetch(pathname, options, false)
+    }
+
+    return response
+  } finally {
+    bodyCleanup?.()
+  }
 }
 
 async function readJsonResponse(response) {
@@ -2740,25 +2761,22 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') 
     const filename = path.basename(localPath)
     const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
     const fileSize = Math.max(0, Number(fileStat?.size || 0))
-    const fileStream = createReadStream(localPath)
     let fileUploadedBytes = 0
-
-    const abortHandler = () => {
-      fileStream.destroy(new Error('Upload aborted'))
-    }
-    options.signal?.addEventListener('abort', abortHandler, { once: true })
-
-    fileStream.on('data', (chunk) => {
-      fileUploadedBytes += chunk.length
-      emitProgress(
-        {
-          phase: 'uploading',
-          uploadedBytes: completedBytes + fileUploadedBytes,
-          targetPath,
-          completedCount,
-        },
-        false,
-      )
+    const bodyFactory = createRetriableFileUploadBodyFactory({
+      localPath,
+      signal: options.signal,
+      onChunk: (chunk) => {
+        fileUploadedBytes += chunk.length
+        emitProgress(
+          {
+            phase: 'uploading',
+            uploadedBytes: completedBytes + fileUploadedBytes,
+            targetPath,
+            completedCount,
+          },
+          false,
+        )
+      },
     })
 
     try {
@@ -2770,7 +2788,10 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') 
             'Content-Type': 'application/octet-stream',
             'Content-Length': String(fileSize),
           },
-          body: fileStream,
+          bodyFactory: () => {
+            fileUploadedBytes = 0
+            return bodyFactory()
+          },
           duplex: 'half',
           signal: options.signal,
         },
@@ -2780,7 +2801,7 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '') 
         throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
       }
     } finally {
-      options.signal?.removeEventListener('abort', abortHandler)
+      fileUploadedBytes = Math.min(fileUploadedBytes, fileSize)
     }
 
     completedBytes += fileSize
@@ -3582,25 +3603,22 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '', 
     const filename = path.basename(localPath)
     const targetPath = [targetDir, filename].filter(Boolean).join('/').replace(/^\/+/, '')
     const fileSize = Math.max(0, Number(fileStat?.size || 0))
-    const fileStream = createReadStream(localPath)
     let fileUploadedBytes = 0
-
-    const abortHandler = () => {
-      fileStream.destroy(new Error('Upload aborted'))
-    }
-    options.signal?.addEventListener('abort', abortHandler, { once: true })
-
-    fileStream.on('data', (chunk) => {
-      fileUploadedBytes += chunk.length
-      emitProgress(
-        {
-          phase: 'uploading',
-          uploadedBytes: completedBytes + fileUploadedBytes,
-          targetPath,
-          completedCount,
-        },
-        false,
-      )
+    const bodyFactory = createRetriableFileUploadBodyFactory({
+      localPath,
+      signal: options.signal,
+      onChunk: (chunk) => {
+        fileUploadedBytes += chunk.length
+        emitProgress(
+          {
+            phase: 'uploading',
+            uploadedBytes: completedBytes + fileUploadedBytes,
+            targetPath,
+            completedCount,
+          },
+          false,
+        )
+      },
     })
 
     try {
@@ -3612,7 +3630,10 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '', 
             'Content-Type': 'application/octet-stream',
             'Content-Length': String(fileSize),
           },
-          body: fileStream,
+          bodyFactory: () => {
+            fileUploadedBytes = 0
+            return bodyFactory()
+          },
           duplex: 'half',
           signal: options.signal,
         },
@@ -3622,7 +3643,7 @@ export async function uploadRemoteFiles(instanceId, localPaths, targetDir = '', 
         throw new Error(mapHttpError(response.status, detail?.detail || formatErrorDetail(detail)))
       }
     } finally {
-      options.signal?.removeEventListener('abort', abortHandler)
+      fileUploadedBytes = Math.min(fileUploadedBytes, fileSize)
     }
 
     completedBytes += fileSize

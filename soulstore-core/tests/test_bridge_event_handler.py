@@ -91,6 +91,29 @@ async def test_handle_chat_final_persists_error_only_assistant_message(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_persist_assistant_message_skips_internal_heartbeat_chatter(monkeypatch):
+    class ForbiddenAsyncSession:
+        async def __aenter__(self):
+            raise AssertionError("internal heartbeat chatter should not open a database session")
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(handler, "async_session", lambda: ForbiddenAsyncSession())
+
+    await handler._persist_assistant_message(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        "session-heartbeat",
+        (
+            "我需要先处理heartbeat检查。read工具被全局断路器阻止了，因为之前有30次相同的无进展结果。"
+            "根据之前的记录，我知道HEARTBEAT.md文件只包含注释，没有需要处理的任务。"
+            "根据指令，当文件只包含注释时，我应该回复HEARTBEAT_OK。"
+        ),
+        "run-heartbeat",
+    )
+
+
+@pytest.mark.asyncio
 async def test_handle_event_publishes_chat_status_for_lifecycle_start(monkeypatch):
     published: list[tuple[str, str, str, dict]] = []
 

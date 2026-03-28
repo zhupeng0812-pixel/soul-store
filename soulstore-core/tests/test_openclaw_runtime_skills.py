@@ -1,4 +1,7 @@
 import json
+import shlex
+import shutil
+import subprocess
 import time
 
 import pytest
@@ -10,6 +13,72 @@ from app.db.database import async_session
 from app.models.openclaw_instance import OpenClawInstance
 from app.schemas.ecs import SshExecResponse
 from tests.test_skill_release_management import _approve_skill, _create_skill
+
+
+def test_build_runtime_skill_roots_uses_home_node_defaults_only():
+    paths = [item["path"] for item in openclaw_files._build_runtime_skill_roots()]
+    assert "/home/node/.openclaw/workspace/skills" in paths
+    assert "/home/node/.openclaw/skills" in paths
+    assert "/app/skills" in paths
+    assert "/root/.openclaw/workspace/skills" not in paths
+    assert "/root/.openclaw/skills" not in paths
+
+
+def test_build_runtime_skill_roots_keeps_configured_root_paths():
+    paths = [
+        item["path"]
+        for item in openclaw_files._build_runtime_skill_roots(
+            {
+                "agents": {
+                    "defaults": {
+                        "workspace": "/root/.openclaw/workspace",
+                    }
+                }
+            }
+        )
+    ]
+    assert "/root/.openclaw/workspace/skills" in paths
+    assert "/root/.openclaw/skills" in paths
+    assert "/app/skills" in paths
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is required")
+def test_build_app_skills_inspect_command_skips_permission_denied_root(tmp_path):
+    blocked_home = tmp_path / "blocked-home"
+    blocked_home.mkdir()
+    blocked_root = blocked_home / "skills"
+
+    visible_root = tmp_path / "visible-skills"
+    skill_dir = visible_root / "alpha"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("---\ndescription: Alpha skill\n---\n", encoding="utf-8")
+
+    command = openclaw_files._build_app_skills_inspect_command(
+        "openclaw-test",
+        [
+            {"scope": "workspace", "path": str(blocked_root)},
+            {"scope": "bundled", "path": str(visible_root)},
+        ],
+    )
+    script = shlex.split(command.split(" node -e ", 1)[1])[0]
+
+    blocked_home.chmod(0)
+    try:
+        result = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        blocked_home.chmod(0o755)
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    blocked_root_item = next(item for item in payload["roots"] if item["path"] == str(blocked_root))
+    assert blocked_root_item["exists"] is False
+    assert [item["slug"] for item in payload["entries"]] == ["alpha"]
+    assert payload["entries"][0]["description"] == "Alpha skill"
 
 
 async def _create_openclaw_instance(client_with_auth: AsyncClient) -> str:

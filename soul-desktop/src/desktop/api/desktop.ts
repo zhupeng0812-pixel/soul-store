@@ -51,6 +51,9 @@ export const desktopApi = {
       bridge().app.onUpdate(listener),
     selectDirectory: () => bridge().app.selectDirectory(),
     selectFiles: () => bridge().app.selectFiles(),
+    getPathForFile: (file: File) => bridge().app.getPathForFile(file),
+    materializeDroppedFiles: (files: Array<{ name: string; bytes: Uint8Array | ArrayBuffer }>) =>
+      bridge().app.materializeDroppedFiles(files),
     saveClipboardImage: (filename?: string | null) => bridge().app.saveClipboardImage(filename),
     writeTextFile: (targetDir: string, filename: string, content: string) =>
       bridge().app.writeTextFile(targetDir, filename, content),
