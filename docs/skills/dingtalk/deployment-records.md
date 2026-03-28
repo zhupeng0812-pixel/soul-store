@@ -8,7 +8,7 @@
 - Port: `8096`
 - Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
 - Last Status: `success`
-- Last Checked At: `2026-03-27 14:00:30 +0800`
+- Last Checked At: `2026-03-27 22:44:22 +0800`
 ## History
 
 ### 2026-03-25 19:24:05 +0800
@@ -185,3 +185,47 @@ Error response from daemon: failed to set up container networking: driver failed
 - Status: `success`
 - Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
 - Notes: add workbook docs scopes; env_synced=True
+
+### 2026-03-27 19:47:15 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: switch back to dingtalk cool-app branch 17d48a5; env_synced=True
+
+### 2026-03-27 20:49:23 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: add manual launch bootstrap input for dingtalk cool-app; env_synced=True
+
+### 2026-03-27 22:32:14 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: guard cool-app initView and fallback to manual bootstrap mode; env_synced=True
+
+### 2026-03-27 22:44:22 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
+- Notes: fallback stale cool-app hashed assets to current dist files; env_synced=True

@@ -61,6 +61,28 @@ export function readExecutorBootstrapFromUrl(urlLike) {
   }
 }
 
+export function readExecutorBootstrapFromInput(inputValue, urlLike = globalThis.location) {
+  const rawValue = String(inputValue || '').trim()
+  if (!rawValue) {
+    return {
+      launchToken: null,
+      exchangeUrl: null,
+      handoff: null,
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(rawValue)) {
+    const bootstrap = readExecutorBootstrapFromUrl(rawValue)
+    if (bootstrap.launchToken || String(bootstrap.handoff?.token || '').trim()) {
+      return bootstrap
+    }
+  }
+  return {
+    launchToken: rawValue,
+    exchangeUrl: buildLaunchExchangeUrl(urlLike),
+    handoff: null,
+  }
+}
+
 async function requestJson(fetchImpl, url, options) {
   const response = await fetchImpl(url, options)
   if (typeof response?.json !== 'function') {
@@ -98,6 +120,7 @@ export async function resolveExecutorHandoff({
   handoff,
   urlLike = globalThis.location,
   fetchImpl = globalThis.fetch,
+  bootstrapInput,
 } = {}) {
   if (handoff) {
     return handoff
@@ -110,6 +133,17 @@ export async function resolveExecutorHandoff({
     return exchangeLaunchToken({
       launchToken: bootstrap.launchToken,
       exchangeUrl: bootstrap.exchangeUrl,
+      fetchImpl,
+    })
+  }
+  const manualBootstrap = readExecutorBootstrapFromInput(bootstrapInput, urlLike)
+  if (manualBootstrap.handoff && String(manualBootstrap.handoff.token || '').trim()) {
+    return manualBootstrap.handoff
+  }
+  if (manualBootstrap.launchToken) {
+    return exchangeLaunchToken({
+      launchToken: manualBootstrap.launchToken,
+      exchangeUrl: manualBootstrap.exchangeUrl,
       fetchImpl,
     })
   }
@@ -140,6 +174,7 @@ async function callScriptRunner(dingdocs, name, payload) {
 
 export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = globalThis.fetch } = {}) {
   let resolvedHandoffPromise = null
+  let manualBootstrapInput = ''
 
   async function getResolvedHandoff() {
     if (!resolvedHandoffPromise) {
@@ -147,9 +182,27 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
         handoff,
         urlLike: globalThis.location,
         fetchImpl,
+        bootstrapInput: manualBootstrapInput,
       })
     }
     return resolvedHandoffPromise
+  }
+
+  function resetResolvedHandoff() {
+    resolvedHandoffPromise = null
+  }
+
+  async function runAction(startMessage, successMessage, action) {
+    setStatus(container, startMessage)
+    try {
+      const payload = await action()
+      setOutput(container, payload)
+      setStatus(container, successMessage)
+      return payload
+    } catch (error) {
+      setStatus(container, error instanceof Error ? error.message : String(error))
+      throw error
+    }
   }
 
   async function getDirectClient() {
@@ -165,6 +218,13 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
         <h1>OpenClaw DingTalk Docs Executor</h1>
         <p data-role="status">Ready</p>
       </header>
+      <div class="bootstrap">
+        <label>
+          Launch URL / Launch Token
+          <textarea data-role="bootstrap-input" rows="3" placeholder="Paste launch_url or launch_token here"></textarea>
+        </label>
+        <button data-action="apply-bootstrap" type="button">Apply Launch Bootstrap</button>
+      </div>
       <div class="actions">
         <button data-action="load-context" type="button">Load Context</button>
         <button data-action="prepare-execution" type="button">Prepare Execution</button>
@@ -174,39 +234,44 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
     </section>
   `
 
+  container.querySelector('[data-action="apply-bootstrap"]')?.addEventListener('click', () => {
+    manualBootstrapInput = String(container.querySelector('[data-role="bootstrap-input"]')?.value || '').trim()
+    resetResolvedHandoff()
+    setStatus(container, manualBootstrapInput ? 'Launch bootstrap updated' : 'Launch bootstrap cleared')
+  })
+
   container.querySelector('[data-action="load-context"]')?.addEventListener('click', async () => {
-    setStatus(container, 'Loading execution context...')
-    const resolvedHandoff = await getResolvedHandoff()
-    const directClient = await getDirectClient()
-    const payload =
-      (await callScriptRunner(dingdocs, 'openclaw.fetchExecutionContext', { handoff: resolvedHandoff })) ||
-      (await directClient.fetchExecutionContext())
-    setOutput(container, payload)
-    setStatus(container, 'Execution context loaded')
+    await runAction('Loading execution context...', 'Execution context loaded', async () => {
+      const resolvedHandoff = await getResolvedHandoff()
+      const directClient = await getDirectClient()
+      return (
+        (await callScriptRunner(dingdocs, 'openclaw.fetchExecutionContext', { handoff: resolvedHandoff })) ||
+        (await directClient.fetchExecutionContext())
+      )
+    })
   })
 
   container.querySelector('[data-action="prepare-execution"]')?.addEventListener('click', async () => {
-    setStatus(container, 'Preparing execution...')
-    const resolvedHandoff = await getResolvedHandoff()
-    const directClient = await getDirectClient()
-    const payload =
-      (await callScriptRunner(dingdocs, 'openclaw.prepareExecution', { handoff: resolvedHandoff })) ||
-      (await directClient.appendExecutionEvent({
-        event_type: 'executor_ready',
-        level: 'info',
-        message: 'OpenClaw cool app executor is ready',
-      }))
-    setOutput(container, payload)
-    setStatus(container, 'Executor prepared')
+    await runAction('Preparing execution...', 'Executor prepared', async () => {
+      const resolvedHandoff = await getResolvedHandoff()
+      const directClient = await getDirectClient()
+      return (
+        (await callScriptRunner(dingdocs, 'openclaw.prepareExecution', { handoff: resolvedHandoff })) ||
+        (await directClient.appendExecutionEvent({
+          event_type: 'executor_ready',
+          level: 'info',
+          message: 'OpenClaw cool app executor is ready',
+        }))
+      )
+    })
   })
 
   container.querySelector('[data-action="run-workbook-execution"]')?.addEventListener('click', async () => {
-    setStatus(container, 'Running workbook execution...')
-    const resolvedHandoff = await getResolvedHandoff()
-    const payload = await callScriptRunner(dingdocs, 'openclaw.runWorkbookExecution', {
-      handoff: resolvedHandoff,
+    await runAction('Running workbook execution...', 'Workbook execution finished', async () => {
+      const resolvedHandoff = await getResolvedHandoff()
+      return callScriptRunner(dingdocs, 'openclaw.runWorkbookExecution', {
+        handoff: resolvedHandoff,
+      })
     })
-    setOutput(container, payload)
-    setStatus(container, 'Workbook execution finished')
   })
 }

@@ -9,6 +9,7 @@
 - `plans/`: 当前有效实施计划
 - `tests/`: 当前有效测试计划和测试报告
 - `summary/`: 当前阶段或版本总结
+- `reports/`: 汇报材料、演示文稿、对外分享输出件
 - `archives/`: 历史归档，已按 `requirements / plans / tests / summary` 细分
 - `issues/`: 问题和缺陷分析
 - `helps/`: 操作手册、技术说明、文档规范
@@ -29,9 +30,18 @@
 - OpenClaw 部署 SSH 连接池竞态问题：`docs/issues/iss-003-openclaw-deploy-ssh-pool-race-20260310.md`
 - OpenClaw 飞书渠道启动期 OOM 问题：`docs/issues/iss-011-openclaw-feishu-gateway-oom-on-startup-20260315.md`
 - OpenClaw 钉钉渠道插件安装与本地 Gateway 桥接问题：`docs/issues/iss-012-openclaw-dingtalk-channel-gateway-bridge-20260315.md`
-- 项目现状总结：`docs/summary/release-1.0-status-summary-20260307.md`
-- MVP 差距规划：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
+- 桌面端 0.1.6 版本更新记录：`docs/summary/desktop-0.1.6-release-notes-20260327.md`
+- 桌面端 0.1.5 版本更新记录：`docs/summary/desktop-0.1.5-release-notes-20260322.md`
+- OpenClaw 本地手动注册总结：`docs/summary/openclaw-005-local-manual-registration-summary-20260324.md`
+- OpenClaw 本地手动注册指南：`docs/helps/openclaw-local-manual-registration-guide-20260324.md`
+- AI Coding 分享材料：`docs/reports/soulstore-ai-coding-playbook-20260311.pptx`
+- 早期项目现状总结（2026-03-07）：`docs/summary/release-1.0-status-summary-20260307.md`
+- 早期 MVP 差距规划（2026-03-04）：`docs/summary/release-1.0-mvp-gap-summary-20260304.md`
 - 产品路线图：`docs/pmm/product-roadmap-20260307.md`
+- PMM 阶段总结（2026-03-27）：`docs/pmm/soulstore-pmm-stage-summary-20260327.md`
+- Q2 管理摘要（2026-03-27）：`docs/pmm/soulstore-q2-exec-brief-20260327.md`
+- Q2 路线图与优先级表（2026-03-27）：`docs/pmm/soulstore-q2-roadmap-and-priority-table-20260327.md`
+- 龙虾办公室方案评估（2026-03-27）：`docs/pmm/soulstore-lobster-office-research-and-implementation-proposal-20260327.md`
 - Release 1.0 需求：`docs/requirements/rls1/rls1-001-release-1-0-mvp-requirement.md`
 - 权限设计：`docs/requirements/sec/sec-001-access-control-and-authorization-requirement.md`
 - 权限矩阵：`docs/requirements/sec/sec-002-access-control-matrix-and-api-checklist.md`

@@ -170,6 +170,60 @@ def _should_auto_login_registry(image_ref: str) -> bool:
     )
 
 
+async def _deploy_execute_command(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    command: str,
+    timeout: int = 30,
+    working_directory: str | None = None,
+):
+    return await ssh_service.execute_command(
+        db,
+        ecs_id,
+        command,
+        timeout=timeout,
+        working_directory=working_directory,
+        isolated_credential_lookup=True,
+    )
+
+
+async def _deploy_upload_file(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    local_path: str,
+    remote_path: str,
+) -> None:
+    await ssh_service.upload_file(
+        db,
+        ecs_id,
+        local_path,
+        remote_path,
+        isolated_credential_lookup=True,
+    )
+
+
+async def _deploy_upload_directory(
+    db: AsyncSession,
+    ecs_id: uuid.UUID,
+    local_path: str,
+    remote_path: str,
+) -> None:
+    await ssh_service.upload_directory(
+        db,
+        ecs_id,
+        local_path,
+        remote_path,
+        isolated_credential_lookup=True,
+    )
+
+
+async def _commit_deploy_checkpoint(db: AsyncSession) -> None:
+    # Deploys can block on remote SSH/docker work for minutes. End the current
+    # transaction before those waits so PostgreSQL idle-in-transaction timeout
+    # does not invalidate the session mid-deploy.
+    await db.commit()
+
+
 async def _ensure_registry_login_on_ecs(
     db: AsyncSession,
     ecs_id: uuid.UUID,
@@ -200,7 +254,7 @@ async def _ensure_registry_login_on_ecs(
         f"printf '%s' {quoted_password} | "
         f"docker login {quoted_host} --username {quoted_user} --password-stdin"
     )
-    result = await ssh_service.execute_command(
+    result = await _deploy_execute_command(
         db,
         ecs_id,
         login_cmd,
@@ -782,7 +836,7 @@ async def _ensure_soul_agent_image_on_ecs(
         return
 
     # 2. Compare with remote image ID
-    remote_result = await ssh_service.execute_command(
+    remote_result = await _deploy_execute_command(
         db, ecs_id,
         f"{SSH_PATH_PREFIX} && docker inspect --format '{{{{.Id}}}}' {SOUL_AGENT_IMAGE} 2>/dev/null || true",
         timeout=15,
@@ -815,10 +869,10 @@ async def _ensure_soul_agent_image_on_ecs(
         logger.info(f"[soul-agent] uploading image archive ({size_mb} MB) to ECS {ecs_id} …")
 
         # 4. Transfer via SFTP
-        await ssh_service.upload_file(db, ecs_id, tmp_path, remote_tmp)
+        await _deploy_upload_file(db, ecs_id, tmp_path, remote_tmp)
 
         # 5. Load on remote and clean up remote temp file
-        load = await ssh_service.execute_command(
+        load = await _deploy_execute_command(
             db, ecs_id,
             f"{SSH_PATH_PREFIX} && docker load -i {remote_tmp} && rm -f {remote_tmp}",
             timeout=180,
@@ -1556,7 +1610,7 @@ async def _remove_channel_plugin_dir_on_ecs(
         return
     quoted_plugin_dir = shlex.quote(f"{config_dir}/extensions/{plugin_id}")
     cleanup_cmd = f"{SSH_PATH_PREFIX} && rm -rf {quoted_plugin_dir}"
-    await ssh_service.execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
+    await _deploy_execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
 
 
 def _build_plugin_cli_container_cmd(
@@ -1624,7 +1678,7 @@ async def _write_channel_plugin_bootstrap_config_to_remote(
             handle.write("\n")
             _flush_temp_file(handle)
             temp_paths.append(handle.name)
-            await ssh_service.upload_file(db, instance.ecs_id, handle.name, config_path)
+            await _deploy_upload_file(db, instance.ecs_id, handle.name, config_path)
     finally:
         for temp_path in temp_paths:
             if temp_path and os.path.exists(temp_path):
@@ -1640,7 +1694,7 @@ async def _remove_remote_channel_plugin_bootstrap_config(
     if not instance.ecs_id:
         return
     quoted_path = shlex.quote(config_path)
-    await ssh_service.execute_command(
+    await _deploy_execute_command(
         db,
         instance.ecs_id,
         f"{SSH_PATH_PREFIX} && rm -f {quoted_path}",
@@ -1662,7 +1716,7 @@ async def _is_channel_plugin_available_on_ecs(
         f"{SSH_PATH_PREFIX} && "
         f"test -f {quoted_manifest_path}"
     )
-    result = await ssh_service.execute_command(db, instance.ecs_id, probe_cmd, timeout=60)
+    result = await _deploy_execute_command(db, instance.ecs_id, probe_cmd, timeout=60)
     return result.exit_code == 0
 
 
@@ -1734,7 +1788,7 @@ async def ensure_channel_plugins_ready(
                 cli_args=f"plugins install --pin {plugin_spec}",
                 bootstrap_config_path=bootstrap_config_path,
             )
-            result = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
+            result = await _deploy_execute_command(db, instance.ecs_id, install_cmd, timeout=300)
             output = (result.stdout or "") + (result.stderr or "")
             lines.append(f"{plugin_id}: install attempted")
             if result.exit_code != 0:
@@ -1746,7 +1800,7 @@ async def ensure_channel_plugins_ready(
                         config_dir=config_dir,
                         plugin_id=plugin_id,
                     )
-                    retry = await ssh_service.execute_command(db, instance.ecs_id, install_cmd, timeout=300)
+                    retry = await _deploy_execute_command(db, instance.ecs_id, install_cmd, timeout=300)
                     retry_output = (retry.stdout or "") + (retry.stderr or "")
                     lines.append(f"{plugin_id}: install retried after cleanup")
                     if retry.exit_code == 0:
@@ -1813,7 +1867,7 @@ async def _write_instance_runtime_files_to_remote(
     ]
     if sidecar_env is not None:
         prep_parts.append(f"touch {quoted_sidecar_env}")
-    prep = await ssh_service.execute_command(
+    prep = await _deploy_execute_command(
         db,
         instance.ecs_id,
         " && ".join(prep_parts),
@@ -1829,20 +1883,20 @@ async def _write_instance_runtime_files_to_remote(
             handle.write("\n")
             _flush_temp_file(handle)
             temp_paths.append(handle.name)
-            await ssh_service.upload_file(db, instance.ecs_id, handle.name, remote_path)
+            await _deploy_upload_file(db, instance.ecs_id, handle.name, remote_path)
 
         with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8") as handle:
             handle.write(_render_env_file(runtime_env))
             _flush_temp_file(handle)
             temp_paths.append(handle.name)
-            await ssh_service.upload_file(db, instance.ecs_id, handle.name, paths["runtime_env"])
+            await _deploy_upload_file(db, instance.ecs_id, handle.name, paths["runtime_env"])
 
         if sidecar_env is not None:
             with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8") as handle:
                 handle.write(_render_env_file(sidecar_env))
                 _flush_temp_file(handle)
                 temp_paths.append(handle.name)
-                await ssh_service.upload_file(db, instance.ecs_id, handle.name, paths["sidecar_env"])
+                await _deploy_upload_file(db, instance.ecs_id, handle.name, paths["sidecar_env"])
 
         finalize_parts = [
             f"{SSH_PATH_PREFIX}",
@@ -1860,7 +1914,7 @@ async def _write_instance_runtime_files_to_remote(
         if sidecar_env is not None:
             finalize_parts.append(f"chown \"$OWNER_UID:$OWNER_GID\" {quoted_sidecar_env} 2>/dev/null || true")
             finalize_parts.append(f"chmod 600 {quoted_sidecar_env} 2>/dev/null || true")
-        finalize = await ssh_service.execute_command(
+        finalize = await _deploy_execute_command(
             db,
             instance.ecs_id,
             " && ".join(finalize_parts),
@@ -1956,8 +2010,8 @@ async def _sync_remote_plugin_dir(
         f"mkdir -p {shlex.quote(remote_parent)} && "
         f"rm -rf {shlex.quote(remote_dir)}"
     )
-    await ssh_service.execute_command(db, ecs_id, sync_cmd, timeout=30)
-    await ssh_service.upload_directory(db, ecs_id, str(local_plugin_dir), remote_parent)
+    await _deploy_execute_command(db, ecs_id, sync_cmd, timeout=30)
+    await _deploy_upload_directory(db, ecs_id, str(local_plugin_dir), remote_parent)
     logger.info("[deploy] refreshed remote plugin dir %s from %s", remote_dir, local_plugin_dir)
     return remote_dir
 
@@ -1987,7 +2041,7 @@ async def _resolve_plugin_dir(db: AsyncSession, ecs_id: uuid.UUID, is_local: boo
     ]
 
     for candidate in candidates:
-        probe = await ssh_service.execute_command(
+        probe = await _deploy_execute_command(
             db, ecs_id,
             f'{SSH_PATH_PREFIX} && eval D="{candidate}" && test -f "$D/openclaw.plugin.json" && test -f "$D/index.js" && echo "$D"',
             timeout=10,
@@ -2004,14 +2058,14 @@ async def _resolve_base_dir(db: AsyncSession, ecs_id: uuid.UUID) -> str:
     Prefers /opt/soulstore/instances (server convention); falls back to
     $HOME/.soulstore/instances for non-root users.
     """
-    probe = await ssh_service.execute_command(
+    probe = await _deploy_execute_command(
         db, ecs_id,
         f"{SSH_PATH_PREFIX} && mkdir -p {DEFAULT_BASE_DIR} 2>/dev/null && echo OK",
         timeout=10,
     )
     if probe.exit_code == 0 and "OK" in probe.stdout:
         return DEFAULT_BASE_DIR
-    fallback = await ssh_service.execute_command(
+    fallback = await _deploy_execute_command(
         db, ecs_id,
         f'{SSH_PATH_PREFIX} && eval DIR="{FALLBACK_BASE_DIR}" && mkdir -p "$DIR" && echo "$DIR"',
         timeout=10,
@@ -2091,7 +2145,7 @@ async def sync_instance_skill_to_workspace(
     workspace_skills_dir = f"{base_dir}/{instance.id}/workspace/skills"
     skill_dir = f"{workspace_skills_dir}/{normalized_slug}"
     try:
-        await ssh_service.upload_file(db, instance.ecs_id, str(archive_path), remote_tmp)
+        await _deploy_upload_file(db, instance.ecs_id, str(archive_path), remote_tmp)
         sync_cmd = (
             f"{SSH_PATH_PREFIX} && "
             f"mkdir -p {shlex.quote(workspace_skills_dir)} && "
@@ -2100,7 +2154,7 @@ async def sync_instance_skill_to_workspace(
             f"rm -f {shlex.quote(remote_tmp)} && "
             f"(chown -R 1000:1000 {shlex.quote(skill_dir)} 2>/dev/null || true)"
         )
-        result = await ssh_service.execute_command(db, instance.ecs_id, sync_cmd, timeout=120)
+        result = await _deploy_execute_command(db, instance.ecs_id, sync_cmd, timeout=120)
     finally:
         try:
             archive_path.unlink()
@@ -2127,7 +2181,7 @@ async def remove_instance_skill_from_workspace(
     cleanup_cmd = (
         f"{SSH_PATH_PREFIX} && rm -rf {shlex.quote(skill_dir)}"
     )
-    result = await ssh_service.execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
+    result = await _deploy_execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
     if result.exit_code != 0:
         raise RuntimeError(f"skill workspace cleanup failed for {normalized_slug}: {result.stderr[-300:]}")
     return skill_dir
@@ -2147,6 +2201,7 @@ async def sync_enabled_instance_skills_to_workspace(
         .order_by(InstanceSkill.installed_at.desc())
     )
     installs = list(result.scalars().all())
+    await _commit_deploy_checkpoint(db)
 
     synced_paths: list[str] = []
     for inst_skill in installs:
@@ -2185,8 +2240,8 @@ async def _ensure_openclaw_image_on_ecs(
         local_path = image_svc.resolve_archive_path(image.stored_path)
         if not local_path.exists():
             raise RuntimeError(f"image archive not found on core: {image.stored_path}")
-        await ssh_service.upload_file(db, ecs_id, str(local_path), remote_tmp)
-        load = await ssh_service.execute_command(
+        await _deploy_upload_file(db, ecs_id, str(local_path), remote_tmp)
+        load = await _deploy_execute_command(
             db,
             ecs_id,
             f"{SSH_PATH_PREFIX} && docker load -i {quoted_tmp} && rm -f {quoted_tmp}",
@@ -2200,7 +2255,7 @@ async def _ensure_openclaw_image_on_ecs(
         if not image.archive_url:
             raise RuntimeError("remote archive url is missing")
         quoted_url = shlex.quote(image.archive_url)
-        load = await ssh_service.execute_command(
+        load = await _deploy_execute_command(
             db,
             ecs_id,
             (
@@ -2242,6 +2297,7 @@ async def _inject_soul_to_workspace(
     if not soul:
         logger.warning(f"[deploy] soul {instance.soul_id} not found for instance {instance.id}")
         return False
+    await _commit_deploy_checkpoint(db)
 
     import base64
 
@@ -2268,7 +2324,7 @@ async def _inject_soul_to_workspace(
     if len(parts) == 1:
         return True
     full_cmd = f"{SSH_PATH_PREFIX} && " + " && ".join(parts)
-    result = await ssh_service.execute_command(db, instance.ecs_id, full_cmd, timeout=30)
+    result = await _deploy_execute_command(db, instance.ecs_id, full_cmd, timeout=30)
     if result.exit_code != 0:
         logger.warning(f"[deploy] inject soul failed: {result.stderr[:200]}")
         return False
@@ -2296,7 +2352,7 @@ async def sync_soul_to_instances(db: AsyncSession, soul_id: uuid.UUID) -> int:
             base_dir = await _resolve_base_dir(db, inst.ecs_id)
             await _inject_soul_to_workspace(db, inst, base_dir)
             chown_cmd = f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst.id}/workspace 2>/dev/null || true"
-            await ssh_service.execute_command(db, inst.ecs_id, chown_cmd, timeout=10)
+            await _deploy_execute_command(db, inst.ecs_id, chown_cmd, timeout=10)
             synced += 1
         except Exception as e:
             logger.error(f"[sync] failed to sync soul to instance {inst.id}: {e}")
@@ -2314,6 +2370,7 @@ async def deploy_instance(
         return False
 
     deploy_log = await _create_deploy_log(db, instance.id, "deploy")
+    await _commit_deploy_checkpoint(db)
     log_parts: list[str] = []
     try:
         inst_id = str(instance.id)
@@ -2342,6 +2399,7 @@ async def deploy_instance(
             f"[deploy] is_local={is_local}, base_dir={base_dir}, plugin_dir={plugin_dir}, "
             f"bridge_url={actual_bridge_url}, runtime_platform={runtime_platform or '-'}"
         )
+        await _commit_deploy_checkpoint(db)
 
         # 0. Ensure selected OpenClaw image is available on the target ECS when using archive sources
         try:
@@ -2387,6 +2445,7 @@ async def deploy_instance(
             container_name = f"soul-agent-{_inst_short_id(instance.id)}"
             instance.soul_agent_container_name = container_name
             await db.flush()
+            await _commit_deploy_checkpoint(db)
 
         # Determine Core HTTP URL for sidecar
         if app_settings.core_url_for_sidecar:
@@ -2420,6 +2479,7 @@ async def deploy_instance(
             )
             effective_configs[inst.id] = (mode, effective_config)
             sidecar_env = _build_sidecar_runtime_env(inst, soul_agent_tokens.get(inst.id, ""), core_url)
+            await _commit_deploy_checkpoint(db)
             remote_path, remote_error = await _write_instance_runtime_files_to_remote(
                 db,
                 inst,
@@ -2440,8 +2500,10 @@ async def deploy_instance(
                 await _finish_deploy_log(db, deploy_log, False, "\n".join(log_parts))
                 return False
             log_parts.append(f"=== sync-runtime:{inst.id} ===\npath={remote_path}")
+            await _commit_deploy_checkpoint(db)
 
         openclaw_mode, openclaw_config = effective_configs.get(instance.id, ("generated", {}))
+        await _commit_deploy_checkpoint(db)
 
         try:
             plugin_log = await ensure_channel_plugins_ready(
@@ -2471,6 +2533,7 @@ async def deploy_instance(
         if overwrite_soul_files and injected:
             config_svc.clear_workspace_soul_rebind_pending(instance)
             await db.flush()
+            await _commit_deploy_checkpoint(db)
         try:
             synced_skill_paths = await sync_enabled_instance_skills_to_workspace(db, instance)
             if synced_skill_paths:
@@ -2488,7 +2551,8 @@ async def deploy_instance(
                 "\n".join(log_parts + [f"=== sync-workspace-skills ===\n{e}"]),
             )
             return False
-        await ssh_service.execute_command(
+        await _commit_deploy_checkpoint(db)
+        await _deploy_execute_command(
             db,
             instance.ecs_id,
             f"{SSH_PATH_PREFIX} && chown -R 1000:1000 {base_dir}/{inst_id}/workspace 2>/dev/null || true && chmod 700 {base_dir}/{inst_id}/workspace 2>/dev/null || true",
@@ -2514,7 +2578,8 @@ async def deploy_instance(
             f"cat > {compose_file} << 'EOFCOMPOSE'\n"
             f"{compose_content}\nEOFCOMPOSE"
         )
-        result = await ssh_service.execute_command(db, instance.ecs_id, write_compose_cmd, timeout=30)
+        await _commit_deploy_checkpoint(db)
+        result = await _deploy_execute_command(db, instance.ecs_id, write_compose_cmd, timeout=30)
         log_parts.append(f"=== write-compose ===\n{result.stdout}{result.stderr}")
         if result.exit_code != 0:
             logger.error(f"[deploy] write compose failed: {result.stderr}")
@@ -2526,6 +2591,7 @@ async def deploy_instance(
         # 3.5. Ensure soul-agent image is on the ECS (build locally + transfer if needed)
         if all_instances:
             try:
+                await _commit_deploy_checkpoint(db)
                 await _ensure_soul_agent_image_on_ecs(db, instance.ecs_id, is_local)
             except Exception as e:
                 logger.error(f"[deploy] soul-agent image prepare failed: {e}")
@@ -2541,7 +2607,8 @@ async def deploy_instance(
             + " ".join(services_to_start)
         )
 
-        result = await ssh_service.execute_command(db, instance.ecs_id, start_cmd, timeout=120)
+        await _commit_deploy_checkpoint(db)
+        result = await _deploy_execute_command(db, instance.ecs_id, start_cmd, timeout=120)
         log_parts.append(f"=== docker-compose-up ===\n{result.stdout}{result.stderr}")
         if result.exit_code != 0:
             logger.error(f"[deploy] docker compose up failed: {result.stderr}")
@@ -2574,7 +2641,7 @@ async def _find_compose_file(db: AsyncSession, ecs_id: uuid.UUID) -> str:
     """Locate the docker-compose file on the ECS."""
     ecs_short = _short_id(ecs_id)
     for base in (DEFAULT_BASE_DIR, FALLBACK_BASE_DIR):
-        probe = await ssh_service.execute_command(
+        probe = await _deploy_execute_command(
             db, ecs_id,
             f'{SSH_PATH_PREFIX} && eval F="{base}/docker-compose-{ecs_short}.yml" && test -f "$F" && echo "$F"',
             timeout=10,
@@ -2592,7 +2659,7 @@ async def stop_instance(db: AsyncSession, instance: OpenClawInstance) -> bool:
     compose_file = await _find_compose_file(db, instance.ecs_id)
     cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} stop openclaw-{inst_short}"
 
-    result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
+    result = await _deploy_execute_command(db, instance.ecs_id, cmd, timeout=60)
     log_text = result.stdout + result.stderr
     if result.exit_code != 0:
         logger.error(f"[deploy] stop failed: {result.stderr}")
@@ -2614,11 +2681,11 @@ async def teardown_instance(db: AsyncSession, instance: OpenClawInstance) -> Non
     inst_short = _short_id(instance.id)
     compose_file = await _find_compose_file(db, instance.ecs_id)
     stop_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} stop openclaw-{inst_short}"
-    result = await ssh_service.execute_command(db, instance.ecs_id, stop_cmd, timeout=60)
+    result = await _deploy_execute_command(db, instance.ecs_id, stop_cmd, timeout=60)
     if result.exit_code != 0:
         logger.warning(f"[teardown] stop openclaw-{inst_short} failed: {result.stderr}")
     rm_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} rm -f openclaw-{inst_short} 2>/dev/null || true"
-    await ssh_service.execute_command(db, instance.ecs_id, rm_cmd, timeout=30)
+    await _deploy_execute_command(db, instance.ecs_id, rm_cmd, timeout=30)
     logger.info(f"[teardown] stopped and removed container openclaw-{inst_short} on ECS {instance.ecs_id}")
 
 
@@ -2672,7 +2739,7 @@ async def restart_instance(
         f"--force-recreate --no-deps openclaw-{inst_short}"
     )
 
-    result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=60)
+    result = await _deploy_execute_command(db, instance.ecs_id, cmd, timeout=60)
     log_text += (result.stdout or "") + (result.stderr or "")
     if result.exit_code != 0:
         logger.error(f"[deploy] restart failed: {result.stderr}")
@@ -2700,7 +2767,7 @@ async def get_instance_logs(
     compose_file = await _find_compose_file(db, instance.ecs_id)
     cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} logs --tail={lines} openclaw-{inst_short} 2>&1"
 
-    result = await ssh_service.execute_command(db, instance.ecs_id, cmd, timeout=30)
+    result = await _deploy_execute_command(db, instance.ecs_id, cmd, timeout=30)
     return result.stdout or result.stderr or ""
 
 
@@ -2764,7 +2831,7 @@ async def batch_update_soul_agents(
     list_cmd = (
         f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} ps --services 2>/dev/null | grep '^soul-agent-' || true"
     )
-    list_result = await ssh_service.execute_command(db, ecs_id, list_cmd, timeout=15)
+    list_result = await _deploy_execute_command(db, ecs_id, list_cmd, timeout=15)
     services = [s.strip() for s in list_result.stdout.splitlines() if s.strip()]
 
     log_lines: list[str] = [f"Found {len(services)} soul-agent service(s): {', '.join(services) or 'none'}"]
@@ -2775,7 +2842,7 @@ async def batch_update_soul_agents(
         if i > 0:
             await asyncio.sleep(2)
         up_cmd = f"{SSH_PATH_PREFIX} && docker compose -f {compose_file} up -d {svc_name}"
-        result = await ssh_service.execute_command(db, ecs_id, up_cmd, timeout=60)
+        result = await _deploy_execute_command(db, ecs_id, up_cmd, timeout=60)
         if result.exit_code == 0:
             log_lines.append(f"[OK] {svc_name}")
             updated += 1

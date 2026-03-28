@@ -13,6 +13,25 @@ class _FakeDB:
     async def flush(self):
         return None
 
+    async def commit(self):
+        return None
+
+
+class _FakeTransactionalDB:
+    def __init__(self):
+        self.transaction_open = False
+        self.invalid_transaction = False
+        self.commit_calls = 0
+
+    async def flush(self):
+        if self.invalid_transaction:
+            raise RuntimeError("idle transaction timed out")
+        self.transaction_open = True
+
+    async def commit(self):
+        self.transaction_open = False
+        self.commit_calls += 1
+
 
 @pytest.mark.asyncio
 async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.MonkeyPatch):
@@ -45,7 +64,7 @@ async def test_deploy_instance_force_recreates_services(monkeypatch: pytest.Monk
     async def fake_finish_deploy_log(*args, **kwargs):
         return None
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30, **kwargs):
         assert target_ecs_id == ecs_id
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
@@ -200,7 +219,7 @@ async def test_deploy_instance_creates_sidecar_apikey_for_instance_owner(
     async def fake_finish_deploy_log(*args, **kwargs):
         return None
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30, **kwargs):
         assert target_ecs_id == ecs_id
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
@@ -390,7 +409,7 @@ async def test_deploy_instance_overwrites_soul_files_once_after_rebind(
     async def fake_finish_deploy_log(*args, **kwargs):
         return None
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30, **kwargs):
         assert target_ecs_id == ecs_id
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
@@ -556,7 +575,7 @@ async def test_deploy_instance_installs_dingtalk_connector_when_channel_enabled(
     async def fake_finish_deploy_log(*args, **kwargs):
         return None
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30, **kwargs):
         nonlocal plugin_probe_count
         assert target_ecs_id == ecs_id
         commands.append(command)
@@ -700,7 +719,7 @@ async def test_restart_instance_force_recreates_openclaw_service(monkeypatch: py
     async def fake_find_compose_file(*args, **kwargs):
         return "/opt/soulstore/instances/docker-compose-test.yml"
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30, **kwargs):
         assert target_ecs_id == ecs_id
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
@@ -717,3 +736,153 @@ async def test_restart_instance_force_recreates_openclaw_service(monkeypatch: py
     assert "docker compose -f /opt/soulstore/instances/docker-compose-test.yml up -d" in restart_cmd
     assert "--force-recreate --no-deps" in restart_cmd
     assert f"openclaw-{str(instance_id).split('-')[0]}" in restart_cmd
+
+
+@pytest.mark.asyncio
+async def test_deploy_instance_commits_before_long_image_prepare_steps(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance_id = uuid.uuid4()
+    ecs_id = uuid.uuid4()
+    instance = SimpleNamespace(
+        id=instance_id,
+        ecs_id=ecs_id,
+        image=SimpleNamespace(image_ref="ghcr.io/openclaw/openclaw:latest"),
+        soul_id=None,
+        soul_agent_token=None,
+        soul_agent_container_name=None,
+        gateway_token=None,
+        bridge_token="bridge-token",
+        model_provider="anthropic",
+        model_name="anthropic/claude-sonnet-4-20250514",
+        llm_access_mode="gateway",
+        endpoints={},
+        deploy_status=None,
+        docker_compose_hash=None,
+        deployed_at=None,
+        openclaw_config=None,
+        health={},
+    )
+    fake_db = _FakeTransactionalDB()
+
+    async def fake_create_deploy_log(db, *args, **kwargs):
+        db.transaction_open = True
+        return SimpleNamespace(id=uuid.uuid4())
+
+    async def fake_finish_deploy_log(*args, **kwargs):
+        return None
+
+    async def fake_is_local_ecs(db, *args, **kwargs):
+        db.transaction_open = True
+        return False
+
+    async def fake_resolve_base_dir(db, *args, **kwargs):
+        db.transaction_open = True
+        return "/opt/soulstore/instances"
+
+    async def fake_resolve_plugin_dir(db, *args, **kwargs):
+        db.transaction_open = True
+        return "/opt/soulstore/plugins/soul-bridge"
+
+    async def fake_ensure_registry_login_on_ecs(db, *args, **kwargs):
+        if db.transaction_open:
+            db.invalid_transaction = True
+
+    async def fake_ensure_openclaw_image_on_ecs(db, *args, **kwargs):
+        if db.transaction_open:
+            db.invalid_transaction = True
+
+    async def fake_inject_soul_to_workspace(*args, **kwargs):
+        return None
+
+    async def fake_ensure_soul_agent_image_on_ecs(*args, **kwargs):
+        return None
+
+    async def fake_get_instance_models(*args, **kwargs):
+        return []
+
+    async def fake_list_openclaw_instances(*args, **kwargs):
+        return [instance]
+
+    async def fake_resolve_effective_openclaw_config(*args, **kwargs):
+        return "generated", {"ok": True}, None, {"ok": True}
+
+    async def fake_write_instance_runtime_files_to_remote(*args, **kwargs):
+        return "/opt/soulstore/instances/runtime/openclaw.json", None
+
+    async def fake_sync_enabled_instance_skills_to_workspace(*args, **kwargs):
+        return []
+
+    async def fake_execute_command(db, target_ecs_id, command, timeout=30, **kwargs):
+        assert target_ecs_id == ecs_id
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    async def fake_update_deploy_status(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(deploy_service, "_create_deploy_log", fake_create_deploy_log)
+    monkeypatch.setattr(deploy_service, "_finish_deploy_log", fake_finish_deploy_log)
+    monkeypatch.setattr(deploy_service, "_is_local_ecs", fake_is_local_ecs)
+    monkeypatch.setattr(deploy_service, "_resolve_base_dir", fake_resolve_base_dir)
+    monkeypatch.setattr(deploy_service, "_resolve_plugin_dir", fake_resolve_plugin_dir)
+    monkeypatch.setattr(
+        deploy_service,
+        "_ensure_registry_login_on_ecs",
+        fake_ensure_registry_login_on_ecs,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "_ensure_openclaw_image_on_ecs",
+        fake_ensure_openclaw_image_on_ecs,
+    )
+    monkeypatch.setattr(deploy_service, "_inject_soul_to_workspace", fake_inject_soul_to_workspace)
+    monkeypatch.setattr(
+        deploy_service,
+        "_ensure_soul_agent_image_on_ecs",
+        fake_ensure_soul_agent_image_on_ecs,
+    )
+    monkeypatch.setattr(
+        deploy_service.model_svc,
+        "get_instance_models",
+        fake_get_instance_models,
+    )
+    monkeypatch.setattr(
+        deploy_service.oc_svc,
+        "list_openclaw_instances",
+        fake_list_openclaw_instances,
+    )
+    monkeypatch.setattr(
+        deploy_service.oc_svc,
+        "update_deploy_status",
+        fake_update_deploy_status,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "resolve_effective_openclaw_config",
+        fake_resolve_effective_openclaw_config,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "_write_instance_runtime_files_to_remote",
+        fake_write_instance_runtime_files_to_remote,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "sync_enabled_instance_skills_to_workspace",
+        fake_sync_enabled_instance_skills_to_workspace,
+    )
+    monkeypatch.setattr(
+        deploy_service,
+        "generate_compose",
+        lambda *args, **kwargs: "services:\n  openclaw-test:\n    image: ghcr.io/openclaw/openclaw:latest\n",
+    )
+    monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
+
+    ok = await deploy_service.deploy_instance(
+        fake_db,
+        instance,
+        "ws://127.0.0.1:8000/api/v1/bridge/ws",
+    )
+
+    assert ok is True
+    assert fake_db.commit_calls >= 1

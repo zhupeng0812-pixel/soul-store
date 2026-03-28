@@ -7,7 +7,7 @@ from pptx.enum.text import MSO_VERTICAL_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 
-OUTPUT = Path("artifacts/soulstore-ai-coding-playbook-20260311.pptx")
+OUTPUT = Path("docs/reports/soulstore-ai-coding-playbook-20260311.pptx")
 WIDE_WIDTH = Inches(13.333)
 WIDE_HEIGHT = Inches(7.5)
 
