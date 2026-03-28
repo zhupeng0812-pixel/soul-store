@@ -50,6 +50,7 @@ docs/
 ├── plans/          # 开发计划、迭代计划、实施方案（新增）
 ├── tests/          # 测试计划、测试报告、验收记录（新增）
 ├── summary/        # 阶段总结、版本总结、里程碑总结（沿用现目录）
+├── reports/        # 汇报材料、演示文稿、导出报告
 ├── archives/
 │   ├── requirements/  # 已归档需求/设计
 │   ├── plans/         # 已归档实施方案
@@ -69,11 +70,12 @@ docs/
 - `plans/`：存放工程落地方案，不放泛讨论
 - `tests/`：存放测试计划和测试结果，不放实现说明
 - `summary/`：存放阶段/版本/主题总结，不放需求和测试正文
+- `reports/`：存放演示文稿、分享材料和导出型报告，不作为开发主链路文档
 - `archives/`：只存最终归档结果，不继续在里面做日常增量编辑；建议按 `requirements / plans / tests / summary` 继续细分
 
 ### 3.2 与现有仓库兼容的规则
 
-- 现有 `docs/drafts/`、`docs/summary/`、`docs/archives/`、`docs/helps/` 继续保留
+- 现有 `docs/drafts/`、`docs/summary/`、`docs/reports/`、`docs/archives/`、`docs/helps/` 继续保留
 - 现有旧文档不强制立即迁移
 - 后续新增过程文档优先使用本规范的目录
 - 不再新增新的 `phase-xx` 顶层命名体系；旧 `phase-*` 文档视为历史产物
@@ -564,7 +566,7 @@ related_code:
 3. 新功能从现在开始按 `drafts -> requirements -> plans -> tests -> summary` 建链
 4. `docs/summary/summary-YYYYMMDD.md` 这类无主题名的文件不再继续新增
 5. `docs/helps/` 只放参考说明，不再放阶段方案
-6. `docs/mobile/`、`docs/pmm/`、`docs/aliyun-ecs/` 视为专题资料，不作为主流程文档目录
+6. `docs/mobile/`、`docs/pmm/`、`docs/aliyun-ecs/`、`docs/reports/` 视为专题资料，不作为主流程文档目录
 
 ---
 
