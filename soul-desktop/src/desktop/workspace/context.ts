@@ -28,7 +28,7 @@ export interface DesktopFileNavigationController {
     draft?: string | null
     saveInBackground: () => Promise<void>
   } | null | undefined) => () => void
-  syncCurrentEntry: (entry: DesktopFileEntry | null) => void
+  reset: (entry?: DesktopFileEntry | null) => void
   openEntry: (entry: DesktopFileEntry | null) => Promise<void>
   openRelativePath: (relativePath: string | null | undefined) => Promise<boolean>
 }

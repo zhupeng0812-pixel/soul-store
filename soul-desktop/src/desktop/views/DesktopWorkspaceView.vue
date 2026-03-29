@@ -363,7 +363,6 @@ function buildRestorableEntry(filePath: string | null): DesktopFileEntry | null 
 }
 
 const fileNavigation = createDesktopFileNavigationController({
-  isRemote: isRemoteWorkspace.value,
   getWorkspaceState: () => workspaceState.value,
   inferPreviewKind: guessPreviewKindFromPath,
   notifySaveFailure: ({ message }: { message: string }) => {
@@ -449,7 +448,7 @@ async function loadWorkspace() {
     const restorableEntry = buildRestorableEntry(restorableFilePath)
     selectedPath.value = restorableFilePath
     selectedEntry.value = restorableEntry
-    fileNavigation.syncCurrentEntry(restorableEntry)
+    fileNavigation.reset(restorableEntry)
     ensureCompatibleWorkspaceRoute()
     syncWorkbenchModePreferenceFromRoute()
     if (!workspace.value) {

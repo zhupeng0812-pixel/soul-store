@@ -19,7 +19,6 @@ test('controller switches selection immediately without waiting for outgoing bac
   let saved = 0
   const saveDeferred = createDeferred()
   const controller = createDesktopFileNavigationController({
-    isRemote: false,
     notifySaveFailure: () => {},
     getWorkspaceState: () => ({ openTabs: ['src/old.ts'], activeTab: 'src/old.ts' }),
     persistWorkspaceState: (patch) => updates.push(patch),
@@ -69,7 +68,6 @@ test('controller keeps the new file active when background save fails after the 
   const failures = []
   const saveDeferred = createDeferred()
   const controller = createDesktopFileNavigationController({
-    isRemote: true,
     notifySaveFailure: (payload) => failures.push(payload),
     getWorkspaceState: () => ({ openTabs: ['notes/todo.md'], activeTab: 'notes/todo.md' }),
     persistWorkspaceState: () => {},
@@ -110,12 +108,82 @@ test('controller keeps the new file active when background save fails after the 
   assert.equal(failures.length, 1)
 })
 
-test('DesktopWorkspaceView syncs restored entry into file navigation controller', async () => {
+test('controller reset clears transient workspace state and restores a new entry', async () => {
+  let previewFactoryCalls = 0
+  let backgroundSaveCalls = 0
+  const failures = []
+  const controller = createDesktopFileNavigationController({
+    notifySaveFailure: (payload) => failures.push(payload),
+    getWorkspaceState: () => ({ openTabs: ['workspace-a/dirty.md'], activeTab: 'workspace-a/dirty.md' }),
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+  })
+
+  controller.registerPreviewSource(() => {
+    previewFactoryCalls += 1
+    return {
+      relativePath: 'workspace-a/dirty.md',
+      dirty: true,
+      draft: 'draft from workspace a',
+      saveInBackground: async () => {
+        backgroundSaveCalls += 1
+        throw new Error('workspace a failed save')
+      },
+    }
+  })
+
+  await controller.openEntry({
+    key: 'workspace-a/next.md',
+    name: 'next.md',
+    relativePath: 'workspace-a/next.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(previewFactoryCalls, 1)
+  assert.equal(backgroundSaveCalls, 1)
+  assert.equal(controller.pendingSaveFailures.value['workspace-a/dirty.md']?.message, 'workspace a failed save')
+  assert.equal(failures.length, 1)
+
+  controller.reset({
+    key: 'workspace-b/restored.md',
+    name: 'restored.md',
+    relativePath: 'workspace-b/restored.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+
+  assert.deepEqual(controller.pendingSaveFailures.value, {})
+  assert.equal(controller.currentPath.value, 'workspace-b/restored.md')
+
+  await controller.openEntry({
+    key: 'workspace-b/final.md',
+    name: 'final.md',
+    relativePath: 'workspace-b/final.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.currentPath.value, 'workspace-b/final.md')
+  assert.equal(previewFactoryCalls, 1)
+  assert.equal(backgroundSaveCalls, 1)
+  assert.equal(failures.length, 1)
+})
+
+test('DesktopWorkspaceView resets file navigation controller when restoring a workspace entry', async () => {
   const source = await readFile(
     new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),
     'utf8',
   )
 
   assert.match(source, /const restorableEntry = buildRestorableEntry\(restorableFilePath\)/)
-  assert.match(source, /fileNavigation\.syncCurrentEntry\(restorableEntry\)/)
+  assert.match(source, /fileNavigation\.reset\(restorableEntry\)/)
 })

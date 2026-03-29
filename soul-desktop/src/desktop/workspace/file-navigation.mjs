@@ -2,17 +2,27 @@ import { computed, ref, shallowRef } from 'vue'
 
 import { buildFileBreadcrumbSegments } from '../utils/file-breadcrumbs.mjs'
 
-export const DesktopFileNavigationContextKey = Symbol('DesktopFileNavigationContext')
-
 export function createDesktopFileNavigationController(options) {
   const currentEntry = shallowRef(null)
   const currentPath = ref(null)
   const previewSource = shallowRef(null)
   const pendingSaveFailures = ref({})
 
-  function syncCurrentEntry(entry) {
+  /**
+   * @param {import('../types').DesktopFileEntry | null | undefined} entry
+   */
+  function setCurrentEntry(entry) {
     currentEntry.value = entry
     currentPath.value = entry?.relativePath || null
+  }
+
+  /**
+   * @param {import('../types').DesktopFileEntry | null | undefined} [entry=null]
+   */
+  function reset(entry = null) {
+    previewSource.value = null
+    pendingSaveFailures.value = {}
+    setCurrentEntry(entry)
   }
 
   function buildNextWorkspaceFileState(relativePath) {
@@ -58,7 +68,7 @@ export function createDesktopFileNavigationController(options) {
   async function openEntry(entry) {
     const outgoing = previewSource.value?.()
 
-    syncCurrentEntry(entry)
+    setCurrentEntry(entry)
     const nextPath = currentPath.value
     options.persistWorkspaceState(buildNextWorkspaceFileState(nextPath))
     options.updateSelectedEntry(entry)
@@ -90,7 +100,7 @@ export function createDesktopFileNavigationController(options) {
     currentPath,
     pendingSaveFailures,
     breadcrumbSegments: computed(() => buildFileBreadcrumbSegments(currentPath.value || '')),
-    syncCurrentEntry,
+    reset,
     registerPreviewSource(factory) {
       previewSource.value = factory
       return () => {
