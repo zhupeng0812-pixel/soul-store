@@ -446,8 +446,10 @@ async function loadWorkspace() {
       applyWorkbenchModeSidebarPolicy(explicitWorkbenchMode)
     }
     const restorableFilePath = resolveRestorableFilePath(nextWorkspaceState)
+    const restorableEntry = buildRestorableEntry(restorableFilePath)
     selectedPath.value = restorableFilePath
-    selectedEntry.value = buildRestorableEntry(restorableFilePath)
+    selectedEntry.value = restorableEntry
+    fileNavigation.syncCurrentEntry(restorableEntry)
     ensureCompatibleWorkspaceRoute()
     syncWorkbenchModePreferenceFromRoute()
     if (!workspace.value) {

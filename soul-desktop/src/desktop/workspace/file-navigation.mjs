@@ -10,6 +10,11 @@ export function createDesktopFileNavigationController(options) {
   const previewSource = shallowRef(null)
   const pendingSaveFailures = ref({})
 
+  function syncCurrentEntry(entry) {
+    currentEntry.value = entry
+    currentPath.value = entry?.relativePath || null
+  }
+
   function buildNextWorkspaceFileState(relativePath) {
     const currentState = options.getWorkspaceState?.() || {}
     const existingOpenTabs = Array.isArray(currentState.openTabs) ? currentState.openTabs : []
@@ -52,15 +57,14 @@ export function createDesktopFileNavigationController(options) {
 
   async function openEntry(entry) {
     const outgoing = previewSource.value?.()
-    const nextPath = entry?.relativePath || null
 
-    currentEntry.value = entry
-    currentPath.value = nextPath
+    syncCurrentEntry(entry)
+    const nextPath = currentPath.value
     options.persistWorkspaceState(buildNextWorkspaceFileState(nextPath))
     options.updateSelectedEntry(entry)
 
     if (outgoing?.dirty) {
-      await saveOutgoingSnapshot(outgoing)
+      void saveOutgoingSnapshot(outgoing)
     }
   }
 
@@ -86,6 +90,7 @@ export function createDesktopFileNavigationController(options) {
     currentPath,
     pendingSaveFailures,
     breadcrumbSegments: computed(() => buildFileBreadcrumbSegments(currentPath.value || '')),
+    syncCurrentEntry,
     registerPreviewSource(factory) {
       previewSource.value = factory
       return () => {
