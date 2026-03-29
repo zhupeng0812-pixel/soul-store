@@ -18,7 +18,7 @@ export interface DesktopFileNavigationController {
   currentPath: Ref<string | null>
   pendingSaveFailures: Ref<Record<string, DesktopFileNavigationSaveFailure>>
   breadcrumbSegments: ComputedRef<Array<{
-    kind: string
+    kind: 'dir' | 'file'
     label: string
     relativePath: string
   }>>

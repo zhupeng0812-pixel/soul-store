@@ -31,6 +31,13 @@ export function createDesktopFileNavigationController(options) {
     return generation === targetGeneration
   }
 
+  /**
+   * @returns {Array<{kind: 'dir' | 'file', label: string, relativePath: string}>}
+   */
+  function getBreadcrumbSegments() {
+    return buildFileBreadcrumbSegments(currentPath.value || '')
+  }
+
   function buildNextWorkspaceFileState(relativePath) {
     const currentState = options.getWorkspaceState?.() || {}
     const existingOpenTabs = Array.isArray(currentState.openTabs) ? currentState.openTabs : []
@@ -108,7 +115,7 @@ export function createDesktopFileNavigationController(options) {
     currentEntry,
     currentPath,
     pendingSaveFailures,
-    breadcrumbSegments: computed(() => buildFileBreadcrumbSegments(currentPath.value || '')),
+    breadcrumbSegments: computed(getBreadcrumbSegments),
     reset,
     registerPreviewSource(factory) {
       previewSource.value = factory
