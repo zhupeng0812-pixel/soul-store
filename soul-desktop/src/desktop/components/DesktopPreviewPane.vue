@@ -130,6 +130,14 @@ const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fr
   }
 })
 let fileLoadRequestId = 0
+
+async function savePreviewInBackground() {
+  const saved = await saveFile({ silent: true })
+  if (!saved) {
+    throw new Error('保存失败')
+  }
+}
+
 const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
   if (!activeTab.value) {
     return null
@@ -138,9 +146,7 @@ const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() 
     relativePath: activeTab.value.filePath,
     dirty: activeTab.value.dirty,
     draft: activeTab.value.draft,
-    saveInBackground: async () => {
-      await saveFile({ silent: true })
-    },
+    saveInBackground: savePreviewInBackground,
   }
 })
 

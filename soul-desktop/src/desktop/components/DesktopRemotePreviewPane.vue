@@ -193,6 +193,21 @@ const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fr
       return 'idle'
   }
 })
+
+function getBackgroundSaveFailureMessage() {
+  if (saveConflict.value) {
+    return '当前文件在远端已更新，已阻止自动保存'
+  }
+  return '保存失败'
+}
+
+async function savePreviewInBackground() {
+  const saved = await saveFile({ silent: true })
+  if (!saved) {
+    throw new Error(getBackgroundSaveFailureMessage())
+  }
+}
+
 const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
   if (!props.entry || props.entry.isDir) {
     return null
@@ -201,9 +216,7 @@ const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() 
     relativePath: props.entry.relativePath,
     dirty: isDirty.value,
     draft: draft.value,
-    saveInBackground: async () => {
-      await saveFile({ silent: true })
-    },
+    saveInBackground: savePreviewInBackground,
   }
 })
 
