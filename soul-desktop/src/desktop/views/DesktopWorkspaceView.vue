@@ -366,7 +366,7 @@ const fileNavigation = createDesktopFileNavigationController({
   isRemote: isRemoteWorkspace.value,
   getWorkspaceState: () => workspaceState.value,
   inferPreviewKind: guessPreviewKindFromPath,
-  notifySaveFailure: ({ message }) => {
+  notifySaveFailure: ({ message }: { message: string }) => {
     window.dispatchEvent(new CustomEvent('desktop-toast-error', { detail: message }))
   },
   persistWorkspaceState,
