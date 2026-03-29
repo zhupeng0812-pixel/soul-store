@@ -241,3 +241,14 @@ async def test_list_messages_filters_internal_heartbeat_chatter():
 
     assert [row.role for row in rows] == ["user", "assistant"]
     assert [row.content for row in rows] == ["请检查一下远程状态", "远程状态正常"]
+
+
+def test_is_internal_heartbeat_chatter_matches_english_heartbeat_template():
+    heartbeat_content = (
+        "I'll read the HEARTBEAT.md file to see if there are any tasks that need attention. "
+        "The HEARTBEAT.md file is essentially empty - it only contains the template with instructions "
+        "to keep it empty to skip heartbeat API calls. There are no actual tasks listed that need attention. "
+        "HEARTBEAT_OK"
+    )
+
+    assert chat_service.is_internal_heartbeat_chatter(heartbeat_content) is True

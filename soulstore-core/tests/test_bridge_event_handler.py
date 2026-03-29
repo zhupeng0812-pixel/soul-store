@@ -114,6 +114,30 @@ async def test_persist_assistant_message_skips_internal_heartbeat_chatter(monkey
 
 
 @pytest.mark.asyncio
+async def test_persist_assistant_message_skips_english_internal_heartbeat_chatter(monkeypatch):
+    class ForbiddenAsyncSession:
+        async def __aenter__(self):
+            raise AssertionError("english internal heartbeat chatter should not open a database session")
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(handler, "async_session", lambda: ForbiddenAsyncSession())
+
+    await handler._persist_assistant_message(
+        "3a077d99-bc61-4896-ab90-722146f21852",
+        "session-heartbeat-en",
+        (
+            "I'll read the HEARTBEAT.md file to see if there are any tasks that need attention. "
+            "The HEARTBEAT.md file is essentially empty - it only contains the template with instructions "
+            "to keep it empty to skip heartbeat API calls. There are no actual tasks listed that need attention. "
+            "HEARTBEAT_OK"
+        ),
+        "run-heartbeat-en",
+    )
+
+
+@pytest.mark.asyncio
 async def test_handle_event_publishes_chat_status_for_lifecycle_start(monkeypatch):
     published: list[tuple[str, str, str, dict]] = []
 

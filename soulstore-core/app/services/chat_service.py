@@ -16,6 +16,9 @@ _INTERNAL_HEARTBEAT_PROCESS_MARKERS = (
     "read工具被全局断路器阻止了",
     "全局断路器",
     "i need to handle heartbeat",
+    "i'll read the heartbeat.md file",
+    "i will read the heartbeat.md file",
+    "see if there are any tasks that need attention",
     "based on the previous record",
     "according to the instruction",
     "global circuit breaker",
@@ -35,8 +38,12 @@ _INTERNAL_HEARTBEAT_RESPONSE_MARKERS = (
     "reply heartbeat_ok",
     "只包含注释",
     "only contains comments",
+    "essentially empty",
+    "template with instructions to keep it empty",
+    "skip heartbeat api calls",
     "没有需要处理的任务",
     "nothing needs attention",
+    "no actual tasks listed that need attention",
 )
 
 
