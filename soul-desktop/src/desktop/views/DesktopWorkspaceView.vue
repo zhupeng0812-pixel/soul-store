@@ -24,6 +24,7 @@ import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
+import { createDesktopFileNavigationController } from '../workspace/file-navigation.mjs'
 import {
   buildWorkspaceChatRouteTarget,
   buildWorkspaceDefaultRouteTarget,
@@ -361,6 +362,17 @@ function buildRestorableEntry(filePath: string | null): DesktopFileEntry | null 
   }
 }
 
+const fileNavigation = createDesktopFileNavigationController({
+  isRemote: isRemoteWorkspace.value,
+  getWorkspaceState: () => workspaceState.value,
+  inferPreviewKind: guessPreviewKindFromPath,
+  notifySaveFailure: ({ message }) => {
+    window.dispatchEvent(new CustomEvent('desktop-toast-error', { detail: message }))
+  },
+  persistWorkspaceState,
+  updateSelectedEntry,
+})
+
 async function hydrateRemoteWorkspaceSummary(
   targetWorkspace: DesktopWorkspace,
   requestToken = loadWorkspaceToken,
@@ -500,6 +512,7 @@ const context: DesktopWorkspaceContextValue = {
   updateSelectedFile,
   updateExpandedKeys: (keys) => persistWorkspaceState({ expandedKeys: keys }),
   updatePreviewState: (patch) => persistWorkspaceState(patch),
+  fileNavigation,
   setLastSessionId: (sessionId) => persistWorkspaceState({ lastSessionId: sessionId }),
 }
 

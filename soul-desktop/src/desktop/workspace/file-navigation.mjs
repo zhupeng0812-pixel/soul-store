@@ -1,0 +1,100 @@
+import { computed, ref, shallowRef } from 'vue'
+
+import { buildFileBreadcrumbSegments } from '../utils/file-breadcrumbs.mjs'
+
+export const DesktopFileNavigationContextKey = Symbol('DesktopFileNavigationContext')
+
+export function createDesktopFileNavigationController(options) {
+  const currentEntry = shallowRef(null)
+  const currentPath = ref(null)
+  const previewSource = shallowRef(null)
+  const pendingSaveFailures = ref({})
+
+  function buildNextWorkspaceFileState(relativePath) {
+    const currentState = options.getWorkspaceState?.() || {}
+    const existingOpenTabs = Array.isArray(currentState.openTabs) ? currentState.openTabs : []
+
+    return {
+      selectedFile: relativePath,
+      activeTab: relativePath,
+      openTabs: relativePath
+        ? Array.from(new Set([...existingOpenTabs, relativePath]))
+        : existingOpenTabs,
+    }
+  }
+
+  function clearPendingSaveFailure(relativePath) {
+    if (!relativePath || !pendingSaveFailures.value[relativePath]) return
+    const next = { ...pendingSaveFailures.value }
+    delete next[relativePath]
+    pendingSaveFailures.value = next
+  }
+
+  async function saveOutgoingSnapshot(snapshot) {
+    try {
+      await snapshot.saveInBackground()
+      clearPendingSaveFailure(snapshot.relativePath)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '保存失败'
+      pendingSaveFailures.value = {
+        ...pendingSaveFailures.value,
+        [snapshot.relativePath]: {
+          message,
+          draftSnapshot: snapshot.draft || '',
+        },
+      }
+      options.notifySaveFailure({
+        relativePath: snapshot.relativePath,
+        message,
+      })
+    }
+  }
+
+  async function openEntry(entry) {
+    const outgoing = previewSource.value?.()
+    const nextPath = entry?.relativePath || null
+
+    currentEntry.value = entry
+    currentPath.value = nextPath
+    options.persistWorkspaceState(buildNextWorkspaceFileState(nextPath))
+    options.updateSelectedEntry(entry)
+
+    if (outgoing?.dirty) {
+      await saveOutgoingSnapshot(outgoing)
+    }
+  }
+
+  async function openRelativePath(relativePath) {
+    const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
+    if (!normalizedPath) return false
+
+    const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
+    await openEntry({
+      key: normalizedPath,
+      name,
+      relativePath: normalizedPath,
+      isDir: false,
+      size: 0,
+      updatedAt: '',
+      previewKind: options.inferPreviewKind?.(name) || 'text',
+    })
+    return true
+  }
+
+  return {
+    currentEntry,
+    currentPath,
+    pendingSaveFailures,
+    breadcrumbSegments: computed(() => buildFileBreadcrumbSegments(currentPath.value || '')),
+    registerPreviewSource(factory) {
+      previewSource.value = factory
+      return () => {
+        if (previewSource.value === factory) {
+          previewSource.value = null
+        }
+      }
+    },
+    openEntry,
+    openRelativePath,
+  }
+}

@@ -8,6 +8,30 @@ import type {
   DesktopWorkspaceViewState,
 } from '../types'
 
+export interface DesktopFileNavigationSaveFailure {
+  message: string
+  draftSnapshot: string
+}
+
+export interface DesktopFileNavigationController {
+  currentEntry: Ref<DesktopFileEntry | null>
+  currentPath: Ref<string | null>
+  pendingSaveFailures: Ref<Record<string, DesktopFileNavigationSaveFailure>>
+  breadcrumbSegments: ComputedRef<Array<{
+    kind: 'dir' | 'file'
+    label: string
+    relativePath: string
+  }>>
+  registerPreviewSource: (factory: () => {
+    relativePath: string
+    dirty: boolean
+    draft?: string | null
+    saveInBackground: () => Promise<void>
+  } | null | undefined) => () => void
+  openEntry: (entry: DesktopFileEntry | null) => Promise<void>
+  openRelativePath: (relativePath: string | null | undefined) => Promise<boolean>
+}
+
 export interface DesktopWorkspaceContextValue {
   workspace: Ref<DesktopWorkspace | null>
   workspaceState: Ref<DesktopWorkspaceViewState | null>
@@ -33,6 +57,7 @@ export interface DesktopWorkspaceContextValue {
   updateSelectedFile: (filePath: string | null) => void
   updateExpandedKeys: (keys: string[]) => void
   updatePreviewState: (patch: Partial<DesktopWorkspaceViewState>) => void
+  fileNavigation: DesktopFileNavigationController
   setLastSessionId: (sessionId: string | null) => void
 }
 
