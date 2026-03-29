@@ -32,10 +32,12 @@ test('files view routes file selection entrypoints through context.fileNavigatio
   const handleSelectedBody = extractFunctionBody(source, 'handleSelected')
   assert.match(handleSelectedBody, /context\.fileNavigation\.openEntry\(entry\)/)
   assert.doesNotMatch(handleSelectedBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
+  assert.doesNotMatch(handleSelectedBody, /context\.updateSelectedEntry\(/)
 
   const openRelativePathFromPreviewBody = extractFunctionBody(source, 'openRelativePathFromPreview')
   assert.match(openRelativePathFromPreviewBody, /context\.fileNavigation\.openRelativePath\(relativePath\)/)
   assert.doesNotMatch(openRelativePathFromPreviewBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
+  assert.doesNotMatch(openRelativePathFromPreviewBody, /context\.updateSelectedEntry\(/)
   assert.doesNotMatch(openRelativePathFromPreviewBody, /const nextEntry: DesktopFileEntry =/)
 })
 
@@ -48,6 +50,7 @@ test('workbench view routes selection and collaborate-open entrypoints through c
   const handleSelectedBody = extractFunctionBody(source, 'handleSelected')
   assert.match(handleSelectedBody, /context\.fileNavigation\.openEntry\(entry\)/)
   assert.doesNotMatch(handleSelectedBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
+  assert.doesNotMatch(handleSelectedBody, /context\.updateSelectedEntry\(/)
 
   const openFileFromCollaborateBody = extractFunctionBody(source, 'openFileFromCollaborate')
   assert.match(openFileFromCollaborateBody, /context\.fileNavigation\.openRelativePath\(relativePath\)/)
@@ -67,6 +70,6 @@ test('collaborate view routes open-file requests through context.fileNavigation 
   assert.match(openFileFromCollaborateBody, /context\.fileNavigation\.openRelativePath\(relativePath\)/)
   assert.doesNotMatch(openFileFromCollaborateBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
   assert.doesNotMatch(openFileFromCollaborateBody, /context\.persistWorkspaceState\(/)
-  assert.doesNotMatch(openFileFromCollaborateBody, /context\.updateSelectedEntry\(nextEntry\)/)
+  assert.doesNotMatch(openFileFromCollaborateBody, /context\.updateSelectedEntry\(/)
   assert.match(openFileFromCollaborateBody, /router\.push\(/)
 })
