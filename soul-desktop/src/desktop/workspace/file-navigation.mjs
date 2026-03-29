@@ -7,7 +7,14 @@ export function createDesktopFileNavigationController(options) {
   const currentPath = ref(null)
   const previewSource = shallowRef(null)
   const pendingSaveFailures = ref({})
+  const breadcrumbPopover = ref({
+    visible: false,
+    rootPath: null,
+    status: 'idle',
+  })
+  const popoverOptionsByRoot = ref({})
   let generation = 0
+  let popoverRequestId = 0
 
   /**
    * @param {import('../types').DesktopFileEntry | null | undefined} entry
@@ -24,6 +31,12 @@ export function createDesktopFileNavigationController(options) {
     generation += 1
     previewSource.value = null
     pendingSaveFailures.value = {}
+    breadcrumbPopover.value = {
+      visible: false,
+      rootPath: null,
+      status: 'idle',
+    }
+    popoverOptionsByRoot.value = {}
     setCurrentEntry(entry)
   }
 
@@ -36,6 +49,42 @@ export function createDesktopFileNavigationController(options) {
    */
   function getBreadcrumbSegments() {
     return buildFileBreadcrumbSegments(currentPath.value || '')
+  }
+
+  function normalizeDirectoryPath(relativePath) {
+    return String(relativePath || '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+  }
+
+  function getPopoverOptions(rootPath) {
+    return popoverOptionsByRoot.value[normalizeDirectoryPath(rootPath)] || []
+  }
+
+  function setPopoverOptions(rootPath, items) {
+    popoverOptionsByRoot.value = {
+      ...popoverOptionsByRoot.value,
+      [rootPath]: Array.isArray(items) ? items : [],
+    }
+  }
+
+  function isCurrentPopoverRequest(targetGeneration, requestId) {
+    return isCurrentGeneration(targetGeneration) && popoverRequestId === requestId
+  }
+
+  function updatePopoverState(rootPath, status, targetGeneration, requestId, payload = {}) {
+    if (!isCurrentPopoverRequest(targetGeneration, requestId)) return false
+    breadcrumbPopover.value = {
+      visible: true,
+      rootPath,
+      status,
+    }
+    options.onDirectoryState?.({
+      rootPath,
+      status,
+      ...payload,
+    })
+    return true
   }
 
   function buildNextWorkspaceFileState(relativePath) {
@@ -111,11 +160,61 @@ export function createDesktopFileNavigationController(options) {
     return true
   }
 
+  async function revalidateDirectory(rootPath, targetGeneration, requestId) {
+    try {
+      const items = await options.listDirectory(rootPath)
+      if (!isCurrentGeneration(targetGeneration)) return
+      setPopoverOptions(rootPath, items)
+      updatePopoverState(rootPath, 'fresh', targetGeneration, requestId)
+    } catch (error) {
+      if (!isCurrentGeneration(targetGeneration)) return
+      updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
+        error,
+      })
+    }
+  }
+
+  async function openDirectoryPopover(rootPath) {
+    const normalizedRootPath = normalizeDirectoryPath(rootPath)
+    const targetGeneration = generation
+    const requestId = ++popoverRequestId
+
+    breadcrumbPopover.value = {
+      visible: true,
+      rootPath: normalizedRootPath,
+      status: 'loading',
+    }
+
+    let cached = null
+    try {
+      cached = await options.getCachedDirectory?.(normalizedRootPath)
+    } catch {
+      cached = null
+    }
+
+    if (
+      isCurrentGeneration(targetGeneration)
+      && Array.isArray(cached?.items)
+      && cached.items.length > 0
+    ) {
+      setPopoverOptions(normalizedRootPath, cached.items)
+      updatePopoverState(normalizedRootPath, 'cached', targetGeneration, requestId, {
+        fingerprint: cached.fingerprint || null,
+      })
+    }
+
+    queueMicrotask(() => {
+      void revalidateDirectory(normalizedRootPath, targetGeneration, requestId)
+    })
+  }
+
   return {
     currentEntry,
     currentPath,
     pendingSaveFailures,
+    breadcrumbPopover,
     breadcrumbSegments: computed(getBreadcrumbSegments),
+    getPopoverOptions,
     reset,
     registerPreviewSource(factory) {
       previewSource.value = factory
@@ -125,6 +224,7 @@ export function createDesktopFileNavigationController(options) {
         }
       }
     },
+    openDirectoryPopover,
     openEntry,
     openRelativePath,
   }

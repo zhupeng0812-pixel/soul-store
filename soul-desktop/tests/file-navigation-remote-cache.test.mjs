@@ -1,0 +1,110 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createDesktopFileNavigationController } from '../src/desktop/workspace/file-navigation.mjs'
+
+function createDeferred() {
+  let resolve
+  let reject
+  const promise = new Promise((nextResolve, nextReject) => {
+    resolve = nextResolve
+    reject = nextReject
+  })
+  return { promise, resolve, reject }
+}
+
+test('remote directory popover hydrates from cache before revalidating the branch', async () => {
+  const events = []
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    listDirectory: async () => [
+      {
+        key: 'src/new.ts',
+        name: 'new.ts',
+        relativePath: 'src/new.ts',
+        isDir: false,
+        size: 0,
+        updatedAt: '',
+        previewKind: 'typescript',
+      },
+    ],
+    getCachedDirectory: async () => ({
+      items: [
+        {
+          key: 'src/old.ts',
+          name: 'old.ts',
+          relativePath: 'src/old.ts',
+          isDir: false,
+          size: 0,
+          updatedAt: '',
+          previewKind: 'typescript',
+        },
+      ],
+      fingerprint: 'cached',
+    }),
+    onDirectoryState: (payload) => events.push(payload),
+  })
+
+  await controller.openDirectoryPopover('src')
+
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/old.ts')
+  await Promise.resolve()
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
+  assert.equal(events[0].status, 'cached')
+  assert.equal(events.at(-1).status, 'fresh')
+})
+
+test('stale directory revalidation does not replace the currently opened popover root', async () => {
+  const srcDeferred = createDeferred()
+  const docsDeferred = createDeferred()
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => null,
+    listDirectory: async (rootPath) => {
+      if (rootPath === 'src') return srcDeferred.promise
+      if (rootPath === 'docs') return docsDeferred.promise
+      return []
+    },
+  })
+
+  await controller.openDirectoryPopover('src')
+  await controller.openDirectoryPopover('docs')
+
+  srcDeferred.resolve([
+    {
+      key: 'src/late.ts',
+      name: 'late.ts',
+      relativePath: 'src/late.ts',
+      isDir: false,
+      size: 0,
+      updatedAt: '',
+      previewKind: 'typescript',
+    },
+  ])
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'docs')
+
+  docsDeferred.resolve([
+    {
+      key: 'docs/fresh.md',
+      name: 'fresh.md',
+      relativePath: 'docs/fresh.md',
+      isDir: false,
+      size: 0,
+      updatedAt: '',
+      previewKind: 'markdown',
+    },
+  ])
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'docs')
+  assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/late.ts')
+  assert.equal(controller.getPopoverOptions('docs')[0].relativePath, 'docs/fresh.md')
+})
