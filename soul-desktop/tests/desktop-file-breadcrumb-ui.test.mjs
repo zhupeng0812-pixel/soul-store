@@ -19,5 +19,7 @@ test('breadcrumb navigator renders directory segments as buttons and files as te
   assert.match(source, /select-file/)
   assert.match(source, /NCascader/)
   assert.match(source, /@update:value="\(value, option\) => \{ void handleSelect\(value, option\) \}"/)
+  assert.match(source, /if \(path == null\) return/)
+  assert.doesNotMatch(source, /if \(!path\) return/)
   assert.match(source, /pendingSaveFailures/)
 })

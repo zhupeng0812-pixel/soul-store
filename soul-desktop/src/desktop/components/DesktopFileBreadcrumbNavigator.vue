@@ -45,14 +45,16 @@ const currentFailureMessage = computed(() => {
 
 const cascaderOptions = computed(() => props.popoverOptions as BreadcrumbPopoverOption[])
 
-function resolveOptionPath(value: unknown, option: unknown) {
+function resolveOptionPath(value: unknown, option: unknown): string | null {
   if (option && typeof option === 'object' && !Array.isArray(option)) {
     const typedOption = option as BreadcrumbPopoverOption
-    const resolvedPath = typedOption.relativePath ?? typedOption.value ?? value ?? ''
+    const resolvedPath = typedOption.relativePath ?? typedOption.value ?? value
+    if (resolvedPath == null) return null
     return String(resolvedPath)
   }
 
-  return String(value ?? '')
+  if (value == null) return null
+  return String(value)
 }
 
 function isDirectoryOption(option: unknown) {
@@ -76,7 +78,7 @@ function isDirectoryOption(option: unknown) {
 
 function handleSelect(value: unknown, option: unknown) {
   const path = resolveOptionPath(value, option)
-  if (!path) return
+  if (path == null) return
 
   if (isDirectoryOption(option)) {
     emit('open-directory', path)
