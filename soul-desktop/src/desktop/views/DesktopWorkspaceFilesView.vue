@@ -149,31 +149,11 @@ function startFileSidebarResize(event: MouseEvent) {
 }
 
 async function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
-  const previousSelectionPath = context.selectedEntry.value?.relativePath || null
-  const saved = await previewPaneRef.value?.save?.({ silent: true })
-  if (saved === false) {
-    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
-    return
-  }
-  context.updateSelectedEntry(entry)
+  await context.fileNavigation.openEntry(entry)
 }
 
 async function openRelativePathFromPreview(relativePath: string) {
-  const saved = await previewPaneRef.value?.save?.({ silent: true })
-  if (saved === false) return
-  const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
-  if (!normalizedPath) return
-  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
-  const nextEntry: DesktopFileEntry = {
-    key: normalizedPath,
-    name,
-    relativePath: normalizedPath,
-    isDir: false,
-    size: 0,
-    updatedAt: '',
-    previewKind: guessPreviewKindFromPath(name),
-  }
-  context.updateSelectedEntry(nextEntry)
+  await context.fileNavigation.openRelativePath(relativePath)
 }
 
 async function dispatchQuoteToWorkbench(

@@ -9,9 +9,7 @@ import {
 } from '../commands/command-events'
 import DesktopAssistantPanel from '../components/DesktopAssistantPanel.vue'
 import DesktopRemoteAssistantPanel from '../components/DesktopRemoteAssistantPanel.vue'
-import type { DesktopFileEntry } from '../types'
 import { useDesktopWorkspaceContext } from '../workspace/context'
-import { guessPreviewKindFromPath } from '../../../shared/file-language.mjs'
 
 const context = useDesktopWorkspaceContext()
 const router = useRouter()
@@ -28,41 +26,17 @@ const assistantPanelRef = ref<{
 } | null>(null)
 let unregisterCommands: (() => void) | null = null
 
-function openFileFromCollaborate(relativePath: string) {
+async function openFileFromCollaborate(relativePath: string) {
   if (!workspace.value) return
-  const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
-  if (!normalizedPath) return
-  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
-  const existingTabs = context.workspaceState.value?.openTabs || []
-  const nextOpenTabs = existingTabs.includes(normalizedPath)
-    ? existingTabs
-    : [...existingTabs, normalizedPath]
-  const nextEntry: DesktopFileEntry = {
-    key: normalizedPath,
-    name,
-    relativePath: normalizedPath,
-    isDir: false,
-    size: 0,
-    updatedAt: '',
-    previewKind: inferPreviewKind(name),
-  }
-  context.persistWorkspaceState({
-    selectedFile: normalizedPath,
-    activeTab: normalizedPath,
-    openTabs: nextOpenTabs,
-  })
-  context.updateSelectedEntry(nextEntry)
-  router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
+  const opened = await context.fileNavigation.openRelativePath(relativePath)
+  if (!opened) return
+  await router.push(`/desktop/workspaces/${workspace.value.workspaceId}/files`)
 }
 
 function handleWorkspaceSessionRequest(event: Event) {
   const detail = (event as CustomEvent<DesktopWorkspaceSessionRequestDetail>).detail
   if (!workspace.value || detail?.workspaceId !== workspace.value.workspaceId) return
   void assistantPanelRef.value?.openSession(detail.sessionId)
-}
-
-function inferPreviewKind(name: string) {
-  return guessPreviewKindFromPath(name)
 }
 
 onMounted(() => {

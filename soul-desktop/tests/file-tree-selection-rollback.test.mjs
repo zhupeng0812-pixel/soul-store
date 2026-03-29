@@ -30,7 +30,7 @@ test('file tree components expose silent selection sync for rollback', async () 
   assert.match(remoteTreeSource, /if \(firstFileNode\) \{\s*emit\('selected', buildEntryFromNode\(firstFileNode\)\)/)
 })
 
-test('workspace views roll file tree selection back when silent save blocks switching', async () => {
+test('workspace views still roll file tree selection back when silent save blocks remote move actions', async () => {
   const filesViewSource = await fs.readFile(
     new URL('../src/desktop/views/DesktopWorkspaceFilesView.vue', import.meta.url),
     'utf8',
@@ -41,7 +41,9 @@ test('workspace views roll file tree selection back when silent save blocks swit
   )
 
   assert.match(filesViewSource, /const previousSelectionPath = context\.selectedEntry\.value\?\.relativePath \|\| null/)
-  assert.match(filesViewSource, /if \(saved === false\) \{\s*await fileTreeRef\.value\?\.syncSelection\?\.\(previousSelectionPath\)\s*return\s*\}/)
+  assert.match(filesViewSource, /async function handleRemoteTreeMove\(/)
+  assert.match(filesViewSource, /if \(saved === false\) \{\s*await fileTreeRef\.value\?\.syncSelection\?\.\(previousSelectionPath\)\s*respond\(\{ ok: false, message: '当前文件未保存，已取消移动' \}\)\s*return\s*\}/)
   assert.match(workbenchSource, /const previousSelectionPath = context\.selectedEntry\.value\?\.relativePath \|\| null/)
-  assert.match(workbenchSource, /if \(saved === false\) \{\s*await fileTreeRef\.value\?\.syncSelection\?\.\(previousSelectionPath\)\s*return\s*\}/)
+  assert.match(workbenchSource, /async function handleRemoteTreeMove\(/)
+  assert.match(workbenchSource, /if \(saved === false\) \{\s*await fileTreeRef\.value\?\.syncSelection\?\.\(previousSelectionPath\)\s*respond\(\{ ok: false, message: '当前文件未保存，已取消移动' \}\)\s*return\s*\}/)
 })

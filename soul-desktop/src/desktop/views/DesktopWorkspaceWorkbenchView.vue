@@ -306,41 +306,13 @@ function inferPreviewKind(name: string) {
 
 async function openFileFromCollaborate(relativePath: string) {
   if (!workspace.value) return
-  const saved = await previewPaneRef.value?.save?.({ silent: true })
-  if (saved === false) return
-  const normalizedPath = String(relativePath || '').replace(/^\/+/, '')
-  if (!normalizedPath) return
-  const name = normalizedPath.split('/').filter(Boolean).pop() || normalizedPath
-  const existingTabs = context.workspaceState.value?.openTabs || []
-  const nextOpenTabs = existingTabs.includes(normalizedPath)
-    ? existingTabs
-    : [...existingTabs, normalizedPath]
-  const nextEntry: DesktopFileEntry = {
-    key: normalizedPath,
-    name,
-    relativePath: normalizedPath,
-    isDir: false,
-    size: 0,
-    updatedAt: '',
-    previewKind: inferPreviewKind(name),
-  }
-  context.persistWorkspaceState({
-    selectedFile: normalizedPath,
-    activeTab: normalizedPath,
-    openTabs: nextOpenTabs,
-  })
-  context.updateSelectedEntry(nextEntry)
+  const opened = await context.fileNavigation.openRelativePath(relativePath)
+  if (!opened) return
   await navigateToMode('split')
 }
 
 async function handleSelected(entry: Parameters<typeof context.updateSelectedEntry>[0]) {
-  const previousSelectionPath = context.selectedEntry.value?.relativePath || null
-  const saved = await previewPaneRef.value?.save?.({ silent: true })
-  if (saved === false) {
-    await fileTreeRef.value?.syncSelection?.(previousSelectionPath)
-    return
-  }
-  context.updateSelectedEntry(entry)
+  await context.fileNavigation.openEntry(entry)
 }
 
 function handlePreviewSaved() {
