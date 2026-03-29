@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NPopover, NSpin, NTooltip } from 'naive-ui'
+import type { DesktopFileNavigationBreadcrumbPopoverStatus } from '../workspace/context'
 
 type BreadcrumbSegment = {
   kind: 'dir' | 'file'
@@ -23,7 +24,7 @@ const props = defineProps<{
   getDirectoryOptions: (path: string | null | undefined) => Record<string, unknown>[]
   getDirectoryStatus: (
     path: string | null | undefined,
-  ) => 'idle' | 'loading' | 'cached' | 'fresh' | 'error'
+  ) => DesktopFileNavigationBreadcrumbPopoverStatus
   pendingSaveFailures: Record<string, { message: string }>
 }>()
 
@@ -48,21 +49,20 @@ const currentFailureMessage = computed(() => {
   return props.pendingSaveFailures[terminalSegment.value.relativePath]?.message || ''
 })
 
-function getVisibleBranchPath(segmentPath: string) {
-  if (props.popoverAnchorPath !== segmentPath) return segmentPath
-  return props.popoverPath || segmentPath
+function splitPath(path: string | null | undefined) {
+  return String(path || '').split('/').filter(Boolean)
 }
 
 function isPopoverVisible(segmentPath: string) {
   return props.popoverAnchorPath === segmentPath && props.popoverPath !== null
 }
 
-function getDirectoryOptionsForSegment(segmentPath: string): BreadcrumbPopoverOption[] {
-  return props.getDirectoryOptions(getVisibleBranchPath(segmentPath)) as BreadcrumbPopoverOption[]
+function getDirectoryOptionsForPath(path: string): BreadcrumbPopoverOption[] {
+  return props.getDirectoryOptions(path) as BreadcrumbPopoverOption[]
 }
 
-function getDirectoryStatusForSegment(segmentPath: string) {
-  return props.getDirectoryStatus(getVisibleBranchPath(segmentPath))
+function getDirectoryStatusForPath(path: string) {
+  return props.getDirectoryStatus(path)
 }
 
 function resolveOptionPath(value: unknown, option: unknown): string | null {
@@ -121,8 +121,44 @@ function optionKey(option: BreadcrumbPopoverOption) {
   return String(option.relativePath || option.value || option.label || '')
 }
 
-function isLoadingSegment(segmentPath: string) {
-  return getDirectoryStatusForSegment(segmentPath) === 'loading'
+function getVisibleColumnPaths(segmentPath: string) {
+  const columnPaths = [segmentPath]
+  if (props.popoverAnchorPath !== segmentPath) return columnPaths
+
+  const activePath = String(props.popoverPath || '').trim()
+  if (!activePath || activePath === segmentPath) return columnPaths
+
+  const segmentParts = splitPath(segmentPath)
+  const activeParts = splitPath(activePath)
+  if (
+    activeParts.length <= segmentParts.length
+    || activeParts.slice(0, segmentParts.length).join('/') !== segmentPath
+  ) {
+    return columnPaths
+  }
+
+  for (let index = segmentParts.length + 1; index <= activeParts.length; index += 1) {
+    columnPaths.push(activeParts.slice(0, index).join('/'))
+  }
+
+  return columnPaths
+}
+
+function getColumnLabel(path: string) {
+  const parts = splitPath(path)
+  return parts[parts.length - 1] || path
+}
+
+function isLoadingColumn(path: string) {
+  return getDirectoryStatusForPath(path) === 'loading'
+}
+
+function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
+  if (props.popoverAnchorPath !== segmentPath) return false
+  const optionPath = resolveOptionPath(option.relativePath ?? option.value, option)
+  if (!optionPath) return false
+  const currentPath = String(props.popoverPath || '')
+  return currentPath === optionPath || currentPath.startsWith(`${optionPath}/`)
 }
 </script>
 
@@ -150,7 +186,7 @@ function isLoadingSegment(segmentPath: string) {
         </template>
         <div class="desktop-file-breadcrumb__menu">
           <div class="desktop-file-breadcrumb__menu-header">
-            <span class="truncate">{{ segment.label }}</span>
+            <span class="truncate">{{ getColumnLabel(popoverPath || segment.relativePath) }}</span>
             <button
               type="button"
               class="desktop-file-breadcrumb__menu-close"
@@ -160,31 +196,45 @@ function isLoadingSegment(segmentPath: string) {
             </button>
           </div>
           <div class="desktop-file-breadcrumb__menu-body">
-            <div
-              v-if="isLoadingSegment(segment.relativePath)"
-              class="desktop-file-breadcrumb__empty flex items-center gap-1.5"
-            >
-              <NSpin size="small" />
-              <span>加载目录中…</span>
-            </div>
-            <div
-              v-else-if="!getDirectoryOptionsForSegment(segment.relativePath).length"
-              class="desktop-file-breadcrumb__empty"
-            >
-              暂无可选目录
-            </div>
-            <template v-else>
-              <button
-                v-for="option in getDirectoryOptionsForSegment(segment.relativePath)"
-                :key="optionKey(option)"
-                type="button"
-                class="desktop-file-breadcrumb__menu-item"
-                @click="handleSelect(option.relativePath ?? option.value, option)"
+            <div class="desktop-file-breadcrumb__menu-columns">
+              <div
+                v-for="columnPath in getVisibleColumnPaths(segment.relativePath)"
+                :key="columnPath"
+                class="desktop-file-breadcrumb__menu-column"
               >
-                <span class="truncate">{{ String(option.label || option.value || option.relativePath || '') }}</span>
-                <span v-if="option.kind === 'dir'" class="desktop-file-breadcrumb__menu-item-arrow">/</span>
-              </button>
-            </template>
+                <div class="desktop-file-breadcrumb__menu-column-title">
+                  {{ getColumnLabel(columnPath) }}
+                </div>
+                <div
+                  v-if="isLoadingColumn(columnPath)"
+                  class="desktop-file-breadcrumb__empty flex items-center gap-1.5"
+                >
+                  <NSpin size="small" />
+                  <span>加载目录中…</span>
+                </div>
+                <div
+                  v-else-if="!getDirectoryOptionsForPath(columnPath).length"
+                  class="desktop-file-breadcrumb__empty"
+                >
+                  暂无可选目录
+                </div>
+                <template v-else>
+                  <button
+                    v-for="option in getDirectoryOptionsForPath(columnPath)"
+                    :key="optionKey(option)"
+                    type="button"
+                    class="desktop-file-breadcrumb__menu-item"
+                    :aria-current="isOptionActive(segment.relativePath, option) ? 'true' : undefined"
+                    @click="handleSelect(option.relativePath ?? option.value, option)"
+                  >
+                    <span class="truncate">
+                      {{ String(option.label || option.value || option.relativePath || '') }}
+                    </span>
+                    <span v-if="option.kind === 'dir'" class="desktop-file-breadcrumb__menu-item-arrow">/</span>
+                  </button>
+                </template>
+              </div>
+            </div>
           </div>
         </div>
       </NPopover>

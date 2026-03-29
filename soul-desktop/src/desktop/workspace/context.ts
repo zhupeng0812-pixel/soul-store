@@ -27,6 +27,7 @@ export interface DesktopFileNavigationController {
   pendingSaveFailures: Ref<Record<string, DesktopFileNavigationSaveFailure>>
   breadcrumbPopover: Ref<{
     visible: boolean
+    anchorPath: string | null
     rootPath: string | null
     status: DesktopFileNavigationBreadcrumbPopoverStatus
   }>
@@ -36,6 +37,9 @@ export interface DesktopFileNavigationController {
     relativePath: string
   }>>
   clearPendingSaveFailure: (relativePath: string | null | undefined) => void
+  getDirectoryStatus: (
+    rootPath: string | null | undefined,
+  ) => DesktopFileNavigationBreadcrumbPopoverStatus
   getPendingSaveFailure: (relativePath: string | null | undefined) => DesktopFileNavigationSaveFailure | null
   getPopoverOptions: (rootPath: string | null | undefined) => Record<string, unknown>[]
   closeDirectoryPopover: () => void

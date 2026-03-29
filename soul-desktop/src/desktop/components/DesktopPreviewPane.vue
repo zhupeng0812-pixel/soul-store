@@ -60,7 +60,7 @@ const emit = defineEmits<{
 }>()
 
 const context = useDesktopWorkspaceContext()
-const fileNavigation = context.fileNavigation as any
+const fileNavigation = context.fileNavigation
 const message = useMessage()
 const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
