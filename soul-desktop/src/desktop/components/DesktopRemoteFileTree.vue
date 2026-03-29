@@ -1301,7 +1301,7 @@ defineExpose({
     @drop="handleTreeBodyDrop"
     @dragover="handleTreeBodyDragOver"
   >
-    <div class="desktop-remote-file-tree-header border-b border-[var(--desktop-border)] px-2.5 py-2">
+    <div class="desktop-remote-file-tree-header desktop-pane-toolbar border-b border-[var(--desktop-border)] px-2.5 py-2">
 
       <div class="mt-1.5 flex items-center gap-2">
         <NInput

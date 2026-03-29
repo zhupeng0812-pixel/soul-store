@@ -57,6 +57,7 @@
   --desktop-radius-panel: 12px;
   --desktop-radius-soft: 10px;
   --desktop-titlebar-height: 44px;
+  --desktop-pane-toolbar-height: 48px;
 }
 
 :root[data-desktop-theme='dark'] {
@@ -373,6 +374,12 @@ select:focus-visible {
   min-height: 0;
   overflow: auto;
   padding-right: 4px;
+}
+
+.desktop-pane-toolbar {
+  min-height: var(--desktop-pane-toolbar-height);
+  padding: 8px 10px;
+  background: var(--desktop-panel);
 }
 
 .desktop-chip {

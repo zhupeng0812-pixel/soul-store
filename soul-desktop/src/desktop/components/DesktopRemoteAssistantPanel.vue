@@ -4335,9 +4335,8 @@ defineExpose({
 
 <template>
   <div class="desktop-panel-strong flex h-full min-h-0 flex-col overflow-hidden">
-      <div class="desktop-remote-chat-toolbar flex items-start border-b border-[var(--desktop-border)] px-2.5 py-2">
-      <div class="min-w-0 flex-1">
-        <div class="flex min-w-0 items-center gap-1.5">
+      <div class="desktop-remote-chat-toolbar desktop-pane-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
+        <div class="flex min-w-0 flex-1 items-center gap-1.5">
           <button
             v-if="layoutChrome"
             type="button"
@@ -4347,27 +4346,7 @@ defineExpose({
           >
             <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
           </button>
-        </div>
-        <div v-if="props.showSessionPicker" class="mt-1 flex items-center gap-1.5">
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                size="small"
-                quaternary
-                circle
-                class="desktop-workspace-toolbar-button"
-                :disabled="!cloudSession?.loggedIn"
-                aria-label="新建任务"
-                @click="startNewSession"
-              >
-                <template #icon>
-                  <DesktopIcon name="plus" :size="14" />
-                </template>
-              </NButton>
-            </template>
-            新建任务
-          </NTooltip>
-          <div class="desktop-remote-session-picker">
+          <div v-if="props.showSessionPicker" class="desktop-remote-session-picker">
             <NPopover
               v-model:show="sessionPickerVisible"
               trigger="click"
@@ -4451,8 +4430,7 @@ defineExpose({
             </NPopover>
           </div>
         </div>
-      </div>
-      <div class="flex shrink-0 items-center gap-1">
+        <div class="flex shrink-0 items-center gap-1">
         <NTooltip v-if="chatMessages.length > 0" trigger="hover">
           <template #trigger>
             <NButton
@@ -4475,6 +4453,7 @@ defineExpose({
               size="small"
               quaternary
               circle
+              class="desktop-workspace-toolbar-button"
               :loading="refreshingCurrentChat"
               :disabled="!cloudSession?.loggedIn || !currentSessionKey"
               aria-label="刷新当前聊天"
@@ -4493,6 +4472,7 @@ defineExpose({
               size="small"
               quaternary
               circle
+              class="desktop-workspace-toolbar-button"
               :disabled="!cloudSession?.loggedIn"
               aria-label="新建会话"
               @click="startNewSession"
@@ -4541,8 +4521,8 @@ defineExpose({
           </template>
           导出交接
         </NTooltip>
+        </div>
       </div>
-    </div>
 
     <div
       v-if="shareMode"
@@ -5367,7 +5347,7 @@ defineExpose({
 
 .desktop-remote-session-picker {
   width: 300px;
-  height: 28px;
+  height: 32px;
   max-width: min(300px, calc(100vw - 260px));
   flex: 0 0 300px;
   min-width: 0;
@@ -5378,11 +5358,11 @@ defineExpose({
 }
 
 .desktop-remote-session-trigger   {
-  min-height: 28px;
-  padding: 0 5px;
+  min-height: 32px;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--desktop-panel) 92%, white 8%);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
   color: var(--desktop-text);
   outline: none;
 }

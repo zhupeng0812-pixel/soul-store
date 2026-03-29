@@ -1126,7 +1126,7 @@ onBeforeUnmount(() => {
     :style="treeWidthStyle"
     @contextmenu="openBlankContextMenu($event)"
   >
-    <div class="desktop-remote-workspace-tree-header px-2.5 py-2">
+    <div class="desktop-remote-workspace-tree-header desktop-pane-toolbar border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center gap-2">
         <div
           class="desktop-tree-search-shell min-w-0"
@@ -1147,7 +1147,7 @@ onBeforeUnmount(() => {
         <button
           v-if="!props.collapsed && currentWorkspace"
           type="button"
-          class="desktop-tree-toolbar-button inline-flex h-9 w-9 items-center justify-center rounded-[10px]"
+          class="desktop-workspace-toolbar-button inline-flex items-center justify-center"
           :disabled="refreshing"
           aria-label="刷新工作区树"
           @click="refreshTree"
@@ -1535,26 +1535,8 @@ onBeforeUnmount(() => {
   background: var(--desktop-panel);
 }
 
-.desktop-remote-workspace-tree-header {
-  border-bottom: 1px solid var(--desktop-border);
-  background: var(--desktop-panel);
-}
-
 .desktop-remote-workspace-tree-body {
   background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
-}
-
-.desktop-tree-toolbar-button {
-  background: transparent;
-  color: var(--desktop-muted);
-  transition:
-    background 0.18s ease,
-    color 0.18s ease;
-}
-
-.desktop-tree-toolbar-button:hover {
-  background: color-mix(in srgb, var(--desktop-sidebar-hover-bg) 76%, white 24%);
-  color: var(--desktop-text);
 }
 
 .desktop-tree-search-shell {
@@ -1570,7 +1552,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--desktop-soft);
+  color: color-mix(in srgb, var(--desktop-text) 24%, var(--desktop-soft) 76%);
   pointer-events: none;
 }
 

@@ -867,7 +867,7 @@ defineExpose({
       @state-change="handleBrowserStateChange"
     />
     <div v-show="!isBrowserMode" class="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div class="flex items-center border-b border-[var(--desktop-border)] px-2 py-1.5">
+      <div class="desktop-pane-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex min-w-0 flex-1 items-center gap-1.5">
           <button
             v-if="onToggleSidebar"
