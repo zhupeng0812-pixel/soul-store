@@ -1129,17 +1129,17 @@ onBeforeUnmount(() => {
     <div class="desktop-remote-workspace-tree-header desktop-pane-toolbar border-b border-[var(--desktop-border)] px-2.5 py-2">
       <div class="flex items-center gap-2">
         <div
-          class="desktop-tree-search-shell min-w-0"
-          :class="props.collapsed ? 'desktop-tree-search-shell--compact w-[64px]' : 'flex-1'"
+          class="desktop-sidebar-search-shell min-w-0"
+          :class="props.collapsed ? 'desktop-sidebar-search-shell--compact w-[64px]' : 'flex-1'"
         >
-          <span class="desktop-tree-search__icon">
+          <span class="desktop-sidebar-search__icon">
             <DesktopIcon name="search" :size="14" />
           </span>
           <input
             v-model="treeSearch"
             type="text"
-            class="desktop-tree-search min-w-0"
-            :class="props.collapsed ? 'desktop-tree-search--compact' : ''"
+            class="desktop-sidebar-search min-w-0"
+            :class="props.collapsed ? 'desktop-sidebar-search--compact' : ''"
             placeholder=""
             aria-label="搜索工作区和会话"
           >
@@ -1537,55 +1537,6 @@ onBeforeUnmount(() => {
 
 .desktop-remote-workspace-tree-body {
   background: color-mix(in srgb, var(--desktop-panel) 92%, transparent);
-}
-
-.desktop-tree-search-shell {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.desktop-tree-search__icon {
-  position: absolute;
-  left: 10px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: color-mix(in srgb, var(--desktop-text) 24%, var(--desktop-soft) 76%);
-  pointer-events: none;
-}
-
-.desktop-tree-search-shell--compact .desktop-tree-search__icon {
-  left: 8px;
-}
-
-.desktop-tree-search {
-  height: 32px;
-  width: 100%;
-  border: none;
-  border-radius: 10px;
-  padding: 0 10px 0 32px;
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 84%, var(--desktop-border-strong) 16%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-border-strong) 78%, transparent);
-  color: var(--desktop-text);
-  font-size: 13px;
-  outline: none;
-  transition: background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
-}
-
-.desktop-tree-search::placeholder {
-  color: color-mix(in srgb, var(--desktop-text) 24%, var(--desktop-soft) 76%);
-}
-
-.desktop-tree-search--compact {
-  padding: 0 8px 0 28px;
-  font-size: 12px;
-}
-
-.desktop-tree-search:focus {
-  background: color-mix(in srgb, var(--desktop-panel-muted-bg) 62%, var(--desktop-highlight) 38%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-highlight) 58%, var(--desktop-border-strong) 42%);
 }
 
 .desktop-tree-load-more {

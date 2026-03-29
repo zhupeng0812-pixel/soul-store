@@ -1302,15 +1302,21 @@ defineExpose({
     @dragover="handleTreeBodyDragOver"
   >
     <div class="desktop-remote-file-tree-header desktop-pane-toolbar border-b border-[var(--desktop-border)] px-2.5 py-2">
-
-      <div class="mt-1.5 flex items-center gap-2">
-        <NInput
-          v-model:value="searchQuery"
-          size="small"
-          clearable
-          class="desktop-remote-file-tree-search flex-1"
-          placeholder="搜索文件或路径"
-        />
+      <div class="flex items-center gap-2">
+        <div class="desktop-sidebar-search-shell min-w-0 flex-1">
+          <span class="desktop-sidebar-search__icon">
+            <DesktopIcon name="search" :size="14" />
+          </span>
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="desktop-sidebar-search min-w-0"
+            aria-label="搜索文件或路径"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="搜索文件或路径"
+          >
+        </div>
         <NTooltip trigger="hover">
           <template #trigger>
             <NButton
@@ -1591,12 +1597,6 @@ defineExpose({
 .desktop-remote-file-tree-shell--root-drop-target .desktop-remote-file-tree-body {
   background: color-mix(in srgb, var(--desktop-brand-soft) 16%, var(--desktop-panel) 84%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-brand) 16%, transparent);
-}
-
-.desktop-remote-file-tree-search {
-  --n-border-hover: color-mix(in srgb, var(--desktop-brand) 20%, var(--desktop-border));
-  --n-border-focus: color-mix(in srgb, var(--desktop-brand) 28%, var(--desktop-border));
-  --n-box-shadow-focus: 0 0 0 3px color-mix(in srgb, var(--desktop-brand) 10%, transparent);
 }
 
 .remote-files-context-menu {

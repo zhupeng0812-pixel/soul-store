@@ -29,6 +29,36 @@ test('shared pane toolbar style keeps split workspace headers aligned', async ()
   assert.match(source, /\.desktop-pane-toolbar \{[\s\S]*background: var\(--desktop-panel\);/)
 })
 
+test('remote split sidebars share one search field style', async () => {
+  const source = await fs.readFile(
+    new URL('../src/assets/main.css', import.meta.url),
+    'utf8',
+  )
+  const remoteFileTree = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteFileTree.vue', import.meta.url),
+    'utf8',
+  )
+  const remoteWorkspaceTree = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemoteWorkspaceTree.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /\.desktop-sidebar-search-shell \{/)
+  assert.match(source, /\.desktop-sidebar-search__icon \{/)
+  assert.match(source, /\.desktop-sidebar-search \{[\s\S]*height: 32px;/)
+  assert.match(source, /\.desktop-sidebar-search \{[\s\S]*border-radius: 10px;/)
+  assert.match(source, /\.desktop-sidebar-search \{[\s\S]*padding: 0 10px 0 32px;/)
+  assert.match(source, /\.desktop-sidebar-search::placeholder \{/)
+  assert.match(source, /\.desktop-sidebar-search:focus \{/)
+  assert.match(remoteFileTree, /class="desktop-sidebar-search-shell min-w-0 flex-1"/)
+  assert.match(remoteFileTree, /class="desktop-sidebar-search min-w-0"/)
+  assert.match(remoteFileTree, /class="flex items-center gap-2"/)
+  assert.doesNotMatch(remoteFileTree, /class="mt-1\.5 flex items-center gap-2"/)
+  assert.doesNotMatch(remoteFileTree, /class="desktop-remote-file-tree-search flex-1"/)
+  assert.match(remoteWorkspaceTree, /class="desktop-sidebar-search-shell min-w-0"/)
+  assert.match(remoteWorkspaceTree, /class="desktop-sidebar-search min-w-0"/)
+})
+
 test('file and chat top toolbars use shared workspace toolbar button class', async () => {
   const remotePreview = await fs.readFile(
     new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
