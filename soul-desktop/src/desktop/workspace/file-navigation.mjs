@@ -215,7 +215,11 @@ export function createDesktopFileNavigationController(options) {
       cached = null
     }
 
-    if (isCurrentGeneration(targetGeneration) && hasCachedDirectory(cached)) {
+    if (!isLatestRootPopoverRequest(normalizedRootPath, targetGeneration, requestId)) {
+      return
+    }
+
+    if (hasCachedDirectory(cached)) {
       setPopoverOptions(normalizedRootPath, cached.items)
       updatePopoverState(normalizedRootPath, 'cached', targetGeneration, requestId, {
         fingerprint: cached.fingerprint || null,

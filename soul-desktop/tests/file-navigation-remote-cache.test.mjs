@@ -216,3 +216,66 @@ test('reopening the same root keeps the latest branch options when an older requ
 
   await Promise.all([firstOpenPromise, secondOpenPromise])
 })
+
+test('slow cached hydration does not overwrite a newer fresh branch for the same root', async () => {
+  const firstCachedDeferred = createDeferred()
+  let cacheCallCount = 0
+  let listCallCount = 0
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => {
+      cacheCallCount += 1
+      if (cacheCallCount === 1) return firstCachedDeferred.promise
+      return null
+    },
+    listDirectory: async () => {
+      listCallCount += 1
+      return [
+        {
+          key: 'src/new.ts',
+          name: 'new.ts',
+          relativePath: 'src/new.ts',
+          isDir: false,
+          size: 0,
+          updatedAt: '',
+          previewKind: 'typescript',
+        },
+      ]
+    },
+  })
+
+  const firstOpenPromise = controller.openDirectoryPopover('src')
+  await Promise.resolve()
+  const secondOpenPromise = controller.openDirectoryPopover('src')
+  await Promise.resolve()
+  await secondOpenPromise
+
+  assert.equal(listCallCount, 1)
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
+
+  firstCachedDeferred.resolve({
+    items: [
+      {
+        key: 'src/old.ts',
+        name: 'old.ts',
+        relativePath: 'src/old.ts',
+        isDir: false,
+        size: 0,
+        updatedAt: '',
+        previewKind: 'typescript',
+      },
+    ],
+    fingerprint: 'stale-cache',
+  })
+  await firstOpenPromise
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(listCallCount, 1)
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
+})
