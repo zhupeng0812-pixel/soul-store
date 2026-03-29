@@ -15,6 +15,7 @@ from app.cool_app_assets import (
     compute_cool_app_version,
     build_debug_view_url,
     build_launch_view_url,
+    render_script_service_html,
     render_cool_app_manifest,
     resolve_cool_app_asset,
     resolve_cool_app_dist_path,
@@ -621,6 +622,24 @@ def exchange_docs_cool_app_launch_route(
     return {"ok": True, "data": payload}
 
 
+@router.post("/api/v1/dingtalk/docs/cool-app/diagnostics", status_code=status.HTTP_202_ACCEPTED)
+async def ingest_docs_cool_app_diagnostic_route(
+    request: Request,
+    store: GatewayStore = Depends(get_store),
+):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {"raw_payload": payload}
+    store.append_audit(
+        action="docs_cool_app_runtime_diagnostic",
+        details=payload,
+    )
+    return {"ok": True}
+
+
 @router.get("/api/v1/dingtalk/docs/cool-app/view.html")
 def get_docs_cool_app_view_route(
     settings: GatewaySettings = Depends(get_settings),
@@ -632,11 +651,11 @@ def get_docs_cool_app_view_route(
 
 @router.get("/api/v1/dingtalk/docs/cool-app/script-service.html")
 def get_docs_cool_app_script_service_route(
+    request: Request,
     settings: GatewaySettings = Depends(get_settings),
 ):
     dist_path = resolve_cool_app_dist_path(settings)
-    asset_path = resolve_cool_app_asset(dist_path, "script-service.html")
-    return FileResponse(asset_path, media_type="text/html", headers=_cool_app_no_store_headers())
+    return render_script_service_html(dist_path, public_base_url=_public_base_url(request, settings))
 
 
 @router.get("/api/v1/dingtalk/docs/cool-app/assets/{asset_path:path}")

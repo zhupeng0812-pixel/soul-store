@@ -1,8 +1,14 @@
 import { createHandoffClient } from './handoff-client.mjs'
-import { runWorkbookExecution } from './workbook-execution-runner.mjs'
+import { normalizeHandoff } from './handoff-client.mjs'
 
 const DEFAULT_LAUNCH_EXCHANGE_PATH = '/api/v1/dingtalk/docs/cool-app/launches/exchange'
 const DEFAULT_SCRIPT_RUNNER_TIMEOUT_MS = 1500
+const SCRIPT_FUNCTIONS = {
+  ping: 'openclawPing',
+  inspectWorkbookRuntime: 'openclawInspectWorkbookRuntime',
+  prepareExecution: 'openclawPrepareExecution',
+  runWorkbookExecution: 'openclawRunWorkbookExecution',
+}
 
 function toUrl(urlLike) {
   if (urlLike instanceof URL) {
@@ -121,6 +127,16 @@ async function requestJson(fetchImpl, url, options) {
   return response.json()
 }
 
+function describeInvalidLaunchExchangePayload(payload) {
+  if (typeof payload?.detail === 'string' && payload.detail.trim()) {
+    return payload.detail.trim()
+  }
+  if (typeof payload?.error_message === 'string' && payload.error_message.trim()) {
+    return payload.error_message.trim()
+  }
+  return JSON.stringify(payload)
+}
+
 export async function exchangeLaunchToken({
   launchToken,
   exchangeUrl,
@@ -142,6 +158,13 @@ export async function exchangeLaunchToken({
   const handoff = payload?.data || payload
   if (!handoff || typeof handoff !== 'object') {
     throw new Error('launch exchange response is invalid')
+  }
+  try {
+    normalizeHandoff(handoff)
+  } catch {
+    throw new Error(
+      `launch exchange returned an invalid handoff payload: ${describeInvalidLaunchExchangePayload(payload)}`,
+    )
   }
   return handoff
 }
@@ -262,7 +285,7 @@ export function getExecutorRuntimeDiagnostics({
 
 export async function runWorkbookExecutionViaScriptRunner({ dingdocs, handoff, diagnostics } = {}) {
   const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
-  const payload = await callScriptRunner(runtimeDingdocs, 'openclaw.runWorkbookExecution', {
+  const payload = await callScriptRunner(runtimeDingdocs, SCRIPT_FUNCTIONS.runWorkbookExecution, {
     handoff,
   })
   if (payload == null) {
@@ -274,39 +297,62 @@ export async function runWorkbookExecutionViaScriptRunner({ dingdocs, handoff, d
   return payload
 }
 
+export async function prepareExecutionViaScriptRunner({
+  dingdocs,
+  handoff,
+  diagnostics,
+  minimalMode = false,
+} = {}) {
+  const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
+  const scriptName = minimalMode ? SCRIPT_FUNCTIONS.ping : SCRIPT_FUNCTIONS.prepareExecution
+  const payload = await callScriptRunnerBestEffort(
+    runtimeDingdocs,
+    scriptName,
+    minimalMode ? undefined : { handoff },
+  )
+  if (payload != null) {
+    return payload
+  }
+  const inspected = await callScriptRunnerBestEffort(
+    runtimeDingdocs,
+    SCRIPT_FUNCTIONS.inspectWorkbookRuntime,
+    {},
+  )
+  const snapshot = {
+    ...(diagnostics || getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })),
+    script_service_diagnostics: inspected?.diagnostics || null,
+  }
+  const label = minimalMode ? 'ping' : 'prepareExecution'
+  throw new Error(
+    `DingTalk script-service ${label} is unavailable: ${JSON.stringify(snapshot)}`,
+  )
+}
+
 export async function runWorkbookExecutionWithFallback({
   dingdocs,
   handoff,
-  fetchImpl = globalThis.fetch,
   diagnostics,
-  runnerImpl = runWorkbookExecution,
 } = {}) {
   const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
-  const payload = await callScriptRunnerBestEffort(runtimeDingdocs, 'openclaw.runWorkbookExecution', {
+  const payload = await callScriptRunnerBestEffort(runtimeDingdocs, SCRIPT_FUNCTIONS.runWorkbookExecution, {
     handoff,
   })
   if (payload != null) {
     return payload
   }
 
-  if (!runtimeDingdocs?.workbook) {
-    const snapshot = diagnostics || getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
-    throw new Error(
-      `DingTalk workbook api is unavailable for local workbook execution: ${JSON.stringify(snapshot)}`,
-    )
+  const inspected = await callScriptRunnerBestEffort(
+    runtimeDingdocs,
+    SCRIPT_FUNCTIONS.inspectWorkbookRuntime,
+    {},
+  )
+  const snapshot = {
+    ...(diagnostics || getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })),
+    script_service_diagnostics: inspected?.diagnostics || null,
   }
-
-  const directClient = createHandoffClient({
-    handoff,
-    fetchImpl,
-  })
-  const context = await directClient.fetchExecutionContext()
-  return runnerImpl({
-    context,
-    dingdocsScript: runtimeDingdocs,
-    appendExecutionEvent: (event) => directClient.appendExecutionEvent(event || {}),
-    finishExecution: (result) => directClient.finishExecution(result || {}),
-  })
+  throw new Error(
+    `DingTalk script-service workbook execution is unavailable: ${JSON.stringify(snapshot)}`,
+  )
 }
 
 export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = globalThis.fetch } = {}) {
@@ -385,35 +431,22 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
 
   container.querySelector('[data-action="load-context"]')?.addEventListener('click', async () => {
     await runAction('Loading execution context...', 'Execution context loaded', async () => {
-      const resolvedHandoff = await getResolvedHandoff()
       const directClient = await getDirectClient()
-      const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
-      return (
-        (await callScriptRunnerBestEffort(runtimeDingdocs, 'openclaw.fetchExecutionContext', {
-          handoff: resolvedHandoff,
-        })) ||
-        (await directClient.fetchExecutionContext())
-      )
+      return directClient.fetchExecutionContext()
     })
   })
 
   container.querySelector('[data-action="prepare-execution"]')?.addEventListener('click', async () => {
     await runAction('Preparing execution...', 'Executor prepared', async () => {
       const resolvedHandoff = await getResolvedHandoff()
-      const directClient = await getDirectClient()
       const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
       const diagnostics = getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
-      return (
-        (await callScriptRunnerBestEffort(runtimeDingdocs, 'openclaw.prepareExecution', {
-          handoff: resolvedHandoff,
-        })) ||
-        (await directClient.appendExecutionEvent({
-          event_type: 'executor_ready',
-          level: 'info',
-          message: 'OpenClaw cool app executor is ready',
-          details: diagnostics,
-        }))
-      )
+      return prepareExecutionViaScriptRunner({
+        dingdocs: runtimeDingdocs,
+        handoff: resolvedHandoff,
+        diagnostics,
+        minimalMode: true,
+      })
     })
   })
 

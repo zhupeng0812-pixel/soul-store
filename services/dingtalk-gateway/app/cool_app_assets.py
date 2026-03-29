@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException, status
+from fastapi.responses import HTMLResponse
 
 from app.config import GatewaySettings
 
@@ -15,6 +16,8 @@ _APP_ROOT = Path(__file__).resolve().parent
 _SERVICE_ROOT = _APP_ROOT.parent
 _REPO_ROOT = _SERVICE_ROOT.parent.parent
 _DEFAULT_BASE_PATH = "/api/v1/dingtalk/docs/cool-app"
+_SCRIPT_FUNCTIONS_PLACEHOLDER = "__OPENCLAW_SCRIPT_FUNCTIONS_ASSET__"
+_CLASSIC_SCRIPT_FUNCTIONS_RELATIVE_PATH = "assets/openclaw-script-functions-classic.js"
 
 
 def resolve_cool_app_dist_path(settings: GatewaySettings) -> Path:
@@ -62,6 +65,15 @@ def _resolve_hashed_asset_fallback(*, dist_path: Path, relative_path: str) -> Pa
     if len(candidates) != 1:
         return None
     return candidates[0].resolve()
+
+
+def render_script_service_html(dist_path: Path, *, public_base_url: str) -> HTMLResponse:
+    template = resolve_cool_app_asset(dist_path, "script-service.html").read_text(encoding="utf-8")
+    resolve_cool_app_asset(dist_path, _CLASSIC_SCRIPT_FUNCTIONS_RELATIVE_PATH)
+    base = public_base_url.rstrip("/")
+    asset_url = f"{base}{_DEFAULT_BASE_PATH}/{_CLASSIC_SCRIPT_FUNCTIONS_RELATIVE_PATH}"
+    html = template.replace(_SCRIPT_FUNCTIONS_PLACEHOLDER, asset_url)
+    return HTMLResponse(content=html, headers=_cool_app_no_store_headers())
 
 
 def compute_cool_app_version(dist_path: Path) -> str:
@@ -128,7 +140,7 @@ def build_launch_view_url(public_base_url: str, launch_token: str, *, version: s
 
 
 def render_cool_app_manifest(public_base_url: str, *, version: str | None = None) -> dict:
-    urls = build_cool_app_urls(public_base_url, version=version)
+    urls = build_cool_app_urls(public_base_url, version=None)
     return {
         "workbook": {
             "scriptService": {
@@ -144,4 +156,10 @@ def render_cool_app_manifest(public_base_url: str, *, version: str | None = None
                 }
             ],
         }
+    }
+
+
+def _cool_app_no_store_headers() -> dict[str, str]:
+    return {
+        "Cache-Control": "no-store",
     }

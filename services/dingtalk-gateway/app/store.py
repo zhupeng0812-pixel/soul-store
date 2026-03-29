@@ -293,6 +293,21 @@ class GatewayStore:
                 ),
             )
 
+    def append_audit(
+        self,
+        *,
+        action: str,
+        details: dict | None = None,
+        event_id: str | None = None,
+        message_id: str | None = None,
+    ) -> None:
+        self._append_audit(
+            action=action,
+            details=details or {},
+            event_id=event_id,
+            message_id=message_id,
+        )
+
     def ingest_event(
         self,
         event: EventEnvelope,

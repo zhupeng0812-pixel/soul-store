@@ -420,8 +420,10 @@ def test_docs_edit_execution_handoff_and_public_executor_flow():
     assert handoff_body["token"]
     assert handoff_body["expires_at"] is not None
     assert handoff_body["manifest_url"].endswith("/api/v1/dingtalk/docs/cool-app/manifest.json")
-    assert handoff_body["view_url"].endswith("/api/v1/dingtalk/docs/cool-app/view.html")
-    assert handoff_body["script_service_url"].endswith("/api/v1/dingtalk/docs/cool-app/script-service.html")
+    assert handoff_body["view_url"].startswith("http://testserver/api/v1/dingtalk/docs/cool-app/view.html")
+    assert handoff_body["script_service_url"].startswith(
+        "http://testserver/api/v1/dingtalk/docs/cool-app/script-service.html"
+    )
     assert handoff_body["launch_token"]
     assert "launch_token=" in handoff_body["launch_url"]
     assert handoff_body["debug_view_url"] == handoff_body["launch_url"]
@@ -909,29 +911,48 @@ def test_docs_cool_app_manifest_and_assets_routes(tmp_path: Path):
         encoding="utf-8",
     )
     (dist_path / "script-service.html").write_text(
-        "<html><body><script type=\"module\" src=\"/api/v1/dingtalk/docs/cool-app/assets/script.js\"></script></body></html>",
+        (
+            "<html><head><script>"
+            "window.__OPENCLAW_SCRIPT_FUNCTIONS_URL__ = '__OPENCLAW_SCRIPT_FUNCTIONS_ASSET__'"
+            "</script></head><body><script type=\"module\" src=\"/api/v1/dingtalk/docs/cool-app/assets/script.js\"></script></body></html>"
+        ),
         encoding="utf-8",
     )
     (assets_path / "view.js").write_text("console.log('view')\n", encoding="utf-8")
+    (assets_path / "openclaw-script-functions-classic.js").write_text(
+        "console.log('functions')\n",
+        encoding="utf-8",
+    )
     client = _client({"docs_cool_app_dist_path": str(dist_path)})
 
     manifest = client.get("/api/v1/dingtalk/docs/cool-app/manifest.json")
     assert manifest.status_code == 200, manifest.text
     assert manifest.headers["cache-control"] == "no-store"
     manifest_body = manifest.json()
-    assert manifest_body["workbook"]["scriptService"]["url"].startswith(
-        "http://testserver/api/v1/dingtalk/docs/cool-app/script-service.html?v="
+    assert (
+        manifest_body["workbook"]["scriptService"]["url"]
+        == "http://testserver/api/v1/dingtalk/docs/cool-app/script-service.html"
     )
     assert manifest_body["workbook"]["menus"][0]["name"] == "启动"
     assert manifest_body["workbook"]["menus"][0]["action"]["type"] == "open-side-bar"
-    assert manifest_body["workbook"]["menus"][0]["action"]["url"].startswith(
-        "http://testserver/api/v1/dingtalk/docs/cool-app/view.html?v="
+    assert (
+        manifest_body["workbook"]["menus"][0]["action"]["url"]
+        == "http://testserver/api/v1/dingtalk/docs/cool-app/view.html"
     )
 
     view = client.get("/api/v1/dingtalk/docs/cool-app/view.html")
     assert view.status_code == 200, view.text
     assert view.headers["cache-control"] == "no-store"
     assert "/api/v1/dingtalk/docs/cool-app/assets/view.js" in view.text
+
+    script_service = client.get("/api/v1/dingtalk/docs/cool-app/script-service.html")
+    assert script_service.status_code == 200, script_service.text
+    assert script_service.headers["cache-control"] == "no-store"
+    assert "__OPENCLAW_SCRIPT_FUNCTIONS_ASSET__" not in script_service.text
+    assert (
+        "http://testserver/api/v1/dingtalk/docs/cool-app/assets/openclaw-script-functions-classic.js"
+        in script_service.text
+    )
 
     asset = client.get("/api/v1/dingtalk/docs/cool-app/assets/view.js")
     assert asset.status_code == 200, asset.text
@@ -958,12 +979,42 @@ def test_docs_cool_app_manifest_prefers_configured_public_base_url(tmp_path: Pat
 
     assert (
         manifest_body["workbook"]["scriptService"]["url"]
-        .startswith("https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/script-service.html?v=")
+        == "https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/script-service.html"
     )
     assert (
         manifest_body["workbook"]["menus"][0]["action"]["url"]
-        .startswith("https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/view.html?v=")
+        == "https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/view.html"
     )
+
+
+def test_docs_cool_app_diagnostics_route_writes_audit_log():
+    client = _client()
+
+    response = client.post(
+        "/api/v1/dingtalk/docs/cool-app/diagnostics",
+        json={
+            "stage": "script_service_entry_loaded",
+            "window_name": "workbook|app|sidebar|0|1.8.1",
+            "details": {
+                "script_url": "https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/assets/openclaw-script-functions-classic.js",
+            },
+        },
+    )
+
+    assert response.status_code == 202, response.text
+    audit_row = client.app.state.store._conn.execute(
+        """
+        SELECT action, details_json
+        FROM audit_logs
+        WHERE action = ?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        ("docs_cool_app_runtime_diagnostic",),
+    ).fetchone()
+    assert audit_row is not None
+    assert audit_row["action"] == "docs_cool_app_runtime_diagnostic"
+    assert "script_service_entry_loaded" in str(audit_row["details_json"])
 
 
 def test_docs_execution_handoff_prefers_configured_public_base_url():

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   callScriptRunnerBestEffort,
   getExecutorRuntimeDiagnostics,
+  prepareExecutionViaScriptRunner,
   resolveLaunchNavigationTarget,
   runWorkbookExecutionWithFallback,
   readExecutorBootstrapFromInput,
@@ -238,6 +239,21 @@ test('resolveExecutorHandoff exchanges manual launch_token when url bootstrap is
   ])
 })
 
+test('resolveExecutorHandoff surfaces invalid launch exchange payloads clearly', async () => {
+  await assert.rejects(
+    resolveExecutorHandoff({
+      urlLike:
+        'https://gateway.example.com/api/v1/dingtalk/docs/cool-app/view.html?launch_token=expired-launch-token',
+      fetchImpl: async () =>
+        jsonResponse({
+          ok: false,
+          detail: 'invalid docs execution launch token',
+        }),
+    }),
+    /launch exchange returned an invalid handoff payload: invalid docs execution launch token/,
+  )
+})
+
 test('runWorkbookExecutionViaScriptRunner throws when DingTalk script runner is unavailable', async () => {
   await assert.rejects(
     runWorkbookExecutionViaScriptRunner({
@@ -257,7 +273,7 @@ test('runWorkbookExecutionViaScriptRunner returns script runner payload when ava
     dingdocs: {
       script: {
         async run(name, args) {
-          assert.equal(name, 'openclaw.runWorkbookExecution')
+          assert.equal(name, 'openclawRunWorkbookExecution')
           assert.deepEqual(args, {
             handoff: { token: 'handoff-token-002' },
           })
@@ -269,6 +285,24 @@ test('runWorkbookExecutionViaScriptRunner returns script runner payload when ava
   })
 
   assert.deepEqual(payload, { ok: true, status: 'applied' })
+})
+
+test('prepareExecutionViaScriptRunner uses minimal ping mode when requested', async () => {
+  const payload = await prepareExecutionViaScriptRunner({
+    dingdocs: {
+      script: {
+        async run(name, args) {
+          assert.equal(name, 'openclawPing')
+          assert.equal(args, undefined)
+          return { ok: true, name: 'openclawPing' }
+        },
+      },
+    },
+    handoff: { token: 'handoff-token-minimal-001' },
+    minimalMode: true,
+  })
+
+  assert.deepEqual(payload, { ok: true, name: 'openclawPing' })
 })
 
 test('getExecutorRuntimeDiagnostics reports runner and workbook availability', () => {
@@ -300,87 +334,15 @@ test('getExecutorRuntimeDiagnostics reports runner and workbook availability', (
   })
 })
 
-test('runWorkbookExecutionWithFallback executes locally when script runner returns null', async () => {
-  const requests = []
-  const payload = await runWorkbookExecutionWithFallback({
-    dingdocs: {
-      script: {
-        async run(name, args) {
-          assert.equal(name, 'openclaw.runWorkbookExecution')
-          assert.equal(args.handoff.token, 'handoff-token-local')
-          assert.equal(args.handoff.fetch_url, 'https://gateway.example.com/context')
-          assert.equal(args.handoff.append_event_url, 'https://gateway.example.com/events')
-          assert.equal(args.handoff.finish_url, 'https://gateway.example.com/finish')
-          return null
-        },
-      },
-      workbook: {
-        name: 'fake-workbook',
-      },
-    },
-    handoff: {
-      token: 'handoff-token-local',
-      fetch_url: 'https://gateway.example.com/context',
-      append_event_url: 'https://gateway.example.com/events',
-      finish_url: 'https://gateway.example.com/finish',
-    },
-    fetchImpl: async (url, options = {}) => {
-      requests.push({ url, options })
-      if (url === 'https://gateway.example.com/context') {
-        return jsonResponse({
-          ok: true,
-          data: {
-            execution: {
-              execution_id: 'docexec-local-001',
-              requested_operations: [],
-            },
-          },
-        })
-      }
-      if (url === 'https://gateway.example.com/finish') {
-        return jsonResponse({ ok: true, data: { status: 'applied' } })
-      }
-      return jsonResponse({ ok: true, data: { sequence_no: 1 } })
-    },
-    runnerImpl: async ({ context, dingdocsScript, appendExecutionEvent, finishExecution }) => {
-      assert.equal(context.data.execution.execution_id, 'docexec-local-001')
-      assert.equal(dingdocsScript.workbook.name, 'fake-workbook')
-      await appendExecutionEvent({
-        event_type: 'operation_applied',
-        message: 'local fallback wrote workbook',
-      })
-      await finishExecution({
-        status: 'applied',
-        result_summary: 'local fallback applied',
-      })
-      return { status: 'applied', mode: 'local_fallback' }
-    },
-  })
-
-  assert.deepEqual(payload, { status: 'applied', mode: 'local_fallback' })
-  assert.deepEqual(
-    requests.map((item) => item.url),
-    [
-      'https://gateway.example.com/context',
-      'https://gateway.example.com/events',
-      'https://gateway.example.com/finish',
-    ],
-  )
-})
-
 test('runWorkbookExecutionWithFallback prefers current global Dingdocs over stale captured reference', async () => {
   const previousDingdocs = globalThis.Dingdocs
-  const requests = []
   globalThis.Dingdocs = {
     script: {
       async run(name, args) {
-        assert.equal(name, 'openclaw.runWorkbookExecution')
+        assert.equal(name, 'openclawRunWorkbookExecution')
         assert.equal(args.handoff.token, 'handoff-token-global')
-        return null
+        return { status: 'applied', mode: 'script_service_runtime' }
       },
-    },
-    workbook: {
-      name: 'fresh-global-workbook',
     },
   }
 
@@ -399,55 +361,30 @@ test('runWorkbookExecutionWithFallback prefers current global Dingdocs over stal
         append_event_url: 'https://gateway.example.com/events',
         finish_url: 'https://gateway.example.com/finish',
       },
-      fetchImpl: async (url) => {
-        requests.push(url)
-        if (url === 'https://gateway.example.com/context') {
-          return jsonResponse({
-            ok: true,
-            data: {
-              execution: {
-                execution_id: 'docexec-global-001',
-                requested_operations: [],
-              },
-            },
-          })
-        }
-        if (url === 'https://gateway.example.com/finish') {
-          return jsonResponse({ ok: true, data: { status: 'applied' } })
-        }
-        return jsonResponse({ ok: true, data: { sequence_no: 1 } })
-      },
-      runnerImpl: async ({ dingdocsScript, appendExecutionEvent, finishExecution }) => {
-        assert.equal(dingdocsScript.workbook.name, 'fresh-global-workbook')
-        await appendExecutionEvent({
-          event_type: 'operation_applied',
-          message: 'used fresh global Dingdocs runtime',
-        })
-        await finishExecution({
-          status: 'applied',
-          result_summary: 'global Dingdocs runtime applied',
-        })
-        return { status: 'applied', mode: 'fresh_global_runtime' }
-      },
     })
 
-    assert.deepEqual(payload, { status: 'applied', mode: 'fresh_global_runtime' })
-    assert.deepEqual(requests, [
-      'https://gateway.example.com/context',
-      'https://gateway.example.com/events',
-      'https://gateway.example.com/finish',
-    ])
+    assert.deepEqual(payload, { status: 'applied', mode: 'script_service_runtime' })
   } finally {
     globalThis.Dingdocs = previousDingdocs
   }
 })
 
-test('runWorkbookExecutionWithFallback throws when neither script runner result nor workbook is available', async () => {
+test('runWorkbookExecutionWithFallback throws detailed diagnostics when script-service execution is unavailable', async () => {
   await assert.rejects(
     runWorkbookExecutionWithFallback({
       dingdocs: {
         script: {
-          async run() {
+          async run(name) {
+            if (name === 'openclawInspectWorkbookRuntime') {
+              return {
+                ok: true,
+                diagnostics: {
+                  workbook_available: false,
+                  active_sheet: null,
+                  available_sheets: [],
+                },
+              }
+            }
             return null
           },
         },
@@ -459,6 +396,6 @@ test('runWorkbookExecutionWithFallback throws when neither script runner result 
         workbook_available: false,
       },
     }),
-    /workbook api is unavailable/,
+    /script-service workbook execution is unavailable/,
   )
 })

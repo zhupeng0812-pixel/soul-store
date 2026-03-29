@@ -7,7 +7,24 @@ test('script service registry wires cool-app functions through the handoff clien
   const registered = new Map()
   const events = []
   const dingdocsScript = {
-    workbook: {},
+    workbook: {
+      getActiveSheet() {
+        return {
+          getName() {
+            return 'Sheet1'
+          },
+        }
+      },
+      getSheets() {
+        return [
+          {
+            getName() {
+              return 'Sheet1'
+            },
+          },
+        ]
+      },
+    },
     registerScript(name, handler) {
       registered.set(name, handler)
     },
@@ -36,13 +53,38 @@ test('script service registry wires cool-app functions through the handoff clien
     clientFactory: () => fakeClient,
   })
 
-  assert.equal(typeof registered.get('openclaw.fetchExecutionContext'), 'function')
-  assert.equal(typeof registered.get('openclaw.appendExecutionEvent'), 'function')
-  assert.equal(typeof registered.get('openclaw.finishExecution'), 'function')
-  assert.equal(typeof registered.get('openclaw.prepareExecution'), 'function')
-  assert.equal(typeof registered.get('openclaw.runWorkbookExecution'), 'function')
+  assert.equal(typeof registered.get('openclawFetchExecutionContext'), 'function')
+  assert.equal(typeof registered.get('openclawAppendExecutionEvent'), 'function')
+  assert.equal(typeof registered.get('openclawFinishExecution'), 'function')
+  assert.equal(typeof registered.get('openclawPing'), 'function')
+  assert.equal(typeof registered.get('openclawInspectWorkbookRuntime'), 'function')
+  assert.equal(typeof registered.get('openclawPrepareExecution'), 'function')
+  assert.equal(typeof registered.get('openclawRunWorkbookExecution'), 'function')
 
-  const prepared = await registered.get('openclaw.prepareExecution')({
+  const ping = await registered.get('openclawPing')()
+
+  assert.deepEqual(ping, {
+    ok: true,
+    name: 'openclawPing',
+    diagnostics: {
+      workbook_available: true,
+      workbook_methods: ['getActiveSheet', 'getSheets'],
+      active_sheet: 'Sheet1',
+      available_sheets: ['Sheet1'],
+    },
+  })
+
+  const inspected = await registered.get('openclawInspectWorkbookRuntime')()
+
+  assert.equal(inspected.ok, true)
+  assert.deepEqual(inspected.diagnostics, {
+    workbook_available: true,
+    workbook_methods: ['getActiveSheet', 'getSheets'],
+    active_sheet: 'Sheet1',
+    available_sheets: ['Sheet1'],
+  })
+
+  const prepared = await registered.get('openclawPrepareExecution')({
     handoff: {
       token: 'handoff-token-001',
       fetchUrl: 'https://gateway.example.com/context',
@@ -53,13 +95,16 @@ test('script service registry wires cool-app functions through the handoff clien
 
   assert.equal(prepared.ok, true)
   assert.equal(prepared.context.data.execution.execution_id, 'docexec-001')
-  assert.equal(prepared.workbookAvailable, true)
+  assert.deepEqual(prepared.diagnostics, {
+    workbook_available: true,
+    workbook_methods: ['getActiveSheet', 'getSheets'],
+    active_sheet: 'Sheet1',
+    available_sheets: ['Sheet1'],
+  })
   assert.deepEqual(events[0], {
     event_type: 'executor_ready',
     level: 'info',
     message: 'OpenClaw cool app executor is ready',
-    details: {
-      workbook_available: true,
-    },
+    details: prepared.diagnostics,
   })
 })
