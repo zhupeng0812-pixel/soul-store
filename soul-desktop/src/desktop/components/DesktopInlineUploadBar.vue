@@ -151,6 +151,12 @@ function handleCancel() {
   transform: scale(1);
 }
 
+.desktop-inline-upload-bar:hover .desktop-inline-upload-bar__cancel:disabled,
+.desktop-inline-upload-bar:focus-within .desktop-inline-upload-bar__cancel:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .desktop-inline-upload-bar__cancel:hover {
   background: color-mix(in srgb, var(--desktop-border) 65%, white 35%);
   color: var(--desktop-text);
@@ -158,7 +164,6 @@ function handleCancel() {
 
 .desktop-inline-upload-bar__cancel:disabled {
   cursor: default;
-  opacity: 0.4;
 }
 
 .desktop-inline-upload-bar__cancel svg {
