@@ -92,24 +92,30 @@ async function loadUseDesktopUploadDisplaySource() {
   }
 }
 
-async function mountUploadDisplaySourceHarness() {
+async function mountUploadDisplaySourceHarness(sourceCount = 1) {
   const registry = createDesktopUploadDisplayRegistry()
-  const uploadState = ref({
+  const uploadStates = Array.from({ length: sourceCount }, () => ref({
     visible: false,
     progress: 0,
     finalizing: false,
     uploadId: null,
-  })
-  let cancelCalls = 0
+  }))
+  const cancelCalls = Array.from({ length: sourceCount }, () => 0)
 
   const { useDesktopUploadDisplaySource } = await loadUseDesktopUploadDisplaySource()
 
   const UploadSource = defineComponent({
-    setup() {
+    props: {
+      sourceIndex: {
+        type: Number,
+        required: true,
+      },
+    },
+    setup(props) {
       useDesktopUploadDisplaySource({
-        state: uploadState,
+        state: uploadStates[props.sourceIndex],
         async cancel() {
-          cancelCalls += 1
+          cancelCalls[props.sourceIndex] += 1
         },
       })
       return () => h('div')
@@ -119,7 +125,13 @@ async function mountUploadDisplaySourceHarness() {
   const Root = defineComponent({
     setup() {
       provide(DesktopUploadDisplayContextKey, registry)
-      return () => h(UploadSource)
+      return () => h(
+        'div',
+        uploadStates.map((_, sourceIndex) => h(UploadSource, {
+          key: sourceIndex,
+          sourceIndex,
+        })),
+      )
     },
   })
 
@@ -130,9 +142,10 @@ async function mountUploadDisplaySourceHarness() {
   return {
     app,
     registry,
-    uploadState,
-    getCancelCalls() {
-      return cancelCalls
+    uploadState: uploadStates[0],
+    uploadStates,
+    getCancelCalls(sourceIndex = 0) {
+      return cancelCalls[sourceIndex]
     },
   }
 }
@@ -155,6 +168,7 @@ test('upload display source bridges local upload state into the global registry'
     assert.equal(harness.registry.current.value?.progress, 0.2)
     assert.equal(harness.registry.current.value?.finalizing, false)
     assert.equal(harness.registry.current.value?.startedAt, 100)
+    assert.equal(harness.registry.current.value?.disabled, false)
 
     const sourceId = harness.registry.current.value?.sourceId
 
@@ -199,6 +213,7 @@ test('upload display source bridges local upload state into the global registry'
     assert.equal(harness.registry.current.value?.startedAt, 200)
     assert.equal(harness.registry.current.value?.progress, 0.95)
     assert.equal(harness.registry.current.value?.finalizing, true)
+    assert.equal(harness.registry.current.value?.disabled, false)
 
     Date.now = () => 275
     harness.uploadState.value = {
@@ -213,6 +228,7 @@ test('upload display source bridges local upload state into the global registry'
     assert.equal(harness.registry.current.value?.startedAt, 200)
     assert.equal(harness.registry.current.value?.progress, 1)
     assert.equal(harness.registry.current.value?.finalizing, false)
+    assert.equal(harness.registry.current.value?.disabled, true)
 
     await harness.registry.cancelCurrent()
     assert.equal(harness.getCancelCalls(), 1)
@@ -239,6 +255,63 @@ test('upload display source bridges local upload state into the global registry'
 
     assert.equal(harness.registry.current.value?.sourceId, sourceId)
     assert.equal(harness.registry.current.value?.startedAt, 400)
+  } finally {
+    Date.now = originalNow
+    harness.app.unmount()
+    await nextTick()
+  }
+})
+
+test('upload display registry selects one current source, falls back, and routes cancel across multiple mounted sources', async () => {
+  const harness = await mountUploadDisplaySourceHarness(2)
+  const originalNow = Date.now
+
+  try {
+    Date.now = () => 700
+    harness.uploadStates[0].value = {
+      visible: true,
+      progress: 0.15,
+      finalizing: false,
+      uploadId: 'upload-a',
+    }
+    await nextTick()
+
+    const firstSourceId = harness.registry.current.value?.sourceId
+    assert.equal(Boolean(firstSourceId), true)
+    assert.equal(harness.registry.current.value?.disabled, false)
+
+    Date.now = () => 700
+    harness.uploadStates[1].value = {
+      visible: true,
+      progress: 0.4,
+      finalizing: false,
+      uploadId: 'upload-b',
+    }
+    await nextTick()
+
+    const secondSourceId = harness.registry.current.value?.sourceId
+    assert.equal(Boolean(secondSourceId), true)
+    assert.notEqual(secondSourceId, firstSourceId)
+    assert.equal(harness.registry.current.value?.progress, 0.4)
+
+    await harness.registry.cancelCurrent()
+    assert.equal(harness.getCancelCalls(0), 0)
+    assert.equal(harness.getCancelCalls(1), 1)
+
+    harness.uploadStates[1].value = {
+      visible: false,
+      progress: 0,
+      finalizing: false,
+      uploadId: null,
+    }
+    await nextTick()
+
+    assert.equal(harness.registry.current.value?.sourceId, firstSourceId)
+    assert.equal(harness.registry.current.value?.progress, 0.15)
+
+    await harness.registry.cancelCurrent()
+    assert.equal(harness.getCancelCalls(0), 1)
+    assert.equal(harness.getCancelCalls(1), 1)
   } finally {
     Date.now = originalNow
     harness.app.unmount()

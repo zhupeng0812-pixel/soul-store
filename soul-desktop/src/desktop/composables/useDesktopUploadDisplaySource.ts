@@ -18,6 +18,7 @@ interface DesktopUploadDisplayRegistry {
     visible: boolean
     progress: number
     finalizing: boolean
+    disabled: boolean
     startedAt: number
     cancel: () => Promise<unknown> | unknown
   }) => void
@@ -54,6 +55,7 @@ export function useDesktopUploadDisplaySource(uploadBar: DesktopUploadDisplaySou
           visible: true,
           progress: state.progress,
           finalizing: state.finalizing,
+          disabled: state.uploadId == null,
           startedAt,
           cancel: uploadBar.cancel,
         })

@@ -4,12 +4,20 @@ export const DesktopUploadDisplayContextKey = Symbol('DesktopUploadDisplayContex
 
 export function createDesktopUploadDisplayRegistry() {
   const entries = reactive(new Map())
+  let nextEntryOrder = 0
 
   const current = computed(() => {
     let latest = null
     for (const entry of entries.values()) {
       if (!entry.visible) continue
-      if (!latest || entry.startedAt > latest.startedAt) {
+      if (
+        !latest
+        || entry.startedAt > latest.startedAt
+        || (
+          entry.startedAt === latest.startedAt
+          && entry.order > latest.order
+        )
+      ) {
         latest = entry
       }
     }
@@ -17,8 +25,16 @@ export function createDesktopUploadDisplayRegistry() {
   })
 
   function upsert(sourceId, entry) {
+    const previousEntry = entries.get(sourceId)
+    const order = (
+      previousEntry?.startedAt === entry.startedAt
+        ? previousEntry.order
+        : nextEntryOrder += 1
+    )
+
     entries.set(sourceId, {
       ...entry,
+      order,
       sourceId,
     })
   }

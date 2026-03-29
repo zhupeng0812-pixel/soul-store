@@ -48,6 +48,37 @@ test('registry falls back to the next newest visible source when the latest disa
   assert.equal(registry.current.value?.sourceId, 'source-a')
 })
 
+test('registry keeps the later-started source selected when startedAt timestamps tie', () => {
+  const registry = createDesktopUploadDisplayRegistry()
+
+  registry.upsert('source-a', {
+    visible: true,
+    progress: 0.25,
+    finalizing: false,
+    startedAt: 10,
+    cancel() {},
+  })
+  registry.upsert('source-b', {
+    visible: true,
+    progress: 0.5,
+    finalizing: false,
+    startedAt: 10,
+    cancel() {},
+  })
+
+  assert.equal(registry.current.value?.sourceId, 'source-b')
+
+  registry.upsert('source-a', {
+    visible: true,
+    progress: 0.6,
+    finalizing: false,
+    startedAt: 10,
+    cancel() {},
+  })
+
+  assert.equal(registry.current.value?.sourceId, 'source-b')
+})
+
 test('registry forwards cancel to the currently displayed source', () => {
   const registry = createDesktopUploadDisplayRegistry()
   let canceled = false
