@@ -26,11 +26,11 @@ import type {
   DesktopWorkspace,
 } from '../types'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
-import DesktopInlineUploadBar from './DesktopInlineUploadBar.vue'
 import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopIcon from './DesktopIcon.vue'
 import { isDesktopUploadAbortError, useDesktopInlineUploadBar } from '../composables/useDesktopInlineUploadBar'
+import { useDesktopUploadDisplaySource } from '../composables/useDesktopUploadDisplaySource'
 import {
   deriveRemoteUploadDir,
   resolveRemoteSessionId,
@@ -342,6 +342,7 @@ const refreshingCurrentChat = ref(false)
 const loadingModels = ref(false)
 const sending = ref(false)
 const uploadBar = useDesktopInlineUploadBar()
+useDesktopUploadDisplaySource(uploadBar)
 const uploading = computed(() => uploadBar.state.value.active)
 const streamStatus = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
 const activeStreamSessionKey = ref('')
@@ -4914,14 +4915,6 @@ defineExpose({
             >
               {{ attachment.name }}
             </NTag>
-          </div>
-          <div v-if="uploadBar.state.value.visible" class="mb-2 flex justify-end">
-            <DesktopInlineUploadBar
-              :visible="uploadBar.state.value.visible"
-              :progress="uploadBar.state.value.progress"
-              :finalizing="uploadBar.state.value.finalizing"
-              @cancel="void uploadBar.cancel()"
-            />
           </div>
           <div ref="composerFieldRef" class="relative" @paste.capture="handleComposerPaste">
             <div
