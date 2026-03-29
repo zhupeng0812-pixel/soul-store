@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { NAlert } from 'naive-ui'
-import { NButton, NCascader, NEmpty, NInput, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage, type CascaderOption } from 'naive-ui'
+import { NButton, NEmpty, NInput, NModal, NPopconfirm, NSpin, NTag, NTooltip, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import DesktopIcon from './DesktopIcon.vue'
 import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopEmbeddedBrowserPane from './DesktopEmbeddedBrowserPane.vue'
+import DesktopFileBreadcrumbNavigator from './DesktopFileBreadcrumbNavigator.vue'
 import DesktopImageViewer from './DesktopImageViewer.vue'
 import DesktopMediaPlayer from './DesktopMediaPlayer.vue'
 import DesktopOverflowTooltip from './DesktopOverflowTooltip.vue'
@@ -20,7 +21,6 @@ import type {
   DesktopWorkspaceFileQuoteRequest,
   DesktopWorkspaceViewState,
 } from '../types'
-import { filterDefaultWorkspaceEntries, getHiddenWorkspaceRootKey } from '../utils/file-tree.mjs'
 import { shouldBypassSilentRemoteOfficeSaveError } from '../utils/remote-workspace.mjs'
 import { resolveMarkdownWorkspacePath } from '../utils/markdown-link-target.mjs'
 import { createObjectUrlFromDataUrl, revokeObjectUrl } from '../utils/blob-url.mjs'
@@ -39,6 +39,7 @@ import {
   buildWorkspaceBrowserSnapshotStem,
   serializeWorkspaceBrowserStructureJson,
 } from '../utils/workspace-browser-quote'
+import { useDesktopWorkspaceContext } from '../workspace/context'
 const props = defineProps<{
   workspaceId?: string | null
   instanceId: string
@@ -74,17 +75,7 @@ const emit = defineEmits<{
   (e: 'state-change', patch: Partial<DesktopWorkspaceViewState>): void
 }>()
 
-interface RemoteFileCascaderOption extends CascaderOption {
-  label: string
-  value: string
-  relativePath: string
-  isDir: boolean
-  isLeaf: boolean
-  previewKind: string
-  size: number
-  children?: RemoteFileCascaderOption[]
-}
-
+const context = useDesktopWorkspaceContext()
 const message = useMessage()
 const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
@@ -128,20 +119,7 @@ const previewMode = ref<'file' | 'browser'>('file')
 const browserUrl = ref<string | null>(null)
 const browserTitle = ref<string | null>(null)
 const browserPaneMounted = ref(false)
-const fileCascaderVisible = ref(false)
-const fileCascaderLoading = ref(false)
-const fileCascaderOptions = ref<RemoteFileCascaderOption[]>([])
-const hiddenFileCascaderRootKey = ref<string | null>(null)
-const fileCascaderTriggerRef = ref<HTMLElement | null>(null)
 let fileLoadRequestId = 0
-let fileCascaderRequestId = 0
-const FILE_CASCADER_COLUMN_WIDTH = 232
-const fileCascaderMenuProps = {
-  class: 'desktop-remote-preview-cascader-menu',
-  style: {
-    maxHeight: '1000px',
-  },
-} as const
 const effectiveKind = computed(() =>
   resolveStructuredTextKind(
     current.value?.kind,
@@ -199,9 +177,35 @@ const saveConflictUpdatedLabel = computed(() => {
   if (!value) return '未知'
   return value.replace('T', ' ').replace('Z', ' UTC')
 })
-const currentSelectedFilePath = computed(() => props.selectedPath || props.entry?.relativePath || null)
-const canShowFileCascader = computed(() => Boolean(props.onSelectEntry && props.sidebarCollapsed))
 const isBrowserMode = computed(() => previewMode.value === 'browser')
+const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fresh' | 'error' => {
+  const status = context.fileNavigation.breadcrumbPopover.value.status
+  switch (status) {
+    case 'loading':
+      return 'loading'
+    case 'cached':
+      return 'cached'
+    case 'fresh':
+      return 'fresh'
+    case 'error':
+      return 'error'
+    default:
+      return 'idle'
+  }
+})
+const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
+  if (!props.entry || props.entry.isDir) {
+    return null
+  }
+  return {
+    relativePath: props.entry.relativePath,
+    dirty: isDirty.value,
+    draft: draft.value,
+    saveInBackground: async () => {
+      await saveFile({ silent: true })
+    },
+  }
+})
 
 function normalizePreviewMode(value: unknown): 'file' | 'browser' {
   return value === 'browser' ? 'browser' : 'file'
@@ -453,181 +457,8 @@ async function handleBrowserContinuation(payload: DesktopEmbeddedBrowserQuotePay
   }
 }
 
-function createFileCascaderOptions(entries: DesktopFileEntry[]): RemoteFileCascaderOption[] {
-  return entries.map((entry) => ({
-    label: entry.name,
-    value: entry.relativePath,
-    relativePath: entry.relativePath,
-    isDir: entry.isDir,
-    isLeaf: !entry.isDir,
-    previewKind: entry.previewKind,
-    size: entry.size,
-  }))
-}
-
-function createFileEntryFromCascaderOption(option: RemoteFileCascaderOption): DesktopFileEntry {
-  return {
-    key: option.relativePath,
-    name: option.label,
-    relativePath: option.relativePath,
-    isDir: option.isDir,
-    size: option.size,
-    updatedAt: '',
-    previewKind: option.previewKind,
-  }
-}
-
-function findFileCascaderOption(
-  options: RemoteFileCascaderOption[],
-  targetPath: string,
-): RemoteFileCascaderOption | null {
-  for (const option of options) {
-    if (option.relativePath === targetPath) {
-      return option
-    }
-    if (Array.isArray(option.children) && option.children.length) {
-      const child = findFileCascaderOption(option.children, targetPath)
-      if (child) {
-        return child
-      }
-    }
-  }
-  return null
-}
-
-async function listVisibleRemoteFileEntries(relativePath = '') {
-  if (relativePath) {
-    const entries = await desktopApi.cloud.listFiles(props.instanceId, relativePath)
-    return filterDefaultWorkspaceEntries(entries, {
-      hiddenRootKey: hiddenFileCascaderRootKey.value,
-    })
-  }
-
-  const rootEntries = await desktopApi.cloud.listFiles(props.instanceId)
-  const hiddenRootKey = getHiddenWorkspaceRootKey(rootEntries)
-  hiddenFileCascaderRootKey.value = hiddenRootKey
-  if (hiddenRootKey && rootEntries[0]?.isDir) {
-    const nestedEntries = await desktopApi.cloud.listFiles(props.instanceId, rootEntries[0].relativePath)
-    return filterDefaultWorkspaceEntries(nestedEntries, { hiddenRootKey })
-  }
-  return filterDefaultWorkspaceEntries(rootEntries, { hiddenRootKey })
-}
-
-async function loadFileCascaderRoot() {
-  const requestId = ++fileCascaderRequestId
-  const entries = await listVisibleRemoteFileEntries()
-  if (requestId !== fileCascaderRequestId) {
-    return
-  }
-  fileCascaderOptions.value = createFileCascaderOptions(entries)
-}
-
-function getFileCascaderColumnStyle() {
-  return {
-    width: `${FILE_CASCADER_COLUMN_WIDTH}px`,
-    minWidth: `${FILE_CASCADER_COLUMN_WIDTH}px`,
-    flex: '0 0 auto',
-    display: 'block',
-    height: 'auto',
-    maxHeight: '1000px',
-    alignSelf: 'flex-start',
-  }
-}
-
-async function handleFileCascaderLoad(option: CascaderOption) {
-  const target = option as RemoteFileCascaderOption
-  if (!target.isDir || Array.isArray(target.children)) {
-    return
-  }
-  const entries = await listVisibleRemoteFileEntries(target.relativePath)
-  if (!entries.length) {
-    target.children = undefined
-    target.isLeaf = true
-    target.disabled = true
-    fileCascaderOptions.value = [...fileCascaderOptions.value]
-    return
-  }
-  target.children = createFileCascaderOptions(entries)
-  target.isLeaf = false
-  target.disabled = false
-  fileCascaderOptions.value = [...fileCascaderOptions.value]
-}
-
-async function ensureFileCascaderPathLoaded(targetPath: string | null) {
-  if (!targetPath) {
-    return
-  }
-  const segments = targetPath.split('/').filter(Boolean)
-  let currentPath = ''
-  for (let index = 0; index < segments.length - 1; index += 1) {
-    currentPath = currentPath ? `${currentPath}/${segments[index]}` : String(segments[index] || '')
-    if (!currentPath) {
-      continue
-    }
-    const option = findFileCascaderOption(fileCascaderOptions.value, currentPath)
-    if (!option || !option.isDir || Array.isArray(option.children)) {
-      continue
-    }
-    await handleFileCascaderLoad(option)
-  }
-}
-
-function closeFileCascader() {
-  fileCascaderVisible.value = false
-  fileCascaderLoading.value = false
-}
-
-async function openFileCascader() {
-  if (!canShowFileCascader.value) {
-    closeFileCascader()
-    return
-  }
-  fileCascaderVisible.value = true
-  fileCascaderLoading.value = true
-  try {
-    await loadFileCascaderRoot()
-    await ensureFileCascaderPathLoaded(currentSelectedFilePath.value)
-  } catch (error) {
-    closeFileCascader()
-    message.error(error instanceof Error ? error.message : '加载远程文件失败')
-  } finally {
-    fileCascaderLoading.value = false
-  }
-}
-
-async function handleFileCascaderUpdate(_value: string | number | null, option: CascaderOption | null) {
-  if (!option) {
-    return
-  }
-  const target = option as RemoteFileCascaderOption
-  if (target.isDir) {
-    return
-  }
-  await props.onSelectEntry?.(createFileEntryFromCascaderOption(target))
-  closeFileCascader()
-}
-
 function handleToolbarToggleSidebar() {
-  closeFileCascader()
   props.onToggleSidebar?.()
-}
-
-function handleFileCascaderTriggerClick() {
-  if (props.bridgeConnected === false || !canShowFileCascader.value) return
-  if (fileCascaderVisible.value) {
-    closeFileCascader()
-    return
-  }
-  void openFileCascader()
-}
-
-function handleWindowPointerDown(event: PointerEvent) {
-  if (!fileCascaderVisible.value) return
-  const target = event.target as HTMLElement | null
-  if (!target) return
-  if (fileCascaderTriggerRef.value?.contains(target)) return
-  if (target.closest('.desktop-remote-preview-cascader-menu')) return
-  closeFileCascader()
 }
 
 async function loadFile() {
@@ -894,17 +725,6 @@ function resetPdfPreviewUrl() {
 }
 
 watch(
-  canShowFileCascader,
-  (visible) => {
-    if (!visible) {
-      fileCascaderVisible.value = false
-      fileCascaderLoading.value = false
-    }
-  },
-  { immediate: true },
-)
-
-watch(
   () => [
     props.workspaceState?.filePreviewMode,
     props.workspaceState?.lastBrowserUrl,
@@ -929,12 +749,16 @@ watch(
 )
 
 watch(
+  () => (props.entry && !props.entry.isDir ? props.entry.relativePath : null),
+  (filePath) => {
+    context.fileNavigation.currentPath.value = filePath
+  },
+  { immediate: true },
+)
+
+watch(
   () => [props.instanceId, props.entry?.relativePath].join('::'),
   async () => {
-    fileCascaderVisible.value = false
-    fileCascaderLoading.value = false
-    fileCascaderOptions.value = []
-    hiddenFileCascaderRootKey.value = null
     cancelRenameFileName()
     await loadFile()
     await loadHtmlPreview()
@@ -953,13 +777,9 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  unregisterPreviewSource()
   resetPdfPreviewUrl()
-  window.removeEventListener('pointerdown', handleWindowPointerDown, true)
   void disposeHtmlPreviewSession()
-})
-
-onMounted(() => {
-  window.addEventListener('pointerdown', handleWindowPointerDown, true)
 })
 
 defineExpose({
@@ -1004,63 +824,6 @@ defineExpose({
           >
             <DesktopIcon :name="sidebarCollapsed ? 'sidebar-open' : 'sidebar-close'" :size="16" />
           </button>
-          <div
-            v-if="canShowFileCascader"
-            ref="fileCascaderTriggerRef"
-            class="desktop-remote-preview-cascader-trigger relative shrink-0"
-          >
-            <button
-              type="button"
-              class="desktop-workspace-toolbar-button desktop-remote-preview-cascader-button inline-flex items-center justify-center"
-              aria-label="快速切换文件"
-              title="快速切换文件"
-              :disabled="bridgeConnected === false"
-              @mousedown.stop
-              @click.stop.prevent="handleFileCascaderTriggerClick"
-            >
-              <NSpin
-                v-if="fileCascaderLoading"
-                size="small"
-                class="desktop-remote-preview-cascader-trigger-spinner"
-              />
-              <DesktopIcon
-                v-else
-                name="menu"
-                class="desktop-remote-preview-cascader__icon"
-                :size="16"
-              />
-            </button>
-            <NCascader
-              class="desktop-remote-preview-cascader-anchor"
-              size="small"
-              placement="bottom-start"
-              remote
-              check-strategy="child"
-              :virtual-scroll="false"
-              placeholder=""
-              :options="fileCascaderOptions"
-              :value="currentSelectedFilePath"
-              :disabled="bridgeConnected === false"
-              :show="fileCascaderVisible"
-              :menu-props="fileCascaderMenuProps"
-              :on-load="handleFileCascaderLoad"
-              :get-column-style="getFileCascaderColumnStyle"
-              @update:value="(value, option) => { void handleFileCascaderUpdate(value, option) }"
-            >
-              <template #empty>
-                <div class="desktop-remote-preview-cascader-empty-state">
-                  <NSpin
-                    v-if="fileCascaderLoading"
-                    size="small"
-                    class="desktop-remote-preview-cascader-empty-state__spinner"
-                  />
-                  <span class="desktop-remote-preview-cascader-empty-state__text">
-                    {{ fileCascaderLoading ? '加载文件中…' : '暂无文件' }}
-                  </span>
-                </div>
-              </template>
-            </NCascader>
-          </div>
           <NInput
             v-if="renamingFileName && canRenameCurrentEntry"
             ref="renameInputRef"
@@ -1073,15 +836,19 @@ defineExpose({
             @keydown.enter.prevent.stop="void commitRenameFileName()"
             @keydown.esc.prevent.stop="cancelRenameFileName()"
           />
-          <DesktopOverflowTooltip
+          <DesktopFileBreadcrumbNavigator
             v-else
-            class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
-            :content="entry?.name || ''"
+            class="min-w-0 flex-1 text-[11px] font-medium text-[var(--desktop-text)]"
+            :segments="context.fileNavigation.breadcrumbSegments.value"
+            :popover-root-path="context.fileNavigation.breadcrumbPopover.value.visible ? context.fileNavigation.breadcrumbPopover.value.rootPath : null"
+            :popover-status="breadcrumbPopoverStatus"
+            :popover-options="context.fileNavigation.getPopoverOptions(context.fileNavigation.breadcrumbPopover.value.rootPath)"
+            :pending-save-failures="context.fileNavigation.pendingSaveFailures.value"
             title="双击重命名"
             @dblclick.stop.prevent="startRenameFileName"
-          >
-            {{ entry?.name || '' }}
-          </DesktopOverflowTooltip>
+            @open-directory="(path) => { void context.fileNavigation.openDirectoryPopover(path) }"
+            @select-file="(path) => { void context.fileNavigation.openRelativePath(path) }"
+          />
           <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
         </div>
         <div class="flex shrink-0 items-center gap-1">
@@ -1464,142 +1231,6 @@ defineExpose({
 </template>
 
 <style scoped>
-:deep(.desktop-remote-preview-cascader-trigger) {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-}
-
-:deep(.desktop-remote-preview-cascader-button) {
-  width: 32px;
-  height: 32px;
-  position: relative;
-  z-index: 1;
-}
-
-:deep(.desktop-remote-preview-cascader-anchor) {
-  position: absolute;
-  inset: 0;
-  width: 32px;
-  height: 32px;
-  z-index: 0;
-  pointer-events: none;
-}
-
-:deep(.desktop-remote-preview-cascader-anchor .n-base-selection) {
-  width: 32px;
-  min-height: 32px;
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
-:deep(.desktop-remote-preview-cascader__icon) {
-  color: inherit;
-}
-
-:deep(.desktop-remote-preview-cascader-trigger-spinner) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: inherit;
-}
-
-:deep(.desktop-remote-preview-cascader-anchor .n-base-selection__border),
-:deep(.desktop-remote-preview-cascader-anchor .n-base-selection__state-border),
-:deep(.desktop-remote-preview-cascader-anchor .n-base-suffix),
-:deep(.desktop-remote-preview-cascader-anchor .n-base-selection-label),
-:deep(.desktop-remote-preview-cascader-anchor .n-base-selection-overlay),
-:deep(.desktop-remote-preview-cascader-anchor .n-base-selection-input) {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
-:global(.desktop-remote-preview-cascader-menu) {
-  max-height: 1000px;
-  background: transparent !important;
-  box-shadow: none !important;
-  overflow: visible !important;
-  margin: 0 !important;
-}
-
-:global(.desktop-remote-preview-cascader-menu .desktop-remote-preview-cascader-empty-state) {
-  display: flex;
-  min-width: 232px;
-  min-height: 108px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 18px 20px;
-  border-radius: 14px;
-  border: 1px solid var(--desktop-border);
-  background: var(--desktop-panel-strong);
-  box-shadow: var(--desktop-shadow-strong);
-  color: var(--desktop-soft);
-  text-align: center;
-}
-
-:global(.desktop-remote-preview-cascader-menu .desktop-remote-preview-cascader-empty-state__spinner) {
-  color: color-mix(in srgb, var(--desktop-text) 72%, var(--desktop-highlight) 28%);
-}
-
-:global(.desktop-remote-preview-cascader-menu .desktop-remote-preview-cascader-empty-state__text) {
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu) {
-  min-width: 232px;
-  flex: 0 0 auto;
-  display: block;
-  align-self: flex-start;
-  height: auto !important;
-  height: fit-content !important;
-  max-height: 1000px;
-  overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid var(--desktop-border);
-  background: var(--desktop-panel-strong);
-  box-shadow: var(--desktop-shadow-strong);
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-option) {
-  min-width: 232px;
-  padding-right: 18px;
-  font-size: 12px;
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu-wrapper) {
-  gap: 8px;
-  align-items: flex-start;
-  max-height: 1000px;
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu:not(:first-child)) {
-  border-left: 0;
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu .n-scrollbar),
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu .n-scrollbar-container),
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu .n-scrollbar-content) {
-  display: block;
-  height: auto !important;
-  height: fit-content !important;
-  min-height: 0;
-  max-height: inherit;
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-submenu .n-scrollbar-container) {
-  overflow-x: hidden !important;
-  overflow-y: auto !important;
-}
-
-:global(.desktop-remote-preview-cascader-menu .n-cascader-option__label) {
-  padding-right: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 :deep(.n-spin-container) {
   display: flex;
   flex: 1;

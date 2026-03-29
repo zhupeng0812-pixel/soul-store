@@ -13,21 +13,36 @@ export interface DesktopFileNavigationSaveFailure {
   draftSnapshot: string
 }
 
+export type DesktopFileNavigationBreadcrumbPopoverStatus =
+  | 'idle'
+  | 'loading'
+  | 'cached'
+  | 'fresh'
+  | 'error'
+  | (string & {})
+
 export interface DesktopFileNavigationController {
   currentEntry: Ref<DesktopFileEntry | null>
   currentPath: Ref<string | null>
   pendingSaveFailures: Ref<Record<string, DesktopFileNavigationSaveFailure>>
+  breadcrumbPopover: Ref<{
+    visible: boolean
+    rootPath: string | null
+    status: DesktopFileNavigationBreadcrumbPopoverStatus
+  }>
   breadcrumbSegments: ComputedRef<Array<{
     kind: 'dir' | 'file'
     label: string
     relativePath: string
   }>>
+  getPopoverOptions: (rootPath: string | null | undefined) => Record<string, unknown>[]
   registerPreviewSource: (factory: () => {
     relativePath: string
     dirty: boolean
     draft?: string | null
     saveInBackground: () => Promise<void>
   } | null | undefined) => () => void
+  openDirectoryPopover: (rootPath: string | null | undefined) => Promise<void>
   reset: (entry?: DesktopFileEntry | null) => void
   openEntry: (entry: DesktopFileEntry | null) => Promise<void>
   openRelativePath: (relativePath: string | null | undefined) => Promise<boolean>

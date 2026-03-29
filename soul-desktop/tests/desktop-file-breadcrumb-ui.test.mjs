@@ -23,3 +23,51 @@ test('breadcrumb navigator renders directory segments as buttons and files as te
   assert.doesNotMatch(source, /if \(!path\) return/)
   assert.match(source, /pendingSaveFailures/)
 })
+
+test('local preview pane wires shared breadcrumb navigation into workspace file navigation', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopPreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /import \{ useDesktopWorkspaceContext \} from '\.\.\/workspace\/context'/)
+  assert.match(source, /import DesktopFileBreadcrumbNavigator from '\.\/DesktopFileBreadcrumbNavigator\.vue'/)
+  assert.match(source, /const context = useDesktopWorkspaceContext\(\)/)
+  assert.match(source, /context\.fileNavigation\.registerPreviewSource\(/)
+  assert.match(source, /relativePath: activeTab\.value\.filePath/)
+  assert.match(source, /dirty: activeTab\.value\.dirty/)
+  assert.match(source, /draft: activeTab\.value\.draft/)
+  assert.match(source, /saveInBackground: async \(\) => \{\s*await saveFile\(\{ silent: true \}\)\s*\}/)
+  assert.match(source, /<DesktopFileBreadcrumbNavigator[\s\S]*:segments="context\.fileNavigation\.breadcrumbSegments\.value"/)
+  assert.match(source, /const breadcrumbPopoverStatus = computed\([^]*?=> \{/)
+  assert.match(source, /:popover-root-path="context\.fileNavigation\.breadcrumbPopover\.value\.visible[\s\S]*\? context\.fileNavigation\.breadcrumbPopover\.value\.rootPath : null"/)
+  assert.match(source, /:popover-status="breadcrumbPopoverStatus"/)
+  assert.match(source, /:popover-options="context\.fileNavigation\.getPopoverOptions\(context\.fileNavigation\.breadcrumbPopover\.value\.rootPath\)"/)
+  assert.match(source, /:pending-save-failures="context\.fileNavigation\.pendingSaveFailures\.value"/)
+  assert.match(source, /@open-directory="\(\s*path\s*\) => \{ void context\.fileNavigation\.openDirectoryPopover\(path\) \}"/)
+  assert.match(source, /@select-file="\(\s*path\s*\) => \{ void context\.fileNavigation\.openRelativePath\(path\) \}"/)
+})
+
+test('remote preview pane wires shared breadcrumb navigation and removes private file cascader state', async () => {
+  const source = await fs.readFile(
+    new URL('../src/desktop/components/DesktopRemotePreviewPane.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /import \{ useDesktopWorkspaceContext \} from '\.\.\/workspace\/context'/)
+  assert.match(source, /import DesktopFileBreadcrumbNavigator from '\.\/DesktopFileBreadcrumbNavigator\.vue'/)
+  assert.match(source, /const context = useDesktopWorkspaceContext\(\)/)
+  assert.match(source, /context\.fileNavigation\.registerPreviewSource\(/)
+  assert.match(source, /relativePath: props\.entry\.relativePath/)
+  assert.match(source, /dirty: isDirty\.value/)
+  assert.match(source, /draft: draft\.value/)
+  assert.match(source, /saveInBackground: async \(\) => \{\s*await saveFile\(\{ silent: true \}\)\s*\}/)
+  assert.match(source, /<DesktopFileBreadcrumbNavigator/)
+  assert.match(source, /:segments="context\.fileNavigation\.breadcrumbSegments\.value"/)
+  assert.match(source, /const breadcrumbPopoverStatus = computed\([^]*?=> \{/)
+  assert.match(source, /@open-directory="\(\s*path\s*\) => \{ void context\.fileNavigation\.openDirectoryPopover\(path\) \}"/)
+  assert.match(source, /@select-file="\(\s*path\s*\) => \{ void context\.fileNavigation\.openRelativePath\(path\) \}"/)
+  assert.doesNotMatch(source, /fileCascaderVisible/)
+  assert.doesNotMatch(source, /handleFileCascaderLoad/)
+  assert.doesNotMatch(source, /openFileCascader/)
+})

@@ -32,8 +32,10 @@ import {
   setActiveEditorTab,
   updateEditorTabDraft,
 } from '../utils/editor-tabs.mjs'
+import { useDesktopWorkspaceContext } from '../workspace/context'
 import DesktopBlockSuiteMarkdownEditor from './DesktopBlockSuiteMarkdownEditor.vue'
 import DesktopEmbeddedBrowserPane from './DesktopEmbeddedBrowserPane.vue'
+import DesktopFileBreadcrumbNavigator from './DesktopFileBreadcrumbNavigator.vue'
 import DesktopCodeEditor from './DesktopCodeEditor.vue'
 import DesktopConfirmModal from './DesktopConfirmModal.vue'
 import DesktopIcon from './DesktopIcon.vue'
@@ -57,6 +59,7 @@ const emit = defineEmits<{
   (e: 'quote-selection', request: DesktopWorkspaceFileQuoteRequest): void
 }>()
 
+const context = useDesktopWorkspaceContext()
 const message = useMessage()
 const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
@@ -111,7 +114,35 @@ const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
 const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : isTextLike.value ? 'Editor' : 'Preview'))
 const isBrowserMode = computed(() => previewMode.value === 'browser')
+const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fresh' | 'error' => {
+  const status = context.fileNavigation.breadcrumbPopover.value.status
+  switch (status) {
+    case 'loading':
+      return 'loading'
+    case 'cached':
+      return 'cached'
+    case 'fresh':
+      return 'fresh'
+    case 'error':
+      return 'error'
+    default:
+      return 'idle'
+  }
+})
 let fileLoadRequestId = 0
+const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
+  if (!activeTab.value) {
+    return null
+  }
+  return {
+    relativePath: activeTab.value.filePath,
+    dirty: activeTab.value.dirty,
+    draft: activeTab.value.draft,
+    saveInBackground: async () => {
+      await saveFile({ silent: true })
+    },
+  }
+})
 
 function normalizePreviewMode(value: unknown): 'file' | 'browser' {
   return value === 'browser' ? 'browser' : 'file'
@@ -403,6 +434,14 @@ watch(
 )
 
 watch(
+  () => activeTab.value?.filePath || null,
+  (filePath) => {
+    context.fileNavigation.currentPath.value = filePath
+  },
+  { immediate: true },
+)
+
+watch(
   () => (current.value?.kind === 'pdf' ? current.value?.dataUrl || '' : ''),
   (dataUrl) => {
     resetPdfPreviewUrl()
@@ -413,6 +452,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  unregisterPreviewSource()
   resetPdfPreviewUrl()
 })
 
@@ -445,12 +485,16 @@ defineExpose({
       <div class="desktop-file-preview-toolbar flex items-center border-b border-[var(--desktop-border)] px-2.5 py-2">
         <div class="flex min-w-0 flex-1 items-center gap-2">
           <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
-          <DesktopOverflowTooltip
-            class="truncate text-[11px] font-medium text-[var(--desktop-text)]"
-            :content="activeTab?.title || ''"
-          >
-            {{ activeTab?.title || '' }}
-          </DesktopOverflowTooltip>
+          <DesktopFileBreadcrumbNavigator
+            class="min-w-0 flex-1"
+            :segments="context.fileNavigation.breadcrumbSegments.value"
+            :popover-root-path="context.fileNavigation.breadcrumbPopover.value.visible ? context.fileNavigation.breadcrumbPopover.value.rootPath : null"
+            :popover-status="breadcrumbPopoverStatus"
+            :popover-options="context.fileNavigation.getPopoverOptions(context.fileNavigation.breadcrumbPopover.value.rootPath)"
+            :pending-save-failures="context.fileNavigation.pendingSaveFailures.value"
+            @open-directory="(path) => { void context.fileNavigation.openDirectoryPopover(path) }"
+            @select-file="(path) => { void context.fileNavigation.openRelativePath(path) }"
+          />
           <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
         </div>
         <div class="flex shrink-0 gap-1">
