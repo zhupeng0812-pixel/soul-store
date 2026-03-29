@@ -29,6 +29,7 @@ export interface DesktopFileNavigationController {
     visible: boolean
     anchorPath: string | null
     rootPath: string | null
+    activePath: string | null
     status: DesktopFileNavigationBreadcrumbPopoverStatus
   }>
   breadcrumbSegments: ComputedRef<Array<{

@@ -20,6 +20,7 @@ type BreadcrumbPopoverOption = Record<string, unknown> & {
 const props = defineProps<{
   segments: { kind: 'dir' | 'file'; label: string; relativePath: string }[]
   popoverAnchorPath: string | null
+  popoverRootPath: string | null
   popoverPath: string | null
   getDirectoryOptions: (path: string | null | undefined) => Record<string, unknown>[]
   getDirectoryStatus: (
@@ -35,10 +36,6 @@ const emit = defineEmits<{
   (e: 'select-file', path: string): void
 }>()
 
-const directorySegments = computed(() =>
-  props.segments.filter((segment) => segment.kind === 'dir'),
-)
-
 const terminalSegment = computed(() => {
   const segment = props.segments[props.segments.length - 1] as BreadcrumbSegment | undefined
   return segment?.kind === 'file' ? segment : null
@@ -53,8 +50,14 @@ function splitPath(path: string | null | undefined) {
   return String(path || '').split('/').filter(Boolean)
 }
 
+function getParentDirectory(path: string | null | undefined) {
+  const parts = splitPath(path)
+  parts.pop()
+  return parts.join('/')
+}
+
 function isPopoverVisible(segmentPath: string) {
-  return props.popoverAnchorPath === segmentPath && props.popoverPath !== null
+  return props.popoverAnchorPath === segmentPath && props.popoverRootPath !== null
 }
 
 function getDirectoryOptionsForPath(path: string): BreadcrumbPopoverOption[] {
@@ -122,31 +125,37 @@ function optionKey(option: BreadcrumbPopoverOption) {
 }
 
 function getVisibleColumnPaths(segmentPath: string) {
-  const columnPaths = [segmentPath]
+  const rootPath = String((props.popoverRootPath ?? getParentDirectory(segmentPath)) || '')
+  const columnPaths = [rootPath]
   if (props.popoverAnchorPath !== segmentPath) return columnPaths
 
-  const activePath = String(props.popoverPath || '').trim()
-  if (!activePath || activePath === segmentPath) return columnPaths
+  const activePath = String((props.popoverPath ?? rootPath) || '').trim()
+  if (!activePath || activePath === rootPath) return columnPaths
 
-  const segmentParts = splitPath(segmentPath)
+  const rootParts = splitPath(rootPath)
   const activeParts = splitPath(activePath)
   if (
-    activeParts.length <= segmentParts.length
-    || activeParts.slice(0, segmentParts.length).join('/') !== segmentPath
+    activeParts.length <= rootParts.length
+    || activeParts.slice(0, rootParts.length).join('/') !== rootPath
   ) {
     return columnPaths
   }
 
-  for (let index = segmentParts.length + 1; index <= activeParts.length; index += 1) {
+  for (let index = rootParts.length + 1; index <= activeParts.length; index += 1) {
     columnPaths.push(activeParts.slice(0, index).join('/'))
   }
 
   return columnPaths
 }
 
-function getColumnLabel(path: string) {
+function getPathLabel(path: string) {
   const parts = splitPath(path)
   return parts[parts.length - 1] || path
+}
+
+function getMenuTitle(segment: BreadcrumbSegment) {
+  const preferredPath = String(props.popoverPath ?? props.popoverRootPath ?? '').trim()
+  return preferredPath ? getPathLabel(preferredPath) : segment.label
 }
 
 function isLoadingColumn(path: string) {
@@ -158,27 +167,55 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
   const optionPath = resolveOptionPath(option.relativePath ?? option.value, option)
   if (!optionPath) return false
   const currentPath = String(props.popoverPath || '')
-  return currentPath === optionPath || currentPath.startsWith(`${optionPath}/`)
+  const anchorPath = String(props.popoverAnchorPath || '')
+  return (
+    optionPath === anchorPath
+    || currentPath === optionPath
+    || currentPath.startsWith(`${optionPath}/`)
+  )
+}
+
+function getSegmentFailureMessage(segment: BreadcrumbSegment) {
+  if (segment.kind !== 'file' || terminalSegment.value?.relativePath !== segment.relativePath) return ''
+  return currentFailureMessage.value
 }
 </script>
 
 <template>
   <div class="desktop-file-breadcrumb flex min-w-0 items-center gap-1.5">
-    <template v-for="(segment, index) in directorySegments" :key="segment.relativePath">
+    <template v-for="(segment, index) in segments" :key="segment.relativePath">
       <span v-if="index > 0" class="desktop-file-breadcrumb__separator">/</span>
       <NPopover
         trigger="click"
         placement="bottom-start"
         :show="isPopoverVisible(segment.relativePath)"
         :show-arrow="false"
-        :raw="false"
+        :raw="true"
         display-directive="show"
         @update:show="(show) => { void handlePopoverShowChange(segment.relativePath, show) }"
       >
         <template #trigger>
+          <NTooltip v-if="getSegmentFailureMessage(segment)" trigger="hover">
+            <template #trigger>
+              <button
+                type="button"
+                class="desktop-file-breadcrumb__segment"
+                :class="{
+                  'desktop-file-breadcrumb__current': segment.kind === 'file',
+                  'desktop-file-breadcrumb__current--warning': Boolean(getSegmentFailureMessage(segment)),
+                }"
+                :aria-expanded="isPopoverVisible(segment.relativePath)"
+              >
+                {{ segment.label }}
+              </button>
+            </template>
+            {{ getSegmentFailureMessage(segment) }}
+          </NTooltip>
           <button
+            v-else
             type="button"
             class="desktop-file-breadcrumb__segment"
+            :class="{ 'desktop-file-breadcrumb__current': segment.kind === 'file' }"
             :aria-expanded="isPopoverVisible(segment.relativePath)"
           >
             {{ segment.label }}
@@ -186,7 +223,7 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
         </template>
         <div class="desktop-file-breadcrumb__menu">
           <div class="desktop-file-breadcrumb__menu-header">
-            <span class="truncate">{{ getColumnLabel(popoverPath || segment.relativePath) }}</span>
+            <span class="truncate">{{ getMenuTitle(segment) }}</span>
             <button
               type="button"
               class="desktop-file-breadcrumb__menu-close"
@@ -202,9 +239,6 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
                 :key="columnPath"
                 class="desktop-file-breadcrumb__menu-column"
               >
-                <div class="desktop-file-breadcrumb__menu-column-title">
-                  {{ getColumnLabel(columnPath) }}
-                </div>
                 <div
                   v-if="isLoadingColumn(columnPath)"
                   class="desktop-file-breadcrumb__empty flex items-center gap-1.5"
@@ -239,19 +273,6 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
         </div>
       </NPopover>
     </template>
-
-    <template v-if="terminalSegment">
-      <span v-if="directorySegments.length" class="desktop-file-breadcrumb__separator">/</span>
-      <NTooltip v-if="currentFailureMessage" trigger="hover">
-        <template #trigger>
-          <span class="desktop-file-breadcrumb__current desktop-file-breadcrumb__current--warning">
-            {{ terminalSegment.label }}
-          </span>
-        </template>
-        {{ currentFailureMessage }}
-      </NTooltip>
-      <span v-else class="desktop-file-breadcrumb__current">{{ terminalSegment.label }}</span>
-    </template>
   </div>
 </template>
 
@@ -280,6 +301,9 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
 }
 
 .desktop-file-breadcrumb__segment {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
   border: none;
   background: transparent;
   color: var(--desktop-text);
@@ -374,16 +398,6 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
 
 .desktop-file-breadcrumb__menu-column + .desktop-file-breadcrumb__menu-column {
   border-left: 1px solid color-mix(in srgb, var(--desktop-border) 78%, white 22%);
-}
-
-.desktop-file-breadcrumb__menu-column-title {
-  margin-bottom: 8px;
-  padding: 0 4px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--desktop-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
 
 .desktop-file-breadcrumb__menu-item {

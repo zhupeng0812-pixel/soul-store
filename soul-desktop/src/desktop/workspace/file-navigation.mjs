@@ -11,6 +11,7 @@ export function createDesktopFileNavigationController(options) {
     visible: false,
     anchorPath: null,
     rootPath: null,
+    activePath: null,
     status: 'idle',
   })
   const popoverOptionsByRoot = ref({})
@@ -39,6 +40,7 @@ export function createDesktopFileNavigationController(options) {
       visible: false,
       anchorPath: null,
       rootPath: null,
+      activePath: null,
       status: 'idle',
     }
     popoverOptionsByRoot.value = {}
@@ -63,6 +65,12 @@ export function createDesktopFileNavigationController(options) {
     return String(relativePath || '')
       .replace(/^\/+/, '')
       .replace(/\/+$/, '')
+  }
+
+  function getParentDirectory(relativePath) {
+    const parts = normalizeDirectoryPath(relativePath).split('/').filter(Boolean)
+    parts.pop()
+    return parts.join('/')
   }
 
   function getPopoverOptions(rootPath) {
@@ -100,20 +108,20 @@ export function createDesktopFileNavigationController(options) {
     return isCurrentGeneration(targetGeneration) && latestPopoverRequestIdByRoot[rootPath] === requestId
   }
 
-  function updatePopoverState(rootPath, status, targetGeneration, requestId, payload = {}) {
+  function updatePopoverState(branchPath, status, targetGeneration, requestId, payload = {}, nextState = {}) {
     if (!isCurrentPopoverRequest(targetGeneration, requestId)) return false
     breadcrumbPopover.value = {
       ...breadcrumbPopover.value,
       visible: true,
-      rootPath,
+      ...nextState,
       status,
     }
     popoverStatusByRoot.value = {
       ...popoverStatusByRoot.value,
-      [rootPath]: status,
+      [branchPath]: status,
     }
     options.onDirectoryState?.({
-      rootPath,
+      rootPath: branchPath,
       status,
       ...payload,
     })
@@ -126,6 +134,7 @@ export function createDesktopFileNavigationController(options) {
       visible: false,
       anchorPath: null,
       rootPath: null,
+      activePath: null,
       status: 'idle',
     }
   }
@@ -237,46 +246,65 @@ export function createDesktopFileNavigationController(options) {
   }
 
   async function revalidateDirectory(
-    rootPath,
+    branchPath,
     targetGeneration,
     requestId,
+    popoverState,
     { allowCachedFallback = false } = {},
   ) {
     try {
-      const items = await options.listDirectory(rootPath)
-      if (!isLatestRootPopoverRequest(rootPath, targetGeneration, requestId)) return
-      setPopoverOptions(rootPath, items, 'fresh')
-      updatePopoverState(rootPath, 'fresh', targetGeneration, requestId)
+      const items = await options.listDirectory(branchPath)
+      if (!isLatestRootPopoverRequest(branchPath, targetGeneration, requestId)) return
+      setPopoverOptions(branchPath, items, 'fresh')
+      updatePopoverState(branchPath, 'fresh', targetGeneration, requestId, {}, popoverState)
     } catch (error) {
-      if (!isLatestRootPopoverRequest(rootPath, targetGeneration, requestId)) return
+      if (!isLatestRootPopoverRequest(branchPath, targetGeneration, requestId)) return
       if (allowCachedFallback) {
-        updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
+        updatePopoverState(branchPath, 'error', targetGeneration, requestId, {
           error,
-        })
+        }, popoverState)
         return
       }
-      updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
+      updatePopoverState(branchPath, 'error', targetGeneration, requestId, {
         error,
-      })
+      }, popoverState)
       throw error
     }
   }
 
   async function loadDirectoryBranch(rootPath, loadOptions = {}) {
     const normalizedRootPath = normalizeDirectoryPath(rootPath)
+    const hasVisiblePopover = breadcrumbPopover.value.visible
+    const hasPopoverRootContext = hasVisiblePopover && (
+      breadcrumbPopover.value.anchorPath !== breadcrumbPopover.value.activePath
+      || breadcrumbPopover.value.rootPath !== breadcrumbPopover.value.activePath
+    )
+    const anchorPath = normalizeDirectoryPath(
+      loadOptions.anchorPath
+      ?? (hasPopoverRootContext ? breadcrumbPopover.value.anchorPath : normalizedRootPath)
+      ?? normalizedRootPath,
+    )
+    const nextRootPath = normalizeDirectoryPath(
+      loadOptions.rootPath
+      ?? (hasPopoverRootContext ? breadcrumbPopover.value.rootPath : normalizedRootPath)
+      ?? normalizedRootPath,
+    )
+    const nextActivePath = normalizeDirectoryPath(loadOptions.activePath ?? normalizedRootPath)
     const targetGeneration = generation
     const requestId = ++popoverRequestId
     latestPopoverRequestIdByRoot = {
       ...latestPopoverRequestIdByRoot,
       [normalizedRootPath]: requestId,
     }
+    const popoverState = {
+      anchorPath,
+      rootPath: nextRootPath,
+      activePath: nextActivePath,
+    }
 
     breadcrumbPopover.value = {
       visible: true,
-      anchorPath: loadOptions.keepAnchor === false || !breadcrumbPopover.value.visible
-        ? normalizedRootPath
-        : breadcrumbPopover.value.anchorPath || normalizedRootPath,
-      rootPath: normalizedRootPath,
+      ...popoverState,
       status: 'loading',
     }
     popoverStatusByRoot.value = {
@@ -299,17 +327,19 @@ export function createDesktopFileNavigationController(options) {
       setPopoverOptions(normalizedRootPath, cached.items, 'cached')
       updatePopoverState(normalizedRootPath, 'cached', targetGeneration, requestId, {
         fingerprint: cached.fingerprint || null,
-      })
+      }, popoverState)
 
       queueMicrotask(() => {
         void revalidateDirectory(normalizedRootPath, targetGeneration, requestId, {
+          ...popoverState,
+        }, {
           allowCachedFallback: true,
         })
       })
       return
     }
 
-    await revalidateDirectory(normalizedRootPath, targetGeneration, requestId)
+    await revalidateDirectory(normalizedRootPath, targetGeneration, requestId, popoverState)
   }
 
   return {
@@ -334,7 +364,13 @@ export function createDesktopFileNavigationController(options) {
       }
     },
     openDirectoryPopover(rootPath) {
-      return loadDirectoryBranch(rootPath, { keepAnchor: false })
+      const anchorPath = normalizeDirectoryPath(rootPath)
+      const siblingRootPath = getParentDirectory(anchorPath)
+      return loadDirectoryBranch(siblingRootPath, {
+        anchorPath,
+        rootPath: siblingRootPath,
+        activePath: siblingRootPath,
+      })
     },
     openEntry,
     openRelativePath,

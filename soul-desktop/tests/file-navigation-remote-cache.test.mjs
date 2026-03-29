@@ -13,7 +13,7 @@ function createDeferred() {
   return { promise, resolve, reject }
 }
 
-test('remote directory popover hydrates from cache before revalidating the branch', async () => {
+test('loadDirectoryBranch hydrates from cache before revalidating the branch', async () => {
   const events = []
   const controller = createDesktopFileNavigationController({
     persistWorkspaceState: () => {},
@@ -47,9 +47,10 @@ test('remote directory popover hydrates from cache before revalidating the branc
     onDirectoryState: (payload) => events.push(payload),
   })
 
-  await controller.openDirectoryPopover('src')
+  await controller.loadDirectoryBranch('src')
 
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'src')
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/old.ts')
   await Promise.resolve()
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
@@ -57,7 +58,7 @@ test('remote directory popover hydrates from cache before revalidating the branc
   assert.equal(events.at(-1).status, 'fresh')
 })
 
-test('stale directory revalidation does not replace the currently opened popover root', async () => {
+test('stale directory revalidation does not replace the currently opened branch', async () => {
   const srcDeferred = createDeferred()
   const docsDeferred = createDeferred()
   const controller = createDesktopFileNavigationController({
@@ -72,9 +73,9 @@ test('stale directory revalidation does not replace the currently opened popover
     },
   })
 
-  const srcOpenPromise = controller.openDirectoryPopover('src')
+  const srcOpenPromise = controller.loadDirectoryBranch('src')
   await Promise.resolve()
-  const docsOpenPromise = controller.openDirectoryPopover('docs')
+  const docsOpenPromise = controller.loadDirectoryBranch('docs')
   await Promise.resolve()
 
   srcDeferred.resolve([
@@ -91,6 +92,7 @@ test('stale directory revalidation does not replace the currently opened popover
   await new Promise((resolve) => setImmediate(resolve))
 
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'docs')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'docs')
 
   docsDeferred.resolve([
     {
@@ -106,6 +108,7 @@ test('stale directory revalidation does not replace the currently opened popover
   await new Promise((resolve) => setImmediate(resolve))
 
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'docs')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'docs')
   assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/late.ts')
   assert.equal(controller.getPopoverOptions('docs')[0].relativePath, 'docs/fresh.md')
@@ -128,10 +131,11 @@ test('cached branch stays visible and flips to error when refresh fails', async 
     onDirectoryState: (payload) => events.push(payload),
   })
 
-  await controller.openDirectoryPopover('empty-dir')
+  await controller.loadDirectoryBranch('empty-dir')
   await new Promise((resolve) => setImmediate(resolve))
 
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'empty-dir')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'empty-dir')
   assert.equal(controller.breadcrumbPopover.value.status, 'error')
   assert.deepEqual(controller.getPopoverOptions('empty-dir'), [])
   assert.equal(events[0].status, 'cached')
@@ -139,7 +143,7 @@ test('cached branch stays visible and flips to error when refresh fails', async 
   assert.equal(events.at(-1).status, 'error')
 })
 
-test('openDirectoryPopover throws when no cache exists and remote refresh fails but still marks popover error', async () => {
+test('loadDirectoryBranch throws when no cache exists and remote refresh fails but still marks popover error', async () => {
   const controller = createDesktopFileNavigationController({
     persistWorkspaceState: () => {},
     updateSelectedEntry: () => {},
@@ -151,13 +155,51 @@ test('openDirectoryPopover throws when no cache exists and remote refresh fails 
   })
 
   await assert.rejects(
-    () => controller.openDirectoryPopover('src'),
+    () => controller.loadDirectoryBranch('src'),
     /remote unavailable/,
   )
 
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'src')
   assert.equal(controller.breadcrumbPopover.value.status, 'error')
   assert.deepEqual(controller.getPopoverOptions('src'), [])
+})
+
+test('openDirectoryPopover loads sibling entries so root-level files can switch within the hidden workspace root', async () => {
+  const requestedPaths = []
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => null,
+    listDirectory: async (rootPath) => {
+      requestedPaths.push(rootPath)
+      return [
+        {
+          label: 'README.md',
+          value: 'README.md',
+          relativePath: 'README.md',
+          kind: 'file',
+          isLeaf: true,
+        },
+        {
+          label: 'PROJECT_STRUCTURE.md',
+          value: 'PROJECT_STRUCTURE.md',
+          relativePath: 'PROJECT_STRUCTURE.md',
+          kind: 'file',
+          isLeaf: true,
+        },
+      ]
+    },
+  })
+
+  await controller.openDirectoryPopover('README.md')
+
+  assert.deepEqual(requestedPaths, [''])
+  assert.equal(controller.breadcrumbPopover.value.anchorPath, 'README.md')
+  assert.equal(controller.breadcrumbPopover.value.rootPath, '')
+  assert.equal(controller.breadcrumbPopover.value.activePath, '')
+  assert.equal(controller.getPopoverOptions('')[1].relativePath, 'PROJECT_STRUCTURE.md')
 })
 
 test('closeDirectoryPopover hides the breadcrumb directory popover', async () => {
@@ -174,6 +216,7 @@ test('closeDirectoryPopover hides the breadcrumb directory popover', async () =>
 
   assert.equal(controller.breadcrumbPopover.value.visible, false)
   assert.equal(controller.breadcrumbPopover.value.rootPath, null)
+  assert.equal(controller.breadcrumbPopover.value.activePath, null)
   assert.equal(controller.breadcrumbPopover.value.status, 'idle')
 })
 
@@ -243,6 +286,7 @@ test('loadDirectoryBranch hydrates nested directory options from cache before re
   })
 
   await controller.openDirectoryPopover('src')
+  await controller.loadDirectoryBranch('src')
   await controller.loadDirectoryBranch('src/components')
 
   assert.equal(controller.getPopoverOptions('src/components')[0].relativePath, 'src/components/Button.old.vue')
@@ -267,9 +311,9 @@ test('reopening the same root keeps the latest branch options when an older requ
     },
   })
 
-  const firstOpenPromise = controller.openDirectoryPopover('src')
+  const firstOpenPromise = controller.loadDirectoryBranch('src')
   await Promise.resolve()
-  const secondOpenPromise = controller.openDirectoryPopover('src')
+  const secondOpenPromise = controller.loadDirectoryBranch('src')
   await Promise.resolve()
 
   secondDeferred.resolve([
@@ -287,6 +331,7 @@ test('reopening the same root keeps the latest branch options when an older requ
 
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'src')
   assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
 
   firstDeferred.resolve([
@@ -304,6 +349,7 @@ test('reopening the same root keeps the latest branch options when an older requ
 
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'src')
   assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
 
   await Promise.all([firstOpenPromise, secondOpenPromise])
@@ -338,15 +384,16 @@ test('slow cached hydration does not overwrite a newer fresh branch for the same
     },
   })
 
-  const firstOpenPromise = controller.openDirectoryPopover('src')
+  const firstOpenPromise = controller.loadDirectoryBranch('src')
   await Promise.resolve()
-  const secondOpenPromise = controller.openDirectoryPopover('src')
+  const secondOpenPromise = controller.loadDirectoryBranch('src')
   await Promise.resolve()
   await secondOpenPromise
 
   assert.equal(listCallCount, 1)
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'src')
   assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
 
   firstCachedDeferred.resolve({
@@ -369,5 +416,6 @@ test('slow cached hydration does not overwrite a newer fresh branch for the same
   assert.equal(listCallCount, 1)
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.activePath, 'src')
   assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
 })
