@@ -108,6 +108,44 @@ test('controller keeps the new file active when background save fails after the 
   assert.equal(failures.length, 1)
 })
 
+test('controller keeps directory selection out of activeTab and openTabs', async () => {
+  const updates = []
+  const controller = createDesktopFileNavigationController({
+    notifySaveFailure: () => {},
+    getWorkspaceState: () => ({
+      selectedFile: 'src/old.ts',
+      openTabs: ['src/old.ts'],
+      activeTab: 'src/old.ts',
+    }),
+    persistWorkspaceState: (patch) => updates.push({ persist: patch }),
+    updateSelectedEntry: (entry) => updates.push({ selectedEntry: entry?.relativePath || null, isDir: entry?.isDir || false }),
+  })
+
+  const directoryEntry = {
+    key: 'src/components',
+    name: 'components',
+    relativePath: 'src/components',
+    isDir: true,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'directory',
+  }
+
+  await controller.openEntry(directoryEntry)
+
+  assert.equal(controller.currentPath.value, 'src/components')
+  assert.deepEqual(updates[0], {
+    persist: {
+      activeTab: 'src/old.ts',
+      openTabs: ['src/old.ts'],
+    },
+  })
+  assert.deepEqual(updates[1], {
+    selectedEntry: 'src/components',
+    isDir: true,
+  })
+})
+
 test('controller reset clears transient workspace state and restores a new entry', async () => {
   let previewFactoryCalls = 0
   let backgroundSaveCalls = 0

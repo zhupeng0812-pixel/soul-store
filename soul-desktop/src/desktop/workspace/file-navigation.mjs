@@ -99,9 +99,17 @@ export function createDesktopFileNavigationController(options) {
     return true
   }
 
-  function buildNextWorkspaceFileState(relativePath) {
+  function buildNextWorkspaceFileState(entry) {
     const currentState = options.getWorkspaceState?.() || {}
     const existingOpenTabs = Array.isArray(currentState.openTabs) ? currentState.openTabs : []
+    const relativePath = entry?.relativePath || null
+
+    if (!relativePath || entry?.isDir) {
+      return {
+        activeTab: currentState.activeTab || null,
+        openTabs: existingOpenTabs,
+      }
+    }
 
     return {
       selectedFile: relativePath,
@@ -172,8 +180,7 @@ export function createDesktopFileNavigationController(options) {
     const targetGeneration = generation
 
     setCurrentEntry(entry)
-    const nextPath = currentPath.value
-    options.persistWorkspaceState(buildNextWorkspaceFileState(nextPath))
+    options.persistWorkspaceState(buildNextWorkspaceFileState(entry))
     options.updateSelectedEntry(entry)
 
     if (outgoing?.dirty) {
