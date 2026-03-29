@@ -8,7 +8,6 @@ test('registry selects the newest visible upload source', () => {
   const secondCancel = () => {}
 
   registry.upsert('source-a', {
-    sourceId: 'source-a',
     visible: true,
     progress: 0.25,
     finalizing: false,
@@ -16,7 +15,6 @@ test('registry selects the newest visible upload source', () => {
     cancel: firstCancel,
   })
   registry.upsert('source-b', {
-    sourceId: 'source-b',
     visible: true,
     progress: 0.5,
     finalizing: false,
@@ -25,13 +23,13 @@ test('registry selects the newest visible upload source', () => {
   })
 
   assert.equal(registry.current.value?.sourceId, 'source-b')
+  assert.equal(registry.current.value?.progress, 0.5)
 })
 
 test('registry falls back to the next newest visible source when the latest disappears', () => {
   const registry = createDesktopUploadDisplayRegistry()
 
   registry.upsert('source-a', {
-    sourceId: 'source-a',
     visible: true,
     progress: 0.25,
     finalizing: false,
@@ -39,7 +37,6 @@ test('registry falls back to the next newest visible source when the latest disa
     cancel() {},
   })
   registry.upsert('source-b', {
-    sourceId: 'source-b',
     visible: true,
     progress: 0.5,
     finalizing: false,
@@ -53,20 +50,20 @@ test('registry falls back to the next newest visible source when the latest disa
 
 test('registry forwards cancel to the currently displayed source', () => {
   const registry = createDesktopUploadDisplayRegistry()
-  let cancelCount = 0
+  let canceled = false
 
   registry.upsert('source-a', {
-    sourceId: 'source-a',
     visible: true,
     progress: 0.25,
     finalizing: false,
     startedAt: 10,
-    cancel() {
-      cancelCount += 1
+    async cancel() {
+      await Promise.resolve()
+      canceled = true
     },
   })
 
-  registry.cancelCurrent()
-
-  assert.equal(cancelCount, 1)
+  return registry.cancelCurrent().then(() => {
+    assert.equal(canceled, true)
+  })
 })

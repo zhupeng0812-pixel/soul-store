@@ -17,15 +17,18 @@ export function createDesktopUploadDisplayRegistry() {
   })
 
   function upsert(sourceId, entry) {
-    entries.set(sourceId, entry)
+    entries.set(sourceId, {
+      ...entry,
+      sourceId,
+    })
   }
 
   function remove(sourceId) {
     entries.delete(sourceId)
   }
 
-  function cancelCurrent() {
-    current.value?.cancel()
+  async function cancelCurrent() {
+    return await current.value?.cancel?.()
   }
 
   return {
