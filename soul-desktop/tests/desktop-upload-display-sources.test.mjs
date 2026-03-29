@@ -98,6 +98,7 @@ async function mountUploadDisplaySourceHarness() {
     visible: false,
     progress: 0,
     finalizing: false,
+    uploadId: null,
   })
   let cancelCalls = 0
 
@@ -146,6 +147,7 @@ test('upload display source bridges local upload state into the global registry'
       visible: true,
       progress: 0.2,
       finalizing: false,
+      uploadId: 'upload-a',
     }
     await nextTick()
 
@@ -156,16 +158,45 @@ test('upload display source bridges local upload state into the global registry'
 
     const sourceId = harness.registry.current.value?.sourceId
 
-    Date.now = () => 200
+    Date.now = () => 150
     harness.uploadState.value = {
       visible: true,
-      progress: 0.95,
-      finalizing: true,
+      progress: 0.45,
+      finalizing: false,
+      uploadId: 'upload-a',
     }
     await nextTick()
 
     assert.equal(harness.registry.current.value?.sourceId, sourceId)
     assert.equal(harness.registry.current.value?.startedAt, 100)
+    assert.equal(harness.registry.current.value?.progress, 0.45)
+    assert.equal(harness.registry.current.value?.finalizing, false)
+
+    Date.now = () => 200
+    harness.uploadState.value = {
+      visible: true,
+      progress: 0.6,
+      finalizing: false,
+      uploadId: 'upload-b',
+    }
+    await nextTick()
+
+    assert.equal(harness.registry.current.value?.sourceId, sourceId)
+    assert.equal(harness.registry.current.value?.startedAt, 200)
+    assert.equal(harness.registry.current.value?.progress, 0.6)
+    assert.equal(harness.registry.current.value?.finalizing, false)
+
+    Date.now = () => 250
+    harness.uploadState.value = {
+      visible: true,
+      progress: 0.95,
+      finalizing: true,
+      uploadId: 'upload-b',
+    }
+    await nextTick()
+
+    assert.equal(harness.registry.current.value?.sourceId, sourceId)
+    assert.equal(harness.registry.current.value?.startedAt, 200)
     assert.equal(harness.registry.current.value?.progress, 0.95)
     assert.equal(harness.registry.current.value?.finalizing, true)
 
@@ -177,6 +208,7 @@ test('upload display source bridges local upload state into the global registry'
       visible: false,
       progress: 0,
       finalizing: false,
+      uploadId: null,
     }
     await nextTick()
 
@@ -187,6 +219,7 @@ test('upload display source bridges local upload state into the global registry'
       visible: true,
       progress: 0.1,
       finalizing: false,
+      uploadId: 'upload-c',
     }
     await nextTick()
 
@@ -209,6 +242,7 @@ test('upload display source unregisters when its owner unmounts', async () => {
       visible: true,
       progress: 0.4,
       finalizing: false,
+      uploadId: 'upload-z',
     }
     await nextTick()
 

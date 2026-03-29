@@ -5,6 +5,7 @@ interface DesktopUploadDisplayState {
   visible: boolean
   progress: number
   finalizing: boolean
+  uploadId: string | null
 }
 
 interface DesktopUploadDisplaySource {
@@ -38,7 +39,11 @@ export function useDesktopUploadDisplaySource(uploadBar: DesktopUploadDisplaySou
     () => uploadBar.state.value,
     (state, previousState) => {
       if (state.visible) {
-        if (!previousState?.visible || startedAt == null) {
+        if (
+          !previousState?.visible
+          || startedAt == null
+          || previousState.uploadId !== state.uploadId
+        ) {
           startedAt = Date.now()
         }
 
