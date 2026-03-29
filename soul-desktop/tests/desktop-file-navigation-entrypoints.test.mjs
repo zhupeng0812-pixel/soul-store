@@ -35,6 +35,7 @@ test('files view routes file selection entrypoints through context.fileNavigatio
 
   const openRelativePathFromPreviewBody = extractFunctionBody(source, 'openRelativePathFromPreview')
   assert.match(openRelativePathFromPreviewBody, /context\.fileNavigation\.openRelativePath\(relativePath\)/)
+  assert.doesNotMatch(openRelativePathFromPreviewBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
   assert.doesNotMatch(openRelativePathFromPreviewBody, /const nextEntry: DesktopFileEntry =/)
 })
 
@@ -50,6 +51,9 @@ test('workbench view routes selection and collaborate-open entrypoints through c
 
   const openFileFromCollaborateBody = extractFunctionBody(source, 'openFileFromCollaborate')
   assert.match(openFileFromCollaborateBody, /context\.fileNavigation\.openRelativePath\(relativePath\)/)
+  assert.doesNotMatch(openFileFromCollaborateBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
+  assert.doesNotMatch(openFileFromCollaborateBody, /context\.persistWorkspaceState\(/)
+  assert.doesNotMatch(openFileFromCollaborateBody, /context\.updateSelectedEntry\(/)
   assert.match(openFileFromCollaborateBody, /navigateToMode\('split'\)/)
 })
 
@@ -61,6 +65,7 @@ test('collaborate view routes open-file requests through context.fileNavigation 
 
   const openFileFromCollaborateBody = extractFunctionBody(source, 'openFileFromCollaborate')
   assert.match(openFileFromCollaborateBody, /context\.fileNavigation\.openRelativePath\(relativePath\)/)
+  assert.doesNotMatch(openFileFromCollaborateBody, /previewPaneRef\.value\?\.save\?\.\(\{ silent: true \}\)/)
   assert.doesNotMatch(openFileFromCollaborateBody, /context\.persistWorkspaceState\(/)
   assert.doesNotMatch(openFileFromCollaborateBody, /context\.updateSelectedEntry\(nextEntry\)/)
   assert.match(openFileFromCollaborateBody, /router\.push\(/)
