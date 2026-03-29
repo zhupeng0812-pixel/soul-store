@@ -200,6 +200,20 @@ test('upload display source bridges local upload state into the global registry'
     assert.equal(harness.registry.current.value?.progress, 0.95)
     assert.equal(harness.registry.current.value?.finalizing, true)
 
+    Date.now = () => 275
+    harness.uploadState.value = {
+      visible: true,
+      progress: 1,
+      finalizing: false,
+      uploadId: null,
+    }
+    await nextTick()
+
+    assert.equal(harness.registry.current.value?.sourceId, sourceId)
+    assert.equal(harness.registry.current.value?.startedAt, 200)
+    assert.equal(harness.registry.current.value?.progress, 1)
+    assert.equal(harness.registry.current.value?.finalizing, false)
+
     await harness.registry.cancelCurrent()
     assert.equal(harness.getCancelCalls(), 1)
 

@@ -42,7 +42,10 @@ export function useDesktopUploadDisplaySource(uploadBar: DesktopUploadDisplaySou
         if (
           !previousState?.visible
           || startedAt == null
-          || previousState.uploadId !== state.uploadId
+          || (
+            state.uploadId != null
+            && previousState.uploadId !== state.uploadId
+          )
         ) {
           startedAt = Date.now()
         }
