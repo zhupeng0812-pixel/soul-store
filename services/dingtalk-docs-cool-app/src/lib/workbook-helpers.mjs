@@ -6,10 +6,54 @@ function requireWorkbook(dingdocsScript) {
   return workbook
 }
 
+function readWorkbookSheets(workbook) {
+  if (typeof workbook.getSheets === 'function') {
+    const sheets = workbook.getSheets()
+    if (Array.isArray(sheets)) {
+      return sheets.filter(Boolean)
+    }
+  }
+  return []
+}
+
 export function getWorkbookSheet(dingdocsScript, sheetName) {
   const workbook = requireWorkbook(dingdocsScript)
-  if (typeof workbook.getSheetByName === 'function') {
-    return workbook.getSheetByName(sheetName)
+  const normalizedSheetName = String(sheetName || '').trim()
+  if (normalizedSheetName && typeof workbook.getSheetByName === 'function') {
+    const byName = workbook.getSheetByName(normalizedSheetName)
+    if (byName) {
+      return byName
+    }
+  }
+  if (normalizedSheetName && typeof workbook.getSheet === 'function') {
+    const byKey = workbook.getSheet(normalizedSheetName)
+    if (byKey) {
+      return byKey
+    }
+  }
+  const sheets = readWorkbookSheets(workbook)
+  if (normalizedSheetName) {
+    const byListedName = sheets.find((sheet) => {
+      if (!sheet) {
+        return false
+      }
+      if (typeof sheet.getName === 'function') {
+        return String(sheet.getName() || '').trim() === normalizedSheetName
+      }
+      return String(sheet.name || '').trim() === normalizedSheetName
+    })
+    if (byListedName) {
+      return byListedName
+    }
+  }
+  if (typeof workbook.getActiveSheet === 'function') {
+    const activeSheet = workbook.getActiveSheet()
+    if (activeSheet) {
+      return activeSheet
+    }
+  }
+  if (sheets.length === 1) {
+    return sheets[0]
   }
   return null
 }

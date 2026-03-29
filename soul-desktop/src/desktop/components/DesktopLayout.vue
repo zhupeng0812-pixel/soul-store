@@ -521,7 +521,7 @@ watch(
       </div>
     </div>
 
-    <div class="desktop-global-upload-host shrink-0">
+    <div class="desktop-global-upload-host">
       <DesktopInlineUploadBar
         class="desktop-global-upload-ribbon"
         :visible="Boolean(currentUploadDisplay?.visible)"
@@ -600,12 +600,18 @@ watch(
 }
 
 .desktop-global-upload-host {
-  position: relative;
-  z-index: 2;
+  position: absolute;
+  inset-inline: 0;
+  top: var(--desktop-titlebar-height);
+  height: 0;
+  z-index: 3;
+  pointer-events: none;
 }
 
 .desktop-global-upload-ribbon {
   width: 100%;
+  transform: translateY(-50%);
+  pointer-events: auto;
 }
 
 .desktop-titlebar-right-shell {

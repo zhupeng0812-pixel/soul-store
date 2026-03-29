@@ -40,7 +40,7 @@ function handleCancel() {
         aria-valuemin="0"
         aria-valuemax="100"
       >
-        <div class="desktop-inline-upload-bar__fill" :style="{ transform: `scaleX(${clampedProgress})` }">
+        <div class="desktop-inline-upload-bar__fill" :style="{ width: `${clampedProgress * 100}%` }">
           <span class="desktop-inline-upload-bar__sheen" aria-hidden="true" />
         </div>
       </div>
@@ -64,35 +64,27 @@ function handleCancel() {
 <style scoped>
 .desktop-inline-upload-bar {
   display: flex;
+  position: relative;
   width: 100%;
   align-items: center;
-  gap: 10px;
-  min-height: 28px;
-  border-bottom: 1px solid color-mix(in srgb, var(--desktop-border) 82%, rgba(255, 255, 255, 0.18) 18%);
-  border-radius: 0;
-  background:
-    linear-gradient(180deg, rgba(249, 251, 250, 0.96), rgba(242, 246, 244, 0.94));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.74),
-    0 8px 22px rgba(15, 23, 42, 0.06);
-  padding: 0 10px 0 14px;
-  backdrop-filter: blur(18px);
+  gap: 0;
+  min-height: 16px;
+  padding: 0;
 }
 
 .desktop-inline-upload-bar__track {
   position: relative;
-  height: 4px;
+  height: 8px;
   flex: 1 1 auto;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 0;
   background: linear-gradient(90deg, rgba(15, 23, 42, 0.09), rgba(15, 23, 42, 0.14));
 }
 
 .desktop-inline-upload-bar__fill {
   position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  border-radius: inherit;
+  inset: 0 auto 0 0;
+  border-radius: 0;
   background:
     linear-gradient(
       90deg,
@@ -102,31 +94,35 @@ function handleCancel() {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--desktop-brand) 10%, transparent),
     0 0 14px color-mix(in srgb, var(--desktop-brand) 22%, transparent);
-  transition: transform 180ms linear;
+  transition: width 180ms linear;
 }
 
 .desktop-inline-upload-bar__sheen {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 44px;
+  right: -18px;
+  width: 34px;
   background: linear-gradient(
     90deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.14) 34%,
-    rgba(255, 255, 255, 0.44) 50%,
-    rgba(255, 255, 255, 0.14) 66%,
+    rgba(255, 255, 255, 0.16) 34%,
+    rgba(255, 255, 255, 0.52) 50%,
+    rgba(255, 255, 255, 0.16) 66%,
     rgba(255, 255, 255, 0) 100%
   );
-  animation: desktop-inline-upload-bar-sheen 1.5s linear infinite;
+  animation: desktop-inline-upload-bar-sheen 1.1s ease-in-out infinite alternate;
+  filter: blur(1px);
   mix-blend-mode: screen;
 }
 
 .desktop-inline-upload-bar__cancel {
   display: inline-flex;
+  position: absolute;
+  top: 50%;
+  right: 0;
   width: 16px;
   height: 16px;
-  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   border: 0;
@@ -141,14 +137,14 @@ function handleCancel() {
     background-color 160ms ease,
     opacity 160ms ease,
     transform 160ms ease;
-  transform: scale(0.92);
+  transform: translateY(-50%) scale(0.92);
 }
 
 .desktop-inline-upload-bar:hover .desktop-inline-upload-bar__cancel,
 .desktop-inline-upload-bar:focus-within .desktop-inline-upload-bar__cancel {
   opacity: 1;
   pointer-events: auto;
-  transform: scale(1);
+  transform: translateY(-50%) scale(1);
 }
 
 .desktop-inline-upload-bar:hover .desktop-inline-upload-bar__cancel:disabled,
@@ -198,11 +194,11 @@ function handleCancel() {
 
 @keyframes desktop-inline-upload-bar-sheen {
   0% {
-    transform: translateX(-140%);
+    transform: translateX(-6px);
   }
 
   100% {
-    transform: translateX(260%);
+    transform: translateX(4px);
   }
 }
 </style>

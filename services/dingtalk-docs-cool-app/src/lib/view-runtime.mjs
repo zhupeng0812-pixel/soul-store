@@ -2,6 +2,7 @@ import { createHandoffClient } from './handoff-client.mjs'
 import { runWorkbookExecution } from './workbook-execution-runner.mjs'
 
 const DEFAULT_LAUNCH_EXCHANGE_PATH = '/api/v1/dingtalk/docs/cool-app/launches/exchange'
+const DEFAULT_SCRIPT_RUNNER_TIMEOUT_MS = 1500
 
 function toUrl(urlLike) {
   if (urlLike instanceof URL) {
@@ -201,6 +202,37 @@ async function callScriptRunner(dingdocs, name, payload) {
   return runner(name, payload)
 }
 
+function delayReject(timeoutMs, message) {
+  return new Promise((_, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      reject(new Error(message))
+    }, timeoutMs)
+    if (typeof timer?.unref === 'function') {
+      timer.unref()
+    }
+  })
+}
+
+export async function callScriptRunnerBestEffort(
+  dingdocs,
+  name,
+  payload,
+  { timeoutMs = DEFAULT_SCRIPT_RUNNER_TIMEOUT_MS } = {},
+) {
+  const runner = dingdocs?.script?.run
+  if (typeof runner !== 'function') {
+    return null
+  }
+  try {
+    return await Promise.race([
+      Promise.resolve(runner(name, payload)),
+      delayReject(timeoutMs, `script runner timeout for ${name}`),
+    ])
+  } catch {
+    return null
+  }
+}
+
 function resolveRuntimeDingdocs(dingdocs) {
   return globalThis.Dingdocs || dingdocs || null
 }
@@ -250,7 +282,7 @@ export async function runWorkbookExecutionWithFallback({
   runnerImpl = runWorkbookExecution,
 } = {}) {
   const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
-  const payload = await callScriptRunner(runtimeDingdocs, 'openclaw.runWorkbookExecution', {
+  const payload = await callScriptRunnerBestEffort(runtimeDingdocs, 'openclaw.runWorkbookExecution', {
     handoff,
   })
   if (payload != null) {
@@ -357,7 +389,9 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
       const directClient = await getDirectClient()
       const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
       return (
-        (await callScriptRunner(runtimeDingdocs, 'openclaw.fetchExecutionContext', { handoff: resolvedHandoff })) ||
+        (await callScriptRunnerBestEffort(runtimeDingdocs, 'openclaw.fetchExecutionContext', {
+          handoff: resolvedHandoff,
+        })) ||
         (await directClient.fetchExecutionContext())
       )
     })
@@ -370,7 +404,9 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
       const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
       const diagnostics = getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
       return (
-        (await callScriptRunner(runtimeDingdocs, 'openclaw.prepareExecution', { handoff: resolvedHandoff })) ||
+        (await callScriptRunnerBestEffort(runtimeDingdocs, 'openclaw.prepareExecution', {
+          handoff: resolvedHandoff,
+        })) ||
         (await directClient.appendExecutionEvent({
           event_type: 'executor_ready',
           level: 'info',

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  callScriptRunnerBestEffort,
   getExecutorRuntimeDiagnostics,
   resolveLaunchNavigationTarget,
   runWorkbookExecutionWithFallback,
@@ -102,6 +103,39 @@ test('resolveLaunchNavigationTarget ignores launch urls that already match curre
   )
 
   assert.equal(target, null)
+})
+
+test('callScriptRunnerBestEffort returns null when script runner times out', async () => {
+  const result = await callScriptRunnerBestEffort(
+    {
+      script: {
+        async run() {
+          return new Promise(() => {})
+        },
+      },
+    },
+    'openclaw.fetchExecutionContext',
+    { handoff: { token: 'handoff-timeout-001' } },
+    { timeoutMs: 1 },
+  )
+
+  assert.equal(result, null)
+})
+
+test('callScriptRunnerBestEffort returns null when script runner rejects', async () => {
+  const result = await callScriptRunnerBestEffort(
+    {
+      script: {
+        async run() {
+          throw new Error('execute timeout')
+        },
+      },
+    },
+    'openclaw.fetchExecutionContext',
+    { handoff: { token: 'handoff-timeout-002' } },
+  )
+
+  assert.equal(result, null)
 })
 
 test('resolveExecutorHandoff exchanges launch_token for handoff payload', async () => {
