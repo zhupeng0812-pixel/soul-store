@@ -17,9 +17,16 @@
 - 进度带保留取消上传能力，但取消按钮仅在 hover 时以低存在感方式出现。
 - 现有聊天框上方、文件树内部的局部上传进度条移除。
 
+## 核心约束
+
+- 这次改动只调整 UI 中的上传进度显示效果。
+- 不改变上传行为、上传时机、取消语义、上传结果处理或错误处理链路。
+- 不把上传 ownership 从现有组件迁移到 layout；聊天面板和文件树仍然各自负责发起自己的上传。
+
 ## 非目标
 
 - 不改动上传接口、上传协议或 `desktopApi.cloud.waitForUpload` 的行为。
+- 不改动现有 `runUpload()` / `cancel()` 的业务语义。
 - 不引入上传队列面板、历史记录或多任务展开视图。
 - 不改变附件标签、拖拽上传入口、文件选择器入口的交互语义。
 - 不尝试同时展示多条上传任务；旧任务只负责被取消或自然完成，不再占据 UI。
@@ -43,18 +50,18 @@
 
 ## 架构设计
 
-### 1. 全局上传状态提升到 layout 层
+### 1. 全局展示宿主放到 layout 层，上传状态 ownership 仍留在原组件
 
 当前 [useDesktopInlineUploadBar.ts](/mnt/d/code/soul-store/soul-desktop/src/desktop/composables/useDesktopInlineUploadBar.ts) 是一个“每次调用都创建本地状态”的 composable。为满足全局唯一进度带，需要把上传条状态提升到 layout 级共享单例。
 
-推荐做法：
+这里不直接把上传控制逻辑迁到 layout，而是只新增一个“展示层协调器”：
 
-- 保留现有上传状态模型：`visible`、`active`、`finalizing`、`progress`、`uploadId`
-- 新增一个由 layout 提供的全局上传控制上下文，例如 `DesktopUploadProgressContext`
-- [DesktopLayout.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopLayout.vue) 持有唯一实例，并通过 `provide/inject` 暴露给聊天面板、文件树等上传发起方
-- 上传发起方不再自己渲染进度条，只调用共享的 `runUpload()` / `cancel()`
+- [DesktopLayout.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopLayout.vue) 负责渲染唯一的顶部上传进度带宿主
+- 聊天面板和文件树继续持有各自现有的 `useDesktopInlineUploadBar()` 实例，继续自己调用 `runUpload()` / `cancel()`
+- 新增一个轻量的上传展示上下文，例如 `DesktopUploadDisplayContext`
+- 组件级上传条状态只把“当前应如何展示”同步给展示上下文，不接管上传流程本身
 
-这样可以保持上传行为和事件监听逻辑集中，同时避免路由切换时局部进度条重复出现或消失不一致。
+这样可以把改动严格限制在 UI 呈现层，同时把“显示在哪里”和“谁负责上传”分开。
 
 ### 2. 顶部进度带组件继续独立
 
@@ -66,32 +73,32 @@
 
 这样可以最大化复用现有进度动画与取消交互，同时避免把布局、状态控制和样式耦在一起。
 
-### 3. 最新任务优先策略
+### 3. 最新任务优先只发生在展示层
 
-全局状态只接受最后一次 `runUpload()` 启动的任务作为当前展示任务：
+展示协调器只负责决定“顶部当前显示哪一条”，不改变底层上传实际执行方式：
 
-- 如果已有活动上传，再开始新上传时，先尝试取消前一个 `uploadId`
-- 状态立即切换到新任务
-- 旧任务后续迟到的 cloud event 必须被忽略
+- 每个上传来源在开始上传时，向展示协调器报告当前展示快照和时间戳
+- 展示协调器只选取最后启动、且仍处于 `visible` 状态的那一条作为顶部进度带来源
+- 如果旧任务继续运行但不是最新任务，它仍按原逻辑执行，只是不再显示在顶部
 
-这和现有 `uploadId` 精确匹配的事件过滤方向一致，只需要在共享状态层严格保证“当前 uploadId 才能更新 UI”。
+这保证了“只显示最新一条”的产品要求，同时不引入“新上传自动取消旧上传”的行为变化。
 
 ## 数据流
 
-1. 聊天面板或文件树调用共享 `runUpload()`
-2. layout 级上传状态重置并标记为当前任务
-3. 调用方执行现有上传启动逻辑，拿到 `uploadId`
-4. cloud event 继续通过 `desktopApi.cloud.onEvent(...)` 更新共享进度状态
-5. [DesktopLayout.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopLayout.vue) 中的顶部进度带实时响应状态变化
-6. 用户 hover 顶部进度带后可触发取消
-7. 取消调用仍通过 `desktopApi.cloud.cancelUpload(uploadId)`
-8. 完成后进度带短暂停留再隐藏
+1. 聊天面板或文件树继续调用各自现有的 `runUpload()`
+2. 本地 `useDesktopInlineUploadBar()` 继续按现有方式维护 `visible`、`progress`、`finalizing`、`uploadId`
+3. 组件把本地上传条状态同步给展示协调器
+4. 展示协调器从多个来源里挑出最新一条可见任务
+5. [DesktopLayout.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopLayout.vue) 中的顶部进度带只渲染这个选中的展示状态
+6. 用户 hover 顶部进度带后触发取消
+7. 顶部进度带把取消动作回调给对应来源组件的现有 `cancel()` 实现
+8. 来源组件完成、失败、取消或卸载后，展示协调器移除对应展示项
 
 ## 组件边界
 
 ### Layout
 
-- 持有全局上传状态唯一实例
+- 持有全局展示协调器
 - 负责在标题栏下方渲染全局进度带
 - 不负责具体上传业务
 
@@ -99,7 +106,8 @@
 
 - 继续负责各自的上传入口、附件处理和错误提示
 - 不再渲染局部上传进度条
-- 改为依赖注入的共享上传控制器
+- 保留各自现有上传控制逻辑
+- 仅把本地上传状态注册到展示协调器
 
 ### Upload Bar Component
 
@@ -110,20 +118,19 @@
 
 - 上传失败：顶部进度带立即消失；保留调用方原本的错误提示机制
 - 上传取消：顶部进度带立即消失；不额外增加全局提示
-- 事件乱序：只有当前 `uploadId` 对应事件能更新状态，旧任务事件全部忽略
-- 路由切换：进度带仍保留，因为状态挂在 layout 层；只有任务结束或取消后才消失
-- 组件卸载：不再由聊天面板或文件树的 `onBeforeUnmount` 主动取消上传，否则切路由会误伤进行中的任务
+- 事件乱序：继续由各自本地上传状态按现有 `uploadId` 过滤；展示协调器只消费已经整理好的显示快照
+- 组件卸载：保持现有行为不变；如果组件卸载会触发本地上传取消，顶部展示也随之消失
 
-最后一条很重要。状态提升到 layout 后，原本组件级 `onBeforeUnmount` 中的“自动 cancel 当前 upload”语义需要同步调整，否则从聊天页跳到文件页时可能把仍在进行的上传直接取消掉。
+这里明确保持现有生命周期语义，不为了“全局显示”去改变上传本身的行为。
 
 ## 测试策略
 
 ### 单元测试
 
-- 共享上传状态只响应当前任务的事件
-- 新任务启动后，旧任务事件不会回写 UI
-- 完成后会按延迟隐藏
-- 取消后立即隐藏并调用 `cancelUpload`
+- 展示协调器能从多个来源里挑出最新可见任务
+- 某个来源隐藏后，展示协调器会切回仍可见的次新任务或清空显示
+- 顶部取消会路由到当前展示来源的现有 `cancel()` 回调
+- 来源卸载后会从展示协调器注销
 
 ### 组件测试
 
@@ -133,20 +140,21 @@
 
 ### 回归测试
 
-- 从聊天上传开始后切到文件页，顶部进度带仍存在
-- 从文件树上传开始后切到聊天页，顶部进度带仍存在
-- 连续发起两次上传时，只显示第二次任务的进度
+- 聊天与文件树同时存在时，只显示最新一条上传的顶部进度
+- 当前展示来源结束后，如果另一条旧上传仍可见，顶部回退显示那一条
+- 不改动上传失败和取消时原有错误提示链路
 
 ## 实现边界建议
 
 为控制改动范围，本次实现建议只做以下结构调整：
 
-- 新建一个 layout 级上传状态提供器或共享 composable
+- 新建一个 layout 级上传展示协调器
 - 调整 [DesktopInlineUploadBar.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopInlineUploadBar.vue) 的布局样式和 hover cancel 交互
 - 在 [DesktopLayout.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopLayout.vue) 接入顶部进度带
 - 从 [DesktopRemoteAssistantPanel.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopRemoteAssistantPanel.vue) 和 [DesktopRemoteFileTree.vue](/mnt/d/code/soul-store/soul-desktop/src/desktop/components/DesktopRemoteFileTree.vue) 移除局部渲染
+- 在现有上传条 composable 或附近新增“把本地状态同步到展示协调器”的轻量桥接层
 
-不建议在这一轮顺手重做上传系统、抽象多任务队列或改造 cloud event 协议。
+不建议在这一轮顺手重做上传系统、抽象多任务队列、改造 cloud event 协议，或修改组件卸载时的上传生命周期。
 
 ## 验收标准
 
@@ -154,4 +162,4 @@
 - 上传时不再在聊天输入区或文件树区域出现局部上传条
 - 顶部进度带只展示最新上传任务
 - 顶部进度带仅显示视觉进度，取消按钮只在 hover 时显示
-- 路由切换不会中断或隐藏进行中的上传反馈
+- 上传底层行为与当前版本保持一致，只变化面显示位置和样式
