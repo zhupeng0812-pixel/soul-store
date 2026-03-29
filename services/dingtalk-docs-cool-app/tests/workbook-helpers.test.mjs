@@ -75,11 +75,17 @@ test('requireWorkbookSheet still throws when workbook cannot resolve any sheet',
       getSheetByName() {
         return null
       },
+      getActiveSheet() {
+        return null
+      },
       getSheets() {
-        return []
+        return [createSheet('需求清单'), createSheet('汇总')]
       },
     },
   }
 
-  assert.throws(() => requireWorkbookSheet(dingdocsScript, 'Sheet1'), /sheet not found: Sheet1/)
+  assert.throws(
+    () => requireWorkbookSheet(dingdocsScript, 'Sheet1'),
+    /sheet not found: Sheet1.*需求清单/,
+  )
 })

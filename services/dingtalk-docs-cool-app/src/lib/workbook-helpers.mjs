@@ -16,6 +16,44 @@ function readWorkbookSheets(workbook) {
   return []
 }
 
+function readSheetName(sheet) {
+  if (!sheet) {
+    return null
+  }
+  if (typeof sheet.getName === 'function') {
+    const name = String(sheet.getName() || '').trim()
+    return name || null
+  }
+  const name = String(sheet.name || '').trim()
+  return name || null
+}
+
+function listWorkbookMethodNames(workbook) {
+  const names = new Set()
+  for (const candidate of [workbook, Object.getPrototypeOf(workbook)]) {
+    if (!candidate || typeof candidate !== 'object') {
+      continue
+    }
+    for (const key of Object.getOwnPropertyNames(candidate)) {
+      if (typeof workbook?.[key] === 'function') {
+        names.add(key)
+      }
+    }
+  }
+  return Array.from(names).sort()
+}
+
+function describeWorkbookLookup(workbook) {
+  const sheets = readWorkbookSheets(workbook)
+  const activeSheet =
+    typeof workbook.getActiveSheet === 'function' ? workbook.getActiveSheet() : null
+  return {
+    active_sheet: readSheetName(activeSheet),
+    available_sheets: sheets.map((sheet) => readSheetName(sheet)).filter(Boolean),
+    workbook_methods: listWorkbookMethodNames(workbook),
+  }
+}
+
 export function getWorkbookSheet(dingdocsScript, sheetName) {
   const workbook = requireWorkbook(dingdocsScript)
   const normalizedSheetName = String(sheetName || '').trim()
@@ -59,10 +97,13 @@ export function getWorkbookSheet(dingdocsScript, sheetName) {
 }
 
 export function requireWorkbookSheet(dingdocsScript, sheetName) {
+  const workbook = requireWorkbook(dingdocsScript)
   const sheet = getWorkbookSheet(dingdocsScript, sheetName)
   if (!sheet) {
-    const error = new Error(`sheet not found: ${sheetName}`)
+    const diagnostics = describeWorkbookLookup(workbook)
+    const error = new Error(`sheet not found: ${sheetName}; diagnostics=${JSON.stringify(diagnostics)}`)
     error.code = 'sheet_not_found'
+    error.details = diagnostics
     throw error
   }
   return sheet

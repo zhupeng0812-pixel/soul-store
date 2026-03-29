@@ -67,6 +67,11 @@ import {
   mergeMessagesWithRuntimeTraces,
   normalizeRuntimeTraceText,
 } from '../utils/chatRuntimeTrace';
+import {
+  createDeferredScrollToBottomController,
+  getDistanceFromBottom,
+  shouldAutoScrollMessageViewport,
+} from '../utils/chatViewport';
 import dayjs from 'dayjs';
 
 const FILE_ICONS = {
@@ -584,6 +589,7 @@ export default function ChatScreen() {
   const [expandedTraceMessageIds, setExpandedTraceMessageIds] = useState([]);
 
   const flatListRef = useRef(null);
+  const scrollToBottomControllerRef = useRef(null);
   const streamCleanupRef = useRef(null);
   const streamingMessageRef = useRef('');
   const pendingReplyRecoveryTimerRef = useRef(null);
@@ -595,6 +601,7 @@ export default function ChatScreen() {
   const sessionModelFullNamesRef = useRef({});
   const pendingSessionModelOverridesRef = useRef({});
   const sessionKeyRef = useRef(null);
+  const isStreamingRef = useRef(false);
   const hasInitialScrollRef = useRef(false);
   const messageCountRef = useRef(0);
   const autoScrollEnabledRef = useRef(true);
@@ -609,6 +616,19 @@ export default function ChatScreen() {
   sessionModelFullNamesRef.current = sessionModelFullNames;
   pendingSessionModelOverridesRef.current = pendingSessionModelOverrides;
   sessionKeyRef.current = sessionKey;
+  isStreamingRef.current = isStreaming;
+
+  if (!scrollToBottomControllerRef.current) {
+    scrollToBottomControllerRef.current = createDeferredScrollToBottomController({
+      getListRef: () => flatListRef,
+      getMessageCount: () => messageCountRef.current,
+      shouldAutoScroll: () => shouldAutoScrollMessageViewport({
+        hasInitialScroll: hasInitialScrollRef.current,
+        autoScrollEnabled: autoScrollEnabledRef.current,
+        isStreaming: isStreamingRef.current,
+      }),
+    });
+  }
 
   const cleanupStream = useCallback(() => {
     if (streamCleanupRef.current) {
@@ -850,11 +870,8 @@ export default function ChatScreen() {
     }, PENDING_REPLY_SYNC_DELAY);
   }, [cleanupStream, clearPendingReplyRecovery, syncSessionMessages]);
 
-  const getDistanceFromBottom = useCallback((nativeEvent) => {
-    const contentHeight = nativeEvent?.contentSize?.height ?? 0;
-    const visibleHeight = nativeEvent?.layoutMeasurement?.height ?? 0;
-    const offsetY = nativeEvent?.contentOffset?.y ?? 0;
-    return Math.max(0, contentHeight - visibleHeight - offsetY);
+  const cancelPendingScrollToBottom = useCallback(() => {
+    scrollToBottomControllerRef.current?.cancelPendingScrollToBottom();
   }, []);
 
   const updateAutoScrollState = useCallback((nativeEvent, options = {}) => {
@@ -869,15 +886,17 @@ export default function ChatScreen() {
 
     if (manualScrollLockRef.current || distanceFromBottom > AUTO_SCROLL_THRESHOLD) {
       autoScrollEnabledRef.current = false;
+      cancelPendingScrollToBottom();
     }
-  }, []);
+  }, [cancelPendingScrollToBottom]);
 
   const resetChatViewport = useCallback(() => {
+    cancelPendingScrollToBottom();
     hasInitialScrollRef.current = false;
     autoScrollEnabledRef.current = true;
     manualScrollLockRef.current = false;
     isUserDraggingRef.current = false;
-  }, []);
+  }, [cancelPendingScrollToBottom]);
 
   const closeSessionDrawer = useCallback(() => {
     Animated.timing(sessionDrawerTranslateX, {
@@ -2017,27 +2036,25 @@ export default function ChatScreen() {
 
   // 滚动到底部
   const scrollToBottom = useCallback((animated = true) => {
-    if (!flatListRef.current || messageCountRef.current === 0) {
-      return;
-    }
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        flatListRef.current?.scrollToEnd({ animated });
-      });
-    });
+    scrollToBottomControllerRef.current?.scrollToBottom(animated);
   }, []);
 
   // 消息变化时滚动到底部
   useEffect(() => {
     if (messages.length === 0) {
+      cancelPendingScrollToBottom();
       hasInitialScrollRef.current = false;
       autoScrollEnabledRef.current = true;
       manualScrollLockRef.current = false;
       return;
     }
 
-    const shouldAnimate = hasInitialScrollRef.current && !isStreaming;
-    if (!hasInitialScrollRef.current || autoScrollEnabledRef.current) {
+    const shouldAnimate = hasInitialScrollRef.current;
+    if (shouldAutoScrollMessageViewport({
+      hasInitialScroll: hasInitialScrollRef.current,
+      autoScrollEnabled: autoScrollEnabledRef.current,
+      isStreaming,
+    })) {
       InteractionManager.runAfterInteractions(() => {
         scrollToBottom(shouldAnimate);
         hasInitialScrollRef.current = true;
@@ -2046,7 +2063,7 @@ export default function ChatScreen() {
     }
 
     hasInitialScrollRef.current = true;
-  }, [isStreaming, messages.length, scrollToBottom]);
+  }, [cancelPendingScrollToBottom, messages.length, scrollToBottom]);
 
   useEffect(() => {
     if (Platform.OS !== 'android') {
@@ -2054,7 +2071,11 @@ export default function ChatScreen() {
     }
 
     const syncViewportAfterKeyboard = () => {
-      if (!hasInitialScrollRef.current || autoScrollEnabledRef.current) {
+      if (shouldAutoScrollMessageViewport({
+        hasInitialScroll: hasInitialScrollRef.current,
+        autoScrollEnabled: autoScrollEnabledRef.current,
+        isStreaming,
+      })) {
         InteractionManager.runAfterInteractions(() => {
           scrollToBottom(false);
         });
@@ -2741,6 +2762,7 @@ export default function ChatScreen() {
           isUserDraggingRef.current = true;
           manualScrollLockRef.current = true;
           autoScrollEnabledRef.current = false;
+          cancelPendingScrollToBottom();
         }}
         onScrollEndDrag={({ nativeEvent }) => {
           isUserDraggingRef.current = false;
@@ -2756,12 +2778,20 @@ export default function ChatScreen() {
           });
         }}
         onContentSizeChange={() => {
-          if (!hasInitialScrollRef.current || autoScrollEnabledRef.current) {
+          if (shouldAutoScrollMessageViewport({
+            hasInitialScroll: hasInitialScrollRef.current,
+            autoScrollEnabled: autoScrollEnabledRef.current,
+            isStreaming,
+          })) {
             scrollToBottom(isStreaming ? false : hasInitialScrollRef.current);
           }
         }}
         onLayout={() => {
-          if (!hasInitialScrollRef.current || autoScrollEnabledRef.current) {
+          if (shouldAutoScrollMessageViewport({
+            hasInitialScroll: hasInitialScrollRef.current,
+            autoScrollEnabled: autoScrollEnabledRef.current,
+            isStreaming,
+          })) {
             scrollToBottom(false);
           }
         }}
