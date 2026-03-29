@@ -63,28 +63,29 @@ function handleCancel() {
 
 <style scoped>
 .desktop-inline-upload-bar {
-  display: inline-flex;
-  width: min(220px, 100%);
+  display: flex;
+  width: 100%;
   align-items: center;
-  gap: 8px;
-  border: 1px solid color-mix(in srgb, var(--desktop-border) 88%, white 12%);
-  border-radius: 999px;
+  gap: 10px;
+  min-height: 28px;
+  border-bottom: 1px solid color-mix(in srgb, var(--desktop-border) 82%, rgba(255, 255, 255, 0.18) 18%);
+  border-radius: 0;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 249, 247, 0.94));
+    linear-gradient(180deg, rgba(249, 251, 250, 0.96), rgba(242, 246, 244, 0.94));
   box-shadow:
-    0 10px 26px rgba(15, 23, 42, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  padding: 6px 7px 6px 8px;
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    0 8px 22px rgba(15, 23, 42, 0.06);
+  padding: 0 10px 0 14px;
   backdrop-filter: blur(18px);
 }
 
 .desktop-inline-upload-bar__track {
   position: relative;
-  height: 6px;
+  height: 4px;
   flex: 1 1 auto;
   overflow: hidden;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(15, 23, 42, 0.08), rgba(15, 23, 42, 0.12));
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.09), rgba(15, 23, 42, 0.14));
 }
 
 .desktop-inline-upload-bar__fill {
@@ -133,10 +134,21 @@ function handleCancel() {
   background: transparent;
   color: color-mix(in srgb, var(--desktop-soft) 72%, var(--desktop-text) 28%);
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
   transition:
     color 160ms ease,
     background-color 160ms ease,
-    opacity 160ms ease;
+    opacity 160ms ease,
+    transform 160ms ease;
+  transform: scale(0.92);
+}
+
+.desktop-inline-upload-bar:hover .desktop-inline-upload-bar__cancel,
+.desktop-inline-upload-bar:focus-within .desktop-inline-upload-bar__cancel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
 }
 
 .desktop-inline-upload-bar__cancel:hover {
