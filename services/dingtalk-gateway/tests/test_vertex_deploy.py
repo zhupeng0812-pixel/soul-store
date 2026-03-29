@@ -50,6 +50,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "DINGTALK_GATEWAY_APP_KEY=svc-app-key",
                 "DINGTALK_GATEWAY_INTERNAL_TOKEN=svc-token",
                 "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7",
+                "DINGTALK_GATEWAY_BASE_URL=https://soulstore.ciqtek.com",
                 "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read",
                 "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read",
                 "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180",
@@ -60,6 +61,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     repo_env.write_text(
         "\n".join(
             [
+                "SOULSTORE_DINGTALK_GATEWAY_BASE_URL=https://fallback.example.com",
                 "DINGTALK_GATEWAY_APP_KEY=root-app-key",
                 "DINGTALK_GATEWAY_APP_SECRET=root-app-secret",
                 "SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI=https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
@@ -78,6 +80,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     assert collected["DINGTALK_GATEWAY_APP_SECRET"] == "root-app-secret"
     assert collected["DINGTALK_GATEWAY_INTERNAL_TOKEN"] == "svc-token"
     assert collected["DINGTALK_GATEWAY_STREAM_LOCAL_IP"] == "10.0.0.7"
+    assert collected["DINGTALK_GATEWAY_BASE_URL"] == "https://soulstore.ciqtek.com"
     assert collected["DINGTALK_GATEWAY_DOCS_READ_META_SCOPE"] == "Wiki.Node.Read"
     assert collected["DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE"] == "Document.Workbook.Read"
     assert (
@@ -90,6 +93,7 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     assert "UNRELATED_ENV" not in collected
     assert "DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3" in rendered
     assert "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7" in rendered
+    assert "DINGTALK_GATEWAY_BASE_URL=https://soulstore.ciqtek.com" in rendered
     assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read" in rendered
     assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read" in rendered
     assert (

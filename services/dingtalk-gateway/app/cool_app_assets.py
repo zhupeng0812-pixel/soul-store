@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException, status
 
@@ -62,12 +64,50 @@ def _resolve_hashed_asset_fallback(*, dist_path: Path, relative_path: str) -> Pa
     return candidates[0].resolve()
 
 
-def build_cool_app_urls(public_base_url: str) -> dict[str, str]:
+def compute_cool_app_version(dist_path: Path) -> str:
+    digest = hashlib.sha1()
+    tracked_paths = [
+        dist_path / "view.html",
+        dist_path / "script-service.html",
+        *sorted((dist_path / "assets").glob("*.js")),
+    ]
+    for path in tracked_paths:
+        if not path.exists() or not path.is_file():
+            continue
+        stat = path.stat()
+        digest.update(path.relative_to(dist_path).as_posix().encode("utf-8"))
+        digest.update(str(stat.st_mtime_ns).encode("ascii"))
+        digest.update(str(stat.st_size).encode("ascii"))
+    return digest.hexdigest()[:12]
+
+
+def _append_query_value(url: str, *, name: str, value: str | None) -> str:
+    if value is None or not str(value).strip():
+        return url
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query[name] = str(value).strip()
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            urlencode(query),
+            parts.fragment,
+        )
+    )
+
+
+def build_cool_app_urls(public_base_url: str, *, version: str | None = None) -> dict[str, str]:
     base = public_base_url.rstrip("/")
     return {
         "manifest_url": f"{base}{_DEFAULT_BASE_PATH}/manifest.json",
-        "view_url": f"{base}{_DEFAULT_BASE_PATH}/view.html",
-        "script_service_url": f"{base}{_DEFAULT_BASE_PATH}/script-service.html",
+        "view_url": _append_query_value(f"{base}{_DEFAULT_BASE_PATH}/view.html", name="v", value=version),
+        "script_service_url": _append_query_value(
+            f"{base}{_DEFAULT_BASE_PATH}/script-service.html",
+            name="v",
+            value=version,
+        ),
     }
 
 
@@ -76,19 +116,19 @@ def encode_handoff_payload(handoff_payload: dict) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def build_debug_view_url(public_base_url: str, handoff_payload: dict) -> str:
-    urls = build_cool_app_urls(public_base_url)
+def build_debug_view_url(public_base_url: str, handoff_payload: dict, *, version: str | None = None) -> str:
+    urls = build_cool_app_urls(public_base_url, version=version)
     encoded = encode_handoff_payload(handoff_payload)
-    return f"{urls['view_url']}?handoff={encoded}"
+    return _append_query_value(urls["view_url"], name="handoff", value=encoded)
 
 
-def build_launch_view_url(public_base_url: str, launch_token: str) -> str:
-    urls = build_cool_app_urls(public_base_url)
-    return f"{urls['view_url']}?launch_token={launch_token}"
+def build_launch_view_url(public_base_url: str, launch_token: str, *, version: str | None = None) -> str:
+    urls = build_cool_app_urls(public_base_url, version=version)
+    return _append_query_value(urls["view_url"], name="launch_token", value=launch_token)
 
 
-def render_cool_app_manifest(public_base_url: str) -> dict:
-    urls = build_cool_app_urls(public_base_url)
+def render_cool_app_manifest(public_base_url: str, *, version: str | None = None) -> dict:
+    urls = build_cool_app_urls(public_base_url, version=version)
     return {
         "workbook": {
             "scriptService": {

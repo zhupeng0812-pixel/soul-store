@@ -93,6 +93,12 @@
 - `SOULSTORE_DINGTALK_GATEWAY_BASE_URL`
 - `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN`
 
+在 gateway 服务自身环境中也建议配置：
+
+- `DINGTALK_GATEWAY_BASE_URL`
+  例如：`https://soulstore.ciqtek.com`
+  这样 manifest、cool-app 和 executor handoff 返回的绝对 URL 会直接使用外部 HTTPS 域名。
+
 如果你把 docs 授权相关配置统一放在 repo root `.env`，gateway 现在也支持这些别名：
 
 - `SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI`

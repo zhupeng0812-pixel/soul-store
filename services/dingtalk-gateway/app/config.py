@@ -22,6 +22,13 @@ class GatewaySettings(BaseSettings):
     version: str = "0.1.0"
     database_path: str = Field(default="./data/dingtalk-gateway.sqlite3")
     internal_token: str = Field(default="dev-internal-token")
+    base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DINGTALK_GATEWAY_BASE_URL",
+            "SOULSTORE_DINGTALK_GATEWAY_BASE_URL",
+        ),
+    )
     callback_signing_secret: str = ""
     callback_signing_header: str = "X-Dingtalk-Signature"
     app_key: str = Field(

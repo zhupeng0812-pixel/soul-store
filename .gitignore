@@ -52,3 +52,4 @@ openclaw-local/data/
 soul-desktop/.logs/*
 soul-desktop/release/*
 .worktrees/
+.superpowers/*

@@ -8,7 +8,7 @@
 - Port: `8096`
 - Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
 - Last Status: `success`
-- Last Checked At: `2026-03-27 22:44:22 +0800`
+- Last Checked At: `2026-03-29 13:19:44 +0800`
 ## History
 
 ### 2026-03-25 19:24:05 +0800
@@ -229,3 +229,124 @@ Error response from daemon: failed to set up container networking: driver failed
 - Status: `success`
 - Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null}}`
 - Notes: fallback stale cool-app hashed assets to current dist files; env_synced=True
+
+### 2026-03-29 09:56:32 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: set external https base url via soulstore reverse proxy; env_synced=True
+
+### 2026-03-29 10:21:19 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: fix cool-app launch bootstrap for browser Location objects; env_synced=True
+
+### 2026-03-29 10:31:52 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: disable cool-app caching for sidebar debug; env_synced=True
+
+### 2026-03-29 10:52:44 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: version cool-app manifest urls to bust DingTalk cache; env_synced=True
+
+### 2026-03-29 10:54:52 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: support query-style launch_token input and refresh cool-app dist; env_synced=True
+
+### 2026-03-29 11:29:13 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: surface workbook runner unavailable instead of false success; env_synced=True
+
+### 2026-03-29 11:35:42 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: add runtime diagnostics for unavailable DingTalk script runner; env_synced=True
+
+### 2026-03-29 11:39:50 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: fallback to local workbook execution when DingTalk script runner returns null; env_synced=True
+
+### 2026-03-29 13:07:27 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: refresh Dingdocs runtime on each sidebar action to avoid stale captured reference; env_synced=True
+
+### 2026-03-29 13:12:38 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: navigate sidebar to pasted launch_url so page version actually switches during manual bootstrap; env_synced=True
+
+### 2026-03-29 13:19:44 +0800
+
+- Server: `vertex阿里云转发`
+- Host: `116.62.87.16`
+- Remote Root: `/opt/dingtalk-gateway`
+- Port: `8096`
+- Script: `scripts/deploy/deploy-dingtalk-gateway-vertex.sh`
+- Status: `success`
+- Healthz: `{"ok":true,"service":"dingtalk-gateway","version":"0.1.0","storage":"ready","dingtalk":{"credentials_present":true,"app_key_present":true,"app_secret_present":true,"agent_id_present":true,"token_probe_ok":true,"work_notice_ready":true,"error_message":null,"docs_auth_redirect_uri_present":true,"docs_read_meta_scope_present":true,"docs_create_folder_scope_present":true,"docs_overwrite_scope_present":true,"docs_workbook_read_scope_present":true,"docs_workbook_write_scope_present":true,"docs_auth_ready":true}}`
+- Notes: sequential rebuild then deploy so cool_app_dist picks up latest view-iPbtlLMv bundle; env_synced=True

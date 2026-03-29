@@ -1,9 +1,19 @@
 import { createHandoffClient } from './handoff-client.mjs'
+import { runWorkbookExecution } from './workbook-execution-runner.mjs'
 
 const DEFAULT_LAUNCH_EXCHANGE_PATH = '/api/v1/dingtalk/docs/cool-app/launches/exchange'
 
 function toUrl(urlLike) {
-  return typeof urlLike === 'string' ? new URL(urlLike, 'https://cool-app.local') : urlLike
+  if (urlLike instanceof URL) {
+    return urlLike
+  }
+  if (typeof urlLike === 'string') {
+    return new URL(urlLike, 'https://cool-app.local')
+  }
+  if (urlLike && typeof urlLike === 'object' && typeof urlLike.href === 'string') {
+    return new URL(urlLike.href, 'https://cool-app.local')
+  }
+  return new URL(String(urlLike || ''), 'https://cool-app.local')
 }
 
 function decodeBase64ToUtf8(value) {
@@ -76,11 +86,30 @@ export function readExecutorBootstrapFromInput(inputValue, urlLike = globalThis.
       return bootstrap
     }
   }
+  const queryParams = new URLSearchParams(rawValue.startsWith('?') ? rawValue : `?${rawValue}`)
+  const queryLaunchToken = String(queryParams.get('launch_token') || '').trim()
+  if (queryLaunchToken) {
+    return {
+      launchToken: queryLaunchToken,
+      exchangeUrl: buildLaunchExchangeUrl(urlLike),
+      handoff: null,
+    }
+  }
   return {
     launchToken: rawValue,
     exchangeUrl: buildLaunchExchangeUrl(urlLike),
     handoff: null,
   }
+}
+
+export function resolveLaunchNavigationTarget(inputValue, urlLike = globalThis.location) {
+  const rawValue = String(inputValue || '').trim()
+  if (!rawValue || !/^[a-z][a-z0-9+.-]*:\/\//i.test(rawValue)) {
+    return null
+  }
+  const target = toUrl(rawValue).toString()
+  const current = toUrl(urlLike).toString()
+  return target === current ? null : target
 }
 
 async function requestJson(fetchImpl, url, options) {
@@ -172,6 +201,82 @@ async function callScriptRunner(dingdocs, name, payload) {
   return runner(name, payload)
 }
 
+function resolveRuntimeDingdocs(dingdocs) {
+  return globalThis.Dingdocs || dingdocs || null
+}
+
+export function getExecutorRuntimeDiagnostics({
+  dingdocs = globalThis.Dingdocs,
+  locationLike = globalThis.location,
+  windowName = globalThis.window?.name,
+  webkitHandlersPresent = Boolean(globalThis.window?.webkit?.messageHandlers),
+} = {}) {
+  const dingdocsKeys =
+    dingdocs && typeof dingdocs === 'object'
+      ? Object.keys(dingdocs)
+          .filter((key) => typeof key === 'string')
+          .sort()
+      : []
+  return {
+    window_name: String(windowName || ''),
+    location_href: String(locationLike?.href || ''),
+    dingdocs_available: Boolean(dingdocs),
+    script_runner_available: typeof dingdocs?.script?.run === 'function',
+    workbook_available: Boolean(dingdocs?.workbook),
+    webkit_message_handlers_present: Boolean(webkitHandlersPresent),
+    dingdocs_keys: dingdocsKeys,
+  }
+}
+
+export async function runWorkbookExecutionViaScriptRunner({ dingdocs, handoff, diagnostics } = {}) {
+  const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
+  const payload = await callScriptRunner(runtimeDingdocs, 'openclaw.runWorkbookExecution', {
+    handoff,
+  })
+  if (payload == null) {
+    const snapshot = diagnostics || getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
+    throw new Error(
+      `DingTalk script runner is unavailable for workbook execution: ${JSON.stringify(snapshot)}`,
+    )
+  }
+  return payload
+}
+
+export async function runWorkbookExecutionWithFallback({
+  dingdocs,
+  handoff,
+  fetchImpl = globalThis.fetch,
+  diagnostics,
+  runnerImpl = runWorkbookExecution,
+} = {}) {
+  const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
+  const payload = await callScriptRunner(runtimeDingdocs, 'openclaw.runWorkbookExecution', {
+    handoff,
+  })
+  if (payload != null) {
+    return payload
+  }
+
+  if (!runtimeDingdocs?.workbook) {
+    const snapshot = diagnostics || getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
+    throw new Error(
+      `DingTalk workbook api is unavailable for local workbook execution: ${JSON.stringify(snapshot)}`,
+    )
+  }
+
+  const directClient = createHandoffClient({
+    handoff,
+    fetchImpl,
+  })
+  const context = await directClient.fetchExecutionContext()
+  return runnerImpl({
+    context,
+    dingdocsScript: runtimeDingdocs,
+    appendExecutionEvent: (event) => directClient.appendExecutionEvent(event || {}),
+    finishExecution: (result) => directClient.finishExecution(result || {}),
+  })
+}
+
 export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = globalThis.fetch } = {}) {
   let resolvedHandoffPromise = null
   let manualBootstrapInput = ''
@@ -236,6 +341,12 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
 
   container.querySelector('[data-action="apply-bootstrap"]')?.addEventListener('click', () => {
     manualBootstrapInput = String(container.querySelector('[data-role="bootstrap-input"]')?.value || '').trim()
+    const navigationTarget = resolveLaunchNavigationTarget(manualBootstrapInput, globalThis.location)
+    if (navigationTarget) {
+      globalThis.location.href = navigationTarget
+      setStatus(container, 'Navigating to the requested launch URL...')
+      return
+    }
     resetResolvedHandoff()
     setStatus(container, manualBootstrapInput ? 'Launch bootstrap updated' : 'Launch bootstrap cleared')
   })
@@ -244,8 +355,9 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
     await runAction('Loading execution context...', 'Execution context loaded', async () => {
       const resolvedHandoff = await getResolvedHandoff()
       const directClient = await getDirectClient()
+      const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
       return (
-        (await callScriptRunner(dingdocs, 'openclaw.fetchExecutionContext', { handoff: resolvedHandoff })) ||
+        (await callScriptRunner(runtimeDingdocs, 'openclaw.fetchExecutionContext', { handoff: resolvedHandoff })) ||
         (await directClient.fetchExecutionContext())
       )
     })
@@ -255,12 +367,15 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
     await runAction('Preparing execution...', 'Executor prepared', async () => {
       const resolvedHandoff = await getResolvedHandoff()
       const directClient = await getDirectClient()
+      const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
+      const diagnostics = getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
       return (
-        (await callScriptRunner(dingdocs, 'openclaw.prepareExecution', { handoff: resolvedHandoff })) ||
+        (await callScriptRunner(runtimeDingdocs, 'openclaw.prepareExecution', { handoff: resolvedHandoff })) ||
         (await directClient.appendExecutionEvent({
           event_type: 'executor_ready',
           level: 'info',
           message: 'OpenClaw cool app executor is ready',
+          details: diagnostics,
         }))
       )
     })
@@ -269,8 +384,13 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
   container.querySelector('[data-action="run-workbook-execution"]')?.addEventListener('click', async () => {
     await runAction('Running workbook execution...', 'Workbook execution finished', async () => {
       const resolvedHandoff = await getResolvedHandoff()
-      return callScriptRunner(dingdocs, 'openclaw.runWorkbookExecution', {
+      const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
+      const diagnostics = getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
+      return runWorkbookExecutionWithFallback({
+        dingdocs: runtimeDingdocs,
         handoff: resolvedHandoff,
+        fetchImpl,
+        diagnostics,
       })
     })
   })

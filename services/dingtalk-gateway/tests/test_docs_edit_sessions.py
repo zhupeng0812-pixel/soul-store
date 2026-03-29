@@ -917,20 +917,106 @@ def test_docs_cool_app_manifest_and_assets_routes(tmp_path: Path):
 
     manifest = client.get("/api/v1/dingtalk/docs/cool-app/manifest.json")
     assert manifest.status_code == 200, manifest.text
+    assert manifest.headers["cache-control"] == "no-store"
     manifest_body = manifest.json()
-    assert manifest_body["workbook"]["scriptService"]["url"].endswith(
-        "/api/v1/dingtalk/docs/cool-app/script-service.html"
+    assert manifest_body["workbook"]["scriptService"]["url"].startswith(
+        "http://testserver/api/v1/dingtalk/docs/cool-app/script-service.html?v="
     )
     assert manifest_body["workbook"]["menus"][0]["name"] == "启动"
     assert manifest_body["workbook"]["menus"][0]["action"]["type"] == "open-side-bar"
-    assert manifest_body["workbook"]["menus"][0]["action"]["url"].endswith(
-        "/api/v1/dingtalk/docs/cool-app/view.html"
+    assert manifest_body["workbook"]["menus"][0]["action"]["url"].startswith(
+        "http://testserver/api/v1/dingtalk/docs/cool-app/view.html?v="
     )
 
     view = client.get("/api/v1/dingtalk/docs/cool-app/view.html")
     assert view.status_code == 200, view.text
+    assert view.headers["cache-control"] == "no-store"
     assert "/api/v1/dingtalk/docs/cool-app/assets/view.js" in view.text
 
     asset = client.get("/api/v1/dingtalk/docs/cool-app/assets/view.js")
     assert asset.status_code == 200, asset.text
+    assert asset.headers["cache-control"] == "no-store"
     assert "console.log('view')" in asset.text
+
+
+def test_docs_cool_app_manifest_prefers_configured_public_base_url(tmp_path: Path):
+    dist_path = tmp_path / "dist"
+    assets_path = dist_path / "assets"
+    assets_path.mkdir(parents=True, exist_ok=True)
+    (dist_path / "view.html").write_text("<html><body>view</body></html>", encoding="utf-8")
+    (dist_path / "script-service.html").write_text("<html><body>script</body></html>", encoding="utf-8")
+    client = _client(
+        {
+            "docs_cool_app_dist_path": str(dist_path),
+            "base_url": "https://soulstore.ciqtek.com",
+        }
+    )
+
+    manifest = client.get("/api/v1/dingtalk/docs/cool-app/manifest.json")
+    assert manifest.status_code == 200, manifest.text
+    manifest_body = manifest.json()
+
+    assert (
+        manifest_body["workbook"]["scriptService"]["url"]
+        .startswith("https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/script-service.html?v=")
+    )
+    assert (
+        manifest_body["workbook"]["menus"][0]["action"]["url"]
+        .startswith("https://soulstore.ciqtek.com/api/v1/dingtalk/docs/cool-app/view.html?v=")
+    )
+
+
+def test_docs_execution_handoff_prefers_configured_public_base_url():
+    client = _client({"base_url": "https://soulstore.ciqtek.com"})
+    _grant_docs_authorization(client, capability_set=["docs.overwrite"])
+
+    created = client.post(
+        "/api/v1/internal/docs/edit-sessions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "staff-001",
+                "corp_id": "dingcorp-001",
+            },
+            "resource_id": "doc-001",
+            "workspace_id": "workspace-001",
+            "resource_name": "需求评审",
+            "source_version": "v1",
+            "source_content_hash": "sha256:source-001",
+            "source_content": "# 原始内容",
+            "change_request": "零操作 smoke",
+            "proposed_operations": [],
+        },
+    )
+    assert created.status_code == 201, created.text
+    edit_session_id = created.json()["data"]["edit_session_id"]
+
+    started = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "executor": "cool_app",
+            "requested_operations": [],
+            "trace_id": "trace-public-base-url-001",
+        },
+    )
+    assert started.status_code == 201, started.text
+    execution_id = started.json()["data"]["execution_id"]
+
+    handoff = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={"requested_by": "test"},
+    )
+    assert handoff.status_code == 201, handoff.text
+    handoff_body = handoff.json()["data"]
+
+    assert handoff_body["manifest_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["view_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["script_service_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["fetch_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["append_event_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["finish_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["launch_url"].startswith("https://soulstore.ciqtek.com/")

@@ -127,6 +127,10 @@ OpenClaw runtime skills should receive:
 - `DINGTALK_GATEWAY_BASE_URL`
 - `DINGTALK_GATEWAY_INTERNAL_TOKEN`
 
+Gateway service itself should also set `DINGTALK_GATEWAY_BASE_URL` when it sits behind a reverse proxy.
+Example: if nginx exposes the gateway through `https://soulstore.ciqtek.com`, set
+`DINGTALK_GATEWAY_BASE_URL=https://soulstore.ciqtek.com` so manifest, cool-app and executor URLs stay on HTTPS.
+
 ## Readiness
 
 Use either of these checks after wiring secrets:

@@ -6,12 +6,13 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.auth import require_internal_token, verify_callback_signature
 from app.config import GatewaySettings, HealthPayload
 from app.cool_app_assets import (
     build_cool_app_urls,
+    compute_cool_app_version,
     build_debug_view_url,
     build_launch_view_url,
     render_cool_app_manifest,
@@ -43,7 +44,16 @@ from app.workbook_executor import run_workbook_openapi_execution
 router = APIRouter()
 
 
-def _public_base_url(request: Request) -> str:
+def _cool_app_no_store_headers() -> dict[str, str]:
+    return {
+        "Cache-Control": "no-store",
+    }
+
+
+def _public_base_url(request: Request, settings: GatewaySettings) -> str:
+    configured = settings.base_url.strip()
+    if configured:
+        return configured.rstrip("/")
     return str(request.base_url).rstrip("/")
 
 
@@ -545,12 +555,13 @@ def create_docs_edit_execution_handoff_route(
     if handoff is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
     data = handoff.model_dump(mode="json")
-    public_base_url = _public_base_url(request)
+    public_base_url = _public_base_url(request, settings)
+    cool_app_version = compute_cool_app_version(resolve_cool_app_dist_path(settings))
     base_path = f"/api/v1/dingtalk/docs/executor/executions/{execution_id}"
     data["fetch_url"] = f"{public_base_url}{base_path}"
     data["append_event_url"] = f"{public_base_url}{base_path}/events"
     data["finish_url"] = f"{public_base_url}{base_path}/finish"
-    data.update(build_cool_app_urls(public_base_url))
+    data.update(build_cool_app_urls(public_base_url, version=cool_app_version))
     handoff_payload = {
         "handoff_id": data["handoff_id"],
         "edit_session_id": data["edit_session_id"],
@@ -564,6 +575,7 @@ def create_docs_edit_execution_handoff_route(
     legacy_debug_view_url = build_debug_view_url(
         public_base_url,
         handoff_payload,
+        version=cool_app_version,
     )
     launch = store.create_docs_edit_execution_launch(
         handoff_id=handoff.handoff_id,
@@ -573,7 +585,11 @@ def create_docs_edit_execution_handoff_route(
     )
     if launch is not None and launch.token:
         data["launch_token"] = launch.token
-        data["launch_url"] = build_launch_view_url(public_base_url, launch.token)
+        data["launch_url"] = build_launch_view_url(
+            public_base_url,
+            launch.token,
+            version=cool_app_version,
+        )
         data["debug_view_url"] = data["launch_url"]
     else:
         data["debug_view_url"] = legacy_debug_view_url
@@ -583,8 +599,14 @@ def create_docs_edit_execution_handoff_route(
 @router.get("/api/v1/dingtalk/docs/cool-app/manifest.json")
 def get_docs_cool_app_manifest_route(
     request: Request,
+    settings: GatewaySettings = Depends(get_settings),
 ):
-    return render_cool_app_manifest(_public_base_url(request))
+    dist_path = resolve_cool_app_dist_path(settings)
+    cool_app_version = compute_cool_app_version(dist_path)
+    return JSONResponse(
+        render_cool_app_manifest(_public_base_url(request, settings), version=cool_app_version),
+        headers=_cool_app_no_store_headers(),
+    )
 
 
 @router.post("/api/v1/dingtalk/docs/cool-app/launches/exchange")
@@ -605,7 +627,7 @@ def get_docs_cool_app_view_route(
 ):
     dist_path = resolve_cool_app_dist_path(settings)
     asset_path = resolve_cool_app_asset(dist_path, "view.html")
-    return FileResponse(asset_path, media_type="text/html")
+    return FileResponse(asset_path, media_type="text/html", headers=_cool_app_no_store_headers())
 
 
 @router.get("/api/v1/dingtalk/docs/cool-app/script-service.html")
@@ -614,7 +636,7 @@ def get_docs_cool_app_script_service_route(
 ):
     dist_path = resolve_cool_app_dist_path(settings)
     asset_path = resolve_cool_app_asset(dist_path, "script-service.html")
-    return FileResponse(asset_path, media_type="text/html")
+    return FileResponse(asset_path, media_type="text/html", headers=_cool_app_no_store_headers())
 
 
 @router.get("/api/v1/dingtalk/docs/cool-app/assets/{asset_path:path}")
@@ -624,7 +646,7 @@ def get_docs_cool_app_asset_route(
 ):
     dist_path = resolve_cool_app_dist_path(settings)
     target_path = resolve_cool_app_asset(dist_path, f"assets/{asset_path}")
-    return FileResponse(target_path)
+    return FileResponse(target_path, headers=_cool_app_no_store_headers())
 
 
 @router.get("/api/v1/dingtalk/docs/executor/executions/{execution_id}")

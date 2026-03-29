@@ -21,20 +21,55 @@ function dedupeDroppedFiles(files) {
 }
 
 async function collectDroppedTransferEntries(dataTransfer) {
-  const items = Array.from(dataTransfer?.items || [])
+  const items = Array.from(dataTransfer?.items || []).map((item) => {
+    let entry = null
+    let file = null
+    let handlePromise = null
+
+    if (typeof item?.webkitGetAsEntry === 'function') {
+      try {
+        entry = item.webkitGetAsEntry()
+      } catch {
+        entry = null
+      }
+    }
+
+    if (typeof item?.getAsFile === 'function') {
+      try {
+        file = item.getAsFile()
+      } catch {
+        file = null
+      }
+    }
+
+    if (typeof item?.getAsFileSystemHandle === 'function') {
+      try {
+        handlePromise = item.getAsFileSystemHandle()
+      } catch {
+        handlePromise = null
+      }
+    }
+
+    return {
+      kind: item?.kind,
+      entry,
+      file,
+      handlePromise,
+    }
+  })
   const directoryKeys = new Set()
   const localPaths = []
   const droppedFiles = []
+  const fallbackFiles = dedupeDroppedFiles(Array.from(dataTransfer?.files || []).filter((file) => file))
 
   for (const item of items) {
     if (item.kind && item.kind !== 'file') continue
 
-    let entry = null
     let isDirectory = false
 
-    if (typeof item.getAsFileSystemHandle === 'function') {
+    if (item.handlePromise) {
       try {
-        const handle = await item.getAsFileSystemHandle()
+        const handle = await item.handlePromise
         isDirectory = handle?.kind === 'directory'
       } catch {
         isDirectory = false
@@ -42,20 +77,19 @@ async function collectDroppedTransferEntries(dataTransfer) {
     }
 
     if (!isDirectory) {
-      entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null
-      if (entry?.isDirectory) {
+      if (item.entry?.isDirectory) {
         isDirectory = true
       }
     }
 
     if (isDirectory) {
-      if (entry?.name) {
-        directoryKeys.add(entry.name)
+      if (item.entry?.name) {
+        directoryKeys.add(item.entry.name)
       }
       continue
     }
 
-    const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null
+    const file = item.file
     if (file) {
       droppedFiles.push(file)
     }
@@ -65,11 +99,8 @@ async function collectDroppedTransferEntries(dataTransfer) {
     }
   }
 
-  const fallbackFiles = Array.from(dataTransfer?.files || []).filter(
-    (file) => file && !directoryKeys.has(file.name),
-  )
-
   return {
+    directoryKeys,
     localPaths,
     droppedFiles: dedupeDroppedFiles(droppedFiles),
     fallbackFiles: dedupeDroppedFiles(fallbackFiles),
@@ -113,9 +144,16 @@ export async function extractDroppedLocalPathsFromTransfer(dataTransfer) {
 }
 
 export async function extractDroppedFilesFromTransfer(dataTransfer) {
-  const { droppedFiles, fallbackFiles } = await collectDroppedTransferEntries(dataTransfer)
+  const { directoryKeys, droppedFiles, fallbackFiles } = await collectDroppedTransferEntries(dataTransfer)
   if (droppedFiles.length) {
     return droppedFiles
   }
-  return fallbackFiles
+  const resolvedFallbackFiles = await Promise.all(fallbackFiles.map(async (file) => ({
+    file,
+    path: await resolveDroppedFilePath(file),
+    isMarkedDirectory: directoryKeys.has(String(file?.name || '')),
+  })))
+  return resolvedFallbackFiles
+    .filter((item) => !item.isMarkedDirectory || Boolean(item.path))
+    .map((item) => item.file)
 }
