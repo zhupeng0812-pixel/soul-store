@@ -132,10 +132,7 @@ const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fr
 let fileLoadRequestId = 0
 
 async function savePreviewInBackground() {
-  const saved = await saveFile({ silent: true })
-  if (!saved) {
-    throw new Error('保存失败')
-  }
+  await saveFile({ silent: true, throwOnFailure: true })
 }
 
 const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
@@ -226,7 +223,7 @@ async function loadFile(relativePath: string) {
   }
 }
 
-async function saveFile(options?: { silent?: boolean }) {
+async function saveFile(options?: { silent?: boolean; throwOnFailure?: boolean }) {
   if (!activeTab.value || !isTextLike.value || !activeTab.value.dirty) return true
   const targetPath = activeTab.value.filePath
   const contentToSave = activeTab.value.draft
@@ -258,11 +255,16 @@ async function saveFile(options?: { silent?: boolean }) {
     if (!options?.silent) {
       message.success('文件已保存')
     }
+    context.fileNavigation.clearPendingSaveFailure(targetPath)
     emitState()
     emit('saved')
     return true
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '保存失败')
+    const failure = error instanceof Error ? error : new Error('保存失败')
+    message.error(failure.message)
+    if (options?.throwOnFailure) {
+      throw failure
+    }
     return false
   } finally {
     saving.value = false

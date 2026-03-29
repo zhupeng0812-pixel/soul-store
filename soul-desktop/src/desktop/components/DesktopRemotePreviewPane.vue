@@ -194,18 +194,8 @@ const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fr
   }
 })
 
-function getBackgroundSaveFailureMessage() {
-  if (saveConflict.value) {
-    return '当前文件在远端已更新，已阻止自动保存'
-  }
-  return '保存失败'
-}
-
 async function savePreviewInBackground() {
-  const saved = await saveFile({ silent: true })
-  if (!saved) {
-    throw new Error(getBackgroundSaveFailureMessage())
-  }
+  await saveFile({ silent: true, throwOnFailure: true })
 }
 
 const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
@@ -496,8 +486,9 @@ async function loadFile() {
     if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
       return
     }
+    const pendingSaveFailure = context.fileNavigation.getPendingSaveFailure(targetPath)
     current.value = file
-    draft.value = file.content || ''
+    draft.value = pendingSaveFailure?.draftSnapshot ?? file.content ?? ''
     saveConflict.value = null
   } catch (error) {
     if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
@@ -514,7 +505,7 @@ async function loadFile() {
   }
 }
 
-async function saveFile(options?: { silent?: boolean; force?: boolean }) {
+async function saveFile(options?: { silent?: boolean; force?: boolean; throwOnFailure?: boolean }) {
   if (props.entry && isOfficeDocumentSelected.value) {
     try {
       const result = await officeEditorRef.value?.save?.()
@@ -522,6 +513,7 @@ async function saveFile(options?: { silent?: boolean; force?: boolean }) {
         message.success('远程文档已保存')
       }
       if (result?.status === 'saved') {
+        context.fileNavigation.clearPendingSaveFailure(props.entry.relativePath)
         emit('saved')
       }
       return true
@@ -529,7 +521,11 @@ async function saveFile(options?: { silent?: boolean; force?: boolean }) {
       if (shouldBypassSilentRemoteOfficeSaveError(error, options)) {
         return true
       }
-      message.error(error instanceof Error ? error.message : '保存失败')
+      const failure = error instanceof Error ? error : new Error('保存失败')
+      message.error(failure.message)
+      if (options?.throwOnFailure) {
+        throw failure
+      }
       return false
     }
   }
@@ -552,16 +548,22 @@ async function saveFile(options?: { silent?: boolean; force?: boolean }) {
       },
     )
     if (!result.ok) {
-      saveConflict.value = result
-      message.error(
-        options?.silent
-          ? '当前文件在远端已更新，已阻止自动保存'
-          : '远程文件已在其他位置更新，请先处理冲突',
-      )
+      const failureMessage = options?.silent
+        ? '当前文件在远端已更新，已阻止自动保存'
+        : '远程文件已在其他位置更新，请先处理冲突'
+      if (String(props.entry?.relativePath || '') === targetPath) {
+        saveConflict.value = result
+      }
+      message.error(failureMessage)
+      if (options?.throwOnFailure) {
+        const failure = new Error(failureMessage)
+        failure.name = 'DesktopRemoteSaveFailure'
+        throw failure
+      }
       return false
     }
-    saveConflict.value = null
     if (String(props.entry?.relativePath || '') === targetPath) {
+      saveConflict.value = null
       current.value = current.value
         ? {
             ...current.value,
@@ -575,10 +577,18 @@ async function saveFile(options?: { silent?: boolean; force?: boolean }) {
     if (!options?.silent) {
       message.success('远程文件已保存')
     }
+    context.fileNavigation.clearPendingSaveFailure(targetPath)
     emit('saved')
     return true
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '保存失败')
+    if (error instanceof Error && error.name === 'DesktopRemoteSaveFailure') {
+      throw error
+    }
+    const failure = error instanceof Error ? error : new Error('保存失败')
+    message.error(failure.message)
+    if (options?.throwOnFailure) {
+      throw failure
+    }
     return false
   } finally {
     saving.value = false

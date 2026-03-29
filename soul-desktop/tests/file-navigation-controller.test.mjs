@@ -225,6 +225,45 @@ test('controller reset ignores stale background save failures from a previous wo
   assert.equal(failures.length, 0)
 })
 
+test('controller exposes pending save failure lookup and clearing helpers', async () => {
+  const controller = createDesktopFileNavigationController({
+    notifySaveFailure: () => {},
+    getWorkspaceState: () => ({ openTabs: ['workspace-a/dirty.md'], activeTab: 'workspace-a/dirty.md' }),
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+  })
+
+  controller.registerPreviewSource(() => ({
+    relativePath: 'workspace-a/dirty.md',
+    dirty: true,
+    draft: 'draft from failed background save',
+    saveInBackground: async () => {
+      throw new Error('failed to save in background')
+    },
+  }))
+
+  await controller.openEntry({
+    key: 'workspace-a/next.md',
+    name: 'next.md',
+    relativePath: 'workspace-a/next.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.deepEqual(controller.getPendingSaveFailure('workspace-a/dirty.md'), {
+    message: 'failed to save in background',
+    draftSnapshot: 'draft from failed background save',
+  })
+
+  controller.clearPendingSaveFailure('workspace-a/dirty.md')
+
+  assert.equal(controller.getPendingSaveFailure('workspace-a/dirty.md'), null)
+  assert.deepEqual(controller.pendingSaveFailures.value, {})
+})
+
 test('DesktopWorkspaceView resets file navigation controller when restoring a workspace entry', async () => {
   const source = await readFile(
     new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),
@@ -233,4 +272,11 @@ test('DesktopWorkspaceView resets file navigation controller when restoring a wo
 
   assert.match(source, /const restorableEntry = buildRestorableEntry\(restorableFilePath\)/)
   assert.match(source, /fileNavigation\.reset\(restorableEntry\)/)
+  assert.match(source, /function mapEntriesToBreadcrumbOptions\(entries: DesktopFileEntry\[\]\)/)
+  assert.match(source, /desktopApi\.files\.list\(workspace\.value\.workspaceId, normalizedRootPath\)/)
+  assert.match(source, /desktopApi\.cache\s*\.getRemoteDirectoryCatalog\(workspaceIdValue, remoteInstanceId, normalizedRootPath\)/)
+  assert.match(source, /desktopApi\.cloud\.listFiles\(remoteInstanceId, normalizedRootPath\)/)
+  assert.match(source, /filterDefaultWorkspaceEntries\(/)
+  assert.match(source, /listDirectory: async \(rootPath: string\) => \{/)
+  assert.match(source, /getCachedDirectory: async \(rootPath: string\) => \{/)
 })

@@ -21,6 +21,10 @@ import {
   normalizeDesktopErrorMessage,
 } from '../utils/remote-workspace.mjs'
 import {
+  filterDefaultWorkspaceEntries,
+  getHiddenWorkspaceRootKey,
+} from '../utils/file-tree.mjs'
+import {
   DesktopWorkspaceContextKey,
   type DesktopWorkspaceContextValue,
 } from '../workspace/context'
@@ -362,9 +366,117 @@ function buildRestorableEntry(filePath: string | null): DesktopFileEntry | null 
   }
 }
 
+function mapEntriesToBreadcrumbOptions(entries: DesktopFileEntry[]) {
+  return entries.map((entry) => ({
+    label: entry.name,
+    value: entry.relativePath,
+    relativePath: entry.relativePath,
+    kind: entry.isDir ? 'dir' : 'file',
+    isLeaf: !entry.isDir,
+  }))
+}
+
+async function listLocalBreadcrumbDirectory(rootPath: string) {
+  if (!workspace.value) {
+    return []
+  }
+  const normalizedRootPath = String(rootPath || '')
+  let entries = await desktopApi.files.list(workspace.value.workspaceId, normalizedRootPath)
+  const hiddenRootKey = normalizedRootPath ? null : getHiddenWorkspaceRootKey(entries)
+  if (!normalizedRootPath && hiddenRootKey && entries[0]?.isDir) {
+    entries = await desktopApi.files.list(workspace.value.workspaceId, entries[0].relativePath)
+  }
+  return mapEntriesToBreadcrumbOptions(
+    filterDefaultWorkspaceEntries(entries, { hiddenRootKey }),
+  )
+}
+
+async function getCachedRemoteBreadcrumbDirectory(
+  workspaceIdValue: string,
+  remoteInstanceId: string,
+  rootPath: string,
+) {
+  const normalizedRootPath = String(rootPath || '')
+  const cached = await desktopApi.cache
+    .getRemoteDirectoryCatalog(workspaceIdValue, remoteInstanceId, normalizedRootPath)
+    .catch(() => null)
+  if (!cached) {
+    return null
+  }
+
+  const hiddenRootKey = getHiddenWorkspaceRootKey(cached.items || [])
+  if (!normalizedRootPath && hiddenRootKey && cached.items?.[0]?.isDir) {
+    const nestedCached = await desktopApi.cache
+      .getRemoteDirectoryCatalog(workspaceIdValue, remoteInstanceId, cached.items[0].relativePath)
+      .catch(() => null)
+    if (!nestedCached) {
+      return null
+    }
+    return {
+      items: mapEntriesToBreadcrumbOptions(
+        filterDefaultWorkspaceEntries(nestedCached.items || [], { hiddenRootKey }),
+      ),
+      fingerprint: nestedCached.fingerprint || cached.fingerprint || null,
+    }
+  }
+
+  return {
+    items: mapEntriesToBreadcrumbOptions(
+      filterDefaultWorkspaceEntries(cached.items || [], { hiddenRootKey }),
+    ),
+    fingerprint: cached.fingerprint || null,
+  }
+}
+
+async function listRemoteBreadcrumbDirectory(rootPath: string) {
+  const workspaceIdValue = workspace.value?.workspaceId || workspaceId.value
+  const remoteInstanceId = workspace.value?.remoteInstanceId || null
+  if (!workspaceIdValue || !remoteInstanceId) {
+    return []
+  }
+
+  const normalizedRootPath = String(rootPath || '')
+  if (!normalizedRootPath) {
+    const rootEntries = await desktopApi.cloud.listFiles(remoteInstanceId)
+    const hiddenRootKey = getHiddenWorkspaceRootKey(rootEntries)
+    if (hiddenRootKey && rootEntries[0]?.isDir) {
+      const nestedEntries = await desktopApi.cloud.listFiles(remoteInstanceId, rootEntries[0].relativePath)
+      return mapEntriesToBreadcrumbOptions(
+        filterDefaultWorkspaceEntries(nestedEntries, { hiddenRootKey }),
+      )
+    }
+    return mapEntriesToBreadcrumbOptions(
+      filterDefaultWorkspaceEntries(rootEntries, { hiddenRootKey }),
+    )
+  }
+
+  const cachedRoot = await desktopApi.cache
+    .getRemoteDirectoryCatalog(workspaceIdValue, remoteInstanceId, '')
+    .catch(() => null)
+  const hiddenRootKey = getHiddenWorkspaceRootKey(cachedRoot?.items || [])
+  const entries = await desktopApi.cloud.listFiles(remoteInstanceId, normalizedRootPath)
+  return mapEntriesToBreadcrumbOptions(
+    filterDefaultWorkspaceEntries(entries, { hiddenRootKey }),
+  )
+}
+
 const fileNavigation = createDesktopFileNavigationController({
   getWorkspaceState: () => workspaceState.value,
   inferPreviewKind: guessPreviewKindFromPath,
+  listDirectory: async (rootPath: string) => {
+    if (workspace.value?.workspaceType === 'remote_shell') {
+      return listRemoteBreadcrumbDirectory(rootPath)
+    }
+    return listLocalBreadcrumbDirectory(rootPath)
+  },
+  getCachedDirectory: async (rootPath: string) => {
+    const workspaceIdValue = workspace.value?.workspaceId || workspaceId.value
+    const remoteInstanceId = workspace.value?.remoteInstanceId || null
+    if (!workspaceIdValue || !remoteInstanceId || workspace.value?.workspaceType !== 'remote_shell') {
+      return null
+    }
+    return getCachedRemoteBreadcrumbDirectory(workspaceIdValue, remoteInstanceId, rootPath)
+  },
   notifySaveFailure: ({ message }: { message: string }) => {
     window.dispatchEvent(new CustomEvent('desktop-toast-error', { detail: message }))
   },

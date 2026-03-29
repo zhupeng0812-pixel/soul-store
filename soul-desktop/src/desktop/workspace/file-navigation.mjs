@@ -117,6 +117,11 @@ export function createDesktopFileNavigationController(options) {
     pendingSaveFailures.value = next
   }
 
+  function getPendingSaveFailure(relativePath) {
+    if (!relativePath) return null
+    return pendingSaveFailures.value[relativePath] || null
+  }
+
   async function saveOutgoingSnapshot(snapshot, targetGeneration) {
     try {
       await snapshot.saveInBackground()
@@ -242,6 +247,8 @@ export function createDesktopFileNavigationController(options) {
     pendingSaveFailures,
     breadcrumbPopover,
     breadcrumbSegments: computed(getBreadcrumbSegments),
+    clearPendingSaveFailure,
+    getPendingSaveFailure,
     getPopoverOptions,
     reset,
     registerPreviewSource(factory) {
