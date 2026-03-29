@@ -9,10 +9,12 @@ export function createDesktopFileNavigationController(options) {
   const pendingSaveFailures = ref({})
   const breadcrumbPopover = ref({
     visible: false,
+    anchorPath: null,
     rootPath: null,
     status: 'idle',
   })
   const popoverOptionsByRoot = ref({})
+  const popoverStatusByRoot = ref({})
   const pendingSaveFailureRevisionByPath = ref({})
   let generation = 0
   let popoverRequestId = 0
@@ -35,10 +37,12 @@ export function createDesktopFileNavigationController(options) {
     pendingSaveFailures.value = {}
     breadcrumbPopover.value = {
       visible: false,
+      anchorPath: null,
       rootPath: null,
       status: 'idle',
     }
     popoverOptionsByRoot.value = {}
+    popoverStatusByRoot.value = {}
     pendingSaveFailureRevisionByPath.value = {}
     latestPopoverRequestIdByRoot = {}
     setCurrentEntry(entry)
@@ -65,10 +69,22 @@ export function createDesktopFileNavigationController(options) {
     return popoverOptionsByRoot.value[normalizeDirectoryPath(rootPath)] || []
   }
 
-  function setPopoverOptions(rootPath, items) {
+  function getDirectoryStatus(rootPath) {
+    const normalizedRootPath = normalizeDirectoryPath(rootPath)
+    return popoverStatusByRoot.value[normalizedRootPath] || 'idle'
+  }
+
+  function setPopoverOptions(rootPath, items, status) {
+    const normalizedRootPath = normalizeDirectoryPath(rootPath)
     popoverOptionsByRoot.value = {
       ...popoverOptionsByRoot.value,
-      [rootPath]: Array.isArray(items) ? items : [],
+      [normalizedRootPath]: Array.isArray(items) ? items : [],
+    }
+    if (status) {
+      popoverStatusByRoot.value = {
+        ...popoverStatusByRoot.value,
+        [normalizedRootPath]: status,
+      }
     }
   }
 
@@ -87,9 +103,14 @@ export function createDesktopFileNavigationController(options) {
   function updatePopoverState(rootPath, status, targetGeneration, requestId, payload = {}) {
     if (!isCurrentPopoverRequest(targetGeneration, requestId)) return false
     breadcrumbPopover.value = {
+      ...breadcrumbPopover.value,
       visible: true,
       rootPath,
       status,
+    }
+    popoverStatusByRoot.value = {
+      ...popoverStatusByRoot.value,
+      [rootPath]: status,
     }
     options.onDirectoryState?.({
       rootPath,
@@ -97,6 +118,16 @@ export function createDesktopFileNavigationController(options) {
       ...payload,
     })
     return true
+  }
+
+  function closeDirectoryPopover() {
+    popoverRequestId += 1
+    breadcrumbPopover.value = {
+      visible: false,
+      anchorPath: null,
+      rootPath: null,
+      status: 'idle',
+    }
   }
 
   function buildNextWorkspaceFileState(entry) {
@@ -214,7 +245,7 @@ export function createDesktopFileNavigationController(options) {
     try {
       const items = await options.listDirectory(rootPath)
       if (!isLatestRootPopoverRequest(rootPath, targetGeneration, requestId)) return
-      setPopoverOptions(rootPath, items)
+      setPopoverOptions(rootPath, items, 'fresh')
       updatePopoverState(rootPath, 'fresh', targetGeneration, requestId)
     } catch (error) {
       if (!isLatestRootPopoverRequest(rootPath, targetGeneration, requestId)) return
@@ -231,7 +262,7 @@ export function createDesktopFileNavigationController(options) {
     }
   }
 
-  async function openDirectoryPopover(rootPath) {
+  async function loadDirectoryBranch(rootPath, loadOptions = {}) {
     const normalizedRootPath = normalizeDirectoryPath(rootPath)
     const targetGeneration = generation
     const requestId = ++popoverRequestId
@@ -242,8 +273,15 @@ export function createDesktopFileNavigationController(options) {
 
     breadcrumbPopover.value = {
       visible: true,
+      anchorPath: loadOptions.keepAnchor === false || !breadcrumbPopover.value.visible
+        ? normalizedRootPath
+        : breadcrumbPopover.value.anchorPath || normalizedRootPath,
       rootPath: normalizedRootPath,
       status: 'loading',
+    }
+    popoverStatusByRoot.value = {
+      ...popoverStatusByRoot.value,
+      [normalizedRootPath]: 'loading',
     }
 
     let cached = null
@@ -258,7 +296,7 @@ export function createDesktopFileNavigationController(options) {
     }
 
     if (hasCachedDirectory(cached)) {
-      setPopoverOptions(normalizedRootPath, cached.items)
+      setPopoverOptions(normalizedRootPath, cached.items, 'cached')
       updatePopoverState(normalizedRootPath, 'cached', targetGeneration, requestId, {
         fingerprint: cached.fingerprint || null,
       })
@@ -281,8 +319,11 @@ export function createDesktopFileNavigationController(options) {
     breadcrumbPopover,
     breadcrumbSegments: computed(getBreadcrumbSegments),
     clearPendingSaveFailure,
+    closeDirectoryPopover,
+    getDirectoryStatus,
     getPendingSaveFailure,
     getPopoverOptions,
+    loadDirectoryBranch,
     reset,
     registerPreviewSource(factory) {
       previewSource.value = factory
@@ -292,7 +333,9 @@ export function createDesktopFileNavigationController(options) {
         }
       }
     },
-    openDirectoryPopover,
+    openDirectoryPopover(rootPath) {
+      return loadDirectoryBranch(rootPath, { keepAnchor: false })
+    },
     openEntry,
     openRelativePath,
   }

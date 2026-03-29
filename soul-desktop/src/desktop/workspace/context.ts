@@ -38,6 +38,8 @@ export interface DesktopFileNavigationController {
   clearPendingSaveFailure: (relativePath: string | null | undefined) => void
   getPendingSaveFailure: (relativePath: string | null | undefined) => DesktopFileNavigationSaveFailure | null
   getPopoverOptions: (rootPath: string | null | undefined) => Record<string, unknown>[]
+  closeDirectoryPopover: () => void
+  loadDirectoryBranch: (rootPath: string | null | undefined) => Promise<void>
   registerPreviewSource: (factory: () => {
     relativePath: string
     dirty: boolean

@@ -160,6 +160,98 @@ test('openDirectoryPopover throws when no cache exists and remote refresh fails 
   assert.deepEqual(controller.getPopoverOptions('src'), [])
 })
 
+test('closeDirectoryPopover hides the breadcrumb directory popover', async () => {
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => null,
+    listDirectory: async () => [],
+  })
+
+  await controller.openDirectoryPopover('src')
+  controller.closeDirectoryPopover()
+
+  assert.equal(controller.breadcrumbPopover.value.visible, false)
+  assert.equal(controller.breadcrumbPopover.value.rootPath, null)
+  assert.equal(controller.breadcrumbPopover.value.status, 'idle')
+})
+
+test('loadDirectoryBranch hydrates nested directory options from cache before refreshing', async () => {
+  const events = []
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async (rootPath) => {
+      if (rootPath === 'src') {
+        return {
+          items: [
+            {
+              label: 'components',
+              value: 'src/components',
+              relativePath: 'src/components',
+              kind: 'dir',
+              isLeaf: false,
+            },
+          ],
+          fingerprint: 'src-cache',
+        }
+      }
+      if (rootPath === 'src/components') {
+        return {
+          items: [
+            {
+              label: 'Button.old.vue',
+              value: 'src/components/Button.old.vue',
+              relativePath: 'src/components/Button.old.vue',
+              kind: 'file',
+              isLeaf: true,
+            },
+          ],
+          fingerprint: 'components-cache',
+        }
+      }
+      return null
+    },
+    listDirectory: async (rootPath) => {
+      if (rootPath === 'src') {
+        return [
+          {
+            label: 'components',
+            value: 'src/components',
+            relativePath: 'src/components',
+            kind: 'dir',
+            isLeaf: false,
+          },
+        ]
+      }
+      if (rootPath === 'src/components') {
+        return [
+          {
+            label: 'Button.vue',
+            value: 'src/components/Button.vue',
+            relativePath: 'src/components/Button.vue',
+            kind: 'file',
+            isLeaf: true,
+          },
+        ]
+      }
+      return []
+    },
+    onDirectoryState: (payload) => events.push(payload),
+  })
+
+  await controller.openDirectoryPopover('src')
+  await controller.loadDirectoryBranch('src/components')
+
+  assert.equal(controller.getPopoverOptions('src/components')[0].relativePath, 'src/components/Button.old.vue')
+  await Promise.resolve()
+  assert.equal(controller.getPopoverOptions('src/components')[0].relativePath, 'src/components/Button.vue')
+  assert.equal(events.some((event) => event.rootPath === 'src/components' && event.status === 'cached'), true)
+  assert.equal(events.some((event) => event.rootPath === 'src/components' && event.status === 'fresh'), true)
+})
+
 test('reopening the same root keeps the latest branch options when an older request finishes last', async () => {
   const firstDeferred = createDeferred()
   const secondDeferred = createDeferred()

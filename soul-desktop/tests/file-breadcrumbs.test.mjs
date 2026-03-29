@@ -32,3 +32,25 @@ test('getBreadcrumbDirectorySegments returns no virtual root segment for root-le
   assert.deepEqual(getBreadcrumbDirectorySegments('README.md'), [])
   assert.equal(getBreadcrumbFileLabel('README.md'), 'README.md')
 })
+
+test('buildFileBreadcrumbSegments hides the workspace root but keeps actual relative paths', () => {
+  assert.deepEqual(
+    buildFileBreadcrumbSegments('workspace/client_quality_detailed/detailed_analysis_report.html'),
+    [
+      {
+        kind: 'dir',
+        label: 'client_quality_detailed',
+        relativePath: 'workspace/client_quality_detailed',
+      },
+      {
+        kind: 'file',
+        label: 'detailed_analysis_report.html',
+        relativePath: 'workspace/client_quality_detailed/detailed_analysis_report.html',
+      },
+    ],
+  )
+})
+
+test('buildFileBreadcrumbSegments omits the workspace root directory by itself', () => {
+  assert.deepEqual(buildFileBreadcrumbSegments('workspace'), [])
+})

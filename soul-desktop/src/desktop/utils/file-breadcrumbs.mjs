@@ -1,10 +1,19 @@
 export function buildFileBreadcrumbSegments(relativePath) {
   const parts = String(relativePath || '').split('/').filter(Boolean)
-  return parts.map((part, index) => ({
-    kind: index === parts.length - 1 ? 'file' : 'dir',
-    label: part,
-    relativePath: parts.slice(0, index + 1).join('/'),
-  }))
+  if (!parts.length) return []
+
+  if (parts[0] === 'workspace' && parts.length === 1) return []
+
+  const hiddenRootOffset = parts[0] === 'workspace' && parts.length > 1 ? 1 : 0
+
+  return parts.slice(hiddenRootOffset).map((part, index) => {
+    const actualIndex = hiddenRootOffset + index
+    return {
+      kind: actualIndex === parts.length - 1 ? 'file' : 'dir',
+      label: part,
+      relativePath: parts.slice(0, actualIndex + 1).join('/'),
+    }
+  })
 }
 
 export function getBreadcrumbDirectorySegments(relativePath) {
