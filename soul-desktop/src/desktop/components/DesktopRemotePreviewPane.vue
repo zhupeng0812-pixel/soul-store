@@ -177,6 +177,13 @@ const saveConflictUpdatedLabel = computed(() => {
   if (!value) return '未知'
   return value.replace('T', ' ').replace('Z', ' UTC')
 })
+const recoveredPendingSaveFailure = computed(() => {
+  const targetPath = String(props.entry?.relativePath || '')
+  if (!targetPath || !isTextLike.value || saveConflict.value) return null
+  const pendingSaveFailure = context.fileNavigation.getPendingSaveFailure(targetPath)
+  if (!pendingSaveFailure) return null
+  return draft.value !== String(current.value?.content || '') ? pendingSaveFailure : null
+})
 const isBrowserMode = computed(() => previewMode.value === 'browser')
 const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fresh' | 'error' => {
   const status = context.fileNavigation.breadcrumbPopover.value.status
@@ -472,40 +479,44 @@ function handleToolbarToggleSidebar() {
   props.onToggleSidebar?.()
 }
 
-async function loadFile() {
+async function loadFile(options?: { useRemoteContentOnly?: boolean }) {
   const requestId = ++fileLoadRequestId
   const targetPath = String(props.entry?.relativePath || '')
   if (!props.entry || props.entry.isDir) {
     current.value = null
     draft.value = ''
     saveConflict.value = null
-    return
+    return true
   }
   if (isOfficeDocumentSelected.value) {
     current.value = null
     draft.value = ''
     saveConflict.value = null
     loading.value = false
-    return
+    return true
   }
   loading.value = true
   try {
     const file = await desktopApi.cloud.readFile(props.instanceId, targetPath)
     if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
-      return
+      return false
     }
-    const pendingSaveFailure = context.fileNavigation.getPendingSaveFailure(targetPath)
+    const pendingSaveFailure = options?.useRemoteContentOnly
+      ? null
+      : context.fileNavigation.getPendingSaveFailure(targetPath)
     current.value = file
     draft.value = pendingSaveFailure?.draftSnapshot ?? file.content ?? ''
     saveConflict.value = null
+    return true
   } catch (error) {
     if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
-      return
+      return false
     }
     current.value = null
     draft.value = ''
     saveConflict.value = null
     message.error(error instanceof Error ? error.message : '读取远程文件失败')
+    return false
   } finally {
     if (requestId === fileLoadRequestId) {
       loading.value = false
@@ -618,8 +629,10 @@ function buildConflictCopyPath(relativePath: string) {
 }
 
 async function reloadRemoteVersion() {
-  context.fileNavigation.clearPendingSaveFailure(props.entry?.relativePath || null)
-  await loadFile()
+  const targetPath = String(props.entry?.relativePath || '')
+  const reloaded = await loadFile({ useRemoteContentOnly: true })
+  if (!reloaded || !targetPath || String(props.entry?.relativePath || '') !== targetPath) return
+  context.fileNavigation.clearPendingSaveFailure(targetPath)
   message.success('已重新加载远端版本')
 }
 
@@ -1098,6 +1111,26 @@ defineExpose({
                 覆盖保存
               </NButton>
               <NButton size="tiny" secondary @click="openSaveCopyModal">另存副本</NButton>
+            </div>
+          </div>
+        </NAlert>
+      </div>
+      <div
+        v-else-if="recoveredPendingSaveFailure && isTextLike"
+        class="border-b border-[var(--desktop-border)] px-3 py-2"
+      >
+        <NAlert type="warning" :show-icon="false">
+          <div class="flex flex-col gap-2">
+            <div class="text-[12px] leading-5 text-[var(--desktop-text)]">
+              已恢复未保存草稿。当前编辑区显示的是上次后台保存失败时保留的本地草稿。
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <NPopconfirm @positive-click="() => { void reloadRemoteVersion() }">
+                <template #trigger>
+                  <NButton size="tiny" secondary>重新加载远端版本</NButton>
+                </template>
+                重新加载会放弃当前恢复的草稿，并以远端最新版本替换编辑区内容。
+              </NPopconfirm>
             </div>
           </div>
         </NAlert>
