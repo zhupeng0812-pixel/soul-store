@@ -17,6 +17,15 @@ test('buildFileBreadcrumbSegments hides the workspace root and preserves nested 
       { kind: 'file', label: 'DesktopPreviewPane.vue', relativePath: 'src/desktop/components/DesktopPreviewPane.vue' },
     ],
   )
+
+  assert.deepEqual(
+    getBreadcrumbDirectorySegments('src/desktop/components/DesktopPreviewPane.vue'),
+    [
+      { kind: 'dir', label: 'src', relativePath: 'src' },
+      { kind: 'dir', label: 'desktop', relativePath: 'src/desktop' },
+      { kind: 'dir', label: 'components', relativePath: 'src/desktop/components' },
+    ],
+  )
 })
 
 test('getBreadcrumbDirectorySegments returns no virtual root segment for root-level files', () => {
