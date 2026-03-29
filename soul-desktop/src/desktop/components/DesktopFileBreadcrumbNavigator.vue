@@ -254,3 +254,184 @@ function isOptionActive(segmentPath: string, option: BreadcrumbPopoverOption) {
     </template>
   </div>
 </template>
+
+<style scoped>
+.desktop-file-breadcrumb {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.desktop-file-breadcrumb__separator {
+  flex: 0 0 auto;
+  color: var(--desktop-soft);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.desktop-file-breadcrumb__segment,
+.desktop-file-breadcrumb__current {
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.desktop-file-breadcrumb__segment {
+  border: none;
+  background: transparent;
+  color: var(--desktop-text);
+  padding: 0;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.desktop-file-breadcrumb__segment:hover,
+.desktop-file-breadcrumb__segment[aria-expanded='true'] {
+  color: var(--desktop-accent);
+}
+
+.desktop-file-breadcrumb__segment:focus-visible,
+.desktop-file-breadcrumb__menu-close:focus-visible,
+.desktop-file-breadcrumb__menu-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--desktop-accent) 55%, white 45%);
+  outline-offset: 2px;
+}
+
+.desktop-file-breadcrumb__current {
+  color: var(--desktop-text);
+  font-weight: 600;
+}
+
+.desktop-file-breadcrumb__current--warning {
+  color: color-mix(in srgb, #d97706 72%, var(--desktop-text) 28%);
+}
+
+.desktop-file-breadcrumb__menu {
+  min-width: 17rem;
+  max-width: min(78vw, 56rem);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--desktop-border) 88%, white 12%);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--desktop-panel) 94%, white 6%);
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16);
+  backdrop-filter: blur(18px);
+}
+
+.desktop-file-breadcrumb__menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--desktop-border) 82%, white 18%);
+}
+
+.desktop-file-breadcrumb__menu-header > span {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--desktop-text);
+}
+
+.desktop-file-breadcrumb__menu-close {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--desktop-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.desktop-file-breadcrumb__menu-close:hover {
+  background: color-mix(in srgb, var(--desktop-surface) 88%, white 12%);
+  color: var(--desktop-text);
+}
+
+.desktop-file-breadcrumb__menu-body {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.desktop-file-breadcrumb__menu-columns {
+  display: flex;
+  align-items: stretch;
+  min-height: 13rem;
+}
+
+.desktop-file-breadcrumb__menu-column {
+  flex: 0 0 14rem;
+  min-width: 14rem;
+  max-width: 14rem;
+  padding: 10px;
+}
+
+.desktop-file-breadcrumb__menu-column + .desktop-file-breadcrumb__menu-column {
+  border-left: 1px solid color-mix(in srgb, var(--desktop-border) 78%, white 22%);
+}
+
+.desktop-file-breadcrumb__menu-column-title {
+  margin-bottom: 8px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--desktop-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.desktop-file-breadcrumb__menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--desktop-text);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.desktop-file-breadcrumb__menu-item + .desktop-file-breadcrumb__menu-item {
+  margin-top: 2px;
+}
+
+.desktop-file-breadcrumb__menu-item:hover {
+  background: color-mix(in srgb, var(--desktop-surface) 86%, white 14%);
+}
+
+.desktop-file-breadcrumb__menu-item[aria-current='true'] {
+  background: color-mix(in srgb, var(--desktop-accent) 16%, white 84%);
+  color: color-mix(in srgb, var(--desktop-accent) 78%, var(--desktop-text) 22%);
+}
+
+.desktop-file-breadcrumb__menu-item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-file-breadcrumb__menu-item-arrow {
+  flex: 0 0 auto;
+  color: var(--desktop-soft);
+  font-size: 12px;
+}
+
+.desktop-file-breadcrumb__empty {
+  padding: 18px 12px;
+  color: var(--desktop-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+</style>
