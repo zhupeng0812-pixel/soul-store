@@ -178,6 +178,53 @@ test('controller reset clears transient workspace state and restores a new entry
   assert.equal(failures.length, 1)
 })
 
+test('controller reset ignores stale background save failures from a previous workspace generation', async () => {
+  const saveDeferred = createDeferred()
+  const failures = []
+  const controller = createDesktopFileNavigationController({
+    notifySaveFailure: (payload) => failures.push(payload),
+    getWorkspaceState: () => ({ openTabs: ['workspace-a/dirty.md'], activeTab: 'workspace-a/dirty.md' }),
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+  })
+
+  controller.registerPreviewSource(() => ({
+    relativePath: 'workspace-a/dirty.md',
+    dirty: true,
+    draft: 'draft from workspace a',
+    saveInBackground: async () => {
+      await saveDeferred.promise
+    },
+  }))
+
+  await controller.openEntry({
+    key: 'workspace-a/next.md',
+    name: 'next.md',
+    relativePath: 'workspace-a/next.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+
+  controller.reset({
+    key: 'workspace-b/restored.md',
+    name: 'restored.md',
+    relativePath: 'workspace-b/restored.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+
+  saveDeferred.reject(new Error('stale workspace failure'))
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.deepEqual(controller.pendingSaveFailures.value, {})
+  assert.equal(controller.currentPath.value, 'workspace-b/restored.md')
+  assert.equal(failures.length, 0)
+})
+
 test('DesktopWorkspaceView resets file navigation controller when restoring a workspace entry', async () => {
   const source = await readFile(
     new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),

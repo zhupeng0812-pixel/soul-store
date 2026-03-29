@@ -7,6 +7,7 @@ export function createDesktopFileNavigationController(options) {
   const currentPath = ref(null)
   const previewSource = shallowRef(null)
   const pendingSaveFailures = ref({})
+  let generation = 0
 
   /**
    * @param {import('../types').DesktopFileEntry | null | undefined} entry
@@ -20,9 +21,14 @@ export function createDesktopFileNavigationController(options) {
    * @param {import('../types').DesktopFileEntry | null | undefined} [entry=null]
    */
   function reset(entry = null) {
+    generation += 1
     previewSource.value = null
     pendingSaveFailures.value = {}
     setCurrentEntry(entry)
+  }
+
+  function isCurrentGeneration(targetGeneration) {
+    return generation === targetGeneration
   }
 
   function buildNextWorkspaceFileState(relativePath) {
@@ -45,11 +51,13 @@ export function createDesktopFileNavigationController(options) {
     pendingSaveFailures.value = next
   }
 
-  async function saveOutgoingSnapshot(snapshot) {
+  async function saveOutgoingSnapshot(snapshot, targetGeneration) {
     try {
       await snapshot.saveInBackground()
+      if (!isCurrentGeneration(targetGeneration)) return
       clearPendingSaveFailure(snapshot.relativePath)
     } catch (error) {
+      if (!isCurrentGeneration(targetGeneration)) return
       const message = error instanceof Error ? error.message : '保存失败'
       pendingSaveFailures.value = {
         ...pendingSaveFailures.value,
@@ -67,6 +75,7 @@ export function createDesktopFileNavigationController(options) {
 
   async function openEntry(entry) {
     const outgoing = previewSource.value?.()
+    const targetGeneration = generation
 
     setCurrentEntry(entry)
     const nextPath = currentPath.value
@@ -74,7 +83,7 @@ export function createDesktopFileNavigationController(options) {
     options.updateSelectedEntry(entry)
 
     if (outgoing?.dirty) {
-      void saveOutgoingSnapshot(outgoing)
+      void saveOutgoingSnapshot(outgoing, targetGeneration)
     }
   }
 
