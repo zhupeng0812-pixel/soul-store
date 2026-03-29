@@ -482,6 +482,13 @@ function handleToolbarToggleSidebar() {
 async function loadFile(options?: { useRemoteContentOnly?: boolean }) {
   const requestId = ++fileLoadRequestId
   const targetPath = String(props.entry?.relativePath || '')
+  const previousState = options?.useRemoteContentOnly
+    ? {
+        current: current.value,
+        draft: draft.value,
+        saveConflict: saveConflict.value,
+      }
+    : null
   if (!props.entry || props.entry.isDir) {
     current.value = null
     draft.value = ''
@@ -512,9 +519,15 @@ async function loadFile(options?: { useRemoteContentOnly?: boolean }) {
     if (requestId !== fileLoadRequestId || String(props.entry?.relativePath || '') !== targetPath) {
       return false
     }
-    current.value = null
-    draft.value = ''
-    saveConflict.value = null
+    if (options?.useRemoteContentOnly && previousState) {
+      current.value = previousState.current
+      draft.value = previousState.draft
+      saveConflict.value = previousState.saveConflict
+    } else {
+      current.value = null
+      draft.value = ''
+      saveConflict.value = null
+    }
     message.error(error instanceof Error ? error.message : '读取远程文件失败')
     return false
   } finally {
