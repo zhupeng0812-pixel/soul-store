@@ -159,3 +159,60 @@ test('openDirectoryPopover throws when no cache exists and remote refresh fails'
   assert.equal(controller.breadcrumbPopover.value.status, 'loading')
   assert.deepEqual(controller.getPopoverOptions('src'), [])
 })
+
+test('reopening the same root keeps the latest branch options when an older request finishes last', async () => {
+  const firstDeferred = createDeferred()
+  const secondDeferred = createDeferred()
+  let listCallCount = 0
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => null,
+    listDirectory: async () => {
+      listCallCount += 1
+      return listCallCount === 1 ? firstDeferred.promise : secondDeferred.promise
+    },
+  })
+
+  const firstOpenPromise = controller.openDirectoryPopover('src')
+  await Promise.resolve()
+  const secondOpenPromise = controller.openDirectoryPopover('src')
+  await Promise.resolve()
+
+  secondDeferred.resolve([
+    {
+      key: 'src/new.ts',
+      name: 'new.ts',
+      relativePath: 'src/new.ts',
+      isDir: false,
+      size: 0,
+      updatedAt: '',
+      previewKind: 'typescript',
+    },
+  ])
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
+
+  firstDeferred.resolve([
+    {
+      key: 'src/old.ts',
+      name: 'old.ts',
+      relativePath: 'src/old.ts',
+      isDir: false,
+      size: 0,
+      updatedAt: '',
+      previewKind: 'typescript',
+    },
+  ])
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/new.ts')
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
+
+  await Promise.all([firstOpenPromise, secondOpenPromise])
+})

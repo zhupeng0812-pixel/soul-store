@@ -15,6 +15,7 @@ export function createDesktopFileNavigationController(options) {
   const popoverOptionsByRoot = ref({})
   let generation = 0
   let popoverRequestId = 0
+  let latestPopoverRequestIdByRoot = {}
 
   /**
    * @param {import('../types').DesktopFileEntry | null | undefined} entry
@@ -37,6 +38,7 @@ export function createDesktopFileNavigationController(options) {
       status: 'idle',
     }
     popoverOptionsByRoot.value = {}
+    latestPopoverRequestIdByRoot = {}
     setCurrentEntry(entry)
   }
 
@@ -74,6 +76,10 @@ export function createDesktopFileNavigationController(options) {
 
   function isCurrentPopoverRequest(targetGeneration, requestId) {
     return isCurrentGeneration(targetGeneration) && popoverRequestId === requestId
+  }
+
+  function isLatestRootPopoverRequest(rootPath, targetGeneration, requestId) {
+    return isCurrentGeneration(targetGeneration) && latestPopoverRequestIdByRoot[rootPath] === requestId
   }
 
   function updatePopoverState(rootPath, status, targetGeneration, requestId, payload = {}) {
@@ -172,11 +178,11 @@ export function createDesktopFileNavigationController(options) {
   ) {
     try {
       const items = await options.listDirectory(rootPath)
-      if (!isCurrentGeneration(targetGeneration)) return
+      if (!isLatestRootPopoverRequest(rootPath, targetGeneration, requestId)) return
       setPopoverOptions(rootPath, items)
       updatePopoverState(rootPath, 'fresh', targetGeneration, requestId)
     } catch (error) {
-      if (!isCurrentGeneration(targetGeneration)) return
+      if (!isLatestRootPopoverRequest(rootPath, targetGeneration, requestId)) return
       if (allowCachedFallback) {
         updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
           error,
@@ -191,6 +197,10 @@ export function createDesktopFileNavigationController(options) {
     const normalizedRootPath = normalizeDirectoryPath(rootPath)
     const targetGeneration = generation
     const requestId = ++popoverRequestId
+    latestPopoverRequestIdByRoot = {
+      ...latestPopoverRequestIdByRoot,
+      [normalizedRootPath]: requestId,
+    }
 
     breadcrumbPopover.value = {
       visible: true,
