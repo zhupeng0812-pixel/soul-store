@@ -48,10 +48,11 @@ const cascaderOptions = computed(() => props.popoverOptions as BreadcrumbPopover
 function resolveOptionPath(value: unknown, option: unknown) {
   if (option && typeof option === 'object' && !Array.isArray(option)) {
     const typedOption = option as BreadcrumbPopoverOption
-    return String(typedOption.relativePath || typedOption.value || value || '')
+    const resolvedPath = typedOption.relativePath ?? typedOption.value ?? value ?? ''
+    return String(resolvedPath)
   }
 
-  return String(value || '')
+  return String(value ?? '')
 }
 
 function isDirectoryOption(option: unknown) {
@@ -120,7 +121,7 @@ function handleSelect(value: unknown, option: unknown) {
         check-strategy="child"
         :virtual-scroll="false"
         placeholder=""
-        :value="popoverRootPath || undefined"
+        :value="popoverRootPath ?? undefined"
         :options="cascaderOptions"
         :show="popoverRootPath !== null"
         :disabled="popoverStatus === 'loading'"
