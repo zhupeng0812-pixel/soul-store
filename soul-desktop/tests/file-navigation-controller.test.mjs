@@ -264,6 +264,44 @@ test('controller exposes pending save failure lookup and clearing helpers', asyn
   assert.deepEqual(controller.pendingSaveFailures.value, {})
 })
 
+test('controller ignores late failure for a path after a newer clear advances the revision', async () => {
+  const saveDeferred = createDeferred()
+  const failures = []
+  const controller = createDesktopFileNavigationController({
+    notifySaveFailure: (payload) => failures.push(payload),
+    getWorkspaceState: () => ({ openTabs: ['workspace-a/dirty.md'], activeTab: 'workspace-a/dirty.md' }),
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+  })
+
+  controller.registerPreviewSource(() => ({
+    relativePath: 'workspace-a/dirty.md',
+    dirty: true,
+    draft: 'stale draft',
+    saveInBackground: async () => {
+      await saveDeferred.promise
+    },
+  }))
+
+  await controller.openEntry({
+    key: 'workspace-a/next.md',
+    name: 'next.md',
+    relativePath: 'workspace-a/next.md',
+    isDir: false,
+    size: 0,
+    updatedAt: '',
+    previewKind: 'markdown',
+  })
+
+  controller.clearPendingSaveFailure('workspace-a/dirty.md')
+  saveDeferred.reject(new Error('late failure should be ignored'))
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.getPendingSaveFailure('workspace-a/dirty.md'), null)
+  assert.deepEqual(controller.pendingSaveFailures.value, {})
+  assert.equal(failures.length, 0)
+})
+
 test('DesktopWorkspaceView resets file navigation controller when restoring a workspace entry', async () => {
   const source = await readFile(
     new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),

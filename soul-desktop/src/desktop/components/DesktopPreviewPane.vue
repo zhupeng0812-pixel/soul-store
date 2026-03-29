@@ -135,6 +135,14 @@ async function savePreviewInBackground() {
   await saveFile({ silent: true, throwOnFailure: true })
 }
 
+async function handleOpenBreadcrumbDirectory(path: string) {
+  try {
+    await context.fileNavigation.openDirectoryPopover(path)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '加载目录失败')
+  }
+}
+
 const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
   if (!activeTab.value) {
     return null
@@ -500,7 +508,7 @@ defineExpose({
             :popover-status="breadcrumbPopoverStatus"
             :popover-options="context.fileNavigation.getPopoverOptions(context.fileNavigation.breadcrumbPopover.value.rootPath)"
             :pending-save-failures="context.fileNavigation.pendingSaveFailures.value"
-            @open-directory="(path) => { void context.fileNavigation.openDirectoryPopover(path) }"
+            @open-directory="(path) => { void handleOpenBreadcrumbDirectory(path) }"
             @select-file="(path) => { void context.fileNavigation.openRelativePath(path) }"
           />
           <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>

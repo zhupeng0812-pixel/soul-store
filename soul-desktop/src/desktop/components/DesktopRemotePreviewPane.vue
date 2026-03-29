@@ -198,6 +198,14 @@ async function savePreviewInBackground() {
   await saveFile({ silent: true, throwOnFailure: true })
 }
 
+async function handleOpenBreadcrumbDirectory(path: string) {
+  try {
+    await context.fileNavigation.openDirectoryPopover(path)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '加载目录失败')
+  }
+}
+
 const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
   if (!props.entry || props.entry.isDir) {
     return null
@@ -610,6 +618,7 @@ function buildConflictCopyPath(relativePath: string) {
 }
 
 async function reloadRemoteVersion() {
+  context.fileNavigation.clearPendingSaveFailure(props.entry?.relativePath || null)
   await loadFile()
   message.success('已重新加载远端版本')
 }
@@ -869,7 +878,7 @@ defineExpose({
             :pending-save-failures="context.fileNavigation.pendingSaveFailures.value"
             title="双击重命名"
             @dblclick.stop.prevent="startRenameFileName"
-            @open-directory="(path) => { void context.fileNavigation.openDirectoryPopover(path) }"
+            @open-directory="(path) => { void handleOpenBreadcrumbDirectory(path) }"
             @select-file="(path) => { void context.fileNavigation.openRelativePath(path) }"
           />
           <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>

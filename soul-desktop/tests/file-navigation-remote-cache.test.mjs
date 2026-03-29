@@ -139,7 +139,7 @@ test('cached branch stays visible and flips to error when refresh fails', async 
   assert.equal(events.at(-1).status, 'error')
 })
 
-test('openDirectoryPopover throws when no cache exists and remote refresh fails', async () => {
+test('openDirectoryPopover throws when no cache exists and remote refresh fails but still marks popover error', async () => {
   const controller = createDesktopFileNavigationController({
     persistWorkspaceState: () => {},
     updateSelectedEntry: () => {},
@@ -156,7 +156,7 @@ test('openDirectoryPopover throws when no cache exists and remote refresh fails'
   )
 
   assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
-  assert.equal(controller.breadcrumbPopover.value.status, 'loading')
+  assert.equal(controller.breadcrumbPopover.value.status, 'error')
   assert.deepEqual(controller.getPopoverOptions('src'), [])
 })
 

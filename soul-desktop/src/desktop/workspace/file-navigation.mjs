@@ -13,6 +13,7 @@ export function createDesktopFileNavigationController(options) {
     status: 'idle',
   })
   const popoverOptionsByRoot = ref({})
+  const pendingSaveFailureRevisionByPath = ref({})
   let generation = 0
   let popoverRequestId = 0
   let latestPopoverRequestIdByRoot = {}
@@ -38,6 +39,7 @@ export function createDesktopFileNavigationController(options) {
       status: 'idle',
     }
     popoverOptionsByRoot.value = {}
+    pendingSaveFailureRevisionByPath.value = {}
     latestPopoverRequestIdByRoot = {}
     setCurrentEntry(entry)
   }
@@ -110,8 +112,25 @@ export function createDesktopFileNavigationController(options) {
     }
   }
 
+  function bumpPendingSaveFailureRevision(relativePath) {
+    if (!relativePath) return 0
+    const nextRevision = (pendingSaveFailureRevisionByPath.value[relativePath] || 0) + 1
+    pendingSaveFailureRevisionByPath.value = {
+      ...pendingSaveFailureRevisionByPath.value,
+      [relativePath]: nextRevision,
+    }
+    return nextRevision
+  }
+
+  function getPendingSaveFailureRevision(relativePath) {
+    if (!relativePath) return 0
+    return pendingSaveFailureRevisionByPath.value[relativePath] || 0
+  }
+
   function clearPendingSaveFailure(relativePath) {
-    if (!relativePath || !pendingSaveFailures.value[relativePath]) return
+    if (!relativePath) return
+    bumpPendingSaveFailureRevision(relativePath)
+    if (!pendingSaveFailures.value[relativePath]) return
     const next = { ...pendingSaveFailures.value }
     delete next[relativePath]
     pendingSaveFailures.value = next
@@ -123,22 +142,26 @@ export function createDesktopFileNavigationController(options) {
   }
 
   async function saveOutgoingSnapshot(snapshot, targetGeneration) {
+    const targetPath = snapshot.relativePath
+    const targetRevision = bumpPendingSaveFailureRevision(targetPath)
     try {
       await snapshot.saveInBackground()
       if (!isCurrentGeneration(targetGeneration)) return
-      clearPendingSaveFailure(snapshot.relativePath)
+      if (getPendingSaveFailureRevision(targetPath) !== targetRevision) return
+      clearPendingSaveFailure(targetPath)
     } catch (error) {
       if (!isCurrentGeneration(targetGeneration)) return
+      if (getPendingSaveFailureRevision(targetPath) !== targetRevision) return
       const message = error instanceof Error ? error.message : '保存失败'
       pendingSaveFailures.value = {
         ...pendingSaveFailures.value,
-        [snapshot.relativePath]: {
+        [targetPath]: {
           message,
           draftSnapshot: snapshot.draft || '',
         },
       }
       options.notifySaveFailure({
-        relativePath: snapshot.relativePath,
+        relativePath: targetPath,
         message,
       })
     }
@@ -194,6 +217,9 @@ export function createDesktopFileNavigationController(options) {
         })
         return
       }
+      updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
+        error,
+      })
       throw error
     }
   }
