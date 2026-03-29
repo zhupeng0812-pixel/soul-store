@@ -60,6 +60,7 @@ const emit = defineEmits<{
 }>()
 
 const context = useDesktopWorkspaceContext()
+const fileNavigation = context.fileNavigation as any
 const message = useMessage()
 const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
@@ -114,21 +115,6 @@ const isMediaPreview = computed(() => ['audio', 'video'].includes(effectiveKind.
 const isVideoPreview = computed(() => effectiveKind.value === 'video' && Boolean(current.value?.dataUrl))
 const panelLabel = computed(() => (isMediaPreview.value ? 'Media' : isTextLike.value ? 'Editor' : 'Preview'))
 const isBrowserMode = computed(() => previewMode.value === 'browser')
-const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fresh' | 'error' => {
-  const status = context.fileNavigation.breadcrumbPopover.value.status
-  switch (status) {
-    case 'loading':
-      return 'loading'
-    case 'cached':
-      return 'cached'
-    case 'fresh':
-      return 'fresh'
-    case 'error':
-      return 'error'
-    default:
-      return 'idle'
-  }
-})
 let fileLoadRequestId = 0
 
 async function savePreviewInBackground() {
@@ -137,13 +123,25 @@ async function savePreviewInBackground() {
 
 async function handleOpenBreadcrumbDirectory(path: string) {
   try {
-    await context.fileNavigation.openDirectoryPopover(path)
+    await fileNavigation.openDirectoryPopover(path)
   } catch (error) {
     message.error(error instanceof Error ? error.message : '加载目录失败')
   }
 }
 
-const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
+function handleCloseBreadcrumbDirectory() {
+  fileNavigation.closeDirectoryPopover()
+}
+
+async function handleLoadBreadcrumbDirectory(path: string) {
+  try {
+    await fileNavigation.loadDirectoryBranch(path)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '加载目录失败')
+  }
+}
+
+const unregisterPreviewSource = fileNavigation.registerPreviewSource(() => {
   if (!activeTab.value) {
     return null
   }
@@ -503,13 +501,16 @@ defineExpose({
           <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--desktop-soft)]">{{ panelLabel }}</span>
           <DesktopFileBreadcrumbNavigator
             class="min-w-0 flex-1"
-            :segments="context.fileNavigation.breadcrumbSegments.value"
-            :popover-root-path="context.fileNavigation.breadcrumbPopover.value.visible ? context.fileNavigation.breadcrumbPopover.value.rootPath : null"
-            :popover-status="breadcrumbPopoverStatus"
-            :popover-options="context.fileNavigation.getPopoverOptions(context.fileNavigation.breadcrumbPopover.value.rootPath)"
-            :pending-save-failures="context.fileNavigation.pendingSaveFailures.value"
+            :segments="fileNavigation.breadcrumbSegments.value"
+            :popover-anchor-path="fileNavigation.breadcrumbPopover.value.visible ? fileNavigation.breadcrumbPopover.value.anchorPath : null"
+            :popover-path="fileNavigation.breadcrumbPopover.value.visible ? fileNavigation.breadcrumbPopover.value.rootPath : null"
+            :get-directory-options="fileNavigation.getPopoverOptions"
+            :get-directory-status="fileNavigation.getDirectoryStatus"
+            :pending-save-failures="fileNavigation.pendingSaveFailures.value"
             @open-directory="(path) => { void handleOpenBreadcrumbDirectory(path) }"
-            @select-file="(path) => { void context.fileNavigation.openRelativePath(path) }"
+            @close-directory="handleCloseBreadcrumbDirectory"
+            @load-directory="(path) => { void handleLoadBreadcrumbDirectory(path) }"
+            @select-file="(path) => { void fileNavigation.openRelativePath(path) }"
           />
           <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
         </div>

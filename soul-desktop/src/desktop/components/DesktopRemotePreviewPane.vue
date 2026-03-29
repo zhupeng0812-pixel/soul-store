@@ -76,6 +76,7 @@ const emit = defineEmits<{
 }>()
 
 const context = useDesktopWorkspaceContext()
+const fileNavigation = context.fileNavigation as any
 const message = useMessage()
 const loading = ref(false)
 const current = ref<DesktopFileContent | null>(null)
@@ -185,35 +186,31 @@ const recoveredPendingSaveFailure = computed(() => {
   return draft.value !== String(current.value?.content || '') ? pendingSaveFailure : null
 })
 const isBrowserMode = computed(() => previewMode.value === 'browser')
-const breadcrumbPopoverStatus = computed((): 'idle' | 'loading' | 'cached' | 'fresh' | 'error' => {
-  const status = context.fileNavigation.breadcrumbPopover.value.status
-  switch (status) {
-    case 'loading':
-      return 'loading'
-    case 'cached':
-      return 'cached'
-    case 'fresh':
-      return 'fresh'
-    case 'error':
-      return 'error'
-    default:
-      return 'idle'
-  }
-})
-
 async function savePreviewInBackground() {
   await saveFile({ silent: true, throwOnFailure: true })
 }
 
 async function handleOpenBreadcrumbDirectory(path: string) {
   try {
-    await context.fileNavigation.openDirectoryPopover(path)
+    await fileNavigation.openDirectoryPopover(path)
   } catch (error) {
     message.error(error instanceof Error ? error.message : '加载目录失败')
   }
 }
 
-const unregisterPreviewSource = context.fileNavigation.registerPreviewSource(() => {
+function handleCloseBreadcrumbDirectory() {
+  fileNavigation.closeDirectoryPopover()
+}
+
+async function handleLoadBreadcrumbDirectory(path: string) {
+  try {
+    await fileNavigation.loadDirectoryBranch(path)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : '加载目录失败')
+  }
+}
+
+const unregisterPreviewSource = fileNavigation.registerPreviewSource(() => {
   if (!props.entry || props.entry.isDir) {
     return null
   }
@@ -897,15 +894,18 @@ defineExpose({
           <DesktopFileBreadcrumbNavigator
             v-else
             class="min-w-0 flex-1 text-[11px] font-medium text-[var(--desktop-text)]"
-            :segments="context.fileNavigation.breadcrumbSegments.value"
-            :popover-root-path="context.fileNavigation.breadcrumbPopover.value.visible ? context.fileNavigation.breadcrumbPopover.value.rootPath : null"
-            :popover-status="breadcrumbPopoverStatus"
-            :popover-options="context.fileNavigation.getPopoverOptions(context.fileNavigation.breadcrumbPopover.value.rootPath)"
-            :pending-save-failures="context.fileNavigation.pendingSaveFailures.value"
+            :segments="fileNavigation.breadcrumbSegments.value"
+            :popover-anchor-path="fileNavigation.breadcrumbPopover.value.visible ? fileNavigation.breadcrumbPopover.value.anchorPath : null"
+            :popover-path="fileNavigation.breadcrumbPopover.value.visible ? fileNavigation.breadcrumbPopover.value.rootPath : null"
+            :get-directory-options="fileNavigation.getPopoverOptions"
+            :get-directory-status="fileNavigation.getDirectoryStatus"
+            :pending-save-failures="fileNavigation.pendingSaveFailures.value"
             title="双击重命名"
             @dblclick.stop.prevent="startRenameFileName"
             @open-directory="(path) => { void handleOpenBreadcrumbDirectory(path) }"
-            @select-file="(path) => { void context.fileNavigation.openRelativePath(path) }"
+            @close-directory="handleCloseBreadcrumbDirectory"
+            @load-directory="(path) => { void handleLoadBreadcrumbDirectory(path) }"
+            @select-file="(path) => { void fileNavigation.openRelativePath(path) }"
           />
           <NTag v-if="current" size="small" :bordered="false">{{ kindTagLabel }}</NTag>
         </div>

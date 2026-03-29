@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NCascader, NSpin, NTooltip } from 'naive-ui'
+import { NPopover, NSpin, NTooltip } from 'naive-ui'
 
 type BreadcrumbSegment = {
   kind: 'dir' | 'file'
@@ -18,14 +18,19 @@ type BreadcrumbPopoverOption = Record<string, unknown> & {
 
 const props = defineProps<{
   segments: { kind: 'dir' | 'file'; label: string; relativePath: string }[]
-  popoverRootPath: string | null
-  popoverStatus: 'idle' | 'loading' | 'cached' | 'fresh' | 'error'
-  popoverOptions: Record<string, unknown>[]
+  popoverAnchorPath: string | null
+  popoverPath: string | null
+  getDirectoryOptions: (path: string | null | undefined) => Record<string, unknown>[]
+  getDirectoryStatus: (
+    path: string | null | undefined,
+  ) => 'idle' | 'loading' | 'cached' | 'fresh' | 'error'
   pendingSaveFailures: Record<string, { message: string }>
 }>()
 
 const emit = defineEmits<{
   (e: 'open-directory', path: string): void
+  (e: 'close-directory'): void
+  (e: 'load-directory', path: string): void
   (e: 'select-file', path: string): void
 }>()
 
@@ -43,7 +48,22 @@ const currentFailureMessage = computed(() => {
   return props.pendingSaveFailures[terminalSegment.value.relativePath]?.message || ''
 })
 
-const cascaderOptions = computed(() => props.popoverOptions as BreadcrumbPopoverOption[])
+function getVisibleBranchPath(segmentPath: string) {
+  if (props.popoverAnchorPath !== segmentPath) return segmentPath
+  return props.popoverPath || segmentPath
+}
+
+function isPopoverVisible(segmentPath: string) {
+  return props.popoverAnchorPath === segmentPath && props.popoverPath !== null
+}
+
+function getDirectoryOptionsForSegment(segmentPath: string): BreadcrumbPopoverOption[] {
+  return props.getDirectoryOptions(getVisibleBranchPath(segmentPath)) as BreadcrumbPopoverOption[]
+}
+
+function getDirectoryStatusForSegment(segmentPath: string) {
+  return props.getDirectoryStatus(getVisibleBranchPath(segmentPath))
+}
 
 function resolveOptionPath(value: unknown, option: unknown): string | null {
   if (option && typeof option === 'object' && !Array.isArray(option)) {
@@ -76,33 +96,102 @@ function isDirectoryOption(option: unknown) {
   )
 }
 
+function handlePopoverShowChange(path: string, show: boolean) {
+  if (show) {
+    emit('open-directory', path)
+    return
+  }
+  emit('close-directory')
+}
+
 function handleSelect(value: unknown, option: unknown) {
   const path = resolveOptionPath(value, option)
   if (path == null) return
 
   if (isDirectoryOption(option)) {
-    emit('open-directory', path)
+    emit('load-directory', path)
     return
   }
 
   emit('select-file', path)
+  emit('close-directory')
+}
+
+function optionKey(option: BreadcrumbPopoverOption) {
+  return String(option.relativePath || option.value || option.label || '')
+}
+
+function isLoadingSegment(segmentPath: string) {
+  return getDirectoryStatusForSegment(segmentPath) === 'loading'
 }
 </script>
 
 <template>
   <div class="desktop-file-breadcrumb flex min-w-0 items-center gap-1.5">
-    <template v-for="segment in directorySegments" :key="segment.relativePath">
-      <button
-        v-if="segment.kind === 'dir'"
-        type="button"
-        class="desktop-file-breadcrumb__segment"
-        @click="emit('open-directory', segment.relativePath)"
+    <template v-for="(segment, index) in directorySegments" :key="segment.relativePath">
+      <span v-if="index > 0" class="desktop-file-breadcrumb__separator">/</span>
+      <NPopover
+        trigger="click"
+        placement="bottom-start"
+        :show="isPopoverVisible(segment.relativePath)"
+        :show-arrow="false"
+        :raw="false"
+        display-directive="show"
+        @update:show="(show) => { void handlePopoverShowChange(segment.relativePath, show) }"
       >
-        {{ segment.label }}
-      </button>
+        <template #trigger>
+          <button
+            type="button"
+            class="desktop-file-breadcrumb__segment"
+            :aria-expanded="isPopoverVisible(segment.relativePath)"
+          >
+            {{ segment.label }}
+          </button>
+        </template>
+        <div class="desktop-file-breadcrumb__menu">
+          <div class="desktop-file-breadcrumb__menu-header">
+            <span class="truncate">{{ segment.label }}</span>
+            <button
+              type="button"
+              class="desktop-file-breadcrumb__menu-close"
+              @click="emit('close-directory')"
+            >
+              关闭
+            </button>
+          </div>
+          <div class="desktop-file-breadcrumb__menu-body">
+            <div
+              v-if="isLoadingSegment(segment.relativePath)"
+              class="desktop-file-breadcrumb__empty flex items-center gap-1.5"
+            >
+              <NSpin size="small" />
+              <span>加载目录中…</span>
+            </div>
+            <div
+              v-else-if="!getDirectoryOptionsForSegment(segment.relativePath).length"
+              class="desktop-file-breadcrumb__empty"
+            >
+              暂无可选目录
+            </div>
+            <template v-else>
+              <button
+                v-for="option in getDirectoryOptionsForSegment(segment.relativePath)"
+                :key="optionKey(option)"
+                type="button"
+                class="desktop-file-breadcrumb__menu-item"
+                @click="handleSelect(option.relativePath ?? option.value, option)"
+              >
+                <span class="truncate">{{ String(option.label || option.value || option.relativePath || '') }}</span>
+                <span v-if="option.kind === 'dir'" class="desktop-file-breadcrumb__menu-item-arrow">/</span>
+              </button>
+            </template>
+          </div>
+        </div>
+      </NPopover>
     </template>
 
     <template v-if="terminalSegment">
+      <span v-if="directorySegments.length" class="desktop-file-breadcrumb__separator">/</span>
       <NTooltip v-if="currentFailureMessage" trigger="hover">
         <template #trigger>
           <span class="desktop-file-breadcrumb__current desktop-file-breadcrumb__current--warning">
@@ -113,31 +202,5 @@ function handleSelect(value: unknown, option: unknown) {
       </NTooltip>
       <span v-else class="desktop-file-breadcrumb__current">{{ terminalSegment.label }}</span>
     </template>
-
-    <div class="desktop-file-breadcrumb__popover-anchor">
-      <NCascader
-        class="desktop-file-breadcrumb__cascader"
-        size="small"
-        placement="bottom-start"
-        remote
-        check-strategy="child"
-        :virtual-scroll="false"
-        placeholder=""
-        :value="popoverRootPath ?? undefined"
-        :options="cascaderOptions"
-        :show="popoverRootPath !== null"
-        :disabled="popoverStatus === 'loading'"
-        @update:value="(value, option) => { void handleSelect(value, option) }"
-      >
-        <template #empty>
-          <div class="desktop-file-breadcrumb__empty flex items-center gap-1.5">
-            <NSpin v-if="popoverStatus === 'loading'" size="small" />
-            <span>
-              {{ popoverStatus === 'loading' ? '加载目录中…' : '暂无可选目录' }}
-            </span>
-          </div>
-        </template>
-      </NCascader>
-    </div>
   </div>
 </template>
