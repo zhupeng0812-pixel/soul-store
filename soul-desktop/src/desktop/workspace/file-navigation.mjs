@@ -68,6 +68,10 @@ export function createDesktopFileNavigationController(options) {
     }
   }
 
+  function hasCachedDirectory(cached) {
+    return Array.isArray(cached?.items)
+  }
+
   function isCurrentPopoverRequest(targetGeneration, requestId) {
     return isCurrentGeneration(targetGeneration) && popoverRequestId === requestId
   }
@@ -160,7 +164,12 @@ export function createDesktopFileNavigationController(options) {
     return true
   }
 
-  async function revalidateDirectory(rootPath, targetGeneration, requestId) {
+  async function revalidateDirectory(
+    rootPath,
+    targetGeneration,
+    requestId,
+    { allowCachedFallback = false } = {},
+  ) {
     try {
       const items = await options.listDirectory(rootPath)
       if (!isCurrentGeneration(targetGeneration)) return
@@ -168,9 +177,13 @@ export function createDesktopFileNavigationController(options) {
       updatePopoverState(rootPath, 'fresh', targetGeneration, requestId)
     } catch (error) {
       if (!isCurrentGeneration(targetGeneration)) return
-      updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
-        error,
-      })
+      if (allowCachedFallback) {
+        updatePopoverState(rootPath, 'error', targetGeneration, requestId, {
+          error,
+        })
+        return
+      }
+      throw error
     }
   }
 
@@ -192,20 +205,21 @@ export function createDesktopFileNavigationController(options) {
       cached = null
     }
 
-    if (
-      isCurrentGeneration(targetGeneration)
-      && Array.isArray(cached?.items)
-      && cached.items.length > 0
-    ) {
+    if (isCurrentGeneration(targetGeneration) && hasCachedDirectory(cached)) {
       setPopoverOptions(normalizedRootPath, cached.items)
       updatePopoverState(normalizedRootPath, 'cached', targetGeneration, requestId, {
         fingerprint: cached.fingerprint || null,
       })
+
+      queueMicrotask(() => {
+        void revalidateDirectory(normalizedRootPath, targetGeneration, requestId, {
+          allowCachedFallback: true,
+        })
+      })
+      return
     }
 
-    queueMicrotask(() => {
-      void revalidateDirectory(normalizedRootPath, targetGeneration, requestId)
-    })
+    await revalidateDirectory(normalizedRootPath, targetGeneration, requestId)
   }
 
   return {

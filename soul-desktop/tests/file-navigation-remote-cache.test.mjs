@@ -72,8 +72,10 @@ test('stale directory revalidation does not replace the currently opened popover
     },
   })
 
-  await controller.openDirectoryPopover('src')
-  await controller.openDirectoryPopover('docs')
+  const srcOpenPromise = controller.openDirectoryPopover('src')
+  await Promise.resolve()
+  const docsOpenPromise = controller.openDirectoryPopover('docs')
+  await Promise.resolve()
 
   srcDeferred.resolve([
     {
@@ -107,4 +109,53 @@ test('stale directory revalidation does not replace the currently opened popover
   assert.equal(controller.breadcrumbPopover.value.status, 'fresh')
   assert.equal(controller.getPopoverOptions('src')[0].relativePath, 'src/late.ts')
   assert.equal(controller.getPopoverOptions('docs')[0].relativePath, 'docs/fresh.md')
+  await Promise.all([srcOpenPromise, docsOpenPromise])
+})
+
+test('cached branch stays visible and flips to error when refresh fails', async () => {
+  const events = []
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => ({
+      items: [],
+      fingerprint: 'empty-cache',
+    }),
+    listDirectory: async () => {
+      throw new Error('remote unavailable')
+    },
+    onDirectoryState: (payload) => events.push(payload),
+  })
+
+  await controller.openDirectoryPopover('empty-dir')
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'empty-dir')
+  assert.equal(controller.breadcrumbPopover.value.status, 'error')
+  assert.deepEqual(controller.getPopoverOptions('empty-dir'), [])
+  assert.equal(events[0].status, 'cached')
+  assert.equal(events[0].fingerprint, 'empty-cache')
+  assert.equal(events.at(-1).status, 'error')
+})
+
+test('openDirectoryPopover throws when no cache exists and remote refresh fails', async () => {
+  const controller = createDesktopFileNavigationController({
+    persistWorkspaceState: () => {},
+    updateSelectedEntry: () => {},
+    notifySaveFailure: () => {},
+    getCachedDirectory: async () => null,
+    listDirectory: async () => {
+      throw new Error('remote unavailable')
+    },
+  })
+
+  await assert.rejects(
+    () => controller.openDirectoryPopover('src'),
+    /remote unavailable/,
+  )
+
+  assert.equal(controller.breadcrumbPopover.value.rootPath, 'src')
+  assert.equal(controller.breadcrumbPopover.value.status, 'loading')
+  assert.deepEqual(controller.getPopoverOptions('src'), [])
 })
