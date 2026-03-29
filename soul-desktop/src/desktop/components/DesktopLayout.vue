@@ -9,6 +9,10 @@ import {
   type DesktopTitlebarWorkspaceSummary,
 } from '../layout/context'
 import {
+  createDesktopUploadDisplayRegistry,
+  DesktopUploadDisplayContextKey,
+} from '../layout/upload-display.mjs'
+import {
   DesktopTitlebarContextKey,
   type DesktopTitlebarAction,
 } from '../titlebar'
@@ -21,6 +25,7 @@ import {
 } from '../workspace/titlebar-actions'
 import { getActiveOpenedWorkspaceId } from '../workspace/use-workspace-switcher'
 import DesktopIcon from './DesktopIcon.vue'
+import DesktopInlineUploadBar from './DesktopInlineUploadBar.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,6 +37,8 @@ const lockMainScroll = computed(() =>
   route.matched.some((record) => Boolean(record.meta.contentOverflowHidden)),
 )
 const titlebarActions = shallowRef<DesktopTitlebarAction[]>([])
+const uploadDisplay = createDesktopUploadDisplayRegistry()
+const currentUploadDisplay = computed(() => uploadDisplay.current.value)
 const globalTitlebarWorkspace = ref<DesktopWorkspace | null>(null)
 const globalRemoteToolWorkspace = ref<DesktopWorkspace | null>(null)
 const globalWorkspaceModeWorkspaceId = ref<string | null>(null)
@@ -346,6 +353,8 @@ provide(DesktopTitlebarContextKey, {
   clearActions: clearTitlebarActions,
 })
 
+provide(DesktopUploadDisplayContextKey, uploadDisplay)
+
 provide(DesktopLayoutChromeContextKey, {
   sidebarCollapsed,
   toggleSidebar,
@@ -512,6 +521,17 @@ watch(
       </div>
     </div>
 
+    <div class="desktop-global-upload-host shrink-0">
+      <DesktopInlineUploadBar
+        class="desktop-global-upload-ribbon"
+        :visible="Boolean(currentUploadDisplay?.visible)"
+        :progress="currentUploadDisplay?.progress ?? 0"
+        :finalizing="Boolean(currentUploadDisplay?.finalizing)"
+        :disabled="Boolean(currentUploadDisplay?.disabled)"
+        @cancel="uploadDisplay.cancelCurrent()"
+      />
+    </div>
+
     <div class="desktop-shell-body flex min-h-0 flex-1 overflow-hidden">
       <main
         class="desktop-shell-main flex min-h-0 min-w-0 flex-1 flex-col"
@@ -577,6 +597,15 @@ watch(
 .desktop-shell-main {
   position: relative;
   isolation: isolate;
+}
+
+.desktop-global-upload-host {
+  position: relative;
+  z-index: 2;
+}
+
+.desktop-global-upload-ribbon {
+  width: 100%;
 }
 
 .desktop-titlebar-right-shell {
