@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_CLOUD_SERVER_URL } from '../src/shared/cloud-config.mjs'
 import { normalizeRemoteCacheStatus } from '../src/desktop/utils/remote-chat-cache.mjs'
+import { normalizeSkillHomeCatalogCacheEntry } from '../src/desktop/skills/skill-home-store.mjs'
 
 function nowIso() {
   return new Date().toISOString()
@@ -221,6 +222,9 @@ function normalizeRemoteCache(input = {}) {
     directoryCatalogs: asArray(input.directoryCatalogs)
       .filter((item) => item && item.workspaceId && item.remoteInstanceId)
       .map((item) => normalizeRemoteDirectoryCatalog(item)),
+    skillHomeCatalogs: asArray(input.skillHomeCatalogs)
+      .filter((item) => item && item.serverOrigin)
+      .map((item) => normalizeSkillHomeCatalogCacheEntry(item)),
   }
 }
 
@@ -233,6 +237,7 @@ export function defaultState() {
       workspaceCatalogs: [],
       sessionCatalogs: [],
       directoryCatalogs: [],
+      skillHomeCatalogs: [],
     },
     messages: [],
     runs: [],

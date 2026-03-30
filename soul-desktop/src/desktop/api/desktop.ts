@@ -144,6 +144,7 @@ export const desktopApi = {
       remoteInstanceId: string,
       relativePath: string | null = '',
     ) => bridge().cache.getRemoteDirectoryCatalog(workspaceId, remoteInstanceId, relativePath),
+    getSkillHomeCatalog: (serverOrigin = '') => bridge().cache.getSkillHomeCatalog(serverOrigin),
   },
   settings: {
     get: () => bridge().settings.get(),
@@ -272,6 +273,8 @@ export const desktopApi = {
     },
     getRemoteOpenClawConfig: (instanceId: string) =>
       requireCloudMethod('getRemoteOpenClawConfig')(instanceId),
+    getOpenClawSecretEnv: (instanceId: string, keys?: string[]) =>
+      requireCloudMethod('getOpenClawSecretEnv')(instanceId, keys),
     listRemoteRuntimeModels: (instanceId: string) =>
       requireCloudMethod('listRemoteRuntimeModels')(instanceId),
     updateRemoteOpenClawConfig: async (
@@ -284,6 +287,17 @@ export const desktopApi = {
       const response = await requireCloudMethod('updateRemoteOpenClawConfig')(
         instanceId,
         toPlainJson(payload),
+      )
+      emitWorkspacesUpdated()
+      return response
+    },
+    updateOpenClawSecretEnv: async (
+      instanceId: string,
+      payload: { values?: Record<string, string | null>; clearKeys?: string[] },
+    ) => {
+      const response = await requireCloudMethod('updateOpenClawSecretEnv')(
+        instanceId,
+        toPlainJson(payload || {}),
       )
       emitWorkspacesUpdated()
       return response
@@ -393,6 +407,20 @@ export const desktopApi = {
     stopChatStream: (channelId: string) => bridge().cloud.stopChatStream(channelId),
     onEvent: (listener: Parameters<DesktopBridge['cloud']['onEvent']>[0]) =>
       bridge().cloud.onEvent(listener),
+    listSkillHomeCatalog: (serverOrigin = '') => bridge().cloud.listSkillHomeCatalog(serverOrigin),
+    getSkillHomeSkillDetail: (serverOrigin: string, namespace: string, name: string) =>
+      bridge().cloud.getSkillHomeSkillDetail(serverOrigin, namespace, name),
+    installSkillHomeSkill: (
+      instanceId: string,
+      payload: {
+        namespace: string
+        name: string
+        version?: string | null
+        downloadUrl: string
+      },
+    ) => bridge().cloud.installSkillHomeSkill(instanceId, toPlainJson(payload)),
+    uninstallRuntimeSkill: (instanceId: string, slug: string) =>
+      bridge().cloud.uninstallRuntimeSkill(instanceId, slug),
     listSkills: (params?: { q?: string; category?: string; status?: string }) =>
       bridge().cloud.listSkills(params ? toPlainJson(params) : undefined),
     listInstanceSkillCatalog: (instanceId: string) => bridge().cloud.listInstanceSkillCatalog(instanceId),

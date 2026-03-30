@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('desktop', {
   cache: {
     getRemoteDirectoryCatalog: (workspaceId, remoteInstanceId, relativePath = '') =>
       ipcRenderer.invoke('desktop:cache:get-remote-directory-catalog', workspaceId, remoteInstanceId, relativePath),
+    getSkillHomeCatalog: (serverOrigin = '') =>
+      ipcRenderer.invoke('desktop:cache:get-skill-home-catalog', serverOrigin),
   },
   settings: {
     get: () => ipcRenderer.invoke('desktop:settings:get'),
@@ -127,8 +129,10 @@ contextBridge.exposeInMainWorld('desktop', {
     getRemoteChannelSettings: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-channel-settings', instanceId),
     updateRemoteChannelSettings: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-channel-settings', instanceId, payload),
     getRemoteOpenClawConfig: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-openclaw-config', instanceId),
+    getOpenClawSecretEnv: (instanceId, keys) => ipcRenderer.invoke('desktop:cloud:get-openclaw-secret-env', instanceId, keys),
     listRemoteRuntimeModels: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-runtime-models', instanceId),
     updateRemoteOpenClawConfig: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-openclaw-config', instanceId, payload),
+    updateOpenClawSecretEnv: (instanceId, payload) => ipcRenderer.invoke('desktop:cloud:update-openclaw-secret-env', instanceId, payload),
     restartRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:restart-workspace', instanceId),
     deleteRemoteWorkspace: (instanceId) => ipcRenderer.invoke('desktop:cloud:delete-workspace', instanceId),
     getRemoteLogSummary: (instanceId) => ipcRenderer.invoke('desktop:cloud:get-log-summary', instanceId),
@@ -175,6 +179,14 @@ contextBridge.exposeInMainWorld('desktop', {
       ipcRenderer.on('desktop:cloud:event', wrapped)
       return () => ipcRenderer.removeListener('desktop:cloud:event', wrapped)
     },
+    listSkillHomeCatalog: (serverOrigin) =>
+      ipcRenderer.invoke('desktop:cloud:list-skill-home-catalog', serverOrigin),
+    getSkillHomeSkillDetail: (serverOrigin, namespace, name) =>
+      ipcRenderer.invoke('desktop:cloud:get-skill-home-skill-detail', serverOrigin, namespace, name),
+    installSkillHomeSkill: (instanceId, payload) =>
+      ipcRenderer.invoke('desktop:cloud:install-skill-home-skill', instanceId, payload),
+    uninstallRuntimeSkill: (instanceId, slug) =>
+      ipcRenderer.invoke('desktop:cloud:uninstall-runtime-skill', instanceId, slug),
     listSkills: (params) => ipcRenderer.invoke('desktop:cloud:list-skills', params),
     listInstanceSkillCatalog: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skill-catalog', instanceId),
     listInstanceSkills: (instanceId) => ipcRenderer.invoke('desktop:cloud:list-instance-skills', instanceId),

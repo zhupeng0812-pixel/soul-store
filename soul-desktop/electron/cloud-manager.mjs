@@ -6,12 +6,14 @@ import {
   createSession,
   deleteWorkspace,
   getSecret,
+  getSkillHomeCatalogCache,
   getSettings,
   readState,
   setSecret,
   updateSession,
   updateSettings,
   upsertActionRecord,
+  upsertSkillHomeCatalogCache,
   upsertRemoteDirectoryCatalog,
   upsertRemoteWorkspace,
   writeState,
@@ -37,6 +39,10 @@ import {
   mapCloudHttpError,
 } from '../src/shared/cloud-http-errors.mjs'
 import { guessPreviewKindFromPath } from '../shared/file-language.mjs'
+import {
+  normalizeSkillHomeCatalogItem,
+  shouldRefreshSkillHomeCatalog,
+} from '../src/desktop/skills/skill-home-store.mjs'
 
 const ACCESS_KEY = 'desktop_cloud_access_token'
 const REFRESH_KEY = 'desktop_cloud_refresh_token'
@@ -386,6 +392,70 @@ async function fetchPublicJson(serverUrl, pathname, options = {}) {
     )
   }
   return data
+}
+
+function resolveSkillHomeServerOrigin(serverOrigin, auth) {
+  return normalizeServerUrl(serverOrigin || auth?.serverUrl || '')
+}
+
+function mapSkillHomeCatalogResponseItem(item) {
+  return normalizeSkillHomeCatalogItem(item)
+}
+
+function mapSkillHomeSkillDetail(item = {}) {
+  const normalized = normalizeSkillHomeCatalogItem(item)
+  return {
+    ...normalized,
+    owner: item?.owner || null,
+    versions: Array.isArray(item?.versions)
+      ? item.versions.map((version) => ({
+          id: version?.id || null,
+          version: typeof version?.version === 'string' ? version.version : null,
+          downloadUrl: typeof version?.download_url === 'string' ? version.download_url : null,
+          sizeBytes: Number.isFinite(Number(version?.size_bytes)) ? Number(version.size_bytes) : null,
+          scanStatus: typeof version?.scan_status === 'string' ? version.scan_status : null,
+          publishedAt: typeof version?.published_at === 'string' ? version.published_at : null,
+        }))
+      : [],
+  }
+}
+
+async function fetchSkillHomeCatalogVersion(serverOrigin) {
+  return fetchPublicJson(serverOrigin, '/skill-home/api/v1/catalog/version')
+}
+
+async function fetchAllSkillHomeCatalogItems(serverOrigin) {
+  let page = 1
+  let total = null
+  const results = []
+  do {
+    const payload = await fetchPublicJson(
+      serverOrigin,
+      `/skill-home/api/v1/skills?page=${page}&per_page=100`,
+    )
+    const pageItems = unwrapRemoteCollectionItems(payload).map((item) =>
+      mapSkillHomeCatalogResponseItem(item),
+    )
+    results.push(...pageItems)
+    total = unwrapRemoteCollectionTotal(payload)
+    page += 1
+  } while (Number.isFinite(total) && results.length < total)
+  return results
+}
+
+async function refreshSkillHomeCatalog(serverOrigin, options = {}) {
+  const currentCache = await getSkillHomeCatalogCache(serverOrigin)
+  const versionPayload = options?.versionPayload || await fetchSkillHomeCatalogVersion(serverOrigin)
+  if (currentCache && !shouldRefreshSkillHomeCatalog(currentCache, versionPayload)) {
+    return currentCache
+  }
+  const skills = await fetchAllSkillHomeCatalogItems(serverOrigin)
+  return upsertSkillHomeCatalogCache({
+    serverOrigin,
+    catalogVersion: versionPayload?.catalog_version ?? currentCache?.catalogVersion ?? 0,
+    checkedAt: new Date().toISOString(),
+    skills,
+  })
 }
 
 async function finalizeCloudLogin(serverUrl, tokenData) {
@@ -1347,6 +1417,37 @@ export async function getRemoteOpenClawConfig(instanceId) {
   return normalizeRemoteOpenClawConfigResponse(data)
 }
 
+function mapOpenClawSecretEnvResponse(data) {
+  return {
+    items: Array.isArray(data?.items)
+      ? data.items
+          .map((item) => ({
+            key: String(item?.key || '').trim(),
+            hasValue: Boolean(item?.has_value),
+            masked: typeof item?.masked === 'string' ? item.masked : '',
+            source: item?.source === 'instance' ? 'instance' : 'instance',
+          }))
+          .filter((item) => item.key)
+      : [],
+  }
+}
+
+export async function getOpenClawSecretEnv(instanceId, keys = []) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const query = new URLSearchParams()
+  if (Array.isArray(keys)) {
+    for (const key of keys) {
+      const normalizedKey = String(key || '').trim()
+      if (normalizedKey) {
+        query.append('keys', normalizedKey)
+      }
+    }
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/secret-env${suffix}`)
+  return mapOpenClawSecretEnvResponse(data)
+}
+
 export async function updateRemoteOpenClawConfig(instanceId, payload = {}) {
   const normalizedInstanceId = requireInstanceId(instanceId)
   const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/openclaw-config`, {
@@ -1363,6 +1464,28 @@ export async function updateRemoteOpenClawConfig(instanceId, payload = {}) {
     }),
   })
   return normalizeRemoteOpenClawConfigResponse(data)
+}
+
+export async function updateOpenClawSecretEnv(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const values =
+    payload?.values && typeof payload.values === 'object' && !Array.isArray(payload.values)
+      ? payload.values
+      : {}
+  const clearKeys = Array.isArray(payload?.clearKeys)
+    ? payload.clearKeys.map((value) => String(value || '').trim()).filter(Boolean)
+    : []
+  const data = await fetchJson(`/api/v1/shells/openclaw/${normalizedInstanceId}/secret-env`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      values,
+      clear_keys: clearKeys,
+    }),
+  })
+  return mapOpenClawSecretEnvResponse(data)
 }
 
 export async function restartRemoteWorkspace(instanceId) {
@@ -3956,6 +4079,123 @@ export async function listRemoteSkills(params = {}) {
   const suffix = query.toString() ? `?${query.toString()}` : ''
   const data = unwrapRemoteCollectionItems(await fetchJson(`/api/v1/skills${suffix}`))
   return data.map((item) => mapRemoteSkillCatalogItem(item))
+}
+
+export async function listSkillHomeCatalog(serverOrigin = '') {
+  const auth = await getCloudAuthContext()
+  const resolvedServerOrigin = resolveSkillHomeServerOrigin(serverOrigin, auth)
+  const cached = await getSkillHomeCatalogCache(resolvedServerOrigin)
+  if (!cached) {
+    const refreshed = await refreshSkillHomeCatalog(resolvedServerOrigin)
+    return {
+      cacheHit: false,
+      catalogVersion: refreshed.catalogVersion,
+      checkedAt: refreshed.checkedAt,
+      skills: refreshed.skills,
+    }
+  }
+  try {
+    const versionPayload = await fetchSkillHomeCatalogVersion(resolvedServerOrigin)
+    if (!shouldRefreshSkillHomeCatalog(cached, versionPayload)) {
+      return {
+        cacheHit: true,
+        catalogVersion: cached.catalogVersion,
+        checkedAt: cached.checkedAt,
+        skills: cached.skills,
+      }
+    }
+    const refreshed = await refreshSkillHomeCatalog(resolvedServerOrigin, { versionPayload })
+    return {
+      cacheHit: true,
+      catalogVersion: refreshed.catalogVersion,
+      checkedAt: refreshed.checkedAt,
+      skills: refreshed.skills,
+    }
+  } catch {
+    return {
+      cacheHit: true,
+      catalogVersion: cached.catalogVersion,
+      checkedAt: cached.checkedAt,
+      skills: cached.skills,
+    }
+  }
+}
+
+export async function installSkillHomeSkill(instanceId, payload = {}) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const downloadUrl = String(payload?.downloadUrl || '').trim()
+  const namespace = String(payload?.namespace || '').trim().replace(/^@+/, '')
+  const name = String(payload?.name || '').trim()
+  if (!downloadUrl) {
+    throw new Error('Skill download URL is required')
+  }
+  if (!namespace || !name) {
+    throw new Error('Skill namespace and name are required')
+  }
+  const result = await fetchJson(
+    `/api/v1/openclaw/${normalizedInstanceId}/runtime-skills/install-from-url`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        download_url: downloadUrl,
+        namespace,
+        name,
+        version: payload?.version ?? null,
+      }),
+    },
+  )
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_runtime_skill_install',
+    summary: '已从 Skill 商店安装到运行时工作区',
+    target: `@${namespace}/${name}`,
+    status: 'completed',
+  })
+  return mapRemoteRuntimeSkillEntry(result)
+}
+
+export async function uninstallRuntimeSkill(instanceId, slug) {
+  const normalizedInstanceId = requireInstanceId(instanceId)
+  const normalizedSlug = String(slug || '').trim()
+  if (!normalizedSlug) {
+    throw new Error('Runtime skill slug is required')
+  }
+  await fetchJson(
+    `/api/v1/openclaw/${normalizedInstanceId}/runtime-skills/${encodeURIComponent(normalizedSlug)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+  const workspace = await ensureWorkspaceForCurrentCloudSession(instanceId)
+  await upsertActionRecord({
+    workspaceId: workspace.workspaceId,
+    scope: 'remote',
+    actionType: 'remote_runtime_skill_uninstall',
+    summary: '已从运行时工作区移除技能',
+    target: normalizedSlug,
+    status: 'completed',
+  })
+  return { ok: true }
+}
+
+export async function getSkillHomeSkillDetail(serverOrigin = '', namespace, name) {
+  const auth = await getCloudAuthContext()
+  const resolvedServerOrigin = resolveSkillHomeServerOrigin(serverOrigin, auth)
+  const normalizedNamespace = String(namespace || '').trim()
+  const normalizedName = String(name || '').trim()
+  if (!normalizedNamespace || !normalizedName) {
+    throw new Error('Skill namespace and name are required')
+  }
+  const payload = await fetchPublicJson(
+    resolvedServerOrigin,
+    `/skill-home/api/v1/skills/${encodeURIComponent(normalizedNamespace)}/${encodeURIComponent(normalizedName)}`,
+  )
+  return mapSkillHomeSkillDetail(payload)
 }
 
 export async function listRemoteInstanceSkillCatalog(instanceId) {

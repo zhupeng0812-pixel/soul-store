@@ -17,6 +17,7 @@ import {
   getDesktopPathInfo,
   getLaunchState,
   getRemoteDirectoryCatalog,
+  getSkillHomeCatalogCache,
   getSecret,
   getSettings,
   getSession,
@@ -73,8 +74,11 @@ import {
   getRemoteInstanceRequest,
   getRemoteChannelSettings,
   getRemoteOpenClawConfig,
+  getOpenClawSecretEnv,
   getRemoteOfficeConfig,
   getRemoteLogSummary,
+  getSkillHomeSkillDetail,
+  installSkillHomeSkill,
   listRemoteAppSkills,
   listRemoteEnvironmentRecipes,
   listRemoteEnvironmentTasks,
@@ -91,6 +95,7 @@ import {
   listRemoteInstanceSkills,
   listRemoteModels,
   listRemoteSkills,
+  listSkillHomeCatalog,
   listRemoteSouls,
   listRemoteWorkspaces,
   listRemoteWorkspacesPage,
@@ -118,7 +123,9 @@ import {
   startRemoteChatStream,
   stopRemoteChatStream,
   uninstallRemoteSkill,
+  uninstallRuntimeSkill,
   updateRemoteInstanceSkill,
+  updateOpenClawSecretEnv,
   updateRemoteRuntimeSkill,
   startRemoteFileUpload,
   waitForRemoteFileUpload,
@@ -1019,6 +1026,9 @@ function registerHandlers() {
     (_event, workspaceId, remoteInstanceId, relativePath) =>
       getRemoteDirectoryCatalog(workspaceId, remoteInstanceId, relativePath),
   )
+  ipcMain.handle('desktop:cache:get-skill-home-catalog', (_event, serverOrigin) =>
+    getSkillHomeCatalogCache(serverOrigin),
+  )
 
   ipcMain.handle('desktop:settings:get', () => getSettings())
   ipcMain.handle('desktop:settings:set', (_event, patch) => updateSettings(patch))
@@ -1073,8 +1083,14 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:get-channel-settings', (_event, instanceId) => getRemoteChannelSettings(instanceId))
   ipcMain.handle('desktop:cloud:update-channel-settings', (_event, instanceId, payload) => updateRemoteChannelSettings(instanceId, payload))
   ipcMain.handle('desktop:cloud:get-openclaw-config', (_event, instanceId) => getRemoteOpenClawConfig(instanceId))
+  ipcMain.handle('desktop:cloud:get-openclaw-secret-env', (_event, instanceId, keys) =>
+    getOpenClawSecretEnv(instanceId, keys),
+  )
   ipcMain.handle('desktop:cloud:list-runtime-models', (_event, instanceId) => listRemoteRuntimeModels(instanceId))
   ipcMain.handle('desktop:cloud:update-openclaw-config', (_event, instanceId, payload) => updateRemoteOpenClawConfig(instanceId, payload))
+  ipcMain.handle('desktop:cloud:update-openclaw-secret-env', (_event, instanceId, payload) =>
+    updateOpenClawSecretEnv(instanceId, payload),
+  )
   ipcMain.handle('desktop:cloud:restart-workspace', (_event, instanceId) => restartRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:delete-workspace', (_event, instanceId) => deleteRemoteWorkspace(instanceId))
   ipcMain.handle('desktop:cloud:get-log-summary', (_event, instanceId) => getRemoteLogSummary(instanceId))
@@ -1151,6 +1167,19 @@ function registerHandlers() {
   ipcMain.handle('desktop:cloud:start-chat-stream', (_event, instanceId, sessionKey, channelId) => startRemoteChatStream(instanceId, sessionKey, channelId))
   ipcMain.handle('desktop:cloud:stop-chat-stream', (_event, channelId) => stopRemoteChatStream(channelId))
   ipcMain.handle('desktop:cloud:list-skills', (_event, params) => listRemoteSkills(params))
+  ipcMain.handle('desktop:cloud:list-skill-home-catalog', (_event, serverOrigin) =>
+    listSkillHomeCatalog(serverOrigin),
+  )
+  ipcMain.handle(
+    'desktop:cloud:get-skill-home-skill-detail',
+    (_event, serverOrigin, namespace, name) => getSkillHomeSkillDetail(serverOrigin, namespace, name),
+  )
+  ipcMain.handle('desktop:cloud:install-skill-home-skill', (_event, instanceId, payload) =>
+    installSkillHomeSkill(instanceId, payload),
+  )
+  ipcMain.handle('desktop:cloud:uninstall-runtime-skill', (_event, instanceId, slug) =>
+    uninstallRuntimeSkill(instanceId, slug),
+  )
   ipcMain.handle('desktop:cloud:list-instance-skill-catalog', (_event, instanceId) => listRemoteInstanceSkillCatalog(instanceId))
   ipcMain.handle('desktop:cloud:list-instance-skills', (_event, instanceId) => listRemoteInstanceSkills(instanceId))
   ipcMain.handle('desktop:cloud:install-skill', (_event, instanceId, skillId, releaseId, config) =>

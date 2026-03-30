@@ -164,6 +164,62 @@ export interface DesktopRemoteDirectoryCatalog {
   lastAccessedAt: string | null
 }
 
+export interface DesktopSkillHomeCatalogItem {
+  id: string
+  slug: string
+  namespace: string
+  name: string
+  displayName: string
+  description: string | null
+  author: string | null
+  tags: string[]
+  license?: string | null
+  homepage?: string | null
+  latestVersion: string | null
+  downloadUrl: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export interface DesktopSkillHomeCatalogCacheEntry {
+  serverOrigin: string
+  catalogVersion: number
+  checkedAt: string | null
+  skills: DesktopSkillHomeCatalogItem[]
+}
+
+export interface DesktopSkillHomeCatalogResponse {
+  cacheHit: boolean
+  catalogVersion: number | null
+  checkedAt: string | null
+  skills: DesktopSkillHomeCatalogItem[]
+}
+
+export interface DesktopSkillHomeVersionDetail {
+  id: string | null
+  version: string | null
+  downloadUrl: string | null
+  sizeBytes: number | null
+  scanStatus: string | null
+  publishedAt: string | null
+}
+
+export interface DesktopSkillHomeSkillDetail extends DesktopSkillHomeCatalogItem {
+  owner: Record<string, unknown> | null
+  versions: DesktopSkillHomeVersionDetail[]
+}
+
+export interface DesktopOpenClawSecretEnvItem {
+  key: string
+  hasValue: boolean
+  masked: string
+  source: 'instance'
+}
+
+export interface DesktopOpenClawSecretEnvResponse {
+  items: DesktopOpenClawSecretEnvItem[]
+}
+
 export interface DesktopFileContent {
   kind: string
   size: number
@@ -1106,6 +1162,7 @@ export interface DesktopBridge {
       remoteInstanceId: string,
       relativePath?: string | null,
     ): Promise<DesktopRemoteDirectoryCatalog | null>
+    getSkillHomeCatalog(serverOrigin?: string): Promise<DesktopSkillHomeCatalogCacheEntry | null>
   }
   settings: {
     get(): Promise<DesktopSettings>
@@ -1208,6 +1265,10 @@ export interface DesktopBridge {
       payload: DesktopRemoteChannelSettings,
     ): Promise<DesktopRemoteChannelSettingsResponse>
     getRemoteOpenClawConfig(instanceId: string): Promise<DesktopOpenClawJsonConfigResponse>
+    getOpenClawSecretEnv(
+      instanceId: string,
+      keys?: string[],
+    ): Promise<DesktopOpenClawSecretEnvResponse>
     listRemoteRuntimeModels(instanceId: string): Promise<DesktopRemoteRuntimeModelsResponse>
     updateRemoteOpenClawConfig(
       instanceId: string,
@@ -1216,6 +1277,13 @@ export interface DesktopBridge {
         config: Record<string, unknown> | null
       },
     ): Promise<DesktopOpenClawJsonConfigResponse>
+    updateOpenClawSecretEnv(
+      instanceId: string,
+      payload: {
+        values?: Record<string, string | null>
+        clearKeys?: string[]
+      },
+    ): Promise<DesktopOpenClawSecretEnvResponse>
     restartRemoteWorkspace(instanceId: string): Promise<DesktopRemoteWorkspaceSummary>
     deleteRemoteWorkspace(instanceId: string): Promise<{ ok: true }>
     getRemoteLogSummary(instanceId: string): Promise<DesktopRemoteLogSummary>
@@ -1305,6 +1373,22 @@ export interface DesktopBridge {
     startChatStream(instanceId: string, sessionKey: string, channelId: string): Promise<{ ok: true }>
     stopChatStream(channelId: string): Promise<{ ok: true }>
     onEvent(listener: (event: DesktopCloudEvent) => void): () => void
+    listSkillHomeCatalog(serverOrigin?: string): Promise<DesktopSkillHomeCatalogResponse>
+    getSkillHomeSkillDetail(
+      serverOrigin: string,
+      namespace: string,
+      name: string,
+    ): Promise<DesktopSkillHomeSkillDetail>
+    installSkillHomeSkill(
+      instanceId: string,
+      payload: {
+        namespace: string
+        name: string
+        version?: string | null
+        downloadUrl: string
+      },
+    ): Promise<DesktopRemoteRuntimeSkillEntry>
+    uninstallRuntimeSkill(instanceId: string, slug: string): Promise<{ ok: true }>
     listSkills(params?: { q?: string; category?: string; status?: string }): Promise<DesktopRemoteSkillCatalogItem[]>
     listInstanceSkillCatalog(instanceId: string): Promise<DesktopRemoteInstanceSkillCatalogItem[]>
     listInstanceSkills(instanceId: string): Promise<DesktopRemoteInstanceSkill[]>

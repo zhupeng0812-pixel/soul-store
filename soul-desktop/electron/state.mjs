@@ -839,6 +839,14 @@ export async function getRemoteDirectoryCatalog(workspaceId, remoteInstanceId, r
   ) || null
 }
 
+export async function getSkillHomeCatalogCache(serverOrigin) {
+  const state = await readState()
+  const normalizedServerOrigin = String(serverOrigin || '').trim().replace(/\/+$/, '')
+  return state.remoteCache.skillHomeCatalogs.find(
+    (item) => item.serverOrigin === normalizedServerOrigin,
+  ) || null
+}
+
 export async function upsertRemoteDirectoryCatalog(input) {
   return mutateState((state) => {
     const workspace = state.workspaces.find((item) => item.workspaceId === input.workspaceId) || null
@@ -871,6 +879,27 @@ export async function upsertRemoteDirectoryCatalog(input) {
       return target
     }
     state.remoteCache.directoryCatalogs.push(next)
+    return next
+  })
+}
+
+export async function upsertSkillHomeCatalogCache(input) {
+  return mutateState((state) => {
+    const normalizedServerOrigin = String(input.serverOrigin || '').trim().replace(/\/+$/, '')
+    const target = state.remoteCache.skillHomeCatalogs.find(
+      (item) => item.serverOrigin === normalizedServerOrigin,
+    )
+    const next = {
+      serverOrigin: normalizedServerOrigin,
+      catalogVersion: Number(input.catalogVersion || 0),
+      checkedAt: input.checkedAt || nowIso(),
+      skills: Array.isArray(input.skills) ? input.skills : [],
+    }
+    if (target) {
+      Object.assign(target, next)
+      return target
+    }
+    state.remoteCache.skillHomeCatalogs.push(next)
     return next
   })
 }
