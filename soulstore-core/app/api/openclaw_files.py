@@ -756,10 +756,11 @@ function inspectRoot(root) {{
         .filter(Boolean)
         .sort((left, right) => left.slug.localeCompare(right.slug));
 
-      if (nestedEntries.length > 0) {{
-        entries.push(...nestedEntries);
+      if (nestedEntries.length === 0) {{
         continue;
       }}
+      entries.push(...nestedEntries);
+      continue;
     }}
 
     const inspectedEntry = inspectSkillDirectory(fullPath, entry.name, root.scope, root.path);
@@ -1242,7 +1243,7 @@ def _resolve_runtime_skill_install_slug(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Runtime skill install requires namespace and name",
-        )
+    )
     parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
     if parsed_name and parsed_name != name:
         raise HTTPException(
@@ -1253,17 +1254,24 @@ def _resolve_runtime_skill_install_slug(
     return slug, name
 
 
+def _split_runtime_skill_slug(slug: str) -> tuple[str | None, str]:
+    normalized = _normalize_runtime_skill_slug(slug)
+    parts = [part for part in normalized.split("/") if part]
+    if len(parts) == 1:
+        return None, parts[0]
+    namespace, name = parts[0], parts[1]
+    return namespace, name
+
+
 def _build_runtime_skill_local_tree(
     *,
     skill_slug: str,
     parsed_bundle: skill_bundle_service.ParsedBundleArchive,
 ) -> Path:
     temp_dir = Path(tempfile.mkdtemp(prefix="openclaw-skill-home-"))
-    slug_parts = [part for part in _normalize_runtime_skill_slug(skill_slug).split("/") if part]
-    source_root = temp_dir / slug_parts[0]
-    leaf_dir = source_root
-    for part in slug_parts[1:]:
-        leaf_dir = leaf_dir / part
+    namespace, name = _split_runtime_skill_slug(skill_slug)
+    source_root = temp_dir / namespace if namespace else temp_dir
+    leaf_dir = source_root / name
     leaf_dir.mkdir(parents=True, exist_ok=True)
 
     (leaf_dir / "SKILL.md").write_text(parsed_bundle.skill_content, encoding="utf-8")
@@ -1272,7 +1280,7 @@ def _build_runtime_skill_local_tree(
         target_path = leaf_dir / relative_path
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(bundle_file.body)
-    return source_root
+    return leaf_dir
 
 
 async def _download_runtime_skill_bundle(download_url: str) -> bytes:
@@ -1297,10 +1305,16 @@ async def _sync_runtime_skill_bundle_to_workspace(
 ) -> str:
     base_dir = await deploy_svc._resolve_base_dir(db, instance.ecs_id)
     workspace_skills_dir = f"{base_dir}/{instance.id}/workspace/skills"
-    remote_skill_dir = f"{workspace_skills_dir}/{skill_slug}"
+    namespace, name = _split_runtime_skill_slug(skill_slug)
+    if namespace is None:
+        remote_namespace_dir = workspace_skills_dir
+        remote_skill_dir = f"{workspace_skills_dir}/{name}"
+    else:
+        remote_namespace_dir = f"{workspace_skills_dir}/{namespace}"
+        remote_skill_dir = f"{remote_namespace_dir}/{name}"
     prepare_cmd = (
         f"{SSH_PATH_PREFIX} && "
-        f"mkdir -p {shlex.quote(workspace_skills_dir)} && "
+        f"mkdir -p {shlex.quote(remote_namespace_dir)} && "
         f"rm -rf {shlex.quote(remote_skill_dir)}"
     )
     result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, prepare_cmd, timeout=30)
@@ -1309,7 +1323,7 @@ async def _sync_runtime_skill_bundle_to_workspace(
 
     skill_root = _build_runtime_skill_local_tree(skill_slug=skill_slug, parsed_bundle=parsed_bundle)
     try:
-        await deploy_svc._deploy_upload_directory(db, instance.ecs_id, str(skill_root), workspace_skills_dir)
+        await deploy_svc._deploy_upload_directory(db, instance.ecs_id, str(skill_root), remote_namespace_dir)
         chown_cmd = (
             f"{SSH_PATH_PREFIX} && "
             f"(chown -R 1000:1000 {shlex.quote(remote_skill_dir)} 2>/dev/null || true)"
@@ -1336,8 +1350,18 @@ async def _remove_runtime_skill_workspace_copy(
     skill_slug: str,
 ) -> str:
     base_dir = await deploy_svc._resolve_base_dir(db, instance.ecs_id)
-    remote_skill_dir = f"{base_dir}/{instance.id}/workspace/skills/{skill_slug}"
-    cleanup_cmd = f"{SSH_PATH_PREFIX} && rm -rf {shlex.quote(remote_skill_dir)}"
+    namespace, name = _split_runtime_skill_slug(skill_slug)
+    if namespace is None:
+        remote_namespace_dir = f"{base_dir}/{instance.id}/workspace/skills"
+        remote_skill_dir = f"{remote_namespace_dir}/{name}"
+    else:
+        remote_namespace_dir = f"{base_dir}/{instance.id}/workspace/skills/{namespace}"
+        remote_skill_dir = f"{remote_namespace_dir}/{name}"
+    cleanup_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"rm -rf {shlex.quote(remote_skill_dir)} && "
+        f"rmdir {shlex.quote(remote_namespace_dir)} 2>/dev/null || true"
+    )
     result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
     if result.exit_code != 0:
         raise RuntimeError(f"runtime skill workspace cleanup failed for {skill_slug}: {result.stderr[-300:]}")
@@ -1547,7 +1571,7 @@ async def install_runtime_skill_from_url(
         body=bundle_bytes,
     )
 
-    skill_slug, skill_name = _resolve_runtime_skill_install_slug(body, parsed_bundle)
+    skill_slug, _skill_name = _resolve_runtime_skill_install_slug(body, parsed_bundle)
     parsed_version = str((parsed_bundle.parsed_skill_md or {}).get("version") or "").strip()
     requested_version = str(body.version or "").strip()
     if requested_version and parsed_version and requested_version != parsed_version:
@@ -1596,7 +1620,7 @@ async def uninstall_runtime_skill(
     return {"ok": True, "slug": normalized_slug}
 
 
-@router.patch("/{instance_id}/runtime-skills/{slug}", response_model=OpenClawRuntimeSkillEntry)
+@router.patch("/{instance_id}/runtime-skills/{slug:path}", response_model=OpenClawRuntimeSkillEntry)
 async def update_instance_runtime_skill(
     instance_id: uuid.UUID,
     slug: str,
@@ -1604,9 +1628,7 @@ async def update_instance_runtime_skill(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    normalized_slug = str(slug or "").strip()
-    if not normalized_slug:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Skill slug is required")
+    normalized_slug = _normalize_runtime_skill_slug(slug)
 
     instance, app_skills = await _inspect_instance_app_skills(db, instance_id, current_user)
     app_entry = next((entry for entry in app_skills.entries if entry.slug == normalized_slug), None)
