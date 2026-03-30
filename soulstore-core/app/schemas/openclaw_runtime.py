@@ -85,6 +85,13 @@ class OpenClawRuntimeSkillUpdateRequest(BaseModel):
     config: dict[str, Any] | None = None
 
 
+class OpenClawRuntimeSkillInstallFromUrlRequest(BaseModel):
+    download_url: str
+    namespace: str | None = None
+    name: str | None = None
+    version: str | None = None
+
+
 class OpenClawRuntimeSkillListResponse(BaseModel):
     root: str
     root_exists: bool

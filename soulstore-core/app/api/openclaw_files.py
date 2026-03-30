@@ -4,8 +4,10 @@ import hashlib
 import json
 import posixpath
 import shlex
+import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -29,6 +31,7 @@ from app.schemas.openclaw_runtime import (
     OpenClawRuntimePlatformInstallRef,
     OpenClawRuntimePlatformReleaseRef,
     OpenClawRuntimePlatformSkillRef,
+    OpenClawRuntimeSkillInstallFromUrlRequest,
     OpenClawRuntimeSkillEntry,
     OpenClawRuntimeSkillListResponse,
     OpenClawRuntimeSkillMismatch,
@@ -41,9 +44,11 @@ from app.schemas.openclaw_file import (
     OpenClawRemoteTextFileWriteResponse,
 )
 from app.services.bridge_connection_pool import bridge_pool
+from app.services import deploy_service as deploy_svc
 from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_service as oc_svc
 from app.services import ssh_service
+from app.services import skill_bundle_service
 from app.services.deploy_service import (
     RUNTIME_ENV_NAME,
     SSH_PATH_PREFIX,
@@ -1160,6 +1165,140 @@ def _upsert_runtime_skill_entry(
     return next_entry
 
 
+def _normalize_runtime_skill_name(value: str | None) -> str:
+    normalized = str(value or "").strip().replace("\\", "/")
+    if not normalized:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Runtime skill name is required",
+        )
+    if "/" in normalized or normalized in {".", ".."} or normalized.startswith("../"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Runtime skill name must be a single directory name",
+        )
+    return normalized
+
+
+def _resolve_runtime_skill_install_name(
+    body: OpenClawRuntimeSkillInstallFromUrlRequest,
+    parsed_bundle: skill_bundle_service.ParsedBundleArchive,
+) -> str:
+    requested_name = str(body.name or "").strip()
+    if requested_name:
+        return _normalize_runtime_skill_name(requested_name)
+    parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
+    if not parsed_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Bundle is missing a runtime skill name",
+        )
+    return _normalize_runtime_skill_name(parsed_name)
+
+
+def _build_runtime_skill_local_tree(
+    *,
+    skill_name: str,
+    parsed_bundle: skill_bundle_service.ParsedBundleArchive,
+) -> Path:
+    temp_dir = Path(tempfile.mkdtemp(prefix="openclaw-skill-home-"))
+    skill_root = temp_dir / skill_name
+    skill_root.mkdir(parents=True, exist_ok=True)
+
+    (skill_root / "SKILL.md").write_text(parsed_bundle.skill_content, encoding="utf-8")
+    for bundle_file in parsed_bundle.bundle_files:
+        relative_path = Path(bundle_file.path)
+        target_path = skill_root / relative_path
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_bytes(bundle_file.body)
+    return skill_root
+
+
+async def _download_runtime_skill_bundle(download_url: str) -> bytes:
+    try:
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+            response = await client.get(download_url)
+            response.raise_for_status()
+            return response.content
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to download runtime skill bundle",
+        ) from exc
+
+
+async def _sync_runtime_skill_bundle_to_workspace(
+    db: AsyncSession,
+    instance,
+    *,
+    skill_name: str,
+    parsed_bundle: skill_bundle_service.ParsedBundleArchive,
+) -> str:
+    base_dir = await deploy_svc._resolve_base_dir(db, instance.ecs_id)
+    workspace_skills_dir = f"{base_dir}/{instance.id}/workspace/skills"
+    remote_skill_dir = f"{workspace_skills_dir}/{skill_name}"
+    prepare_cmd = (
+        f"{SSH_PATH_PREFIX} && "
+        f"mkdir -p {shlex.quote(workspace_skills_dir)} && "
+        f"rm -rf {shlex.quote(remote_skill_dir)}"
+    )
+    result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, prepare_cmd, timeout=30)
+    if result.exit_code != 0:
+        raise RuntimeError(f"runtime skill workspace prep failed for {skill_name}: {result.stderr[-300:]}")
+
+    skill_root = _build_runtime_skill_local_tree(skill_name=skill_name, parsed_bundle=parsed_bundle)
+    try:
+        await deploy_svc._deploy_upload_directory(db, instance.ecs_id, str(skill_root), workspace_skills_dir)
+        chown_cmd = (
+            f"{SSH_PATH_PREFIX} && "
+            f"(chown -R 1000:1000 {shlex.quote(remote_skill_dir)} 2>/dev/null || true)"
+        )
+        chown_result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, chown_cmd, timeout=30)
+        if chown_result.exit_code != 0:
+            raise RuntimeError(
+                f"runtime skill workspace ownership sync failed for {skill_name}: {chown_result.stderr[-300:]}"
+            )
+    finally:
+        try:
+            import shutil
+
+            shutil.rmtree(skill_root.parent, ignore_errors=True)
+        except Exception:
+            pass
+    return remote_skill_dir
+
+
+async def _remove_runtime_skill_workspace_copy(
+    db: AsyncSession,
+    instance,
+    *,
+    skill_name: str,
+) -> str:
+    base_dir = await deploy_svc._resolve_base_dir(db, instance.ecs_id)
+    remote_skill_dir = f"{base_dir}/{instance.id}/workspace/skills/{skill_name}"
+    cleanup_cmd = f"{SSH_PATH_PREFIX} && rm -rf {shlex.quote(remote_skill_dir)}"
+    result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
+    if result.exit_code != 0:
+        raise RuntimeError(f"runtime skill workspace cleanup failed for {skill_name}: {result.stderr[-300:]}")
+    return remote_skill_dir
+
+
+def _runtime_skill_entry_from_app_entry(
+    entry,
+) -> OpenClawRuntimeSkillEntry:
+    return OpenClawRuntimeSkillEntry(
+        slug=entry.slug,
+        path=entry.path,
+        updated_at=entry.updated_at,
+        description=entry.description,
+        scope=entry.scope,
+        source_root=entry.source_root,
+        enabled=False,
+        config={},
+        platform_install=None,
+    )
+
+
 @router.get("/{instance_id}/files")
 @router.get("/{instance_id}/files/{path:path}")
 async def get_instance_files(
@@ -1320,6 +1459,87 @@ async def list_instance_runtime_skills(
         config_error=config_error,
         entries=entries,
         mismatches=mismatches,
+    )
+
+
+@router.post(
+    "/{instance_id}/runtime-skills/install-from-url",
+    response_model=OpenClawRuntimeSkillEntry,
+)
+async def install_runtime_skill_from_url(
+    instance_id: uuid.UUID,
+    body: OpenClawRuntimeSkillInstallFromUrlRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, _, _ = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
+    bundle_bytes = await _download_runtime_skill_bundle(body.download_url)
+    parsed_bundle = skill_bundle_service.parse_bundle_archive(
+        filename=posixpath.basename(body.download_url) or "runtime-skill.zip",
+        body=bundle_bytes,
+    )
+
+    skill_name = _resolve_runtime_skill_install_name(body, parsed_bundle)
+    parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
+    parsed_version = str((parsed_bundle.parsed_skill_md or {}).get("version") or "").strip()
+    requested_version = str(body.version or "").strip()
+    if parsed_name and parsed_name != skill_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Bundle name does not match the requested runtime skill name",
+        )
+    if requested_version and parsed_version and requested_version != parsed_version:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Bundle version does not match the requested runtime skill version",
+        )
+
+    await _sync_runtime_skill_bundle_to_workspace(
+        db,
+        instance,
+        skill_name=skill_name,
+        parsed_bundle=parsed_bundle,
+    )
+    _, app_skills = await _inspect_instance_app_skills(db, instance_id, current_user)
+    app_entry = next((entry for entry in app_skills.entries if entry.slug == skill_name), None)
+    if not app_entry:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Installed runtime skill could not be discovered after sync",
+        )
+    return _runtime_skill_entry_from_app_entry(app_entry)
+
+
+@router.delete(
+    "/{instance_id}/runtime-skills/{slug}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def uninstall_runtime_skill(
+    instance_id: uuid.UUID,
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    normalized_slug = _normalize_runtime_skill_name(slug)
+    scoped_org_id = org_scope(current_user)
+    scoped_owner_id = owner_scope(current_user)
+    instance, _, _ = await _get_instance_and_port(
+        db,
+        instance_id,
+        scoped_org_id,
+        scoped_owner_id,
+    )
+    await _remove_runtime_skill_workspace_copy(
+        db,
+        instance,
+        skill_name=normalized_slug,
     )
 
 
