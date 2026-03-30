@@ -275,6 +275,12 @@ class OpenClawSecretEnvItemResponse(BaseModel):
 
 class OpenClawSecretEnvResponse(BaseModel):
     items: list[OpenClawSecretEnvItemResponse] = Field(default_factory=list)
+    remote_synced: bool = False
+    remote_sync_error: str | None = None
+    remote_path: str | None = None
+    runtime_applied: bool = False
+    runtime_apply_action: str | None = None
+    runtime_apply_error: str | None = None
 
 
 class OpenClawSecretEnvUpdateRequest(BaseModel):

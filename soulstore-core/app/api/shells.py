@@ -745,14 +745,51 @@ async def update_openclaw_secret_env(
     )
     if not instance:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    was_running = instance.deploy_status in deploy_service.RUNNING_DEPLOY_STATUSES
     secret_env_svc.save_secret_env_values(
         instance,
         body.values,
         clear_keys=body.clear_keys,
     )
+    bridge_ws_url = await _resolve_instance_bridge_ws_url(db, instance)
+    mode, generated_config, _, effective_config = await deploy_service.resolve_effective_openclaw_config(
+        db,
+        instance,
+        bridge_ws_url,
+    )
+    seed_runtime_env = await deploy_service.resolve_instance_runtime_seed_env(
+        db,
+        instance,
+        mode=mode,
+        generated_config=generated_config,
+        effective_config=effective_config,
+    )
+    remote_path, remote_error = await deploy_service.sync_effective_openclaw_config_to_remote(
+        db,
+        instance,
+        effective_config,
+        seed_runtime_env=seed_runtime_env,
+        ensure_plugins=True,
+    )
+    runtime_applied = False
+    runtime_apply_action: str | None = None
+    runtime_apply_error: str | None = None
+    if remote_path and not remote_error:
+        runtime_applied, runtime_apply_action, runtime_apply_error = await deploy_service.apply_runtime_config_if_running(
+            db,
+            instance,
+            was_running=was_running,
+            config=effective_config,
+        )
     await db.commit()
     return OpenClawSecretEnvResponse(
         items=secret_env_svc.build_secret_env_state(instance),
+        remote_synced=bool(remote_path and not remote_error),
+        remote_sync_error=remote_error,
+        remote_path=remote_path,
+        runtime_applied=runtime_applied,
+        runtime_apply_action=runtime_apply_action,
+        runtime_apply_error=runtime_apply_error,
     )
 
 

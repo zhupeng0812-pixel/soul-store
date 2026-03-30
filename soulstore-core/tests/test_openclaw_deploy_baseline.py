@@ -7,10 +7,14 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.api import shells as shells_api
+from app.auth.deps import get_current_user
 from app.db.database import async_session
+from app.db.database import get_db
+from app.main import app
 from app.models.openclaw_instance import OpenClawInstance
 from app.services import deploy_service
 from app.services import openclaw_config_service as config_svc
+from app.services import openclaw_secret_env_service as secret_env_svc
 from app.utils.crypto import encrypt_credential
 
 
@@ -655,6 +659,156 @@ async def test_update_openclaw_channel_settings_rejects_manual_mode_without_side
             "dingtalk": {},
             "discord": {},
         }
+
+
+@pytest.mark.asyncio
+async def test_update_openclaw_secret_env_syncs_runtime_env_and_applies_when_running(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    instance = SimpleNamespace(
+        id=uuid.uuid4(),
+        provision={},
+        deploy_status="deployed",
+        gateway_token=encrypt_credential("gateway-token"),
+        bridge_token="bridge-token",
+        ecs_id=uuid.uuid4(),
+        org_id=None,
+        owner_id=None,
+    )
+    instance_id = str(instance.id)
+
+    captured: dict[str, object] = {}
+    fake_db = SimpleNamespace()
+
+    async def fake_commit():
+        return None
+
+    fake_db.commit = fake_commit
+
+    async def fake_resolve_effective_openclaw_config(db, instance_arg, core_bridge_ws_url):
+        generated = {
+            "gateway": {
+                "auth": {"token": "gateway-token"},
+            },
+            "plugins": {
+                "entries": {
+                    "soul-bridge": {
+                        "config": {
+                            "bridge": {"token": instance_arg.bridge_token},
+                            "gateway": {"token": "gateway-token"},
+                        }
+                    }
+                }
+            },
+        }
+        return "generated", generated, None, generated
+
+    async def fake_resolve_instance_runtime_seed_env(
+        db,
+        instance_arg,
+        *,
+        mode,
+        generated_config,
+        effective_config,
+    ):
+        captured["saved_values"] = secret_env_svc.get_secret_env_values(instance_arg)
+        captured["mode"] = mode
+        captured["generated_config"] = generated_config
+        captured["effective_config"] = effective_config
+        return {
+            "OPENCLAW_GATEWAY_TOKEN": "gateway-token",
+            "NEW_API_KEY": captured["saved_values"]["NEW_API_KEY"],
+        }
+
+    async def fake_sync_effective_openclaw_config_to_remote(
+        db,
+        instance_arg,
+        config,
+        *,
+        seed_runtime_env=None,
+        ensure_plugins=False,
+    ):
+        captured["sync_config"] = config
+        captured["seed_runtime_env"] = seed_runtime_env
+        captured["ensure_plugins"] = ensure_plugins
+        return f"/opt/soulstore/instances/{instance_arg.id}/runtime.env", None
+
+    async def fake_apply_runtime_config_if_running(db, instance_arg, *, was_running, config=None):
+        captured["was_running"] = was_running
+        captured["apply_config"] = config
+        return True, "restart", None
+
+    async def fake_get_current_user():
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            org_id=None,
+            type="admin",
+            role_ids=[],
+            status="active",
+        )
+
+    async def fake_get_db():
+        yield fake_db
+
+    async def fake_get_openclaw_instance(db, shell_id, org_id=None, owner_id=None):
+        assert str(shell_id) == instance_id
+        return instance
+
+    async def fake_resolve_instance_bridge_ws_url(db, instance_arg):
+        captured["bridge_instance_id"] = str(instance_arg.id)
+        return "ws://core.example/api/v1/bridge/ws"
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    app.dependency_overrides[get_db] = fake_get_db
+    monkeypatch.setattr(deploy_service, "resolve_effective_openclaw_config", fake_resolve_effective_openclaw_config)
+    monkeypatch.setattr(deploy_service, "resolve_instance_runtime_seed_env", fake_resolve_instance_runtime_seed_env)
+    monkeypatch.setattr(
+        deploy_service,
+        "sync_effective_openclaw_config_to_remote",
+        fake_sync_effective_openclaw_config_to_remote,
+    )
+    monkeypatch.setattr(deploy_service, "apply_runtime_config_if_running", fake_apply_runtime_config_if_running)
+    monkeypatch.setattr(shells_api.oc_svc, "get_openclaw_instance", fake_get_openclaw_instance)
+    monkeypatch.setattr(shells_api, "_resolve_instance_bridge_ws_url", fake_resolve_instance_bridge_ws_url)
+
+    try:
+        resp = await client.put(
+            f"/api/v1/shells/openclaw/{instance_id}/secret-env",
+            json={
+                "values": {
+                    "NEW_API_KEY": "new-secret",
+                }
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["items"] == [
+        {
+            "key": "NEW_API_KEY",
+            "has_value": True,
+            "masked": "********",
+            "source": "instance",
+        }
+    ]
+    assert data["remote_synced"] is True
+    assert data["remote_path"] == f"/opt/soulstore/instances/{instance_id}/runtime.env"
+    assert data["runtime_applied"] is True
+    assert data["runtime_apply_action"] == "restart"
+    assert data["runtime_apply_error"] is None
+    assert data["remote_sync_error"] is None
+    assert captured["saved_values"] == {"NEW_API_KEY": "new-secret"}
+    assert captured["seed_runtime_env"] == {
+        "OPENCLAW_GATEWAY_TOKEN": "gateway-token",
+        "NEW_API_KEY": "new-secret",
+    }
+    assert captured["was_running"] is True
+    assert captured["ensure_plugins"] is True
+    assert secret_env_svc.get_secret_env_values(instance) == {"NEW_API_KEY": "new-secret"}
 
 
 @pytest.mark.asyncio
