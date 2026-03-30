@@ -145,7 +145,7 @@ def save_manual_secret_env(
     instance: OpenClawInstance,
     env_map: dict[str, str] | None,
 ) -> None:
-    secret_env_svc.save_secret_env_values(instance, env_map)
+    secret_env_svc.replace_secret_env_values(instance, env_map)
 
 
 def get_bundled_skill_entries(instance: OpenClawInstance) -> dict[str, dict[str, Any]]:

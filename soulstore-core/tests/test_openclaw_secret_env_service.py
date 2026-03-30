@@ -89,6 +89,41 @@ def test_secret_env_state_masks_values_and_supports_clears():
     ]
 
 
+def test_manual_secret_env_sync_clears_removed_keys_and_runtime_env_excludes_them():
+    instance = make_instance()
+
+    svc.replace_secret_env_values(
+        instance,
+        {
+            "ALPHA": "alpha-secret",
+            "BETA": "beta-secret",
+        },
+    )
+
+    manual_config = {
+        "models": {
+            "providers": {
+                "alpha": {"apiKey": "${ALPHA}"},
+            }
+        }
+    }
+
+    manual_env = deploy_service.update_manual_secret_env(instance, manual_config, {})
+
+    assert manual_env == {"ALPHA": "alpha-secret"}
+    assert svc.get_secret_env_values(instance) == {"ALPHA": "alpha-secret"}
+
+    runtime_config, runtime_env = deploy_service._build_runtime_config_artifacts(
+        instance,
+        manual_config,
+        "manual",
+    )
+
+    assert runtime_config == manual_config
+    assert runtime_env == {"ALPHA": "alpha-secret"}
+    assert "BETA" not in runtime_env
+
+
 def test_build_runtime_config_artifacts_merges_secret_env_into_runtime_env():
     instance = make_instance(
         gateway_token=encrypt_credential("gateway-token"),

@@ -618,7 +618,7 @@ def update_manual_secret_env(
     generated_config: dict,
 ) -> dict[str, str]:
     manual_env = derive_manual_secret_env(instance, manual_config, generated_config)
-    secret_env_svc.save_secret_env_values(instance, manual_env)
+    secret_env_svc.replace_secret_env_values(instance, manual_env)
     return manual_env
 
 
