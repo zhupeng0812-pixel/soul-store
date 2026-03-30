@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NButton, NTag } from 'naive-ui'
+import type { DesktopRemoteRuntimeSkillPlatformInstall } from '../types'
 
 interface SkillsCenterRowItem {
   key: string
@@ -18,6 +19,7 @@ interface SkillsCenterRowItem {
   osBlocked?: boolean
   canInstall?: boolean
   canUninstall?: boolean
+  platformInstall?: DesktopRemoteRuntimeSkillPlatformInstall | null
 }
 
 const props = defineProps<{
@@ -70,6 +72,9 @@ const dependencyWarning = computed(() => {
         </button>
         <NTag v-if="item.installed" size="small" type="success" :bordered="false">
           已安装
+        </NTag>
+        <NTag v-if="item.platformInstall" size="small" :bordered="false">
+          平台托管
         </NTag>
         <NTag v-if="dependencyWarning" size="small" type="warning" :bordered="false">
           {{ dependencyWarning }}

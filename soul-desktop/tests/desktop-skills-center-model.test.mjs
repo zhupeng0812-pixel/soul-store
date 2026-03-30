@@ -58,3 +58,26 @@ test('store skills inherit installed status from runtime slug set', () => {
   assert.equal(rows[0].installed, true)
   assert.equal(rows[1].installed, false)
 })
+
+test('runtime skill aggregation preserves platform install metadata and blocks workspace uninstall', () => {
+  const rows = aggregateRuntimeSkillsBySlug([
+    {
+      slug: '@demo/test',
+      path: '/workspace/skills/@demo/test',
+      scope: 'workspace',
+      platformInstall: {
+        id: 'install-1',
+        skillId: 'skill-1',
+        enabled: true,
+        config: {},
+        installState: 'installed',
+        installedAt: '2026-03-30T08:00:00.000Z',
+        updatedAt: '2026-03-30T08:00:00.000Z',
+      },
+    },
+  ])
+
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].platformInstall?.id, 'install-1')
+  assert.equal(rows[0].canUninstall, false)
+})

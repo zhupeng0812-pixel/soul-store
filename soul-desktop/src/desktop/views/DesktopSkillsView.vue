@@ -14,8 +14,10 @@ import DesktopSkillsCenterRow from '../components/DesktopSkillsCenterRow.vue'
 import type {
   DesktopCloudSession,
   DesktopOpenClawSecretEnvItem,
+  DesktopOpenClawSecretEnvResponse,
   DesktopRemoteInstanceSkillCatalogItem,
   DesktopRemoteRuntimeSkillList,
+  DesktopRemoteRuntimeSkillPlatformInstall,
   DesktopRemoteWorkspaceSummary,
   DesktopSkillHomeCatalogItem,
   DesktopSkillHomeSkillDetail,
@@ -59,6 +61,7 @@ interface SkillsListRowItem {
   osBlocked: boolean
   canInstall: boolean
   canUninstall: boolean
+  platformInstall: DesktopRemoteRuntimeSkillPlatformInstall | null
 }
 
 const runtimeSkillPollIntervalMs = 60_000
@@ -108,11 +111,13 @@ const detailRow = ref<SkillsListRowItem | null>(null)
 const detailData = ref<DesktopSkillHomeSkillDetail | null>(null)
 const detailLoading = ref(false)
 const envItems = ref<DesktopOpenClawSecretEnvItem[]>([])
+const envDrafts = ref<Record<string, string>>({})
 const envSavingKey = ref<string | null>(null)
 const installingSlug = ref<string | null>(null)
 const uninstallingSlug = ref<string | null>(null)
 let unregisterCommands: (() => void) | null = null
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
+let detailRequestToken = 0
 
 const isLoggedIn = computed(() => Boolean(session.value?.loggedIn))
 const selectedServerOrigin = computed(
@@ -209,6 +214,44 @@ function handleSkillsSearchRequest(event: Event) {
   focusSearchInput()
 }
 
+function resetEnvDrafts() {
+  envDrafts.value = {}
+}
+
+function clearEnvDraft(key: string) {
+  if (!key || !(key in envDrafts.value)) return
+  const nextDrafts = { ...envDrafts.value }
+  delete nextDrafts[key]
+  envDrafts.value = nextDrafts
+}
+
+function updateEnvDraft(payload: { key: string; value: string }) {
+  if (!payload?.key) return
+  envDrafts.value = {
+    ...envDrafts.value,
+    [payload.key]: payload.value,
+  }
+}
+
+function showSecretEnvSaveFeedback(
+  response: DesktopOpenClawSecretEnvResponse,
+  actionLabel: '保存' | '清空',
+) {
+  if (response.runtimeApplied) {
+    message.success(`环境变量已${actionLabel}，并已应用到运行中实例。`)
+    return
+  }
+  if (response.remoteSynced) {
+    message.success(`环境变量已${actionLabel}，将在实例下次启动时生效。`)
+    return
+  }
+  if (response.remoteSyncError) {
+    message.warning(`环境变量已${actionLabel}，但远端同步失败：${response.remoteSyncError}`)
+    return
+  }
+  message.success(`环境变量已${actionLabel}。`)
+}
+
 const selectedWorkspaceSummary = computed(() => {
   const normalizedInstanceId = normalizeInstanceId(selectedInstanceId.value)
   if (!normalizedInstanceId) return null
@@ -283,7 +326,8 @@ const installedBySlug = computed(() => {
       requiresBins: compatibility?.skill.requiresBins || [],
       osBlocked: readOsBlocked(compatibility),
       canInstall: false,
-      canUninstall: item.scopes.includes('workspace'),
+      canUninstall: item.canUninstall,
+      platformInstall: item.platformInstall || null,
     })
   }
   return rows
@@ -336,6 +380,7 @@ const storeRows = computed(() => {
       osBlocked: readOsBlocked(compatibility),
       canInstall: Boolean(item.downloadUrl) && !item.installed,
       canUninstall: installed?.canUninstall || false,
+      platformInstall: installed?.platformInstall || null,
     }
   })
 })
@@ -519,6 +564,9 @@ function startRuntimeSkillPolling() {
 }
 
 async function loadDetailForItem(item: SkillsListRowItem) {
+  const activeInstanceId = normalizeInstanceId(selectedInstanceId.value)
+  const activeSlug = item.slug
+  const requestToken = ++detailRequestToken
   detailLoading.value = true
   detailData.value = null
   envItems.value = []
@@ -530,30 +578,42 @@ async function loadDetailForItem(item: SkillsListRowItem) {
             .catch(() => null)
         : Promise.resolve(null)
     const envPromise =
-      selectedInstanceId.value && item.requiresEnv.length
+      activeInstanceId && item.requiresEnv.length
         ? desktopApi.cloud
-            .getOpenClawSecretEnv(selectedInstanceId.value, item.requiresEnv)
+            .getOpenClawSecretEnv(activeInstanceId, item.requiresEnv)
             .catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] })
     const [detail, env] = await Promise.all([detailPromise, envPromise])
+    if (
+      requestToken !== detailRequestToken
+      || normalizeInstanceId(selectedInstanceId.value) !== activeInstanceId
+      || detailRow.value?.slug !== activeSlug
+    ) {
+      return
+    }
     detailData.value = detail
     envItems.value = env.items
   } finally {
-    detailLoading.value = false
+    if (requestToken === detailRequestToken) {
+      detailLoading.value = false
+    }
   }
 }
 
 function openDetail(item: SkillsListRowItem) {
   detailRow.value = item
   detailVisible.value = true
+  resetEnvDrafts()
   void loadDetailForItem(item)
 }
 
 function closeDetail() {
+  detailRequestToken += 1
   detailVisible.value = false
   detailRow.value = null
   detailData.value = null
   envItems.value = []
+  resetEnvDrafts()
 }
 
 async function installStoreSkill(item: SkillsListRowItem) {
@@ -615,7 +675,8 @@ async function saveSecretEnv(payload: { key: string; value: string }) {
       clearKeys: [],
     })
     envItems.value = response.items
-    message.success('环境变量已保存。')
+    clearEnvDraft(payload.key)
+    showSecretEnvSaveFeedback(response, '保存')
   } catch (error) {
     message.error(resolveDesktopFeedbackMessage(error, '环境变量保存失败，请稍后重试。'))
   } finally {
@@ -632,7 +693,8 @@ async function clearSecretEnv(key: string) {
       clearKeys: [key],
     })
     envItems.value = response.items
-    message.success('环境变量已清空。')
+    clearEnvDraft(key)
+    showSecretEnvSaveFeedback(response, '清空')
   } catch (error) {
     message.error(resolveDesktopFeedbackMessage(error, '环境变量清空失败，请稍后重试。'))
   } finally {
@@ -651,6 +713,7 @@ watch(selectedInstanceId, async (value, oldValue) => {
     if (detailRow.value) {
       syncDetailSelection()
       if (detailRow.value) {
+        resetEnvDrafts()
         await loadDetailForItem(detailRow.value)
       }
     }
@@ -822,12 +885,14 @@ onBeforeUnmount(() => {
           :installing="installingSlug === detailRow?.slug"
           :uninstalling="uninstallingSlug === detailRow?.slug"
           :env-items="envItems"
+          :env-drafts="envDrafts"
           :env-saving-key="envSavingKey"
           @close="closeDetail"
           @install="detailRow && installStoreSkill(detailRow)"
           @uninstall="detailRow && removeRuntimeSkill(detailRow)"
           @save-env="saveSecretEnv"
           @clear-env="clearSecretEnv"
+          @update-env-draft="updateEnvDraft"
         />
       </template>
     </section>

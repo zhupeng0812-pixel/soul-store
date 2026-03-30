@@ -12,6 +12,8 @@ export function aggregateRuntimeSkillsBySlug(entries = []) {
       scopes: new Set(),
       updatedAt: null,
       sourceRoots: new Set(),
+      platformInstall: null,
+      canUninstall: false,
     }
     const path = String(entry?.path || '').trim()
     if (path) current.paths.push(path)
@@ -24,6 +26,15 @@ export function aggregateRuntimeSkillsBySlug(entries = []) {
     }
     if (typeof entry?.description === 'string' && entry.description.trim()) {
       current.description = entry.description.trim()
+    }
+    if (!current.platformInstall && entry?.platformInstall) {
+      current.platformInstall = entry.platformInstall
+    }
+    if (!current.platformInstall && !entry?.platformInstall && scope === 'workspace') {
+      current.canUninstall = true
+    }
+    if (current.platformInstall) {
+      current.canUninstall = false
     }
     const updatedAt = typeof entry?.updatedAt === 'string' ? entry.updatedAt : null
     if (updatedAt && (!current.updatedAt || updatedAt > current.updatedAt)) {

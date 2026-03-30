@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed } from 'vue'
 import { NButton, NDrawer, NDrawerContent, NEmpty, NInput, NSpin, NTag } from 'naive-ui'
 import type {
   DesktopOpenClawSecretEnvItem,
+  DesktopRemoteRuntimeSkillPlatformInstall,
   DesktopSkillHomeSkillDetail,
 } from '../types'
 
@@ -26,6 +27,7 @@ interface SkillDetailItem {
   missingEnv?: string[]
   missingBins?: string[]
   osBlocked?: boolean
+  platformInstall?: DesktopRemoteRuntimeSkillPlatformInstall | null
 }
 
 const props = defineProps<{
@@ -37,6 +39,7 @@ const props = defineProps<{
   uninstalling?: boolean
   envItems?: DesktopOpenClawSecretEnvItem[]
   envSavingKey?: string | null
+  envDrafts?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -45,9 +48,8 @@ const emit = defineEmits<{
   uninstall: []
   saveEnv: [payload: { key: string; value: string }]
   clearEnv: [key: string]
+  updateEnvDraft: [payload: { key: string; value: string }]
 }>()
-
-const envDrafts = reactive<Record<string, string>>({})
 
 const resolvedDescription = computed(() => props.detail?.description || props.item?.description || '')
 const resolvedAuthor = computed(() => props.detail?.author || props.item?.author || '')
@@ -76,15 +78,17 @@ function formatDateTime(value: string | null | undefined) {
 }
 
 function saveEnv(key: string) {
-  const value = String(envDrafts[key] || '').trim()
+  const value = String(props.envDrafts?.[key] || '').trim()
   if (!value) return
   emit('saveEnv', { key, value })
-  envDrafts[key] = ''
 }
 
 function clearEnv(key: string) {
-  envDrafts[key] = ''
   emit('clearEnv', key)
+}
+
+function updateEnvDraft(key: string, value: string) {
+  emit('updateEnvDraft', { key, value })
 }
 </script>
 
@@ -110,6 +114,13 @@ function clearEnv(key: string) {
             <div class="skill-detail-actions">
               <NTag v-if="item.installed" size="small" type="success" :bordered="false">
                 已安装
+              </NTag>
+              <NTag
+                v-if="item.platformInstall"
+                size="small"
+                :bordered="false"
+              >
+                平台托管
               </NTag>
               <NButton
                 v-if="item.canInstall && !item.installed"
@@ -147,6 +158,12 @@ function clearEnv(key: string) {
               <div class="skill-detail-field">
                 <div class="skill-detail-label">作者</div>
                 <div class="skill-detail-value">{{ resolvedAuthor || '未标注' }}</div>
+              </div>
+              <div class="skill-detail-field">
+                <div class="skill-detail-label">安装来源</div>
+                <div class="skill-detail-value">
+                  {{ item.platformInstall ? '平台托管' : '运行时工作区' }}
+                </div>
               </div>
               <div class="skill-detail-field">
                 <div class="skill-detail-label">主页</div>
@@ -204,11 +221,12 @@ function clearEnv(key: string) {
               </div>
               <div class="skill-env-actions">
                 <NInput
-                  v-model:value="envDrafts[env.key]"
+                  :value="props.envDrafts?.[env.key] || ''"
                   size="small"
                   type="password"
                   show-password-on="mousedown"
                   placeholder="填写新的值"
+                  @update:value="(value) => updateEnvDraft(env.key, String(value || ''))"
                 />
                 <NButton
                   size="small"

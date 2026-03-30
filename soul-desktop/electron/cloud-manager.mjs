@@ -1429,6 +1429,14 @@ function mapOpenClawSecretEnvResponse(data) {
           }))
           .filter((item) => item.key)
       : [],
+    remoteSynced: Boolean(data?.remote_synced),
+    remoteSyncError: typeof data?.remote_sync_error === 'string' ? data.remote_sync_error : null,
+    remotePath: typeof data?.remote_path === 'string' ? data.remote_path : null,
+    runtimeApplied: Boolean(data?.runtime_applied),
+    runtimeApplyAction:
+      typeof data?.runtime_apply_action === 'string' ? data.runtime_apply_action : null,
+    runtimeApplyError:
+      typeof data?.runtime_apply_error === 'string' ? data.runtime_apply_error : null,
   }
 }
 

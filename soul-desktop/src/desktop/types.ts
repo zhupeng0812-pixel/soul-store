@@ -218,6 +218,12 @@ export interface DesktopOpenClawSecretEnvItem {
 
 export interface DesktopOpenClawSecretEnvResponse {
   items: DesktopOpenClawSecretEnvItem[]
+  remoteSynced?: boolean
+  remoteSyncError?: string | null
+  remotePath?: string | null
+  runtimeApplied?: boolean
+  runtimeApplyAction?: string | null
+  runtimeApplyError?: string | null
 }
 
 export interface DesktopFileContent {
