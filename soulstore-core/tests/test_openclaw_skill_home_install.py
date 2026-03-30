@@ -1,12 +1,14 @@
 import io
-import zipfile
 import uuid
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 from app.api import openclaw_files
+from app.main import app as fastapi_app
 from app.schemas.ecs import SshExecResponse
 from app.schemas.openclaw_runtime import (
     OpenClawAppSkillEntry,
@@ -48,9 +50,27 @@ class _FakeAsyncClient:
         return _FakeDownloadResponse(self._content)
 
 
+@pytest.fixture
+def runtime_http_overrides():
+    async def fake_get_db():
+        yield object()
+
+    async def fake_get_current_user():
+        return SimpleNamespace(type="superadmin", org_id=None)
+
+    fastapi_app.dependency_overrides[openclaw_files.get_db] = fake_get_db
+    fastapi_app.dependency_overrides[openclaw_files.get_current_user] = fake_get_current_user
+    try:
+        yield
+    finally:
+        fastapi_app.dependency_overrides.pop(openclaw_files.get_db, None)
+        fastapi_app.dependency_overrides.pop(openclaw_files.get_current_user, None)
+
+
 @pytest.mark.asyncio
 async def test_install_runtime_skill_from_url_syncs_bundle_to_workspace(
     monkeypatch: pytest.MonkeyPatch,
+    runtime_http_overrides,
 ):
     instance_id = uuid.uuid4()
     instance = SimpleNamespace(id=instance_id, ecs_id=uuid.uuid4())
@@ -75,6 +95,10 @@ async def test_install_runtime_skill_from_url_syncs_bundle_to_workspace(
         captured.setdefault("commands", []).append(command)
         return SshExecResponse(exit_code=0, stdout="", stderr="", duration_ms=5)
 
+    async def fake_get_instance_and_port(db, requested_instance_id, org_id, owner_id):
+        assert requested_instance_id == instance_id
+        return instance, 8081, "openclaw-test"
+
     async def fake_inspect_instance_app_skills(db, instance_id_value, current_user):
         assert instance_id_value == instance_id
         return (
@@ -85,8 +109,8 @@ async def test_install_runtime_skill_from_url_syncs_bundle_to_workspace(
                 roots=[],
                 entries=[
                     OpenClawAppSkillEntry(
-                        slug="test",
-                        path="/home/node/.openclaw/workspace/skills/test",
+                        slug="@demo/test",
+                        path="/home/node/.openclaw/workspace/skills/@demo/test",
                         description="test description",
                         scope="workspace",
                         source_root="/home/node/.openclaw/workspace/skills",
@@ -105,37 +129,37 @@ async def test_install_runtime_skill_from_url_syncs_bundle_to_workspace(
         ),
         raising=False,
     )
-    async def fake_get_instance_and_port(db, requested_instance_id, org_id, owner_id):
-        assert requested_instance_id == instance_id
-        return instance, 8081, "openclaw-test"
-
     monkeypatch.setattr(openclaw_files, "_get_instance_and_port", fake_get_instance_and_port)
     monkeypatch.setattr(openclaw_files, "_inspect_instance_app_skills", fake_inspect_instance_app_skills)
 
-    request = openclaw_files.OpenClawRuntimeSkillInstallFromUrlRequest(
-        download_url="https://example.test/skill-home/api/v1/download/demo/test/1.0.0",
-        namespace="demo",
-        name="test",
-        version="1.0.0",
-    )
-    response = await openclaw_files.install_runtime_skill_from_url(
-        instance_id=instance_id,
-        body=request,
-        db=object(),
-        current_user=SimpleNamespace(type="superadmin", org_id=None),
-    )
+    async with AsyncClient(
+        transport=ASGITransport(app=fastapi_app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/openclaw/{instance_id}/runtime-skills/install-from-url",
+            json={
+                "download_url": "https://example.test/skill-home/api/v1/download/demo/test/1.0.0",
+                "namespace": "demo",
+                "name": "test",
+                "version": "1.0.0",
+            },
+        )
 
-    assert response.slug == "test"
-    assert response.path == "/home/node/.openclaw/workspace/skills/test"
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["slug"] == "@demo/test"
+    assert payload["path"] == "/home/node/.openclaw/workspace/skills/@demo/test"
     assert captured["remote_path"] == f"/opt/soulstore/instances/{instance_id}/workspace/skills"
-    assert Path(captured["local_path"]).name == "test"
-    assert captured["uploaded_files"] == ["SKILL.md", "guide.txt"]
+    assert Path(captured["local_path"]).name == "@demo"
+    assert captured["uploaded_files"] == ["test/SKILL.md", "test/guide.txt"]
     assert any("workspace/skills" in command for command in captured["commands"])
 
 
 @pytest.mark.asyncio
 async def test_uninstall_runtime_skill_removes_workspace_directory(
     monkeypatch: pytest.MonkeyPatch,
+    runtime_http_overrides,
 ):
     instance_id = uuid.uuid4()
     instance = SimpleNamespace(id=instance_id, ecs_id=uuid.uuid4())
@@ -148,6 +172,10 @@ async def test_uninstall_runtime_skill_removes_workspace_directory(
         captured["command"] = command
         return SshExecResponse(exit_code=0, stdout="", stderr="", duration_ms=4)
 
+    async def fake_get_instance_and_port(db, requested_instance_id, org_id, owner_id):
+        assert requested_instance_id == instance_id
+        return instance, 8081, "openclaw-test"
+
     monkeypatch.setattr(
         openclaw_files,
         "deploy_svc",
@@ -157,19 +185,16 @@ async def test_uninstall_runtime_skill_removes_workspace_directory(
         ),
         raising=False,
     )
-
-    async def fake_get_instance_and_port(db, requested_instance_id, org_id, owner_id):
-        assert requested_instance_id == instance_id
-        return instance, 8081, "openclaw-test"
-
     monkeypatch.setattr(openclaw_files, "_get_instance_and_port", fake_get_instance_and_port)
 
-    response = await openclaw_files.uninstall_runtime_skill(
-        instance_id=instance_id,
-        slug="test",
-        db=object(),
-        current_user=SimpleNamespace(type="superadmin", org_id=None),
-    )
+    async with AsyncClient(
+        transport=ASGITransport(app=fastapi_app),
+        base_url="http://test",
+    ) as client:
+        response = await client.delete(
+            f"/api/v1/openclaw/{instance_id}/runtime-skills/@demo%2Ftest"
+        )
 
-    assert response is None
-    assert "workspace/skills/test" in str(captured["command"])
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True, "slug": "@demo/test"}
+    assert "workspace/skills/@demo/test" in str(captured["command"])

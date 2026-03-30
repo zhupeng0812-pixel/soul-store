@@ -672,68 +672,108 @@ function parseDescription(content) {{
   return null;
 }}
 
-try {{
-  const inspectedRoots = roots.map((root) => {{
-    let stat;
-    try {{
-      stat = fs.statSync(root.path);
-    }} catch (error) {{
-      if (isSkippableFsError(error)) {{
-        return {{ ...root, exists: false, entries: [] }};
-      }}
-      throw error;
+function inspectSkillDirectory(fullPath, slug, scope, sourceRoot) {{
+  let entryStat;
+  try {{
+    entryStat = fs.statSync(fullPath);
+  }} catch (error) {{
+    if (isSkippableFsError(error)) {{
+      return null;
     }}
+    throw error;
+  }}
+  if (!entryStat.isDirectory()) {{
+    return null;
+  }}
+  let description = null;
+  const skillMdPath = `${{fullPath}}/SKILL.md`;
+  if (fs.existsSync(skillMdPath)) {{
+    try {{
+      description = parseDescription(fs.readFileSync(skillMdPath, "utf8"));
+    }} catch (error) {{
+      description = null;
+    }}
+  }}
+  return {{
+    slug,
+    path: fullPath,
+    updated_at: new Date(entryStat.mtimeMs).toISOString(),
+    description,
+    scope,
+    source_root: sourceRoot,
+  }};
+}}
 
-    if (!stat.isDirectory()) {{
+function inspectRoot(root) {{
+  let stat;
+  try {{
+    stat = fs.statSync(root.path);
+  }} catch (error) {{
+    if (isSkippableFsError(error)) {{
       return {{ ...root, exists: false, entries: [] }};
     }}
+    throw error;
+  }}
 
-    let directoryEntries;
-    try {{
-      directoryEntries = fs.readdirSync(root.path, {{ withFileTypes: true }});
-    }} catch (error) {{
-      if (isSkippableFsError(error)) {{
-        return {{ ...root, exists: false, entries: [] }};
+  if (!stat.isDirectory()) {{
+    return {{ ...root, exists: false, entries: [] }};
+  }}
+
+  let directoryEntries;
+  try {{
+    directoryEntries = fs.readdirSync(root.path, {{ withFileTypes: true }});
+  }} catch (error) {{
+    if (isSkippableFsError(error)) {{
+      return {{ ...root, exists: false, entries: [] }};
+    }}
+    throw error;
+  }}
+
+  const entries = [];
+  for (const entry of directoryEntries.filter((dirent) => dirent.isDirectory())) {{
+    const fullPath = `${{root.path}}/${{entry.name}}`;
+    if (entry.name.startsWith("@")) {{
+      let namespaceEntries;
+      try {{
+        namespaceEntries = fs.readdirSync(fullPath, {{ withFileTypes: true }});
+      }} catch (error) {{
+        if (isSkippableFsError(error)) {{
+          continue;
+        }}
+        throw error;
       }}
-      throw error;
+
+      const nestedEntries = namespaceEntries
+        .filter((dirent) => dirent.isDirectory())
+        .map((child) =>
+          inspectSkillDirectory(
+            `${{fullPath}}/${{child.name}}`,
+            `${{entry.name}}/${{child.name}}`,
+            root.scope,
+            root.path,
+          )
+        )
+        .filter(Boolean)
+        .sort((left, right) => left.slug.localeCompare(right.slug));
+
+      if (nestedEntries.length > 0) {{
+        entries.push(...nestedEntries);
+        continue;
+      }}
     }}
 
-    const entries = directoryEntries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => {{
-        const fullPath = `${{root.path}}/${{entry.name}}`;
-        let entryStat;
-        try {{
-          entryStat = fs.statSync(fullPath);
-        }} catch (error) {{
-          if (isSkippableFsError(error)) {{
-            return null;
-          }}
-          throw error;
-        }}
-        let description = null;
-        const skillMdPath = `${{fullPath}}/SKILL.md`;
-        if (fs.existsSync(skillMdPath)) {{
-          try {{
-            description = parseDescription(fs.readFileSync(skillMdPath, "utf8"));
-          }} catch (error) {{
-            description = null;
-          }}
-        }}
-        return {{
-          slug: entry.name,
-          path: fullPath,
-          updated_at: new Date(entryStat.mtimeMs).toISOString(),
-          description,
-          scope: root.scope,
-          source_root: root.path,
-        }};
-      }})
-      .filter(Boolean)
-      .sort((left, right) => left.slug.localeCompare(right.slug));
+    const inspectedEntry = inspectSkillDirectory(fullPath, entry.name, root.scope, root.path);
+    if (inspectedEntry) {{
+      entries.push(inspectedEntry);
+    }}
+  }}
 
-    return {{ ...root, exists: true, entries }};
-  }});
+  entries.sort((left, right) => left.slug.localeCompare(right.slug));
+  return {{ ...root, exists: true, entries }};
+}}
+
+try {{
+  const inspectedRoots = roots.map((root) => inspectRoot(root));
 
   const mergedEntries = [];
   const seen = new Set();
@@ -1165,53 +1205,74 @@ def _upsert_runtime_skill_entry(
     return next_entry
 
 
-def _normalize_runtime_skill_name(value: str | None) -> str:
+def _normalize_runtime_skill_slug(value: str | None) -> str:
     normalized = str(value or "").strip().replace("\\", "/")
     if not normalized:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Runtime skill name is required",
+            detail="Runtime skill slug is required",
         )
-    if "/" in normalized or normalized in {".", ".."} or normalized.startswith("../"):
+    normalized = posixpath.normpath(normalized)
+    if (
+        normalized in {".", ".."}
+        or normalized.startswith("/")
+        or normalized.startswith("../")
+        or "/../" in f"/{normalized}/"
+    ):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Runtime skill name must be a single directory name",
+            detail="Runtime skill slug is invalid",
+        )
+    parts = [part for part in normalized.split("/") if part]
+    if len(parts) not in {1, 2}:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Runtime skill slug must be a single slug or namespaced slug",
         )
     return normalized
 
 
-def _resolve_runtime_skill_install_name(
+def _resolve_runtime_skill_install_slug(
     body: OpenClawRuntimeSkillInstallFromUrlRequest,
     parsed_bundle: skill_bundle_service.ParsedBundleArchive,
-) -> str:
-    requested_name = str(body.name or "").strip()
-    if requested_name:
-        return _normalize_runtime_skill_name(requested_name)
-    parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
-    if not parsed_name:
+) -> tuple[str, str]:
+    namespace = str(body.namespace or "").strip().lstrip("@")
+    name = str(body.name or "").strip()
+    if not namespace or not name:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Bundle is missing a runtime skill name",
+            detail="Runtime skill install requires namespace and name",
         )
-    return _normalize_runtime_skill_name(parsed_name)
+    parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
+    if parsed_name and parsed_name != name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Bundle name does not match the requested runtime skill name",
+        )
+    slug = _normalize_runtime_skill_slug(f"@{namespace}/{name}")
+    return slug, name
 
 
 def _build_runtime_skill_local_tree(
     *,
-    skill_name: str,
+    skill_slug: str,
     parsed_bundle: skill_bundle_service.ParsedBundleArchive,
 ) -> Path:
     temp_dir = Path(tempfile.mkdtemp(prefix="openclaw-skill-home-"))
-    skill_root = temp_dir / skill_name
-    skill_root.mkdir(parents=True, exist_ok=True)
+    slug_parts = [part for part in _normalize_runtime_skill_slug(skill_slug).split("/") if part]
+    source_root = temp_dir / slug_parts[0]
+    leaf_dir = source_root
+    for part in slug_parts[1:]:
+        leaf_dir = leaf_dir / part
+    leaf_dir.mkdir(parents=True, exist_ok=True)
 
-    (skill_root / "SKILL.md").write_text(parsed_bundle.skill_content, encoding="utf-8")
+    (leaf_dir / "SKILL.md").write_text(parsed_bundle.skill_content, encoding="utf-8")
     for bundle_file in parsed_bundle.bundle_files:
         relative_path = Path(bundle_file.path)
-        target_path = skill_root / relative_path
+        target_path = leaf_dir / relative_path
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(bundle_file.body)
-    return skill_root
+    return source_root
 
 
 async def _download_runtime_skill_bundle(download_url: str) -> bytes:
@@ -1231,12 +1292,12 @@ async def _sync_runtime_skill_bundle_to_workspace(
     db: AsyncSession,
     instance,
     *,
-    skill_name: str,
+    skill_slug: str,
     parsed_bundle: skill_bundle_service.ParsedBundleArchive,
 ) -> str:
     base_dir = await deploy_svc._resolve_base_dir(db, instance.ecs_id)
     workspace_skills_dir = f"{base_dir}/{instance.id}/workspace/skills"
-    remote_skill_dir = f"{workspace_skills_dir}/{skill_name}"
+    remote_skill_dir = f"{workspace_skills_dir}/{skill_slug}"
     prepare_cmd = (
         f"{SSH_PATH_PREFIX} && "
         f"mkdir -p {shlex.quote(workspace_skills_dir)} && "
@@ -1244,9 +1305,9 @@ async def _sync_runtime_skill_bundle_to_workspace(
     )
     result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, prepare_cmd, timeout=30)
     if result.exit_code != 0:
-        raise RuntimeError(f"runtime skill workspace prep failed for {skill_name}: {result.stderr[-300:]}")
+        raise RuntimeError(f"runtime skill workspace prep failed for {skill_slug}: {result.stderr[-300:]}")
 
-    skill_root = _build_runtime_skill_local_tree(skill_name=skill_name, parsed_bundle=parsed_bundle)
+    skill_root = _build_runtime_skill_local_tree(skill_slug=skill_slug, parsed_bundle=parsed_bundle)
     try:
         await deploy_svc._deploy_upload_directory(db, instance.ecs_id, str(skill_root), workspace_skills_dir)
         chown_cmd = (
@@ -1256,7 +1317,7 @@ async def _sync_runtime_skill_bundle_to_workspace(
         chown_result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, chown_cmd, timeout=30)
         if chown_result.exit_code != 0:
             raise RuntimeError(
-                f"runtime skill workspace ownership sync failed for {skill_name}: {chown_result.stderr[-300:]}"
+                f"runtime skill workspace ownership sync failed for {skill_slug}: {chown_result.stderr[-300:]}"
             )
     finally:
         try:
@@ -1272,14 +1333,14 @@ async def _remove_runtime_skill_workspace_copy(
     db: AsyncSession,
     instance,
     *,
-    skill_name: str,
+    skill_slug: str,
 ) -> str:
     base_dir = await deploy_svc._resolve_base_dir(db, instance.ecs_id)
-    remote_skill_dir = f"{base_dir}/{instance.id}/workspace/skills/{skill_name}"
+    remote_skill_dir = f"{base_dir}/{instance.id}/workspace/skills/{skill_slug}"
     cleanup_cmd = f"{SSH_PATH_PREFIX} && rm -rf {shlex.quote(remote_skill_dir)}"
     result = await deploy_svc._deploy_execute_command(db, instance.ecs_id, cleanup_cmd, timeout=30)
     if result.exit_code != 0:
-        raise RuntimeError(f"runtime skill workspace cleanup failed for {skill_name}: {result.stderr[-300:]}")
+        raise RuntimeError(f"runtime skill workspace cleanup failed for {skill_slug}: {result.stderr[-300:]}")
     return remote_skill_dir
 
 
@@ -1486,15 +1547,9 @@ async def install_runtime_skill_from_url(
         body=bundle_bytes,
     )
 
-    skill_name = _resolve_runtime_skill_install_name(body, parsed_bundle)
-    parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
+    skill_slug, skill_name = _resolve_runtime_skill_install_slug(body, parsed_bundle)
     parsed_version = str((parsed_bundle.parsed_skill_md or {}).get("version") or "").strip()
     requested_version = str(body.version or "").strip()
-    if parsed_name and parsed_name != skill_name:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Bundle name does not match the requested runtime skill name",
-        )
     if requested_version and parsed_version and requested_version != parsed_version:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1504,11 +1559,11 @@ async def install_runtime_skill_from_url(
     await _sync_runtime_skill_bundle_to_workspace(
         db,
         instance,
-        skill_name=skill_name,
+        skill_slug=skill_slug,
         parsed_bundle=parsed_bundle,
     )
     _, app_skills = await _inspect_instance_app_skills(db, instance_id, current_user)
-    app_entry = next((entry for entry in app_skills.entries if entry.slug == skill_name), None)
+    app_entry = next((entry for entry in app_skills.entries if entry.slug == skill_slug), None)
     if not app_entry:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -1517,17 +1572,14 @@ async def install_runtime_skill_from_url(
     return _runtime_skill_entry_from_app_entry(app_entry)
 
 
-@router.delete(
-    "/{instance_id}/runtime-skills/{slug}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
+@router.delete("/{instance_id}/runtime-skills/{slug:path}")
 async def uninstall_runtime_skill(
     instance_id: uuid.UUID,
     slug: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    normalized_slug = _normalize_runtime_skill_name(slug)
+    normalized_slug = _normalize_runtime_skill_slug(slug)
     scoped_org_id = org_scope(current_user)
     scoped_owner_id = owner_scope(current_user)
     instance, _, _ = await _get_instance_and_port(
@@ -1539,8 +1591,9 @@ async def uninstall_runtime_skill(
     await _remove_runtime_skill_workspace_copy(
         db,
         instance,
-        skill_name=normalized_slug,
+        skill_slug=normalized_slug,
     )
+    return {"ok": True, "slug": normalized_slug}
 
 
 @router.patch("/{instance_id}/runtime-skills/{slug}", response_model=OpenClawRuntimeSkillEntry)

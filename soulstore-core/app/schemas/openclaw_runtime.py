@@ -87,8 +87,8 @@ class OpenClawRuntimeSkillUpdateRequest(BaseModel):
 
 class OpenClawRuntimeSkillInstallFromUrlRequest(BaseModel):
     download_url: str
-    namespace: str | None = None
-    name: str | None = None
+    namespace: str
+    name: str
     version: str | None = None
 
 
