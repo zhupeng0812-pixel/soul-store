@@ -1384,6 +1384,28 @@ def _runtime_skill_entry_from_app_entry(
     )
 
 
+async def _load_runtime_skill_platform_install(
+    db: AsyncSession,
+    *,
+    instance_id: uuid.UUID,
+    normalized_slug: str,
+):
+    result = await db.execute(
+        select(InstanceSkill)
+        .options(
+            selectinload(InstanceSkill.skill),
+            selectinload(InstanceSkill.release),
+        )
+        .join(Skill, InstanceSkill.skill_id == Skill.id)
+        .where(
+            InstanceSkill.instance_id == instance_id,
+            Skill.slug == normalized_slug,
+        )
+        .order_by(InstanceSkill.installed_at.desc())
+    )
+    return result.scalars().first()
+
+
 @router.get("/{instance_id}/files")
 @router.get("/{instance_id}/files/{path:path}")
 async def get_instance_files(
@@ -1612,6 +1634,16 @@ async def uninstall_runtime_skill(
         scoped_org_id,
         scoped_owner_id,
     )
+    platform_install = await _load_runtime_skill_platform_install(
+        db,
+        instance_id=instance_id,
+        normalized_slug=normalized_slug,
+    )
+    if platform_install:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Runtime skill is platform-installed and must be uninstalled through the platform skill flow.",
+        )
     await _remove_runtime_skill_workspace_copy(
         db,
         instance,
@@ -1687,20 +1719,11 @@ async def update_instance_runtime_skill(
         except Exception:
             pass
 
-    result = await db.execute(
-        select(InstanceSkill)
-        .options(
-            selectinload(InstanceSkill.skill),
-            selectinload(InstanceSkill.release),
-        )
-        .join(Skill, InstanceSkill.skill_id == Skill.id)
-        .where(
-            InstanceSkill.instance_id == instance_id,
-            Skill.slug == normalized_slug,
-        )
-        .order_by(InstanceSkill.installed_at.desc())
+    platform_install = await _load_runtime_skill_platform_install(
+        db,
+        instance_id=instance_id,
+        normalized_slug=normalized_slug,
     )
-    platform_install = result.scalars().first()
     return OpenClawRuntimeSkillEntry(
         slug=app_entry.slug,
         path=app_entry.path,

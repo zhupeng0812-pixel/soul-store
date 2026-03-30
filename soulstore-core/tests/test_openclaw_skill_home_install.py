@@ -262,6 +262,65 @@ async def test_uninstall_runtime_skill_removes_workspace_directory(
 
 
 @pytest.mark.asyncio
+async def test_uninstall_runtime_skill_rejects_platform_installed_skill(
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_http_overrides,
+    tmp_path: Path,
+):
+    instance_id = uuid.uuid4()
+    instance = SimpleNamespace(id=instance_id, ecs_id=uuid.uuid4())
+    captured: dict[str, object] = {}
+    remote_base_dir = tmp_path / "remote"
+    leaf_dir = remote_base_dir / str(instance_id) / "workspace" / "skills" / "@demo" / "test"
+    leaf_dir.mkdir(parents=True)
+    (leaf_dir / "SKILL.md").write_text("---\nname: test\n---\n", encoding="utf-8")
+
+    class _PlatformInstallResult:
+        def scalars(self):
+            return self
+
+        def first(self):
+            return object()
+
+    async def fake_resolve_base_dir(db, ecs_id):
+        raise AssertionError("platform-installed skills should be rejected before workspace cleanup")
+
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+        raise AssertionError("platform-installed skills should not reach workspace cleanup")
+
+    async def fake_get_instance_and_port(db, requested_instance_id, org_id, owner_id):
+        assert requested_instance_id == instance_id
+        return instance, 8081, "openclaw-test"
+
+    async def fake_db_execute(*args, **kwargs):
+        return _PlatformInstallResult()
+
+    monkeypatch.setattr(
+        openclaw_files,
+        "deploy_svc",
+        SimpleNamespace(
+            _resolve_base_dir=fake_resolve_base_dir,
+            _deploy_execute_command=fake_execute_command,
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(openclaw_files, "_get_instance_and_port", fake_get_instance_and_port)
+    monkeypatch.setattr(_FakeDb, "execute", fake_db_execute, raising=False)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=fastapi_app),
+        base_url="http://test",
+    ) as client:
+        response = await client.delete(
+            f"/api/v1/openclaw/{instance_id}/runtime-skills/@demo%2Ftest"
+        )
+
+    assert response.status_code == 409, response.text
+    assert "platform" in response.json()["detail"].lower()
+    assert leaf_dir.exists()
+
+
+@pytest.mark.asyncio
 async def test_update_runtime_skill_accepts_namespaced_slug(
     monkeypatch: pytest.MonkeyPatch,
     runtime_http_overrides,
