@@ -18,8 +18,6 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
-COOL_APP_ROOT = REPO_ROOT / "services" / "dingtalk-docs-cool-app"
-COOL_APP_DIST_ROOT = COOL_APP_ROOT / "dist"
 TEMPLATE_PATH = SERVICE_ROOT / "deploy" / "docker-compose.vertex.yml.tmpl"
 DEFAULT_SERVER_NAME = "vertex阿里云转发"
 DEFAULT_REMOTE_ROOT = "/opt/dingtalk-gateway"
@@ -33,12 +31,6 @@ ALIASES = {
     "SOULSTORE_DINGTALK_APP_KEY": "DINGTALK_GATEWAY_APP_KEY",
     "SOULSTORE_DINGTALK_APP_SECRET": "DINGTALK_GATEWAY_APP_SECRET",
     "SOULSTORE_DINGTALK_AGENT_ID": "DINGTALK_GATEWAY_AGENT_ID",
-    "SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI": "DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI",
-    "SOULSTORE_DINGTALK_DOCS_READ_META_SCOPE": "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE",
-    "SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE": "DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE",
-    "SOULSTORE_DINGTALK_DOCS_OVERWRITE_SCOPE": "DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE",
-    "SOULSTORE_DINGTALK_DOCS_WORKBOOK_READ_SCOPE": "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE",
-    "SOULSTORE_DINGTALK_DOCS_WORKBOOK_WRITE_SCOPE": "DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE",
 }
 
 ALLOWED_ENV_KEYS = [
@@ -52,14 +44,6 @@ ALLOWED_ENV_KEYS = [
     "DINGTALK_GATEWAY_AGENT_ID",
     "DINGTALK_GATEWAY_STREAM_LOCAL_IP",
     "DINGTALK_GATEWAY_STREAM_RECONNECT_DELAY_SECONDS",
-    "DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI",
-    "DINGTALK_GATEWAY_DOCS_AUTH_REQUEST_TTL_SECONDS",
-    "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS",
-    "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE",
-    "DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE",
-    "DINGTALK_GATEWAY_DOCS_OVERWRITE_SCOPE",
-    "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE",
-    "DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE",
 ]
 
 
@@ -227,8 +211,6 @@ def shell_quote(value: str) -> str:
 
 
 def create_service_archive() -> Path:
-    if not COOL_APP_DIST_ROOT.exists():
-        raise FileNotFoundError(f"cool app dist not found: {COOL_APP_DIST_ROOT}")
     staging = tempfile.NamedTemporaryFile(prefix="dingtalk-gateway-", suffix=".tar.gz", delete=False)
     archive_path = Path(staging.name)
     staging.close()
@@ -237,7 +219,6 @@ def create_service_archive() -> Path:
         for relative_path in ["Dockerfile", "pyproject.toml", "README.md"]:
             shutil.copy2(SERVICE_ROOT / relative_path, stage_root / relative_path)
         shutil.copytree(SERVICE_ROOT / "app", stage_root / "app")
-        shutil.copytree(COOL_APP_DIST_ROOT, stage_root / "app" / "cool_app_dist")
         with tarfile.open(archive_path, "w:gz") as tar:
             for relative_path in ["Dockerfile", "pyproject.toml", "README.md", "app"]:
                 tar.add(stage_root / relative_path, arcname=relative_path)

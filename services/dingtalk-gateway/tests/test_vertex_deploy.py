@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import tarfile
 from pathlib import Path
 
 
@@ -31,7 +32,7 @@ def test_render_compose_targets_expected_remote_layout():
     assert "- python" in rendered
     assert "- ./app:/app" in rendered
     assert "- ./.env" in rendered
-    assert "- \"8096:8096\"" in rendered
+    assert '- "8096:8096"' in rendered
     assert "- /opt/dingtalk-gateway/data:/data" in rendered
     assert "- /opt/dingtalk-gateway/logs:/logs" in rendered
     assert "app.stream_worker" in rendered
@@ -51,9 +52,6 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "DINGTALK_GATEWAY_INTERNAL_TOKEN=svc-token",
                 "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7",
                 "DINGTALK_GATEWAY_BASE_URL=https://soulstore.ciqtek.com",
-                "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read",
-                "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read",
-                "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180",
             ]
         ),
         encoding="utf-8",
@@ -64,9 +62,6 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
                 "SOULSTORE_DINGTALK_GATEWAY_BASE_URL=https://fallback.example.com",
                 "DINGTALK_GATEWAY_APP_KEY=root-app-key",
                 "DINGTALK_GATEWAY_APP_SECRET=root-app-secret",
-                "SOULSTORE_DINGTALK_DOCS_AUTH_REDIRECT_URI=https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback",
-                "SOULSTORE_DINGTALK_DOCS_CREATE_FOLDER_SCOPE=Document.WorkspaceDocument.Write",
-                "SOULSTORE_DINGTALK_DOCS_WORKBOOK_WRITE_SCOPE=Document.Workbook.Write",
                 "UNRELATED_ENV=ignore-me",
             ]
         ),
@@ -81,28 +76,10 @@ def test_collect_local_gateway_env_prefers_earlier_candidates_and_normalizes_rem
     assert collected["DINGTALK_GATEWAY_INTERNAL_TOKEN"] == "svc-token"
     assert collected["DINGTALK_GATEWAY_STREAM_LOCAL_IP"] == "10.0.0.7"
     assert collected["DINGTALK_GATEWAY_BASE_URL"] == "https://soulstore.ciqtek.com"
-    assert collected["DINGTALK_GATEWAY_DOCS_READ_META_SCOPE"] == "Wiki.Node.Read"
-    assert collected["DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE"] == "Document.Workbook.Read"
-    assert (
-        collected["DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI"]
-        == "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback"
-    )
-    assert collected["DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE"] == "Document.WorkspaceDocument.Write"
-    assert collected["DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE"] == "Document.Workbook.Write"
-    assert collected["DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS"] == "180"
     assert "UNRELATED_ENV" not in collected
     assert "DINGTALK_GATEWAY_DATABASE_PATH=/data/dingtalk-gateway.sqlite3" in rendered
     assert "DINGTALK_GATEWAY_STREAM_LOCAL_IP=10.0.0.7" in rendered
     assert "DINGTALK_GATEWAY_BASE_URL=https://soulstore.ciqtek.com" in rendered
-    assert "DINGTALK_GATEWAY_DOCS_READ_META_SCOPE=Wiki.Node.Read" in rendered
-    assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_READ_SCOPE=Document.Workbook.Read" in rendered
-    assert (
-        "DINGTALK_GATEWAY_DOCS_AUTH_REDIRECT_URI="
-        "https://gateway.example.com/api/v1/dingtalk/docs/authorizations/callback"
-    ) in rendered
-    assert "DINGTALK_GATEWAY_DOCS_CREATE_FOLDER_SCOPE=Document.WorkspaceDocument.Write" in rendered
-    assert "DINGTALK_GATEWAY_DOCS_WORKBOOK_WRITE_SCOPE=Document.Workbook.Write" in rendered
-    assert "DINGTALK_GATEWAY_DOCS_EXECUTION_LAUNCH_TTL_SECONDS=180" in rendered
 
 
 def test_append_deployment_record_creates_markdown_history_entry(tmp_path: Path):
@@ -169,17 +146,19 @@ def test_compose_rollout_command_removes_orphans_before_start():
     assert "docker compose up -d" in command
 
 
-def test_create_service_archive_requires_cool_app_dist(monkeypatch, tmp_path: Path):
+def test_create_service_archive_contains_service_files():
     module = _load_module(
         REPO_ROOT / "services/dingtalk-gateway/tools/vertex_deploy.py",
         "vertex_deploy_archive",
     )
-    missing_dist = tmp_path / "missing-dist"
-    monkeypatch.setattr(module, "COOL_APP_DIST_ROOT", missing_dist)
-
+    archive_path = module.create_service_archive()
     try:
-        module.create_service_archive()
-    except FileNotFoundError as exc:
-        assert "cool app dist not found" in str(exc)
-    else:  # pragma: no cover
-        raise AssertionError("expected FileNotFoundError when cool app dist is missing")
+        with tarfile.open(archive_path, "r:gz") as tar:
+            names = tar.getnames()
+    finally:
+        archive_path.unlink(missing_ok=True)
+
+    assert "Dockerfile" in names
+    assert "pyproject.toml" in names
+    assert "README.md" in names
+    assert "app/api.py" in names

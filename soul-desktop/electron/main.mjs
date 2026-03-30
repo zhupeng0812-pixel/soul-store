@@ -65,14 +65,8 @@ import {
   downloadRemoteFile,
   getCloudSession,
   getDingtalkConfig,
-  getDingtalkDocsAuthorizationRequest,
-  getDingtalkDocsAuthorizationStatus,
-  getDingtalkDocsEditTimeline,
-  getDingtalkDocsEditSession,
-  getDingtalkDocsResource,
   getDingtalkDesktopLoginStatus,
   getDingtalkLoginOptions,
-  issueDingtalkDocsEditExecutionHandoff,
   deleteRemoteInstanceRequest,
   getRemoteEnvironmentOverview,
   getRemoteEnvironmentTask,
@@ -120,17 +114,10 @@ import {
   retryRemoteInstanceRequest,
   sendRemoteChatMessage,
   setCloudEventBroadcaster,
-  appendDingtalkDocsEditExecutionEvent,
-  createDingtalkDocsEditSession,
-  createDingtalkDocsFolder,
-  finishDingtalkDocsEditExecution,
-  startDingtalkDocsAuthorization,
-  startDingtalkDocsEditExecution,
   startDingtalkDesktopLogin,
   startRemoteChatStream,
   stopRemoteChatStream,
   uninstallRemoteSkill,
-  submitDingtalkDocsEditSessionResult,
   updateRemoteInstanceSkill,
   updateRemoteRuntimeSkill,
   startRemoteFileUpload,
@@ -1071,45 +1058,6 @@ function registerHandlers() {
   )
   ipcMain.handle('desktop:cloud:exchange-dingtalk-desktop-login', (_event, payload) =>
     exchangeDingtalkDesktopLogin(payload),
-  )
-  ipcMain.handle('desktop:cloud:start-dingtalk-docs-authorization', (_event, payload) =>
-    startDingtalkDocsAuthorization(payload),
-  )
-  ipcMain.handle('desktop:cloud:get-dingtalk-docs-authorization-status', (_event, payload) =>
-    getDingtalkDocsAuthorizationStatus(payload),
-  )
-  ipcMain.handle('desktop:cloud:get-dingtalk-docs-authorization-request', (_event, authRequestId) =>
-    getDingtalkDocsAuthorizationRequest(authRequestId),
-  )
-  ipcMain.handle('desktop:cloud:get-dingtalk-docs-resource', (_event, resourceId) =>
-    getDingtalkDocsResource(resourceId),
-  )
-  ipcMain.handle('desktop:cloud:create-dingtalk-docs-folder', (_event, payload) =>
-    createDingtalkDocsFolder(payload),
-  )
-  ipcMain.handle('desktop:cloud:create-dingtalk-docs-edit-session', (_event, payload) =>
-    createDingtalkDocsEditSession(payload),
-  )
-  ipcMain.handle('desktop:cloud:get-dingtalk-docs-edit-session', (_event, editSessionId) =>
-    getDingtalkDocsEditSession(editSessionId),
-  )
-  ipcMain.handle('desktop:cloud:submit-dingtalk-docs-edit-session-result', (_event, editSessionId, payload) =>
-    submitDingtalkDocsEditSessionResult(editSessionId, payload),
-  )
-  ipcMain.handle('desktop:cloud:start-dingtalk-docs-edit-execution', (_event, editSessionId, payload) =>
-    startDingtalkDocsEditExecution(editSessionId, payload),
-  )
-  ipcMain.handle('desktop:cloud:issue-dingtalk-docs-edit-execution-handoff', (_event, editSessionId, executionId, payload) =>
-    issueDingtalkDocsEditExecutionHandoff(editSessionId, executionId, payload),
-  )
-  ipcMain.handle('desktop:cloud:append-dingtalk-docs-edit-execution-event', (_event, editSessionId, executionId, payload) =>
-    appendDingtalkDocsEditExecutionEvent(editSessionId, executionId, payload),
-  )
-  ipcMain.handle('desktop:cloud:finish-dingtalk-docs-edit-execution', (_event, editSessionId, executionId, payload) =>
-    finishDingtalkDocsEditExecution(editSessionId, executionId, payload),
-  )
-  ipcMain.handle('desktop:cloud:get-dingtalk-docs-edit-timeline', (_event, editSessionId) =>
-    getDingtalkDocsEditTimeline(editSessionId),
   )
   ipcMain.handle('desktop:cloud:request-instance', (_event, payload) => requestRemoteInstance(payload))
   ipcMain.handle('desktop:cloud:list-models', () => listRemoteModels())
