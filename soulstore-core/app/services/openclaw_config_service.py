@@ -6,12 +6,12 @@ from copy import deepcopy
 from typing import Any
 
 from app.models.openclaw_instance import OpenClawInstance
-from app.utils.crypto import decrypt_credential
+from app.services import openclaw_secret_env_service as secret_env_svc
 
 OPENCLAW_SETTINGS_KEY = "openclaw_settings"
 INTERNAL_SETTINGS_KEY = "_internal"
 FORCE_SOUL_FILE_OVERWRITE_KEY = "overwrite_soul_files_on_redeploy"
-MANUAL_SECRET_ENV_KEY = "manual_secret_env"
+MANUAL_SECRET_ENV_KEY = "manual_secret_env"  # legacy plaintext storage key
 BUNDLED_SKILLS_KEY = "bundled_skills"
 OPENCLAW_CHANNEL_KEYS = ("feishu", "dingtalk", "discord")
 
@@ -129,42 +129,23 @@ def save_manual_config(
     else:
         settings["config_mode"] = "generated"
         settings.pop("manual_config", None)
-        settings.pop(MANUAL_SECRET_ENV_KEY, None)
     _save_settings(instance, provision, settings)
+    if mode != "manual":
+        secret_env_svc.replace_secret_env_values(
+            instance,
+            secret_env_svc.get_secret_env_values(instance),
+        )
 
 
 def get_manual_secret_env(instance: OpenClawInstance) -> dict[str, str]:
-    _, settings = _ensure_settings(instance)
-    raw_env = settings.get(MANUAL_SECRET_ENV_KEY)
-    if not isinstance(raw_env, dict):
-        return {}
-
-    env_map: dict[str, str] = {}
-    for raw_key, raw_value in raw_env.items():
-        key = str(raw_key or "").strip()
-        value = str(raw_value or "")
-        if key and value:
-            env_map[key] = value
-    return env_map
+    return secret_env_svc.get_secret_env_values(instance)
 
 
 def save_manual_secret_env(
     instance: OpenClawInstance,
     env_map: dict[str, str] | None,
 ) -> None:
-    provision, settings = _ensure_settings(instance)
-    cleaned: dict[str, str] = {}
-    for raw_key, raw_value in (env_map or {}).items():
-        key = str(raw_key or "").strip()
-        value = str(raw_value or "")
-        if key and value:
-            cleaned[key] = value
-
-    if cleaned:
-        settings[MANUAL_SECRET_ENV_KEY] = cleaned
-    else:
-        settings.pop(MANUAL_SECRET_ENV_KEY, None)
-    _save_settings(instance, provision, settings)
+    secret_env_svc.save_secret_env_values(instance, env_map)
 
 
 def get_bundled_skill_entries(instance: OpenClawInstance) -> dict[str, dict[str, Any]]:

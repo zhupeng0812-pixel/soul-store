@@ -35,6 +35,7 @@ from app.services import llm_client_key_service as llm_key_svc
 from app.services import model_service as model_svc
 from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_image_service as image_svc
+from app.services import openclaw_secret_env_service as secret_env_svc
 from app.services import openclaw_service as oc_svc
 from app.services import org_openclaw_web_search_service as org_web_search_svc
 from app.services import soul_service
@@ -532,6 +533,7 @@ def _build_runtime_config_artifacts(
     """Return (runtime_config, runtime_env) for remote deployment."""
     runtime_config = deepcopy(config)
     runtime_env: dict[str, str] = {}
+    secret_env_values = secret_env_svc.get_secret_env_values(instance)
 
     gateway_token = decrypt_credential(instance.gateway_token or "")
     if gateway_token:
@@ -544,10 +546,13 @@ def _build_runtime_config_artifacts(
         _merge_seed_runtime_env(
             runtime_env,
             runtime_config,
-            config_svc.get_manual_secret_env(instance),
             seed_runtime_env,
+            secret_env_values,
         )
         _extract_runtime_secret_values(runtime_config, runtime_env)
+        for env_name, env_value in secret_env_values.items():
+            if env_name not in runtime_env and env_value:
+                runtime_env[env_name] = env_value
         return runtime_config, runtime_env
 
     if gateway_token:
@@ -570,7 +575,10 @@ def _build_runtime_config_artifacts(
         )
 
     _extract_runtime_secret_values(runtime_config, runtime_env)
-    _merge_seed_runtime_env(runtime_env, runtime_config, seed_runtime_env)
+    _merge_seed_runtime_env(runtime_env, runtime_config, seed_runtime_env, secret_env_values)
+    for env_name, env_value in secret_env_values.items():
+        if env_name not in runtime_env and env_value:
+            runtime_env[env_name] = env_value
 
     return runtime_config, runtime_env
 
@@ -592,7 +600,7 @@ def derive_manual_secret_env(
         generated_config,
         "generated",
     )
-    existing_manual_env = config_svc.get_manual_secret_env(instance)
+    existing_manual_env = secret_env_svc.get_secret_env_values(instance)
 
     manual_env: dict[str, str] = {}
     for env_name in sorted(placeholder_names):
@@ -610,7 +618,7 @@ def update_manual_secret_env(
     generated_config: dict,
 ) -> dict[str, str]:
     manual_env = derive_manual_secret_env(instance, manual_config, generated_config)
-    config_svc.save_manual_secret_env(instance, manual_env)
+    secret_env_svc.save_secret_env_values(instance, manual_env)
     return manual_env
 
 
@@ -1549,12 +1557,13 @@ async def resolve_instance_runtime_seed_env(
         getattr(instance, "org_id", None),
     )
     web_search_env = org_web_search_svc.build_runtime_env(web_search_config)
-    if mode != "manual":
-        return web_search_env or None
+    secret_env = secret_env_svc.get_secret_env_values(instance)
 
-    manual_env = update_manual_secret_env(instance, effective_config, generated_config)
     merged_env = dict(web_search_env)
-    merged_env.update(manual_env)
+    merged_env.update(secret_env)
+    if mode == "manual":
+        manual_env = update_manual_secret_env(instance, effective_config, generated_config)
+        merged_env.update(manual_env)
     return merged_env or None
 
 

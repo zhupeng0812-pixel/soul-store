@@ -27,6 +27,8 @@ from app.schemas.shell import (
     OpenClawRuntimeModelResponse,
     OpenClawRuntimeModelsResponse,
     OpenClawInstanceUpdate,
+    OpenClawSecretEnvResponse,
+    OpenClawSecretEnvUpdateRequest,
     PaginatedOpenClawInstanceListResponse,
     PaginatedShellListResponse,
     ShellCreate,
@@ -42,6 +44,7 @@ from app.services import openclaw_config_service as config_svc
 from app.services import openclaw_environment_service as env_svc
 from app.services import openclaw_image_service as image_svc
 from app.services import openclaw_service as oc_svc
+from app.services import openclaw_secret_env_service as secret_env_svc
 from app.services import shell_service as svc
 from app.services import soul_service as soul_svc
 from app.utils.openclaw_runtime_models import build_openclaw_runtime_model_catalog
@@ -702,6 +705,54 @@ async def update_openclaw_channel_settings(
         runtime_applied=runtime_applied,
         runtime_apply_action=runtime_apply_action,
         runtime_apply_error=runtime_apply_error,
+    )
+
+
+@router.get("/openclaw/{shell_id}/secret-env", response_model=OpenClawSecretEnvResponse)
+async def get_openclaw_secret_env(
+    shell_id: uuid.UUID,
+    keys: list[str] | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:read")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    return OpenClawSecretEnvResponse(
+        items=secret_env_svc.build_secret_env_state(instance, requested_keys=keys),
+    )
+
+
+@router.put("/openclaw/{shell_id}/secret-env", response_model=OpenClawSecretEnvResponse)
+async def update_openclaw_secret_env(
+    shell_id: uuid.UUID,
+    body: OpenClawSecretEnvUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permissions("shell:update")),
+):
+    scoped_org_id, scoped_owner_id = _resource_scopes(current_user)
+    instance = await oc_svc.get_openclaw_instance(
+        db,
+        shell_id,
+        org_id=scoped_org_id,
+        owner_id=scoped_owner_id,
+    )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OpenClaw instance not found")
+    secret_env_svc.save_secret_env_values(
+        instance,
+        body.values,
+        clear_keys=body.clear_keys,
+    )
+    await db.commit()
+    return OpenClawSecretEnvResponse(
+        items=secret_env_svc.build_secret_env_state(instance),
     )
 
 

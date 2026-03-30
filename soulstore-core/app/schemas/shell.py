@@ -266,6 +266,22 @@ class OpenClawChannelSettingsResponse(OpenClawChannelSettingsUpdate):
     runtime_apply_error: str | None = None
 
 
+class OpenClawSecretEnvItemResponse(BaseModel):
+    key: str
+    has_value: bool = False
+    masked: str = ""
+    source: Literal["instance"] = "instance"
+
+
+class OpenClawSecretEnvResponse(BaseModel):
+    items: list[OpenClawSecretEnvItemResponse] = Field(default_factory=list)
+
+
+class OpenClawSecretEnvUpdateRequest(BaseModel):
+    values: dict[str, str | None] = Field(default_factory=dict)
+    clear_keys: list[str] = Field(default_factory=list)
+
+
 class OpenClawEnvironmentCapability(BaseModel):
     key: str
     label: str
