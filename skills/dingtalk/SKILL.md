@@ -6,7 +6,7 @@ metadata:
   openclaw:
     requires:
       env:
-        - DINGTALK_GATEWAY_BASE_URL
+        - DINGTALK_GATEWAY_INTERNAL_BASE_URL
         - DINGTALK_GATEWAY_INTERNAL_TOKEN
       bins:
         - python3
@@ -63,4 +63,4 @@ python3 /app/skills/dingtalk/tools/gateway_client.py reply-message --in-reply-to
 - `send-message --staff-id` is the preferred proactive path when the gateway is configured with `AppKey` / `AppSecret` / `AgentId`; it maps to DingTalk work notice delivery.
 - If a request becomes a document or calendar workflow, switch to `dingtalk-docs` or `dingtalk-calendar` semantics rather than overloading this skill.
 - If you need audit, replay, or event inspection, use `dingtalk-ops`.
-- The helper resolves gateway config in this order: explicit args, `DINGTALK_GATEWAY_*` env, `SOULSTORE_DINGTALK_GATEWAY_*` env, then local `.env` files at repo root and `services/dingtalk-gateway/.env`.
+- The helper resolves gateway config in this order: explicit args, `DINGTALK_GATEWAY_INTERNAL_BASE_URL` / `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL`, then `DINGTALK_GATEWAY_BASE_URL` / `SOULSTORE_DINGTALK_GATEWAY_BASE_URL`, then local `.env` files at repo root and `services/dingtalk-gateway/.env`.

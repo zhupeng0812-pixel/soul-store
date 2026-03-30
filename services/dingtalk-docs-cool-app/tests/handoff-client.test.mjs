@@ -81,3 +81,35 @@ test('handoff client posts execution event and finish payloads as json', async (
     error_message: 'not implemented',
   })
 })
+
+test('handoff client posts workbook run requests as json', async () => {
+  const requests = []
+  const client = createHandoffClient({
+    handoff: {
+      token: 'handoff-token-002',
+      fetchUrl: 'https://gateway.example.com/context',
+      appendEventUrl: 'https://gateway.example.com/events',
+      finishUrl: 'https://gateway.example.com/finish',
+      runUrl: 'https://gateway.example.com/run-workbook-openapi',
+    },
+    fetchImpl: async (url, options = {}) => {
+      requests.push({ url, options })
+      return jsonResponse({ ok: true, data: { status: 'applied' } })
+    },
+  })
+
+  await client.runWorkbookExecution()
+
+  assert.deepEqual(requests, [
+    {
+      url: 'https://gateway.example.com/run-workbook-openapi',
+      options: {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer handoff-token-002',
+        },
+      },
+    },
+  ])
+})

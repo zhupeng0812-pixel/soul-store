@@ -12,6 +12,7 @@ export function normalizeHandoff(handoff) {
     fetchUrl: requireString(handoff?.fetchUrl || handoff?.fetch_url, 'handoff.fetchUrl'),
     appendEventUrl: requireString(handoff?.appendEventUrl || handoff?.append_event_url, 'handoff.appendEventUrl'),
     finishUrl: requireString(handoff?.finishUrl || handoff?.finish_url, 'handoff.finishUrl'),
+    runUrl: String(handoff?.runUrl || handoff?.run_url || '').trim() || null,
   }
 }
 
@@ -58,6 +59,15 @@ export function createHandoffClient({ handoff, fetchImpl = globalThis.fetch } = 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload || {}),
+      })
+    },
+    runWorkbookExecution() {
+      if (!normalized.runUrl) {
+        throw new Error('handoff.runUrl is required')
+      }
+      return requestJson(fetchImpl, normalized.runUrl, {
+        method: 'POST',
+        headers: authHeaders,
       })
     },
   }

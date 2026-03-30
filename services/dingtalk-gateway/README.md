@@ -124,8 +124,12 @@ Current launch behavior:
 
 OpenClaw runtime skills should receive:
 
-- `DINGTALK_GATEWAY_BASE_URL`
+- `DINGTALK_GATEWAY_INTERNAL_BASE_URL`
 - `DINGTALK_GATEWAY_INTERNAL_TOKEN`
+
+The helper clients now prefer `DINGTALK_GATEWAY_INTERNAL_BASE_URL` and only fall back to
+`DINGTALK_GATEWAY_BASE_URL`. This matters when your public HTTPS domain only proxies
+`/api/v1/dingtalk/*` but the helper needs `/api/v1/internal/*`.
 
 Gateway service itself should also set `DINGTALK_GATEWAY_BASE_URL` when it sits behind a reverse proxy.
 Example: if nginx exposes the gateway through `https://soulstore.ciqtek.com`, set

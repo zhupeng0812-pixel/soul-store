@@ -23,8 +23,8 @@ def run_workbook_openapi_execution(
     applied_operations: list[DocsEditOperation] = []
     try:
         client = _require_dingtalk_client(dingtalk_client)
-        access_token = _require_user_access_token(store, session)
-        operator_id = _require_operator_id(session)
+        _require_workbook_authorization(store, session)
+        app_access_token = client.get_app_access_token()
         workbook_id = str(session.resource_id or "").strip()
         if not workbook_id:
             raise ValueError("workbook resource_id is required")
@@ -45,10 +45,11 @@ def run_workbook_openapi_execution(
             operations=[],
         )
 
-        sheets = client.list_workbook_sheets(
+        operator_id, sheets = _load_workbook_sheets(
+            client=client,
+            session=session,
             workbook_id=workbook_id,
-            operator_id=operator_id,
-            user_access_token=access_token,
+            app_access_token=app_access_token,
         )
         sheet_map = _build_sheet_map(sheets)
 
@@ -61,7 +62,7 @@ def run_workbook_openapi_execution(
                 execution_id=execution_id,
                 workbook_id=workbook_id,
                 operator_id=operator_id,
-                user_access_token=access_token,
+                app_access_token=app_access_token,
                 sheet_map=sheet_map,
                 operation=operation,
             )
@@ -127,7 +128,7 @@ def _apply_operation(
     execution_id: str,
     workbook_id: str,
     operator_id: str,
-    user_access_token: str,
+    app_access_token: str,
     sheet_map: dict[str, dict[str, Any]],
     operation: DocsEditOperation,
 ) -> dict[str, str]:
@@ -170,7 +171,7 @@ def _apply_operation(
             workbook_id=workbook_id,
             sheet_id=sheet_id,
             operator_id=operator_id,
-            user_access_token=user_access_token,
+            app_access_token=app_access_token,
             operation=operation,
         )
 
@@ -183,7 +184,7 @@ def _apply_operation(
             workbook_id=workbook_id,
             sheet_id=sheet_id,
             operator_id=operator_id,
-            user_access_token=user_access_token,
+            app_access_token=app_access_token,
             operation=operation,
         )
 
@@ -199,7 +200,7 @@ def _apply_append_rows(
     workbook_id: str,
     sheet_id: str,
     operator_id: str,
-    user_access_token: str,
+    app_access_token: str,
     operation: DocsEditOperation,
 ) -> dict[str, str]:
     header = operation.header or []
@@ -231,7 +232,7 @@ def _apply_append_rows(
         sheet_id=sheet_id,
         range_address=header_range,
         operator_id=operator_id,
-        user_access_token=user_access_token,
+        app_access_token=app_access_token,
         select=["values"],
     )
     observed_header = header_payload.get("values")
@@ -261,14 +262,14 @@ def _apply_append_rows(
         workbook_id=workbook_id,
         sheet_id=sheet_id,
         operator_id=operator_id,
-        user_access_token=user_access_token,
+        app_access_token=app_access_token,
     )
     start_row = max(int(sheet_payload.get("lastNonEmptyRow") or 0), 1) + 1
     client.insert_workbook_rows(
         workbook_id=workbook_id,
         sheet_id=sheet_id,
         operator_id=operator_id,
-        user_access_token=user_access_token,
+        app_access_token=app_access_token,
         row=start_row,
         row_count=len(rows),
     )
@@ -278,7 +279,7 @@ def _apply_append_rows(
         sheet_id=sheet_id,
         range_address=target_range,
         operator_id=operator_id,
-        user_access_token=user_access_token,
+        app_access_token=app_access_token,
         values=rows,
     )
     store.append_docs_edit_execution_event(
@@ -302,7 +303,7 @@ def _apply_replace_range_values(
     workbook_id: str,
     sheet_id: str,
     operator_id: str,
-    user_access_token: str,
+    app_access_token: str,
     operation: DocsEditOperation,
 ) -> dict[str, str]:
     if not operation.range:
@@ -314,7 +315,7 @@ def _apply_replace_range_values(
         sheet_id=sheet_id,
         range_address=operation.range,
         operator_id=operator_id,
-        user_access_token=user_access_token,
+        app_access_token=app_access_token,
         select=["values"],
     )
     observed_values = current_payload.get("values")
@@ -345,7 +346,7 @@ def _apply_replace_range_values(
         sheet_id=sheet_id,
         range_address=operation.range,
         operator_id=operator_id,
-        user_access_token=user_access_token,
+        app_access_token=app_access_token,
         values=values,
     )
     store.append_docs_edit_execution_event(
@@ -387,14 +388,81 @@ def _require_dingtalk_client(dingtalk_client: DingtalkClient | None) -> Dingtalk
     return dingtalk_client
 
 
-def _require_operator_id(session: DocsEditSessionRecord) -> str:
-    operator_id = str(session.principal_ref.union_id or "").strip()
-    if not operator_id:
-        raise ValueError("union_id is required for workbook execution")
-    return operator_id
+def _load_workbook_sheets(
+    *,
+    client: DingtalkClient,
+    session: DocsEditSessionRecord,
+    workbook_id: str,
+    app_access_token: str,
+) -> tuple[str, dict[str, Any]]:
+    preferred_operator_id = str(session.principal_ref.staff_id or "").strip()
+    union_id = str(session.principal_ref.union_id or "").strip()
+
+    if preferred_operator_id:
+        try:
+            sheets = client.list_workbook_sheets(
+                workbook_id=workbook_id,
+                operator_id=preferred_operator_id,
+                app_access_token=app_access_token,
+            )
+            return preferred_operator_id, sheets
+        except ValueError as exc:
+            if not _should_retry_with_union_resolution(exc, preferred_operator_id=preferred_operator_id, union_id=union_id):
+                raise
+
+    resolved_operator_id = _resolve_operator_id_from_union_id(
+        client=client,
+        union_id=union_id,
+        app_access_token=app_access_token,
+    )
+    sheets = client.list_workbook_sheets(
+        workbook_id=workbook_id,
+        operator_id=resolved_operator_id,
+        app_access_token=app_access_token,
+    )
+    return resolved_operator_id, sheets
 
 
-def _require_user_access_token(store: GatewayStore, session: DocsEditSessionRecord) -> str:
+def _should_retry_with_union_resolution(
+    exc: Exception,
+    *,
+    preferred_operator_id: str,
+    union_id: str,
+) -> bool:
+    if not union_id or not preferred_operator_id or preferred_operator_id == union_id:
+        return False
+    message = str(exc).lower()
+    return "operatorid" in message or "inputargs.invalid" in message or "paramerror-operatorid" in message
+
+
+def _resolve_operator_id_from_union_id(
+    *,
+    client: DingtalkClient,
+    union_id: str,
+    app_access_token: str,
+) -> str:
+    if not union_id:
+        raise ValueError("DingTalk workbook execution requires dingtalk_user_id or union_id")
+    try:
+        resolved = client.get_userid_by_unionid(
+            access_token=app_access_token,
+            union_id=union_id,
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "DingTalk workbook execution could not resolve operatorId from union_id; "
+            "configure a real dingtalk_user_id or grant member lookup permission. "
+            f"details: {exc}"
+        ) from exc
+    if not resolved:
+        raise ValueError(
+            "DingTalk workbook execution could not resolve operatorId from union_id; "
+            "configure a real dingtalk_user_id or grant member lookup permission."
+        )
+    return resolved
+
+
+def _require_workbook_authorization(store: GatewayStore, session: DocsEditSessionRecord) -> None:
     credential = store.get_docs_authorization_credential(
         principal_ref=session.principal_ref,
         capability_set=["docs.overwrite"],
@@ -402,7 +470,6 @@ def _require_user_access_token(store: GatewayStore, session: DocsEditSessionReco
     access_token = str(credential.access_token or "").strip() if credential is not None else ""
     if not access_token:
         raise ValueError("docs overwrite credential is missing")
-    return access_token
 
 
 def _column_label(index: int) -> str:

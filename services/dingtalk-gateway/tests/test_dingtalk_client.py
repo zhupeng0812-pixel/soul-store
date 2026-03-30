@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 
@@ -21,6 +23,16 @@ class FakeResponse:
 
     def read(self) -> bytes:
         return json.dumps(self.payload).encode("utf-8")
+
+
+def build_http_error(url: str, payload: dict, *, status: int = 400) -> HTTPError:
+    return HTTPError(
+        url=url,
+        code=status,
+        msg="Bad Request",
+        hdrs=None,
+        fp=io.BytesIO(json.dumps(payload).encode("utf-8")),
+    )
 
 
 def test_reply_via_session_webhook_fetches_access_token_and_posts_message():
@@ -280,7 +292,7 @@ def test_create_knowledge_doc_posts_folder_payload_with_user_access_token():
     }
 
 
-def test_list_workbook_sheets_uses_user_access_token_and_operator_id():
+def test_list_workbook_sheets_uses_app_access_token_and_operator_id():
     captured: list[dict] = []
 
     def opener(req):
@@ -313,17 +325,56 @@ def test_list_workbook_sheets_uses_user_access_token_and_operator_id():
     result = client.list_workbook_sheets(
         workbook_id="workbook-001",
         operator_id="union-001",
-        user_access_token="user-token-001",
+        app_access_token="app-token-001",
     )
 
     assert result["value"][0]["id"] == "sheet-001"
     assert captured[0]["method"] == "GET"
     lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
-    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "app-token-001"
     assert captured[0]["body"] is None
 
 
-def test_get_workbook_range_uses_select_query_and_user_access_token():
+def test_list_workbook_sheets_surfaces_dingtalk_error_payload():
+    def opener(req):
+        raise build_http_error(
+            req.full_url,
+            {
+                "code": "invalidRequest.resource.notWorkbook",
+                "message": "不支持的文档类型，请检查workbookId。",
+            },
+        )
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    try:
+        client.list_workbook_sheets(
+            workbook_id="node-001",
+            operator_id="union-001",
+            app_access_token="app-token-001",
+        )
+    except ValueError as exc:
+        message = str(exc)
+        assert "http_status=400" in message
+        assert "invalidRequest.resource.notWorkbook" in message
+        assert "不支持的文档类型" in message
+    else:  # pragma: no cover - defensive fail branch
+        raise AssertionError("expected workbook API errors to surface DingTalk response details")
+
+
+def test_get_workbook_range_uses_select_query_and_app_access_token():
     captured: list[dict] = []
 
     def opener(req):
@@ -361,17 +412,17 @@ def test_get_workbook_range_uses_select_query_and_user_access_token():
         sheet_id="sheet-001",
         range_address="B2:C3",
         operator_id="union-001",
-        user_access_token="user-token-001",
+        app_access_token="app-token-001",
         select=["values"],
     )
 
     assert result["values"][1] == ["李四", "待确认"]
     assert captured[0]["method"] == "GET"
     lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
-    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "app-token-001"
 
 
-def test_update_workbook_range_puts_values_payload_with_user_access_token():
+def test_update_workbook_range_puts_values_payload_with_app_access_token():
     captured: list[dict] = []
 
     def opener(req):
@@ -407,20 +458,20 @@ def test_update_workbook_range_puts_values_payload_with_user_access_token():
         sheet_id="sheet-001",
         range_address="B2:C3",
         operator_id="union-001",
-        user_access_token="user-token-001",
+        app_access_token="app-token-001",
         values=[["张三", "已完成"], ["李四", "进行中"]],
     )
 
     assert result == {}
     assert captured[0]["method"] == "PUT"
     lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
-    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "app-token-001"
     assert captured[0]["body"] == {
         "values": [["张三", "已完成"], ["李四", "进行中"]],
     }
 
 
-def test_insert_workbook_rows_posts_row_and_row_count_with_user_access_token():
+def test_insert_workbook_rows_posts_row_and_row_count_with_app_access_token():
     captured: list[dict] = []
 
     def opener(req):
@@ -455,7 +506,7 @@ def test_insert_workbook_rows_posts_row_and_row_count_with_user_access_token():
         workbook_id="workbook-001",
         sheet_id="sheet-001",
         operator_id="union-001",
-        user_access_token="user-token-001",
+        app_access_token="app-token-001",
         row=4,
         row_count=2,
     )
@@ -463,8 +514,49 @@ def test_insert_workbook_rows_posts_row_and_row_count_with_user_access_token():
     assert result == {}
     assert captured[0]["method"] == "POST"
     lowered_headers = {key.lower(): value for key, value in captured[0]["headers"].items()}
-    assert lowered_headers["x-acs-dingtalk-access-token"] == "user-token-001"
+    assert lowered_headers["x-acs-dingtalk-access-token"] == "app-token-001"
     assert captured[0]["body"] == {"row": 4, "rowCount": 2}
+
+
+def test_get_userid_by_unionid_uses_legacy_oapi_with_app_access_token():
+    captured: list[dict] = []
+
+    def opener(req):
+        body = json.loads(req.data.decode("utf-8")) if req.data else None
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": body,
+            }
+        )
+        if req.full_url == "https://oapi.dingtalk.com/topapi/user/getbyunionid?access_token=app-token-001":
+            return FakeResponse({"errcode": 0, "result": {"userid": "dt-user-001"}})
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    client = DingtalkClient(
+        GatewaySettings.model_construct(
+            app_key="app-key-001",
+            app_secret="app-secret-001",
+            service_name="dingtalk-gateway",
+            version="0.1.0",
+            database_path=":memory:",
+            internal_token="test",
+            callback_signing_secret="",
+            callback_signing_header="X-Dingtalk-Signature",
+        ),
+        opener=opener,
+    )
+
+    result = client.get_userid_by_unionid(
+        access_token="app-token-001",
+        union_id="union-001",
+    )
+
+    assert result == "dt-user-001"
+    assert captured[0]["method"] == "POST"
+    assert captured[0]["body"] == {"unionid": "union-001"}
 
 
 def test_internal_verify_config_reports_token_probe_success(tmp_path):

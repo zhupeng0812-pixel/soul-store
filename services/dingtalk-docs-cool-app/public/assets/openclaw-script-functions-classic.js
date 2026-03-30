@@ -451,6 +451,25 @@
     }
   }
 
+  function delay(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms)
+    })
+  }
+
+  async function waitForRegisterScript(timeoutMs, intervalMs) {
+    const timeout = Number(timeoutMs || 5000)
+    const interval = Number(intervalMs || 100)
+    const startedAt = Date.now()
+    while (Date.now() - startedAt <= timeout) {
+      if (globalThis.DingdocsScript && typeof globalThis.DingdocsScript.registerScript === 'function') {
+        return globalThis.DingdocsScript
+      }
+      await delay(interval)
+    }
+    throw new Error('DingdocsScript.registerScript is unavailable')
+  }
+
   const SCRIPT_NAMES = {
     fetchExecutionContext: ['openclawFetchExecutionContext', 'openclaw.fetchExecutionContext'],
     appendExecutionEvent: ['openclawAppendExecutionEvent', 'openclaw.appendExecutionEvent'],
@@ -540,7 +559,15 @@
       dingdocs_script_available: Boolean(globalThis.DingdocsScript),
     })
     try {
-      registerFunctions(globalThis.DingdocsScript)
+      const dingdocsScript = await waitForRegisterScript()
+      await sendDiagnostic('script_functions_runtime_ready', {
+        dingdocs_script_available: true,
+        dingdocs_script_keys:
+          dingdocsScript && typeof dingdocsScript === 'object'
+            ? Object.keys(dingdocsScript).filter(Boolean).sort()
+            : [],
+      })
+      registerFunctions(dingdocsScript)
       await sendDiagnostic('script_functions_registered', {
         dingdocs_script_available: Boolean(globalThis.DingdocsScript),
       })

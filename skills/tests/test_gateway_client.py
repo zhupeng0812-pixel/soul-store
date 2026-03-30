@@ -232,6 +232,31 @@ def test_dingtalk_ops_gateway_client_reads_gateway_env_aliases_and_files(monkeyp
     assert client.token == "service-token"
 
 
+def test_dingtalk_ops_gateway_client_prefers_internal_base_url_aliases(monkeypatch, tmp_path: Path):
+    module = _load_module(
+        REPO_ROOT / "skills/dingtalk-ops/tools/gateway_client.py",
+        "dingtalk_ops_gateway_client_internal_base_url",
+    )
+    _patch_gateway_env_paths(module, tmp_path)
+    (module.REPO_ROOT / ".env").write_text(
+        "SOULSTORE_DINGTALK_GATEWAY_BASE_URL=https://public.gateway\n"
+        "SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL=http://internal.gateway\n"
+        "SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN=root-token\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("DINGTALK_GATEWAY_BASE_URL", raising=False)
+    monkeypatch.delenv("SOULSTORE_DINGTALK_GATEWAY_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
+    monkeypatch.delenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_TOKEN", raising=False)
+    monkeypatch.delenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN", raising=False)
+
+    client = module.GatewayClient(opener=lambda req: FakeResponse({"ok": True}))
+
+    assert client.base_url == "http://internal.gateway"
+    assert client.token == "root-token"
+
+
 def test_dingtalk_docs_gateway_client_builds_create_folder_request():
     captured: dict = {}
     module = _load_module(REPO_ROOT / "skills/dingtalk-docs/tools/gateway_client.py", "dingtalk_docs_gateway_client_folder")
@@ -602,12 +627,15 @@ def test_dingtalk_docs_gateway_client_builds_finish_edit_execution_and_timeline_
     assert requests_seen[1]["body"] is None
 
 
-def test_dingtalk_docs_gateway_client_reads_gateway_env_aliases(monkeypatch):
+def test_dingtalk_docs_gateway_client_reads_gateway_env_aliases(monkeypatch, tmp_path: Path):
     module = _load_module(REPO_ROOT / "skills/dingtalk-docs/tools/gateway_client.py", "dingtalk_docs_gateway_client_env")
+    _patch_gateway_env_paths(module, tmp_path)
     monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_BASE_URL", "http://docs.gateway")
     monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN", "docs-token")
     monkeypatch.delenv("DINGTALK_GATEWAY_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
     monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_TOKEN", raising=False)
+    monkeypatch.delenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
 
     client = module.GatewayClient(opener=lambda req: FakeResponse({"ok": True}))
 
@@ -615,14 +643,53 @@ def test_dingtalk_docs_gateway_client_reads_gateway_env_aliases(monkeypatch):
     assert client.token == "docs-token"
 
 
-def test_dingtalk_gateway_client_reads_gateway_env_aliases(monkeypatch):
-    module = _load_module(REPO_ROOT / "skills/dingtalk/tools/gateway_client.py", "dingtalk_gateway_client_env")
-    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_BASE_URL", "http://skill.gateway")
-    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN", "skill-token")
+def test_dingtalk_docs_gateway_client_prefers_internal_base_url_aliases(monkeypatch):
+    module = _load_module(
+        REPO_ROOT / "skills/dingtalk-docs/tools/gateway_client.py",
+        "dingtalk_docs_gateway_client_internal_base_url",
+    )
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_BASE_URL", "https://public.gateway")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL", "http://internal.gateway")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN", "docs-token")
     monkeypatch.delenv("DINGTALK_GATEWAY_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
     monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_TOKEN", raising=False)
 
     client = module.GatewayClient(opener=lambda req: FakeResponse({"ok": True}))
 
+    assert client.base_url == "http://internal.gateway"
+    assert client.token == "docs-token"
+
+
+def test_dingtalk_gateway_client_reads_gateway_env_aliases(monkeypatch, tmp_path: Path):
+    module = _load_module(REPO_ROOT / "skills/dingtalk/tools/gateway_client.py", "dingtalk_gateway_client_env")
+    _patch_gateway_env_paths(module, tmp_path)
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_BASE_URL", "http://skill.gateway")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN", "skill-token")
+    monkeypatch.delenv("DINGTALK_GATEWAY_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_TOKEN", raising=False)
+    monkeypatch.delenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
+
+    client = module.GatewayClient(opener=lambda req: FakeResponse({"ok": True}))
+
     assert client.base_url == "http://skill.gateway"
+    assert client.token == "skill-token"
+
+
+def test_dingtalk_gateway_client_prefers_internal_base_url_aliases(monkeypatch):
+    module = _load_module(
+        REPO_ROOT / "skills/dingtalk/tools/gateway_client.py",
+        "dingtalk_gateway_client_internal_base_url",
+    )
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_BASE_URL", "https://public.gateway")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL", "http://internal.gateway")
+    monkeypatch.setenv("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN", "skill-token")
+    monkeypatch.delenv("DINGTALK_GATEWAY_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_BASE_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_GATEWAY_INTERNAL_TOKEN", raising=False)
+
+    client = module.GatewayClient(opener=lambda req: FakeResponse({"ok": True}))
+
+    assert client.base_url == "http://internal.gateway"
     assert client.token == "skill-token"

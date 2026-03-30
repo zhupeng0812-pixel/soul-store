@@ -346,6 +346,8 @@ test('DesktopWorkspaceView resets file navigation controller when restoring a wo
     'utf8',
   )
 
+  assert.match(source, /resolveInitialWorkspaceFilePath/)
+  assert.match(source, /const restorableFilePath =[\s\S]*resolveInitialWorkspaceFilePath\(\{/)
   assert.match(source, /const restorableEntry = buildRestorableEntry\(restorableFilePath\)/)
   assert.match(source, /fileNavigation\.reset\(restorableEntry\)/)
   assert.match(source, /function mapEntriesToBreadcrumbOptions\(entries: DesktopFileEntry\[\]\)/)
@@ -355,4 +357,17 @@ test('DesktopWorkspaceView resets file navigation controller when restoring a wo
   assert.match(source, /filterDefaultWorkspaceEntries\(/)
   assert.match(source, /listDirectory: async \(rootPath: string\) => \{/)
   assert.match(source, /getCachedDirectory: async \(rootPath: string\) => \{/)
+})
+
+test('DesktopWorkspaceView hydrates remote workspace visibility before first fallback file selection', async () => {
+  const source = await readFile(
+    new URL('../src/desktop/views/DesktopWorkspaceView.vue', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /shouldHydrateRemoteWorkspaceBeforeInitialSelection/)
+  assert.match(
+    source,
+    /if \(shouldHydrateRemoteWorkspaceBeforeInitialSelection\(nextWorkspace, nextWorkspaceState\)\) \{\s*await hydrateRemoteWorkspaceSummary\(nextWorkspace, requestToken\)/s,
+  )
 })

@@ -438,29 +438,23 @@ export function mountExecutorView(container, { handoff, dingdocs, fetchImpl = gl
 
   container.querySelector('[data-action="prepare-execution"]')?.addEventListener('click', async () => {
     await runAction('Preparing execution...', 'Executor prepared', async () => {
-      const resolvedHandoff = await getResolvedHandoff()
-      const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
-      const diagnostics = getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
-      return prepareExecutionViaScriptRunner({
-        dingdocs: runtimeDingdocs,
-        handoff: resolvedHandoff,
-        diagnostics,
-        minimalMode: true,
+      const directClient = await getDirectClient()
+      return directClient.appendExecutionEvent({
+        event_type: 'executor_prepared',
+        level: 'info',
+        message: 'Sidebar delegated workbook execution to gateway OpenAPI',
+        details: {
+          executor: 'dingtalk_cool_app',
+          run_mode: 'server_side_workbook_openapi',
+        },
       })
     })
   })
 
   container.querySelector('[data-action="run-workbook-execution"]')?.addEventListener('click', async () => {
     await runAction('Running workbook execution...', 'Workbook execution finished', async () => {
-      const resolvedHandoff = await getResolvedHandoff()
-      const runtimeDingdocs = resolveRuntimeDingdocs(dingdocs)
-      const diagnostics = getExecutorRuntimeDiagnostics({ dingdocs: runtimeDingdocs })
-      return runWorkbookExecutionWithFallback({
-        dingdocs: runtimeDingdocs,
-        handoff: resolvedHandoff,
-        fetchImpl,
-        diagnostics,
-      })
+      const directClient = await getDirectClient()
+      return directClient.runWorkbookExecution()
     })
   })
 }

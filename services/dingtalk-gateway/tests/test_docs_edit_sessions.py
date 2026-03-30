@@ -441,6 +441,9 @@ def test_docs_edit_execution_handoff_and_public_executor_flow():
     assert exchange_body["token"] == handoff_body["token"]
     assert exchange_body["fetch_url"].endswith(f"/api/v1/dingtalk/docs/executor/executions/{execution_id}")
     assert exchange_body["finish_url"].endswith(f"/api/v1/dingtalk/docs/executor/executions/{execution_id}/finish")
+    assert exchange_body["run_url"].endswith(
+        f"/api/v1/dingtalk/docs/executor/executions/{execution_id}/run-workbook-openapi"
+    )
 
     executor_headers = {"Authorization": f"Bearer {handoff_body['token']}"}
 
@@ -606,12 +609,16 @@ def test_docs_edit_execution_workbook_openapi_applies_operations_server_side():
         def __init__(self):
             self.calls: list[tuple] = []
 
-        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, user_access_token: str):
-            self.calls.append(("list_workbook_sheets", workbook_id, operator_id, user_access_token))
+        def get_app_access_token(self):
+            self.calls.append(("get_app_access_token",))
+            return "app-token-001"
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, app_access_token: str):
+            self.calls.append(("list_workbook_sheets", workbook_id, operator_id, app_access_token))
             return {"value": [{"id": "sheet-001", "name": "需求清单"}]}
 
-        def get_workbook_sheet(self, *, workbook_id: str, sheet_id: str, operator_id: str, user_access_token: str):
-            self.calls.append(("get_workbook_sheet", workbook_id, sheet_id, operator_id, user_access_token))
+        def get_workbook_sheet(self, *, workbook_id: str, sheet_id: str, operator_id: str, app_access_token: str):
+            self.calls.append(("get_workbook_sheet", workbook_id, sheet_id, operator_id, app_access_token))
             return {
                 "id": "sheet-001",
                 "name": "需求清单",
@@ -628,7 +635,7 @@ def test_docs_edit_execution_workbook_openapi_applies_operations_server_side():
             sheet_id: str,
             range_address: str,
             operator_id: str,
-            user_access_token: str,
+            app_access_token: str,
             select: list[str] | None = None,
         ):
             self.calls.append(("get_workbook_range", workbook_id, sheet_id, range_address, tuple(select or ())))
@@ -644,7 +651,7 @@ def test_docs_edit_execution_workbook_openapi_applies_operations_server_side():
             workbook_id: str,
             sheet_id: str,
             operator_id: str,
-            user_access_token: str,
+            app_access_token: str,
             row: int,
             row_count: int,
         ):
@@ -658,7 +665,7 @@ def test_docs_edit_execution_workbook_openapi_applies_operations_server_side():
             sheet_id: str,
             range_address: str,
             operator_id: str,
-            user_access_token: str,
+            app_access_token: str,
             values: list[list[str]],
         ):
             self.calls.append(("update_workbook_range", workbook_id, sheet_id, range_address, values))
@@ -789,7 +796,11 @@ def test_docs_edit_execution_workbook_openapi_marks_conflict_when_range_is_stale
         def __init__(self):
             self.calls: list[tuple] = []
 
-        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, user_access_token: str):
+        def get_app_access_token(self):
+            self.calls.append(("get_app_access_token",))
+            return "app-token-001"
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, app_access_token: str):
             self.calls.append(("list_workbook_sheets", workbook_id))
             return {"value": [{"id": "sheet-001", "name": "需求清单"}]}
 
@@ -800,7 +811,7 @@ def test_docs_edit_execution_workbook_openapi_marks_conflict_when_range_is_stale
             sheet_id: str,
             range_address: str,
             operator_id: str,
-            user_access_token: str,
+            app_access_token: str,
             select: list[str] | None = None,
         ):
             self.calls.append(("get_workbook_range", range_address))
@@ -815,7 +826,7 @@ def test_docs_edit_execution_workbook_openapi_marks_conflict_when_range_is_stale
             sheet_id: str,
             range_address: str,
             operator_id: str,
-            user_access_token: str,
+            app_access_token: str,
             values: list[list[str]],
         ):
             self.calls.append(("update_workbook_range", range_address, values))
@@ -1070,4 +1081,408 @@ def test_docs_execution_handoff_prefers_configured_public_base_url():
     assert handoff_body["fetch_url"].startswith("https://soulstore.ciqtek.com/")
     assert handoff_body["append_event_url"].startswith("https://soulstore.ciqtek.com/")
     assert handoff_body["finish_url"].startswith("https://soulstore.ciqtek.com/")
+    assert handoff_body["run_url"].startswith("https://soulstore.ciqtek.com/")
     assert handoff_body["launch_url"].startswith("https://soulstore.ciqtek.com/")
+
+
+def test_docs_edit_execution_handoff_can_run_workbook_openapi_server_side():
+    client = _client()
+    _grant_docs_authorization(client, capability_set=["docs.overwrite"])
+
+    class FakeWorkbookDingtalkClient:
+        def __init__(self):
+            self.calls: list[tuple] = []
+
+        def get_app_access_token(self):
+            self.calls.append(("get_app_access_token",))
+            return "app-token-001"
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, app_access_token: str):
+            self.calls.append(("list_workbook_sheets", workbook_id, operator_id, app_access_token))
+            return {"value": [{"id": "sheet-001", "name": "Sheet1"}]}
+
+        def get_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            app_access_token: str,
+            select: list[str] | None = None,
+        ):
+            self.calls.append(("get_workbook_range", workbook_id, sheet_id, range_address, tuple(select or ())))
+            if range_address == "A1:C2":
+                return {"values": [["", "", ""], ["", "", ""]]}
+            raise AssertionError(f"unexpected range: {range_address}")
+
+        def update_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            app_access_token: str,
+            values: list[list[str]],
+        ):
+            self.calls.append(("update_workbook_range", workbook_id, sheet_id, range_address, values))
+            return {}
+
+    workbook_client = FakeWorkbookDingtalkClient()
+    client.app.state.dingtalk_client = workbook_client
+
+    created = client.post(
+        "/api/v1/internal/docs/edit-sessions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "staff-001",
+                "corp_id": "dingcorp-001",
+            },
+            "resource_id": "workbook-001",
+            "workspace_id": "workspace-001",
+            "resource_name": "无标题表格(1)",
+            "content_format": "dingtalk_workbook",
+            "source_version": "v1",
+            "source_content_hash": "sha256:workbook-source-004",
+            "source_content": '{"sheets":["Sheet1"]}',
+            "change_request": "write a minimal workbook smoke payload into A1:C2",
+            "proposed_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "Sheet1",
+                    "range": "A1:C2",
+                    "expected_values": [["", "", ""], ["", "", ""]],
+                    "values": [
+                        ["字段", "值", "说明"],
+                        ["smoke", "ok", "OpenClaw sidebar write test"],
+                    ],
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    edit_session_id = created.json()["data"]["edit_session_id"]
+
+    started = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "executor": "dingtalk_cool_app",
+            "execution_mode": "dingtalk_cool_app",
+            "executor_ref": "cool-app-run-workbook-openapi-001",
+            "requested_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "Sheet1",
+                    "range": "A1:C2",
+                    "expected_values": [["", "", ""], ["", "", ""]],
+                    "values": [
+                        ["字段", "值", "说明"],
+                        ["smoke", "ok", "OpenClaw sidebar write test"],
+                    ],
+                }
+            ],
+            "trace_id": "trace-exec-cool-app-openapi-001",
+        },
+    )
+    assert started.status_code == 201, started.text
+    execution_id = started.json()["data"]["execution_id"]
+
+    handoff = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={"handoff_mode": "dingtalk_cool_app", "ttl_seconds": 900},
+    )
+    assert handoff.status_code == 201, handoff.text
+    handoff_body = handoff.json()["data"]
+
+    run_response = client.post(
+        f"/api/v1/dingtalk/docs/executor/executions/{execution_id}/run-workbook-openapi",
+        headers={"Authorization": f"Bearer {handoff_body['token']}"},
+    )
+    assert run_response.status_code == 200, run_response.text
+    run_body = run_response.json()["data"]
+    assert run_body["execution_id"] == execution_id
+    assert run_body["status"] == "applied"
+    assert run_body["execution_mode"] == "dingtalk_cool_app"
+    assert run_body["applied_operations"][0]["range"] == "A1:C2"
+    assert (
+        "update_workbook_range",
+        "workbook-001",
+        "sheet-001",
+        "A1:C2",
+        [["字段", "值", "说明"], ["smoke", "ok", "OpenClaw sidebar write test"]],
+    ) in workbook_client.calls
+
+
+def test_docs_edit_execution_handoff_uses_app_token_and_staff_id_for_workbook_openapi():
+    client = _client()
+    _grant_docs_authorization(client, capability_set=["docs.overwrite"])
+
+    class FakeWorkbookDingtalkClient:
+        def __init__(self):
+            self.calls: list[tuple] = []
+
+        def get_app_access_token(self):
+            self.calls.append(("get_app_access_token",))
+            return "app-token-001"
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, app_access_token: str):
+            self.calls.append(("list_workbook_sheets", workbook_id, operator_id, app_access_token))
+            return {"value": [{"id": "sheet-001", "name": "Sheet1"}]}
+
+        def get_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            app_access_token: str,
+            select: list[str] | None = None,
+        ):
+            self.calls.append(
+                ("get_workbook_range", workbook_id, sheet_id, range_address, operator_id, app_access_token, tuple(select or ()))
+            )
+            return {"values": [["", "", ""], ["", "", ""]]}
+
+        def update_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            app_access_token: str,
+            values: list[list[str]],
+        ):
+            self.calls.append(
+                ("update_workbook_range", workbook_id, sheet_id, range_address, operator_id, app_access_token, values)
+            )
+            return {}
+
+    workbook_client = FakeWorkbookDingtalkClient()
+    client.app.state.dingtalk_client = workbook_client
+
+    created = client.post(
+        "/api/v1/internal/docs/edit-sessions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-001",
+                "staff_id": "dt-user-001",
+                "corp_id": "dingcorp-001",
+            },
+            "resource_id": "workbook-001",
+            "workspace_id": "workspace-001",
+            "resource_name": "无标题表格(1)",
+            "content_format": "dingtalk_workbook",
+            "source_version": "v1",
+            "source_content_hash": "sha256:workbook-source-005",
+            "source_content": '{"sheets":["Sheet1"]}',
+            "change_request": "write a minimal workbook smoke payload into A1:C2",
+            "proposed_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "Sheet1",
+                    "range": "A1:C2",
+                    "expected_values": [["", "", ""], ["", "", ""]],
+                    "values": [
+                        ["字段", "值", "说明"],
+                        ["smoke", "ok", "OpenClaw sidebar write test"],
+                    ],
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    edit_session_id = created.json()["data"]["edit_session_id"]
+
+    started = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "executor": "dingtalk_cool_app",
+            "execution_mode": "dingtalk_cool_app",
+            "executor_ref": "cool-app-run-workbook-openapi-002",
+            "requested_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "Sheet1",
+                    "range": "A1:C2",
+                    "expected_values": [["", "", ""], ["", "", ""]],
+                    "values": [
+                        ["字段", "值", "说明"],
+                        ["smoke", "ok", "OpenClaw sidebar write test"],
+                    ],
+                }
+            ],
+            "trace_id": "trace-exec-cool-app-openapi-002",
+        },
+    )
+    assert started.status_code == 201, started.text
+    execution_id = started.json()["data"]["execution_id"]
+
+    handoff = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={"handoff_mode": "dingtalk_cool_app", "ttl_seconds": 900},
+    )
+    assert handoff.status_code == 201, handoff.text
+    handoff_body = handoff.json()["data"]
+
+    run_response = client.post(
+        f"/api/v1/dingtalk/docs/executor/executions/{execution_id}/run-workbook-openapi",
+        headers={"Authorization": f"Bearer {handoff_body['token']}"},
+    )
+    assert run_response.status_code == 200, run_response.text
+    run_body = run_response.json()["data"]
+    assert run_body["status"] == "applied"
+    assert ("get_app_access_token",) in workbook_client.calls
+    assert (
+        "list_workbook_sheets",
+        "workbook-001",
+        "dt-user-001",
+        "app-token-001",
+    ) in workbook_client.calls
+
+
+def test_docs_edit_execution_handoff_falls_back_to_unionid_resolution_for_workbook_openapi():
+    client = _client()
+    _grant_docs_authorization(client, capability_set=["docs.overwrite"])
+
+    class FakeWorkbookDingtalkClient:
+        def __init__(self):
+            self.calls: list[tuple] = []
+
+        def get_app_access_token(self):
+            self.calls.append(("get_app_access_token",))
+            return "app-token-001"
+
+        def get_userid_by_unionid(self, *, access_token: str, union_id: str):
+            self.calls.append(("get_userid_by_unionid", access_token, union_id))
+            return "dt-user-002"
+
+        def list_workbook_sheets(self, *, workbook_id: str, operator_id: str, app_access_token: str):
+            self.calls.append(("list_workbook_sheets", workbook_id, operator_id, app_access_token))
+            return {"value": [{"id": "sheet-001", "name": "Sheet1"}]}
+
+        def get_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            app_access_token: str,
+            select: list[str] | None = None,
+        ):
+            self.calls.append(
+                ("get_workbook_range", workbook_id, sheet_id, range_address, operator_id, app_access_token, tuple(select or ()))
+            )
+            return {"values": [["", "", ""], ["", "", ""]]}
+
+        def update_workbook_range(
+            self,
+            *,
+            workbook_id: str,
+            sheet_id: str,
+            range_address: str,
+            operator_id: str,
+            app_access_token: str,
+            values: list[list[str]],
+        ):
+            self.calls.append(
+                ("update_workbook_range", workbook_id, sheet_id, range_address, operator_id, app_access_token, values)
+            )
+            return {}
+
+    workbook_client = FakeWorkbookDingtalkClient()
+    client.app.state.dingtalk_client = workbook_client
+
+    created = client.post(
+        "/api/v1/internal/docs/edit-sessions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "principal_ref": {
+                "soul_user_id": "user-001",
+                "union_id": "union-002",
+                "corp_id": "dingcorp-001",
+            },
+            "resource_id": "workbook-002",
+            "workspace_id": "workspace-001",
+            "resource_name": "无标题表格(2)",
+            "content_format": "dingtalk_workbook",
+            "source_version": "v1",
+            "source_content_hash": "sha256:workbook-source-006",
+            "source_content": '{"sheets":["Sheet1"]}',
+            "change_request": "write a minimal workbook smoke payload into A1:C2",
+            "proposed_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "Sheet1",
+                    "range": "A1:C2",
+                    "expected_values": [["", "", ""], ["", "", ""]],
+                    "values": [
+                        ["字段", "值", "说明"],
+                        ["smoke", "ok", "OpenClaw sidebar write test"],
+                    ],
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    edit_session_id = created.json()["data"]["edit_session_id"]
+
+    started = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={
+            "executor": "dingtalk_cool_app",
+            "execution_mode": "dingtalk_cool_app",
+            "executor_ref": "cool-app-run-workbook-openapi-003",
+            "requested_operations": [
+                {
+                    "op": "replace_range_values",
+                    "sheet": "Sheet1",
+                    "range": "A1:C2",
+                    "expected_values": [["", "", ""], ["", "", ""]],
+                    "values": [
+                        ["字段", "值", "说明"],
+                        ["smoke", "ok", "OpenClaw sidebar write test"],
+                    ],
+                }
+            ],
+            "trace_id": "trace-exec-cool-app-openapi-003",
+        },
+    )
+    assert started.status_code == 201, started.text
+    execution_id = started.json()["data"]["execution_id"]
+
+    handoff = client.post(
+        f"/api/v1/internal/docs/edit-sessions/{edit_session_id}/executions/{execution_id}/handoff",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={"handoff_mode": "dingtalk_cool_app", "ttl_seconds": 900},
+    )
+    assert handoff.status_code == 201, handoff.text
+    handoff_body = handoff.json()["data"]
+
+    run_response = client.post(
+        f"/api/v1/dingtalk/docs/executor/executions/{execution_id}/run-workbook-openapi",
+        headers={"Authorization": f"Bearer {handoff_body['token']}"},
+    )
+    assert run_response.status_code == 200, run_response.text
+    run_body = run_response.json()["data"]
+    assert run_body["status"] == "applied"
+    assert ("get_userid_by_unionid", "app-token-001", "union-002") in workbook_client.calls
+    assert (
+        "list_workbook_sheets",
+        "workbook-002",
+        "dt-user-002",
+        "app-token-001",
+    ) in workbook_client.calls

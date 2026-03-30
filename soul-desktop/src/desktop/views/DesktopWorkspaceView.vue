@@ -30,6 +30,10 @@ import {
 } from '../workspace/context'
 import { createDesktopFileNavigationController } from '../workspace/file-navigation.mjs'
 import {
+  resolveInitialWorkspaceFilePath,
+  shouldHydrateRemoteWorkspaceBeforeInitialSelection,
+} from '../workspace/initial-file-selection.mjs'
+import {
   buildWorkspaceChatRouteTarget,
   buildWorkspaceDefaultRouteTarget,
   rememberOpenedWorkspace,
@@ -347,10 +351,6 @@ function updateSelectedEntry(entry: DesktopFileEntry | null) {
   updateSelectedFile(null)
 }
 
-function resolveRestorableFilePath(state: DesktopWorkspaceViewState | null) {
-  return state?.selectedFile || state?.activeTab || state?.openTabs?.[0] || null
-}
-
 function buildRestorableEntry(filePath: string | null): DesktopFileEntry | null {
   const normalizedPath = String(filePath || '').replace(/^\/+/, '')
   if (!normalizedPath) return null
@@ -556,7 +556,25 @@ async function loadWorkspace() {
     if (!previousWorkspaceId && explicitWorkbenchMode) {
       applyWorkbenchModeSidebarPolicy(explicitWorkbenchMode)
     }
-    const restorableFilePath = resolveRestorableFilePath(nextWorkspaceState)
+    const shouldHydrateBeforeInitialSelection = shouldHydrateRemoteWorkspaceBeforeInitialSelection(
+      nextWorkspace,
+      nextWorkspaceState,
+    )
+    if (shouldHydrateRemoteWorkspaceBeforeInitialSelection(nextWorkspace, nextWorkspaceState)) {
+      await hydrateRemoteWorkspaceSummary(nextWorkspace, requestToken)
+      if (requestToken !== loadWorkspaceToken) return
+    }
+    const restorableFilePath = shouldHydrateBeforeInitialSelection && remoteFatalError.value
+      ? null
+      : await resolveInitialWorkspaceFilePath({
+        workspaceState: nextWorkspaceState,
+        listDirectory: async (rootPath: string) => {
+          if (nextWorkspace?.workspaceType === 'remote_shell') {
+            return listRemoteBreadcrumbDirectory(rootPath)
+          }
+          return listLocalBreadcrumbDirectory(rootPath)
+        },
+      })
     const restorableEntry = buildRestorableEntry(restorableFilePath)
     selectedPath.value = restorableFilePath
     selectedEntry.value = restorableEntry
@@ -568,7 +586,9 @@ async function loadWorkspace() {
     }
     loading.value = false
     void desktopApi.workspaces.touch(workspace.value.workspaceId).catch(() => {})
-    void hydrateRemoteWorkspaceSummary(workspace.value, requestToken)
+    if (!shouldHydrateBeforeInitialSelection) {
+      void hydrateRemoteWorkspaceSummary(workspace.value, requestToken)
+    }
   } finally {
     if (requestToken === loadWorkspaceToken) {
       loading.value = false

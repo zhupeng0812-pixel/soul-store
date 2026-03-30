@@ -85,12 +85,19 @@
 
 在 OpenClaw runtime 环境中配置：
 
-- `DINGTALK_GATEWAY_BASE_URL`
+- `DINGTALK_GATEWAY_INTERNAL_BASE_URL`
 - `DINGTALK_GATEWAY_INTERNAL_TOKEN`
+
+说明：
+
+- runtime helper 现在优先读取 `DINGTALK_GATEWAY_INTERNAL_BASE_URL`
+- 只有当它缺失时，才会回退到 `DINGTALK_GATEWAY_BASE_URL`
+- 如果公开域名只反代 `/api/v1/dingtalk/*`，不要把 helper 指到公开域名，否则 `/api/v1/internal/*` 会返回 `404`
 
 在 `soulstore-core` 环境中配置：
 
 - `SOULSTORE_DINGTALK_GATEWAY_BASE_URL`
+- `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL`
 - `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_TOKEN`
 
 在 gateway 服务自身环境中也建议配置：
@@ -98,6 +105,16 @@
 - `DINGTALK_GATEWAY_BASE_URL`
   例如：`https://soulstore.ciqtek.com`
   这样 manifest、cool-app 和 executor handoff 返回的绝对 URL 会直接使用外部 HTTPS 域名。
+
+Workbook OpenAPI 补充注意：
+
+- server-side workbook 执行需要一个可用的 `operatorId`
+- 当前 gateway 会优先使用 `principal_ref.staff_id`
+- 如果它不是 DingTalk workbook 接受的真实用户 ID，gateway 会尝试用 `union_id -> userId` 解析
+- 这一步依赖钉钉应用权限 `qyapi_get_member`
+- 如果没有该权限，执行会明确失败，并提示：
+  - 授予 `qyapi_get_member`
+  - 或在会话上下文里提供真实的 `dingtalk_user_id`
 
 如果你把 docs 授权相关配置统一放在 repo root `.env`，gateway 现在也支持这些别名：
 

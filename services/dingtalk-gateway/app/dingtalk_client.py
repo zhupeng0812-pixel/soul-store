@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Callable
-from urllib import parse, request
+from urllib import error, parse, request
 
 from app.config import GatewaySettings
 
@@ -18,6 +18,7 @@ DINGTALK_WORKBOOK_INSERT_ROWS_URL = (
     "https://api.dingtalk.com/v1.0/doc/workbooks/{workbook_id}/sheets/{sheet_id}/insertRowsBefore"
 )
 DINGTALK_OAPI_GETTOKEN_URL = "https://oapi.dingtalk.com/gettoken"
+DINGTALK_OAPI_GET_USERID_BY_UNIONID_URL = "https://oapi.dingtalk.com/topapi/user/getbyunionid"
 DINGTALK_OAPI_ASYNC_SEND_MESSAGE_URL = "https://oapi.dingtalk.com/topapi/message/corpconversation/asyncsend_v2"
 
 ResponseOpener = Callable[[request.Request], Any]
@@ -51,14 +52,12 @@ class DingtalkClient:
             headers={"Content-Type": "application/json", **(headers or {})},
             method=method,
         )
-        with self.opener(req) as response:
-            raw = response.read().decode("utf-8")
+        raw = self._read_response(req)
         return json.loads(raw) if raw else {}
 
     def _get_json(self, url: str) -> dict[str, Any]:
         req = request.Request(url=url, method="GET")
-        with self.opener(req) as response:
-            raw = response.read().decode("utf-8")
+        raw = self._read_response(req)
         return json.loads(raw) if raw else {}
 
     def _get_json_with_headers(
@@ -68,9 +67,41 @@ class DingtalkClient:
         headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         req = request.Request(url=url, headers=headers or {}, method="GET")
-        with self.opener(req) as response:
-            raw = response.read().decode("utf-8")
+        raw = self._read_response(req)
         return json.loads(raw) if raw else {}
+
+    def _read_response(self, req: request.Request) -> str:
+        try:
+            with self.opener(req) as response:
+                return response.read().decode("utf-8")
+        except error.HTTPError as exc:
+            raise self._build_http_error(req, exc) from exc
+
+    def _build_http_error(self, req: request.Request, exc: error.HTTPError) -> ValueError:
+        raw_body = ""
+        if exc.fp is not None:
+            try:
+                raw_body = exc.read().decode("utf-8")
+            except Exception:
+                raw_body = ""
+        code = None
+        message = None
+        if raw_body:
+            try:
+                payload = json.loads(raw_body)
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                code = payload.get("code") or payload.get("errcode")
+                message = payload.get("message") or payload.get("errmsg")
+        details = [f"http_status={exc.code}", f"method={req.get_method()}", f"url={req.full_url}"]
+        if code:
+            details.append(f"code={code}")
+        if message:
+            details.append(f"message={message}")
+        elif raw_body:
+            details.append(f"body={raw_body}")
+        return ValueError(f"DingTalk API request failed: {', '.join(details)}")
 
     def get_app_access_token(self) -> str:
         response = self._post_json(
@@ -184,6 +215,22 @@ class DingtalkClient:
             raise ValueError(f"DingTalk work notice failed: errcode={errcode}, errmsg={errmsg}")
         return response
 
+    def get_userid_by_unionid(self, *, access_token: str, union_id: str) -> str | None:
+        response = self._post_json(
+            f"{DINGTALK_OAPI_GET_USERID_BY_UNIONID_URL}?access_token={parse.quote(access_token)}",
+            {"unionid": union_id},
+        )
+        errcode = response.get("errcode")
+        if errcode not in (None, 0):
+            errmsg = response.get("errmsg") or response.get("message") or "unknown error"
+            raise ValueError(f"DingTalk getbyunionid failed: errcode={errcode}, errmsg={errmsg}")
+        result = response.get("result") or response
+        if isinstance(result, dict):
+            user_id = result.get("userid") or result.get("userId")
+            if user_id:
+                return str(user_id)
+        return None
+
     def get_wiki_node(
         self,
         *,
@@ -225,12 +272,12 @@ class DingtalkClient:
         *,
         workbook_id: str,
         operator_id: str,
-        user_access_token: str,
+        app_access_token: str,
     ) -> dict[str, Any]:
         query = parse.urlencode({"operatorId": operator_id})
         return self._get_json_with_headers(
             f"{DINGTALK_WORKBOOK_SHEETS_URL.format(workbook_id=parse.quote(str(workbook_id), safe=''))}?{query}",
-            headers={"x-acs-dingtalk-access-token": user_access_token},
+            headers={"x-acs-dingtalk-access-token": app_access_token},
         )
 
     def get_workbook_sheet(
@@ -239,7 +286,7 @@ class DingtalkClient:
         workbook_id: str,
         sheet_id: str,
         operator_id: str,
-        user_access_token: str,
+        app_access_token: str,
     ) -> dict[str, Any]:
         query = parse.urlencode({"operatorId": operator_id})
         return self._get_json_with_headers(
@@ -248,7 +295,7 @@ class DingtalkClient:
                 sheet_id=parse.quote(str(sheet_id), safe=""),
             )
             + f"?{query}",
-            headers={"x-acs-dingtalk-access-token": user_access_token},
+            headers={"x-acs-dingtalk-access-token": app_access_token},
         )
 
     def get_workbook_range(
@@ -258,7 +305,7 @@ class DingtalkClient:
         sheet_id: str,
         range_address: str,
         operator_id: str,
-        user_access_token: str,
+        app_access_token: str,
         select: list[str] | None = None,
     ) -> dict[str, Any]:
         query_payload: dict[str, str] = {}
@@ -273,7 +320,7 @@ class DingtalkClient:
                 range_address=parse.quote(str(range_address), safe=""),
             )
             + f"?{query}",
-            headers={"x-acs-dingtalk-access-token": user_access_token},
+            headers={"x-acs-dingtalk-access-token": app_access_token},
         )
 
     def update_workbook_range(
@@ -283,7 +330,7 @@ class DingtalkClient:
         sheet_id: str,
         range_address: str,
         operator_id: str,
-        user_access_token: str,
+        app_access_token: str,
         values: list[list[Any | None]],
     ) -> dict[str, Any]:
         query = parse.urlencode({"operatorId": operator_id})
@@ -296,7 +343,7 @@ class DingtalkClient:
             )
             + f"?{query}",
             {"values": values},
-            headers={"x-acs-dingtalk-access-token": user_access_token},
+            headers={"x-acs-dingtalk-access-token": app_access_token},
         )
 
     def insert_workbook_rows(
@@ -305,7 +352,7 @@ class DingtalkClient:
         workbook_id: str,
         sheet_id: str,
         operator_id: str,
-        user_access_token: str,
+        app_access_token: str,
         row: int,
         row_count: int,
     ) -> dict[str, Any]:
@@ -317,5 +364,5 @@ class DingtalkClient:
             )
             + f"?{query}",
             {"row": int(row), "rowCount": int(row_count)},
-            headers={"x-acs-dingtalk-access-token": user_access_token},
+            headers={"x-acs-dingtalk-access-token": app_access_token},
         )

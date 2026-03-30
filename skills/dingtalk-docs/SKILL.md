@@ -6,7 +6,7 @@ metadata:
   openclaw:
     requires:
       env:
-        - DINGTALK_GATEWAY_BASE_URL
+        - DINGTALK_GATEWAY_INTERNAL_BASE_URL
         - DINGTALK_GATEWAY_INTERNAL_TOKEN
       bins:
         - python3
@@ -111,4 +111,4 @@ python3 /app/skills/dingtalk-docs/tools/gateway_client.py submit-edit-result --e
 
 Do not use this skill as a direct webhook receiver or token holder.
 
-The helper resolves gateway config in this order: explicit args, `DINGTALK_GATEWAY_*` env, `SOULSTORE_DINGTALK_GATEWAY_*` env, then local `.env` files at repo root and `services/dingtalk-gateway/.env`.
+The helper resolves gateway config in this order: explicit args, `DINGTALK_GATEWAY_INTERNAL_BASE_URL` / `SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL`, then `DINGTALK_GATEWAY_BASE_URL` / `SOULSTORE_DINGTALK_GATEWAY_BASE_URL`, then local `.env` files at repo root and `services/dingtalk-gateway/.env`. Use the internal base URL for `/api/v1/internal/*` access.

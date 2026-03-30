@@ -55,6 +55,21 @@ def _resolve_gateway_setting(
     )
 
 
+def _resolve_gateway_base_url(explicit_value: str | None, file_values: dict[str, str]) -> str:
+    return (
+        explicit_value
+        or os.environ.get("DINGTALK_GATEWAY_INTERNAL_BASE_URL")
+        or os.environ.get("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL")
+        or file_values.get("DINGTALK_GATEWAY_INTERNAL_BASE_URL")
+        or file_values.get("SOULSTORE_DINGTALK_GATEWAY_INTERNAL_BASE_URL")
+        or os.environ.get("DINGTALK_GATEWAY_BASE_URL")
+        or os.environ.get("SOULSTORE_DINGTALK_GATEWAY_BASE_URL")
+        or file_values.get("DINGTALK_GATEWAY_BASE_URL")
+        or file_values.get("SOULSTORE_DINGTALK_GATEWAY_BASE_URL")
+        or ""
+    )
+
+
 class GatewayClient:
     def __init__(
         self,
@@ -64,12 +79,7 @@ class GatewayClient:
         opener: ResponseOpener | None = None,
     ):
         file_values = _load_gateway_env()
-        self.base_url = _resolve_gateway_setting(
-            base_url,
-            "DINGTALK_GATEWAY_BASE_URL",
-            "SOULSTORE_DINGTALK_GATEWAY_BASE_URL",
-            file_values,
-        ).rstrip("/")
+        self.base_url = _resolve_gateway_base_url(base_url, file_values).rstrip("/")
         self.token = _resolve_gateway_setting(
             token,
             "DINGTALK_GATEWAY_INTERNAL_TOKEN",
@@ -78,7 +88,9 @@ class GatewayClient:
         )
         self.opener = opener or request.urlopen
         if not self.base_url:
-            raise ValueError("DINGTALK_GATEWAY_BASE_URL is required")
+            raise ValueError(
+                "DINGTALK_GATEWAY_INTERNAL_BASE_URL or DINGTALK_GATEWAY_BASE_URL is required"
+            )
         if not self.token:
             raise ValueError("DINGTALK_GATEWAY_INTERNAL_TOKEN is required")
 

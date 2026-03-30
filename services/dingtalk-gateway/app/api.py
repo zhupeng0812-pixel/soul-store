@@ -562,6 +562,7 @@ def create_docs_edit_execution_handoff_route(
     data["fetch_url"] = f"{public_base_url}{base_path}"
     data["append_event_url"] = f"{public_base_url}{base_path}/events"
     data["finish_url"] = f"{public_base_url}{base_path}/finish"
+    data["run_url"] = f"{public_base_url}{base_path}/run-workbook-openapi"
     data.update(build_cool_app_urls(public_base_url, version=cool_app_version))
     handoff_payload = {
         "handoff_id": data["handoff_id"],
@@ -572,6 +573,7 @@ def create_docs_edit_execution_handoff_route(
         "fetch_url": data["fetch_url"],
         "append_event_url": data["append_event_url"],
         "finish_url": data["finish_url"],
+        "run_url": data["run_url"],
     }
     legacy_debug_view_url = build_debug_view_url(
         public_base_url,
@@ -680,6 +682,30 @@ def get_docs_executor_execution_context_route(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
     context = DocsEditExecutionContext(handoff=handoff, session=session, execution=execution)
     return {"ok": True, "data": context.model_dump(mode="json")}
+
+
+@router.post("/api/v1/dingtalk/docs/executor/executions/{execution_id}/run-workbook-openapi")
+def run_docs_executor_workbook_openapi_route(
+    execution_id: str,
+    handoff: DocsEditExecutionHandoffRecord = Depends(require_docs_execution_handoff),
+    store: GatewayStore = Depends(get_store),
+    dingtalk_client: DingtalkClient | None = Depends(get_dingtalk_client),
+):
+    execution = store.get_docs_edit_execution_detail(execution_id)
+    if execution is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    if execution.status != "running":
+        return {"ok": True, "data": execution.model_dump(mode="json")}
+
+    execution_detail = run_workbook_openapi_execution(
+        store=store,
+        dingtalk_client=dingtalk_client,
+        edit_session_id=handoff.edit_session_id,
+        execution_id=execution_id,
+    )
+    if execution_detail is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="docs edit execution not found")
+    return {"ok": True, "data": execution_detail.model_dump(mode="json")}
 
 
 @router.post(
