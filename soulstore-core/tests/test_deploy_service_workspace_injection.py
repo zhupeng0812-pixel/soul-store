@@ -14,7 +14,7 @@ async def test_inject_soul_to_workspace_can_preserve_existing_files(monkeypatch:
     async def fake_get_soul(db, soul_id):
         return SimpleNamespace(name="max", identity="# IDENTITY", memory="# MEMORY", soul="")
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
@@ -43,7 +43,7 @@ async def test_inject_soul_to_workspace_overwrites_by_default(monkeypatch: pytes
     async def fake_get_soul(db, soul_id):
         return SimpleNamespace(name="max", identity="# IDENTITY", memory="# MEMORY", soul="")
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 

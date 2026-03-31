@@ -434,7 +434,7 @@ class TestSoulAgentDockerfile:
     def test_dockerfile_base_image(self):
         path = PROJECT_ROOT / "soul-agent/Dockerfile"
         content = path.read_text()
-        assert "python:3.12" in content
+        assert "FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim" in content
 
     def test_dockerfile_uses_uv(self):
         path = PROJECT_ROOT / "soul-agent/Dockerfile"

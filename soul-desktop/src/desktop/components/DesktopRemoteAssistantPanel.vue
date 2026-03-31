@@ -301,6 +301,29 @@ const INTERNAL_HEARTBEAT_PARTIAL_MARKERS = [
   'read tool was blocked by the global circuit breaker',
   'when the file only contains comments',
 ] as const
+const REMOTE_WORKSPACE_MUTATION_TOOL_NAMES = new Set([
+  'write',
+  'write_file',
+  'edit',
+  'multi_edit',
+  'str_replace',
+  'apply_patch',
+  'delete',
+  'delete_file',
+  'remove',
+  'remove_file',
+  'rename',
+  'rename_file',
+  'move',
+  'move_file',
+  'copy',
+  'copy_file',
+  'mkdir',
+  'mkdirp',
+  'create_file',
+  'create_directory',
+  'create_dir',
+])
 
 function clonePlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -468,6 +491,7 @@ const IMAGE_ATTACHMENT_MIME_TYPES: Record<string, string> = {
 let unsubscribeCloud: (() => void) | null = null
 let slowReplyTimer: number | null = null
 let replyPollTimer: number | null = null
+let remoteWorkspaceFilesChangedTimer: number | null = null
 let ignoreNextSessionWatch = false
 let mentionLoadToken = 0
 let hashLoadToken = 0
@@ -3017,6 +3041,31 @@ function normalizeRemoteTraceText(value: unknown) {
   return text || ''
 }
 
+function normalizeRemoteToolEventToken(value: unknown) {
+  return normalizeRemoteTraceText(value)
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+}
+
+function scheduleRemoteWorkspaceFilesChanged() {
+  if (remoteWorkspaceFilesChangedTimer != null) return
+  remoteWorkspaceFilesChangedTimer = window.setTimeout(() => {
+    remoteWorkspaceFilesChangedTimer = null
+    emit('files-changed')
+  }, 120)
+}
+
+function shouldRefreshRemoteWorkspaceFilesFromToolPayload(payload: Record<string, unknown>) {
+  const phase = normalizeRemoteToolEventToken(payload.phase)
+  if (phase !== 'result') return false
+  if (Boolean(payload.isError)) return false
+
+  const toolName = normalizeRemoteToolEventToken(payload.toolName)
+  if (!toolName) return false
+  if (REMOTE_WORKSPACE_MUTATION_TOOL_NAMES.has(toolName)) return true
+  return /(write|edit|patch|delete|remove|rename|move|copy|mkdir|create)/.test(toolName)
+}
+
 function shouldHideRemoteChatMessage(message: Pick<DesktopMessage, 'role' | 'content'>) {
   if (message.role === 'assistant') {
     return isInternalHeartbeatLeakText(message.content)
@@ -4055,6 +4104,9 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
         }),
       )
     }
+    if (attachments.some((attachment) => String(attachment.path || '').trim())) {
+      scheduleRemoteWorkspaceFilesChanged()
+    }
     completeRemoteReplyPerf('reply.completed', {
       source: 'stream',
       assistantChars: content.length,
@@ -4070,6 +4122,9 @@ function handleCloudEvent(event: Parameters<Parameters<typeof desktopApi.cloud.o
     void loadRemoteMessages().catch(() => {})
     void loadRemoteSessions().catch(() => {})
     return
+  }
+  if (event.type === 'tool' && shouldRefreshRemoteWorkspaceFilesFromToolPayload(event.payload)) {
+    scheduleRemoteWorkspaceFilesChanged()
   }
   if (event.type === 'status' || event.type === 'tool' || event.type === 'reasoning') {
     const scope = getRemoteTraceScope(event.payload)
@@ -4303,6 +4358,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (remoteWorkspaceFilesChangedTimer != null) {
+    window.clearTimeout(remoteWorkspaceFilesChangedTimer)
+    remoteWorkspaceFilesChangedTimer = null
+  }
   revokeObjectUrl(attachmentPdfPreviewUrl.value)
   layoutChrome?.setTitlebarWorkspaceSummary(null)
   writeWorkspaceCacheSnapshot()

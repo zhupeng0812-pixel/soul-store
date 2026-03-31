@@ -121,7 +121,7 @@ async def test_list_instance_app_skills_returns_container_dirs(
     instance_id = await _create_openclaw_instance(client_with_auth)
     captured: dict[str, str] = {}
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         captured["command"] = command
         return SshExecResponse(
             exit_code=0,
@@ -171,7 +171,7 @@ async def test_list_instance_app_skills_handles_missing_root(
 ):
     instance_id = await _create_openclaw_instance(client_with_auth)
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         return SshExecResponse(
             exit_code=0,
             stdout=json.dumps(
@@ -204,7 +204,7 @@ async def test_list_instance_app_skills_returns_503_when_container_is_offline(
 ):
     instance_id = await _create_openclaw_instance(client_with_auth)
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         return SshExecResponse(
             exit_code=1,
             stdout="",
@@ -248,7 +248,7 @@ async def test_list_instance_runtime_skills_merges_runtime_and_platform_state(
     async def fake_resolve_base_dir(db, ecs_id):
         return "/opt/soulstore/instances"
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         if "docker exec openclaw-" in command:
             return SshExecResponse(
                 exit_code=0,
@@ -341,7 +341,7 @@ async def test_list_instance_runtime_skills_includes_openclaw_managed_skills(
     async def fake_resolve_base_dir(db, ecs_id):
         return "/opt/soulstore/instances"
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         if "docker exec openclaw-" in command:
             return SshExecResponse(
                 exit_code=0,
@@ -465,7 +465,7 @@ async def test_list_instance_runtime_skills_reports_mismatch_when_platform_recor
     async def fake_resolve_base_dir(db, ecs_id):
         return "/opt/soulstore/instances"
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         if "docker exec openclaw-" in command:
             return SshExecResponse(
                 exit_code=0,
@@ -526,7 +526,7 @@ async def test_update_instance_runtime_skill_enables_local_skill(
     async def fake_resolve_base_dir(db, ecs_id):
         return "/opt/soulstore/instances"
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         if "docker exec openclaw-" in command:
             return SshExecResponse(
                 exit_code=0,
@@ -614,7 +614,7 @@ async def test_update_instance_runtime_skill_persists_bundled_skill_state(
     async def fake_resolve_base_dir(db, ecs_id):
         return "/opt/soulstore/instances"
 
-    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None):
+    async def fake_execute_command(db, ecs_id, command, timeout=30, working_directory=None, **kwargs):
         if "docker exec openclaw-" in command:
             return SshExecResponse(
                 exit_code=0,

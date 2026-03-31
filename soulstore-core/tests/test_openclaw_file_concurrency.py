@@ -63,8 +63,10 @@ async def test_get_instance_file_include_meta_returns_version_token_for_text_fil
         method,
         path,
         body=None,
+        content_length=None,
         extra_headers=None,
         display_name=None,
+        **kwargs,
     ):
         if method == "GET" and path == f"/files/{relative_path}":
             return 200, "text/plain; charset=utf-8", b"hello world\n"
@@ -120,8 +122,10 @@ async def test_put_instance_file_returns_conflict_for_stale_base_version_token(
         method,
         path,
         body=None,
+        content_length=None,
         extra_headers=None,
         display_name=None,
+        **kwargs,
     ):
         if method == "GET" and path == f"/files/{relative_path}":
             return 200, "text/plain; charset=utf-8", current_body
@@ -190,8 +194,10 @@ async def test_put_instance_file_force_overwrite_returns_new_version_token(
         method,
         path,
         body=None,
+        content_length=None,
         extra_headers=None,
         display_name=None,
+        **kwargs,
     ):
         if method == "GET" and path == f"/files/{relative_path}":
             return 200, "text/plain; charset=utf-8", current_state["body"]
@@ -262,8 +268,10 @@ async def test_put_instance_file_legacy_plain_text_write_still_proxies_directly(
         method,
         path,
         body=None,
+        content_length=None,
         extra_headers=None,
         display_name=None,
+        **kwargs,
     ):
         calls.append((method, path, body))
         if method == "PUT" and path == f"/files/{relative_path}":

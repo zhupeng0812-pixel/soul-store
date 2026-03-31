@@ -50,11 +50,19 @@ async def test_resolve_plugin_dir_refreshes_remote_plugin_dir_when_local_build_a
     commands: list[str] = []
     uploads: list[tuple[str, str]] = []
 
-    async def fake_execute_command(db, ecs_id, command, timeout=10):
+    async def fake_execute_command(db, ecs_id, command, timeout=10, working_directory=None, **kwargs):
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
-    async def fake_upload_directory(db, ecs_id, local_path, remote_path):
+    async def fake_upload_directory(
+        db,
+        ecs_id,
+        local_path,
+        remote_path,
+        *,
+        isolated_credential_lookup=False,
+        **kwargs,
+    ):
         uploads.append((local_path, remote_path))
 
     monkeypatch.setattr(deploy_service.ssh_service, "execute_command", fake_execute_command)
@@ -75,8 +83,9 @@ async def test_resolve_plugin_dir_falls_back_to_existing_remote_candidate_when_l
     tmp_path: Path,
 ):
     monkeypatch.setattr(settings, "plugin_dir", str(tmp_path / "missing-dist"))
+    monkeypatch.setattr(deploy_service, "_resolve_local_plugin_build_dir", lambda: None)
 
-    async def fake_execute_command(db, ecs_id, command, timeout=10):
+    async def fake_execute_command(db, ecs_id, command, timeout=10, working_directory=None, **kwargs):
         if 'eval D="/opt/soulstore/plugins/soul-bridge"' in command and 'test -f "$D/openclaw.plugin.json"' in command:
             return SimpleNamespace(exit_code=0, stdout="/opt/soulstore/plugins/soul-bridge\n", stderr="")
         return SimpleNamespace(exit_code=1, stdout="", stderr="")

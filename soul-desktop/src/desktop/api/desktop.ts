@@ -164,6 +164,8 @@ export const desktopApi = {
       bridge().files.read(workspaceId, relativePath),
     write: (workspaceId: string, relativePath: string, content: string) =>
       bridge().files.write(workspaceId, relativePath, content),
+    onEvent: (listener: Parameters<DesktopBridge['files']['onEvent']>[0]) =>
+      bridge().files.onEvent(listener),
     importLocal: (workspaceId: string, localPath: string, targetRelativePath: string) =>
       bridge().files.importLocal(workspaceId, localPath, targetRelativePath),
     mkdir: (workspaceId: string, relativePath: string) =>

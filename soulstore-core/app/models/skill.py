@@ -1,12 +1,16 @@
 """Skill, release, artifact, and install data models."""
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class Skill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -163,7 +167,7 @@ class SkillArtifact(Base, UUIDPrimaryKeyMixin):
     )
     artifact_manifest_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+        DateTime(timezone=True), nullable=False, default=_utcnow
     )
 
     release: Mapped["SkillRelease"] = relationship("SkillRelease", back_populates="artifacts")
@@ -182,7 +186,7 @@ class SkillReviewEvent(Base, UUIDPrimaryKeyMixin):
     )
     validation_summary: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+        DateTime(timezone=True), nullable=False, default=_utcnow
     )
 
     release: Mapped["SkillRelease"] = relationship("SkillRelease", back_populates="review_events")
@@ -212,10 +216,10 @@ class InstanceSkill(Base, UUIDPrimaryKeyMixin):
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     installed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=datetime.utcnow
+        DateTime(timezone=True), nullable=False, default=_utcnow
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
     )
 
     skill: Mapped["Skill"] = relationship("Skill", back_populates="instance_skills")

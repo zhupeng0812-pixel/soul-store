@@ -516,7 +516,9 @@ export async function respondDesktopTool(payload) {
     })
 
     try {
-      await writeWorkspaceFile(run.workspaceId, targetRelativePath, proposal.content)
+      await writeWorkspaceFile(run.workspaceId, targetRelativePath, proposal.content, {
+        origin: 'runtime',
+      })
       const artifactId = randomUUID()
       await emitSyntheticRuntimeEvent({
         runId: run.runId,

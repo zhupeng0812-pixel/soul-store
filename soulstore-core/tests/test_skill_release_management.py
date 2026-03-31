@@ -87,7 +87,8 @@ async def _seed_instance_id(client_with_auth: AsyncClient) -> str:
     assert resp.status_code == 200, resp.text
     items = response_items(resp.json())
     assert items, "seed should provide at least one openclaw instance"
-    return items[0]["id"]
+    managed = next((item for item in items if item.get("ecs_id")), None)
+    return (managed or items[0])["id"]
 
 
 class TestSkillReleaseLifecycle:

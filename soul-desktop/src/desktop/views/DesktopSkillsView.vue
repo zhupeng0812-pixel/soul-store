@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NEmpty, NInput, NSelect, NSpin, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NInput, NPagination, NSelect, NSpin, useMessage } from 'naive-ui'
 import { desktopApi } from '../api/desktop'
 import { desktopFeedbackCopy, resolveDesktopFeedbackMessage } from '../copy/feedback'
 import { useDesktopCommands } from '../commands/command-context'
@@ -9,6 +9,7 @@ import {
   DESKTOP_SKILLS_SEARCH_REQUEST,
   type DesktopSkillsSearchRequestDetail,
 } from '../commands/command-events'
+import DesktopIcon from '../components/DesktopIcon.vue'
 import DesktopSkillDetailDrawer from '../components/DesktopSkillDetailDrawer.vue'
 import DesktopSkillsCenterRow from '../components/DesktopSkillsCenterRow.vue'
 import type {
@@ -28,7 +29,9 @@ import {
 } from '../workspace/context'
 import {
   aggregateRuntimeSkillsBySlug,
+  collectSkillCredentialEnvKeys,
   mergeStoreSkillsWithInstalledState,
+  resolveSkillCredentialFields,
 } from '../skills/skills-center-model.mjs'
 
 type SkillsCenterView = 'installed' | 'store'
@@ -65,6 +68,7 @@ interface SkillsListRowItem {
 }
 
 const runtimeSkillPollIntervalMs = 60_000
+const SKILLS_PAGE_SIZE = 12
 const targetStorageKey = 'soul-desktop.skills.selected-instance-id'
 const pendingSkillsSearchStorageKey = 'soul-desktop.skills.pending-search-query'
 
@@ -102,6 +106,7 @@ const instanceSkillCatalog = ref<DesktopRemoteInstanceSkillCatalogItem[]>([])
 const storeCatalog = ref<DesktopSkillHomeCatalogItem[]>([])
 const storeCheckedAt = ref<string | null>(null)
 const activeView = ref<SkillsCenterView>('installed')
+const skillsPage = ref(1)
 const selectedInstanceId = ref('')
 const searchQuery = ref('')
 const selectedCategory = ref('')
@@ -118,6 +123,10 @@ const uninstallingSlug = ref<string | null>(null)
 let unregisterCommands: (() => void) | null = null
 let runtimeSkillPollTimer: ReturnType<typeof window.setInterval> | null = null
 let detailRequestToken = 0
+
+const detailCredentialFields = computed(() =>
+  resolveSkillCredentialFields(detailRow.value, detailData.value),
+)
 
 const isLoggedIn = computed(() => Boolean(session.value?.loggedIn))
 const selectedServerOrigin = computed(
@@ -141,7 +150,7 @@ function parseSkillSlug(value: string | null | undefined) {
 }
 
 function readOsBlocked(item: DesktopRemoteInstanceSkillCatalogItem | null | undefined) {
-  return Boolean(item?.['os' + 'M' + 'ismatch'])
+  return Boolean(((item as Record<string, unknown> | null | undefined) || null)?.['os' + 'M' + 'ismatch'])
 }
 
 function readStoredTargetId() {
@@ -399,12 +408,26 @@ const categoryOptions = computed(() => {
   ]
 })
 
-const visibleRows = computed(() => {
+const filteredRows = computed(() => {
   const source = activeView.value === 'installed' ? installedRows.value : storeRows.value
   return source.filter((item) => {
     if (selectedCategory.value && item.category !== selectedCategory.value) return false
     return matchesSearch(item, searchQuery.value)
   })
+})
+
+const skillsPageCount = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / SKILLS_PAGE_SIZE)))
+
+const visibleRows = computed(() => {
+  const start = (skillsPage.value - 1) * SKILLS_PAGE_SIZE
+  return filteredRows.value.slice(start, start + SKILLS_PAGE_SIZE)
+})
+
+const skillsResultsCopy = computed(() => {
+  if (!filteredRows.value.length) return '暂无可展示技能'
+  const start = (skillsPage.value - 1) * SKILLS_PAGE_SIZE + 1
+  const end = Math.min(filteredRows.value.length, skillsPage.value * SKILLS_PAGE_SIZE)
+  return `显示第 ${start}-${end} 条，共 ${filteredRows.value.length} 条`
 })
 
 const listTitle = computed(() => {
@@ -546,6 +569,11 @@ async function refreshSkills() {
   ])
 }
 
+function handleSkillsPageChange(page: number) {
+  const nextPage = Math.min(skillsPageCount.value, Math.max(1, Number(page) || 1))
+  skillsPage.value = nextPage
+}
+
 function stopRuntimeSkillPolling() {
   if (runtimeSkillPollTimer !== null) {
     window.clearInterval(runtimeSkillPollTimer)
@@ -577,13 +605,14 @@ async function loadDetailForItem(item: SkillsListRowItem) {
             .getSkillHomeSkillDetail(selectedServerOrigin.value, item.namespace, item.name)
             .catch(() => null)
         : Promise.resolve(null)
-    const envPromise =
-      activeInstanceId && item.requiresEnv.length
-        ? desktopApi.cloud
-            .getOpenClawSecretEnv(activeInstanceId, item.requiresEnv)
+    const detail = await detailPromise
+    const envKeys = collectSkillCredentialEnvKeys(item, detail)
+    const env =
+      activeInstanceId && envKeys.length
+        ? await desktopApi.cloud
+            .getOpenClawSecretEnv(activeInstanceId, envKeys)
             .catch(() => ({ items: [] }))
-        : Promise.resolve({ items: [] })
-    const [detail, env] = await Promise.all([detailPromise, envPromise])
+        : { items: [] }
     if (
       requestToken !== detailRequestToken
       || normalizeInstanceId(selectedInstanceId.value) !== activeInstanceId
@@ -722,6 +751,23 @@ watch(selectedInstanceId, async (value, oldValue) => {
   }
 })
 
+watch([activeView, selectedCategory, searchQuery, selectedInstanceId], () => {
+  skillsPage.value = 1
+})
+
+watch(
+  () => filteredRows.value.length,
+  (count) => {
+    if (count === 0) {
+      skillsPage.value = 1
+      return
+    }
+    if (skillsPage.value > skillsPageCount.value) {
+      skillsPage.value = skillsPageCount.value
+    }
+  },
+)
+
 watch([isLoggedIn, selectedInstanceId], () => {
   startRuntimeSkillPolling()
 })
@@ -846,7 +892,11 @@ onBeforeUnmount(() => {
               :options="categoryOptions"
               placeholder="全部分类"
             />
-            <NButton size="small" tertiary @click="refreshSkills">刷新</NButton>
+            <NButton size="small" tertiary circle aria-label="刷新技能列表" @click="refreshSkills">
+              <template #icon>
+                <DesktopIcon name="refresh" :size="14" />
+              </template>
+            </NButton>
           </div>
         </header>
 
@@ -877,6 +927,17 @@ onBeforeUnmount(() => {
           </NSpin>
         </div>
 
+        <div v-if="filteredRows.length > SKILLS_PAGE_SIZE" class="skills-pagination">
+          <div class="skills-pagination-copy">{{ skillsResultsCopy }}</div>
+          <NPagination
+            :page="skillsPage"
+            :page-size="SKILLS_PAGE_SIZE"
+            :item-count="filteredRows.length"
+            :page-slot="7"
+            @update:page="handleSkillsPageChange"
+          />
+        </div>
+
         <DesktopSkillDetailDrawer
           :visible="detailVisible"
           :item="detailRow"
@@ -884,6 +945,7 @@ onBeforeUnmount(() => {
           :loading="detailLoading"
           :installing="installingSlug === detailRow?.slug"
           :uninstalling="uninstallingSlug === detailRow?.slug"
+          :credential-fields="detailCredentialFields"
           :env-items="envItems"
           :env-drafts="envDrafts"
           :env-saving-key="envSavingKey"
@@ -993,8 +1055,10 @@ onBeforeUnmount(() => {
 }
 
 .skills-list-shell {
+  display: flex;
   min-height: 0;
   flex: 1;
+  flex-direction: column;
   overflow: hidden;
 }
 
@@ -1027,6 +1091,22 @@ onBeforeUnmount(() => {
   padding: 20px;
 }
 
+.skills-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--desktop-border);
+}
+
+.skills-pagination-copy {
+  color: var(--desktop-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 @media (max-width: 1180px) {
   .skills-toolbar {
     grid-template-columns: minmax(0, 1fr);
@@ -1035,6 +1115,11 @@ onBeforeUnmount(() => {
   .skills-toolbar-filters {
     justify-content: flex-start;
     flex-wrap: wrap;
+  }
+
+  .skills-pagination {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>

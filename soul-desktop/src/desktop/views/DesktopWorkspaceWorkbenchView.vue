@@ -107,6 +107,7 @@ const fileSidebarWidth = ref(FILE_SIDEBAR_DEFAULT_WIDTH)
 
 let unregisterCommands: (() => void) | null = null
 let unsubscribeCloud: (() => void) | null = null
+let unsubscribeLocalFiles: (() => void) | null = null
 let resizeObserver: ResizeObserver | null = null
 
 function normalizeWorkbenchMode(value: unknown): WorkbenchMode | null {
@@ -527,6 +528,13 @@ function refreshRemoteFiles() {
   refreshWorkspaceFilesArea().catch(() => {})
 }
 
+function handleLocalFileEvent(event: Parameters<Parameters<typeof desktopApi.files.onEvent>[0]>[0]) {
+  if (context.isRemoteWorkspace.value) return
+  if (event.workspaceId !== workspace.value?.workspaceId) return
+  if (event.payload.origin !== 'runtime') return
+  refreshWorkspaceFilesArea().catch(() => {})
+}
+
 function toggleRemoteFileTree() {
   if (!canToggleRemoteFileTree.value) return
   remoteFileTreeCollapsed.value = !remoteFileTreeCollapsed.value
@@ -782,6 +790,7 @@ onMounted(() => {
   }
 
   unsubscribeCloud = desktopApi.cloud.onEvent(handleCloudEvent)
+  unsubscribeLocalFiles = desktopApi.files.onEvent(handleLocalFileEvent)
   unregisterCommands = desktopCommands.registerCommands([
     {
       id: 'workspace.focus-composer',
@@ -957,6 +966,8 @@ onBeforeUnmount(() => {
   resizeObserver = null
   unsubscribeCloud?.()
   unsubscribeCloud = null
+  unsubscribeLocalFiles?.()
+  unsubscribeLocalFiles = null
   unregisterCommands?.()
   unregisterCommands = null
   window.removeEventListener(DESKTOP_WORKSPACE_SESSION_REQUEST, handleWorkspaceSessionRequest)
@@ -987,6 +998,7 @@ onBeforeUnmount(() => {
           :current-entry="context.selectedEntry.value"
           :initial-session-id="context.workspaceState.value?.lastSessionId || null"
           :show-session-picker="false"
+          @files-changed="refreshRemoteFiles"
           @open-file="openFileFromCollaborate"
           @session-changed="context.setLastSessionId"
         />

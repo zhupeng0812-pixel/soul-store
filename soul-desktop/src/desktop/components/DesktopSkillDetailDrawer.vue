@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { NButton, NDrawer, NDrawerContent, NEmpty, NInput, NSpin, NTag } from 'naive-ui'
 import type {
+  DesktopSkillCredentialField,
   DesktopOpenClawSecretEnvItem,
   DesktopRemoteRuntimeSkillPlatformInstall,
   DesktopSkillHomeSkillDetail,
@@ -37,6 +38,7 @@ const props = defineProps<{
   loading?: boolean
   installing?: boolean
   uninstalling?: boolean
+  credentialFields?: DesktopSkillCredentialField[]
   envItems?: DesktopOpenClawSecretEnvItem[]
   envSavingKey?: string | null
   envDrafts?: Record<string, string>
@@ -60,10 +62,14 @@ const envStateMap = computed(() => {
   return new Map(entries.map((item) => [item.key, item]))
 })
 const envRows = computed(() =>
-  (props.item?.requiresEnv || []).map((key) => {
-    const state = envStateMap.value.get(key)
+  (Array.isArray(props.credentialFields) ? props.credentialFields : []).map((field) => {
+    const state = envStateMap.value.get(field.env)
     return {
-      key,
+      key: field.env,
+      label: field.label,
+      description: field.description,
+      input: field.input,
+      helpUrl: field.helpUrl,
       hasValue: Boolean(state?.hasValue),
       masked: state?.masked || '',
     }
@@ -214,7 +220,18 @@ function updateEnvDraft(key: string, value: string) {
             <div class="skill-detail-section-title">环境变量</div>
             <div v-for="env in envRows" :key="env.key" class="skill-env-row">
               <div class="skill-env-meta">
-                <div class="skill-env-key">{{ env.key }}</div>
+                <div class="skill-env-key">{{ env.label }}</div>
+                <div v-if="env.label !== env.key" class="skill-env-raw-key">{{ env.key }}</div>
+                <div v-if="env.description" class="skill-env-description">{{ env.description }}</div>
+                <a
+                  v-if="env.helpUrl"
+                  class="skill-env-link"
+                  :href="env.helpUrl"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  获取方式
+                </a>
                 <div class="skill-env-state">
                   {{ env.hasValue ? (env.masked || '已配置') : '未配置' }}
                 </div>
@@ -223,7 +240,7 @@ function updateEnvDraft(key: string, value: string) {
                 <NInput
                   :value="props.envDrafts?.[env.key] || ''"
                   size="small"
-                  type="password"
+                  :type="env.input === 'password' ? 'password' : 'text'"
                   show-password-on="mousedown"
                   placeholder="填写新的值"
                   @update:value="(value) => updateEnvDraft(env.key, String(value || ''))"
@@ -405,6 +422,25 @@ function updateEnvDraft(key: string, value: string) {
 .skill-env-key {
   color: var(--desktop-text);
   font-weight: 600;
+}
+
+.skill-env-raw-key {
+  color: var(--desktop-soft);
+  font-family: var(--desktop-font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.skill-env-description {
+  color: var(--desktop-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.skill-env-link {
+  color: var(--desktop-accent, #2563eb);
+  font-size: 12px;
+  text-decoration: none;
 }
 
 .skill-env-actions {

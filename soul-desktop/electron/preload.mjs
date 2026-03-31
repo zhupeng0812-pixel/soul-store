@@ -82,6 +82,11 @@ contextBridge.exposeInMainWorld('desktop', {
     list: (workspaceId, relativePath = '') => ipcRenderer.invoke('desktop:files:list', workspaceId, relativePath),
     read: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:read', workspaceId, relativePath),
     write: (workspaceId, relativePath, content) => ipcRenderer.invoke('desktop:files:write', workspaceId, relativePath, content),
+    onEvent: (listener) => {
+      const wrapped = (_event, payload) => listener(payload)
+      ipcRenderer.on('desktop:files:event', wrapped)
+      return () => ipcRenderer.removeListener('desktop:files:event', wrapped)
+    },
     importLocal: (workspaceId, localPath, targetRelativePath) =>
       ipcRenderer.invoke('desktop:files:import-local', workspaceId, localPath, targetRelativePath),
     mkdir: (workspaceId, relativePath) => ipcRenderer.invoke('desktop:files:mkdir', workspaceId, relativePath),

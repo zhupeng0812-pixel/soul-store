@@ -1,4 +1,5 @@
 import time
+import uuid
 
 from httpx import AsyncClient
 
@@ -6,7 +7,11 @@ from app.config import settings
 
 
 def _suffix(prefix: str) -> str:
-    return f"{prefix}-{str(int(time.time() * 1000))[-6:]}"
+    return f"{prefix}-{str(int(time.time() * 1000))[-6:]}-{uuid.uuid4().hex[:8]}"
+
+
+def _version(base: str, prefix: str) -> str:
+    return f"{base}-{_suffix(prefix)}"
 
 
 class TestClientReleaseManagement:
@@ -20,12 +25,12 @@ class TestClientReleaseManagement:
         monkeypatch.setattr(settings, "client_release_storage_backend", "local")
         monkeypatch.setattr(settings, "client_release_storage_dir", str(tmp_path / "client-releases"))
 
-        version = _suffix("desktop-release")
+        version = _version("1.0.0", "desktop-release")
         create_resp = await client_with_auth.post(
             "/api/v1/client-releases",
             json={
                 "product": "desktop",
-                "version": f"1.0.{version[-2:]}",
+                "version": version,
                 "build_number": 102,
                 "channel": "stable",
                 "title": "Soul Desktop Stable",
@@ -128,13 +133,13 @@ class TestClientReleaseManagement:
         monkeypatch,
     ):
         monkeypatch.setattr(settings, "client_release_storage_backend", "local")
-        version = _suffix("mobile-beta")
+        version = _version("0.3.0-beta.1", "mobile-beta")
 
         create_resp = await client_with_auth.post(
             "/api/v1/client-releases",
             json={
                 "product": "mobile",
-                "version": f"0.3.{version[-2:]}-beta.1",
+                "version": version,
                 "build_number": 31,
                 "channel": "beta",
                 "title": "Soul Mobile Beta",
@@ -177,12 +182,12 @@ class TestClientReleaseManagement:
         monkeypatch.setattr(settings, "client_release_storage_backend", "local")
         monkeypatch.setattr(settings, "client_release_storage_dir", str(tmp_path / "client-releases"))
 
-        version = _suffix("desktop-macos")
+        version = _version("1.2.0", "desktop-macos")
         create_resp = await client_with_auth.post(
             "/api/v1/client-releases",
             json={
                 "product": "desktop",
-                "version": f"1.2.{version[-2:]}",
+                "version": version,
                 "build_number": 205,
                 "channel": "stable",
                 "title": "Soul Desktop macOS",
@@ -244,12 +249,12 @@ class TestClientReleaseManagement:
         monkeypatch.setattr(settings, "client_release_storage_backend", "local")
         monkeypatch.setattr(settings, "client_release_storage_dir", str(tmp_path / "client-releases"))
 
-        version = _suffix("desktop-missing")
+        version = _version("1.1.0", "desktop-missing")
         create_resp = await client_with_auth.post(
             "/api/v1/client-releases",
             json={
                 "product": "desktop",
-                "version": f"1.1.{version[-2:]}",
+                "version": version,
                 "build_number": 203,
                 "channel": "stable",
                 "title": "Soul Desktop Missing File",

@@ -52,18 +52,26 @@ class TestDashboardAPI:
         # 获取各列表数据
         souls_resp = await client_with_auth.get("/api/v1/souls?limit=1000")
         instances_resp = await client_with_auth.get("/api/v1/shells/openclaw/list")
-        ecs_resp = await client_with_auth.get("/api/v1/ecs?limit=1000")
-        
+        ecs_total = 0
+        ecs_offset = 0
+        ecs_page_size = 100
+        while True:
+            ecs_resp = await client_with_auth.get(
+                f"/api/v1/ecs?limit={ecs_page_size}&offset={ecs_offset}"
+            )
+            assert ecs_resp.status_code == 200
+            ecs_page = ecs_resp.json()
+            ecs_total += len(ecs_page)
+            if len(ecs_page) < ecs_page_size:
+                break
+            ecs_offset += ecs_page_size
+
         assert souls_resp.status_code == 200
         assert instances_resp.status_code == 200
-        assert ecs_resp.status_code == 200
-        
-        # 对比数量（列表返回的是数组，统计是数字）
-        ecs_list = ecs_resp.json()
 
         assert dashboard_data["souls_count"] == response_total(souls_resp.json())
         assert dashboard_data["instances_count"] == response_total(instances_resp.json())
-        assert dashboard_data["ecs_count"] == len(ecs_list)
+        assert dashboard_data["ecs_count"] == ecs_total
 
     async def test_dashboard_recent_activities_format(self, client_with_auth: AsyncClient):
         """测试最近活动列表格式"""
@@ -575,6 +583,7 @@ class TestChatAttachmentAPI:
 
         monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
         monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "get_session", AsyncMock(return_value=None))
         monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
         monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
@@ -656,6 +665,7 @@ class TestChatAttachmentAPI:
 
         monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
         monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "get_session", AsyncMock(return_value=None))
         monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
         monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
@@ -713,6 +723,7 @@ class TestChatAttachmentAPI:
             return {"type": "res", "id": frame["id"], "ok": True}
 
         monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.chat_service, "get_session", AsyncMock(return_value=None))
         monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
         monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
@@ -795,6 +806,7 @@ class TestChatAttachmentAPI:
 
         monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
         monkeypatch.setattr(chat_api.model_svc, "get_instance_models", fake_get_instance_models)
+        monkeypatch.setattr(chat_api.chat_service, "get_session", AsyncMock(return_value=None))
         monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
         monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
@@ -850,6 +862,7 @@ class TestChatAttachmentAPI:
             }
 
         monkeypatch.setattr(chat_api.oc_svc, "get_openclaw_instance", fake_get_instance)
+        monkeypatch.setattr(chat_api.chat_service, "get_session", AsyncMock(return_value=None))
         monkeypatch.setattr(chat_api.chat_service, "ensure_session", fake_ensure_session)
         monkeypatch.setattr(chat_api.chat_service, "create_message", fake_create_message)
         monkeypatch.setattr(chat_api.session_registry, "register", lambda *args, **kwargs: None)
@@ -945,6 +958,50 @@ metadata:
         content = "---\nname: test-skill\n---\n内容"
         result = parse_skill_md(content)
         assert result["version"] == "0.1.0"
+
+    def test_parse_credentials_descriptors_and_derives_requires_env(self):
+        """测试解析结构化 credential descriptor，并兼容派生 requires_env"""
+        from app.schemas.skill import parse_skill_md
+
+        content = """---
+name: provider-tool
+version: 1.0.0
+description: 需要凭证的技能
+metadata:
+  openclaw:
+    requires:
+      env: [LEGACY_TOKEN]
+    credentials:
+      - id: openai_api_key
+        env: OPENAI_API_KEY
+        label: OpenAI API Key
+        description: 用于访问 OpenAI
+        secret: true
+        required: true
+        input: password
+        help_url: https://platform.openai.com/api-keys
+        group: llm_provider
+---
+# Provider Tool
+内容
+"""
+
+        result = parse_skill_md(content)
+
+        assert result["credentials"] == [
+            {
+                "id": "openai_api_key",
+                "env": "OPENAI_API_KEY",
+                "label": "OpenAI API Key",
+                "description": "用于访问 OpenAI",
+                "secret": True,
+                "required": True,
+                "input": "password",
+                "help_url": "https://platform.openai.com/api-keys",
+                "group": "llm_provider",
+            }
+        ]
+        assert result["requires_env"] == ["LEGACY_TOKEN", "OPENAI_API_KEY"]
 
 
 class TestSkillStateMachine:

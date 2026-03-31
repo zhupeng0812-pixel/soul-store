@@ -41,6 +41,7 @@ import {
   upgradeWorkspaceToLocalShell,
   renameWorkspacePath,
   setSecret,
+  setWorkspaceFileEventBroadcaster,
   touchWorkspace,
   updateSettings,
   updateSession,
@@ -1037,7 +1038,9 @@ function registerHandlers() {
 
   ipcMain.handle('desktop:files:list', (_event, workspaceId, relativePath) => listWorkspaceFiles(workspaceId, relativePath))
   ipcMain.handle('desktop:files:read', (_event, workspaceId, relativePath) => readWorkspaceFile(workspaceId, relativePath))
-  ipcMain.handle('desktop:files:write', (_event, workspaceId, relativePath, content) => writeWorkspaceFile(workspaceId, relativePath, content))
+  ipcMain.handle('desktop:files:write', (_event, workspaceId, relativePath, content) =>
+    writeWorkspaceFile(workspaceId, relativePath, content, { origin: 'user' }),
+  )
   ipcMain.handle('desktop:files:import-local', (_event, workspaceId, localPath, targetRelativePath) =>
     importWorkspaceLocalFile(workspaceId, localPath, targetRelativePath))
   ipcMain.handle('desktop:files:mkdir', (_event, workspaceId, relativePath) => mkdirWorkspacePath(workspaceId, relativePath))
@@ -1218,6 +1221,9 @@ if (gotSingleInstanceLock) {
     registerHandlers()
     setRuntimeEventBroadcaster((event) => {
       mainWindow?.webContents.send('desktop:runtime:event', event)
+    })
+    setWorkspaceFileEventBroadcaster((event) => {
+      mainWindow?.webContents.send('desktop:files:event', event)
     })
     setCloudEventBroadcaster((event) => {
       mainWindow?.webContents.send('desktop:cloud:event', event)

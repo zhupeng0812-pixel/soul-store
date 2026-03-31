@@ -8,6 +8,78 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+_ALLOWED_CREDENTIAL_INPUTS = {"password", "text", "url"}
+
+
+def _normalize_string(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _normalize_string_list(values: object) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw_value in values:
+        value = _normalize_string(raw_value)
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        items.append(value)
+    return items
+
+
+def _normalize_bool(value: object, *, default: bool) -> bool:
+    if value is None:
+        return default
+    return bool(value)
+
+
+def _build_credential_id(raw_value: object, env_name: str) -> str:
+    normalized = _normalize_string(raw_value)
+    if normalized:
+        return normalized
+    generated = re.sub(r"[^a-z0-9]+", "_", env_name.lower()).strip("_")
+    return generated or "credential"
+
+
+def normalize_skill_credentials(raw_credentials: object) -> list[dict[str, Any]]:
+    if not isinstance(raw_credentials, list):
+        return []
+
+    items: list[dict[str, Any]] = []
+    seen_envs: set[str] = set()
+    for raw_item in raw_credentials:
+        if not isinstance(raw_item, dict):
+            continue
+
+        env_name = _normalize_string(raw_item.get("env"))
+        if not env_name or env_name in seen_envs:
+            continue
+
+        secret = _normalize_bool(raw_item.get("secret"), default=True)
+        input_kind = _normalize_string(raw_item.get("input")).lower()
+        if input_kind not in _ALLOWED_CREDENTIAL_INPUTS:
+            input_kind = "password" if secret else "text"
+
+        items.append(
+            {
+                "id": _build_credential_id(raw_item.get("id"), env_name),
+                "env": env_name,
+                "label": _normalize_string(raw_item.get("label")) or env_name,
+                "description": _normalize_string(raw_item.get("description")),
+                "secret": secret,
+                "required": _normalize_bool(raw_item.get("required"), default=True),
+                "input": input_kind,
+                "help_url": _normalize_string(raw_item.get("help_url")) or None,
+                "group": _normalize_string(raw_item.get("group")) or None,
+            }
+        )
+        seen_envs.add(env_name)
+
+    return items
+
+
 def parse_skill_md(content: str) -> dict:
     """Parse SKILL.md frontmatter and extract normalized metadata."""
     normalized = (content or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
@@ -27,14 +99,21 @@ def parse_skill_md(content: str) -> dict:
         or {}
     )
     requires: dict = openclaw_meta.get("requires") or {}
+    credentials = normalize_skill_credentials(openclaw_meta.get("credentials"))
+    requires_env = _normalize_string_list(requires.get("env"))
+    for credential in credentials:
+        env_name = credential.get("env")
+        if env_name and env_name not in requires_env:
+            requires_env.append(env_name)
 
     return {
         "slug": str(meta.get("name", "")).strip(),
         "description": str(meta.get("description", "")).strip(),
         "version": str(meta.get("version", "0.1.0")).strip(),
-        "requires_env": [str(e) for e in requires.get("env", [])],
-        "requires_bins": [str(b) for b in requires.get("bins", [])],
-        "requires_os": [str(o) for o in openclaw_meta.get("os", [])],
+        "credentials": credentials,
+        "requires_env": requires_env,
+        "requires_bins": _normalize_string_list(requires.get("bins")),
+        "requires_os": _normalize_string_list(openclaw_meta.get("os")),
     }
 
 

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 
 import {
   aggregateRuntimeSkillsBySlug,
+  collectSkillCredentialEnvKeys,
   mergeStoreSkillsWithInstalledState,
+  resolveSkillCredentialFields,
 } from '../src/desktop/skills/skills-center-model.mjs'
 
 test('runtime skill aggregation keeps one row per slug and collects all paths', () => {
@@ -80,4 +82,54 @@ test('runtime skill aggregation preserves platform install metadata and blocks w
   assert.equal(rows.length, 1)
   assert.equal(rows[0].platformInstall?.id, 'install-1')
   assert.equal(rows[0].canUninstall, false)
+})
+
+test('skill credential fields prefer detail descriptors and keep runtime env mapping', () => {
+  const fields = resolveSkillCredentialFields(
+    {
+      requiresEnv: ['OPENAI_API_KEY'],
+    },
+    {
+      credentials: [
+        {
+          id: 'openai_api_key',
+          env: 'OPENAI_API_KEY',
+          label: 'OpenAI API Key',
+          description: '用于访问 OpenAI',
+          secret: true,
+          required: true,
+          input: 'password',
+          helpUrl: 'https://platform.openai.com/api-keys',
+          group: 'llm_provider',
+        },
+      ],
+    },
+  )
+
+  assert.deepEqual(fields, [
+    {
+      id: 'openai_api_key',
+      env: 'OPENAI_API_KEY',
+      label: 'OpenAI API Key',
+      description: '用于访问 OpenAI',
+      secret: true,
+      required: true,
+      input: 'password',
+      helpUrl: 'https://platform.openai.com/api-keys',
+      group: 'llm_provider',
+      source: 'descriptor',
+    },
+  ])
+})
+
+test('skill credential env key collection falls back to legacy requiresEnv', () => {
+  assert.deepEqual(
+    collectSkillCredentialEnvKeys(
+      {
+        requiresEnv: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'],
+      },
+      null,
+    ),
+    ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'],
+  )
 })

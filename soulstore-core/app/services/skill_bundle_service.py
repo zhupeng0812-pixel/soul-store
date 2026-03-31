@@ -317,6 +317,7 @@ def build_skill_manifest(
         "slug": slug,
         "version": version,
         "description": parsed.get("description") or "",
+        "credentials": parsed.get("credentials") or [],
         "targets": ["openclaw_instance", "desktop_workspace", "desktop_user"],
         "loader_type": "openclaw_skill",
         "source_type": source_type,

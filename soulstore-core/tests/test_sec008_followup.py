@@ -160,6 +160,7 @@ async def test_send_message_calls_reserve_user_quota(monkeypatch):
     monkeypatch.setattr(chat_module.bridge_pool, "is_connected", lambda _: True)
 
     session_mock = MagicMock()
+    monkeypatch.setattr(chat_module.chat_service, "get_session", AsyncMock(return_value=None))
     monkeypatch.setattr(chat_module.chat_service, "ensure_session", AsyncMock(return_value=session_mock))
     monkeypatch.setattr(chat_module.session_registry, "register", MagicMock())
 
@@ -208,6 +209,7 @@ async def test_send_message_returns_429_on_quota_exceeded(monkeypatch):
     monkeypatch.setattr(chat_module, "owner_scope", lambda u: u.id)
     monkeypatch.setattr(chat_module.oc_svc, "get_openclaw_instance", AsyncMock(return_value=fake_instance))
     monkeypatch.setattr(chat_module.bridge_pool, "is_connected", lambda _: True)
+    monkeypatch.setattr(chat_module.chat_service, "get_session", AsyncMock(return_value=None))
     monkeypatch.setattr(chat_module.chat_service, "ensure_session", AsyncMock(return_value=MagicMock()))
     monkeypatch.setattr(chat_module.session_registry, "register", MagicMock())
 
@@ -254,6 +256,7 @@ async def test_send_message_releases_reservation_on_bridge_failure(monkeypatch):
     monkeypatch.setattr(chat_module, "owner_scope", lambda u: u.id)
     monkeypatch.setattr(chat_module.oc_svc, "get_openclaw_instance", AsyncMock(return_value=fake_instance))
     monkeypatch.setattr(chat_module.bridge_pool, "is_connected", lambda _: True)
+    monkeypatch.setattr(chat_module.chat_service, "get_session", AsyncMock(return_value=None))
     monkeypatch.setattr(chat_module.chat_service, "ensure_session", AsyncMock(return_value=MagicMock()))
     monkeypatch.setattr(chat_module.session_registry, "register", MagicMock())
 

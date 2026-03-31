@@ -218,10 +218,12 @@ async def _deploy_upload_directory(
     )
 
 
-async def _commit_deploy_checkpoint(db: AsyncSession) -> None:
+async def _commit_deploy_checkpoint(db: AsyncSession | None) -> None:
     # Deploys can block on remote SSH/docker work for minutes. End the current
     # transaction before those waits so PostgreSQL idle-in-transaction timeout
     # does not invalidate the session mid-deploy.
+    if db is None:
+        return
     await db.commit()
 
 

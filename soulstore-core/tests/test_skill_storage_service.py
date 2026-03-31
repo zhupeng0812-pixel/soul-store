@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -33,7 +33,7 @@ def test_generate_download_url_uses_timedelta(monkeypatch):
         install_required=True,
         lazy_download=False,
         artifact_manifest_json={},
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
     )
 
     url = storage_service.generate_download_url(artifact)

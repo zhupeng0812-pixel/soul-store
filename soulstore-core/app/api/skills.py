@@ -105,12 +105,12 @@ def _parse_json_string_list(raw_value: str | None, field_name: str) -> list[str]
         parsed = json.loads(raw_value)
     except json.JSONDecodeError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"{field_name} must be a JSON array",
         ) from exc
     if not isinstance(parsed, list) or any(not isinstance(item, str) for item in parsed):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"{field_name} must be a JSON array of strings",
         )
     return [item.strip() for item in parsed if item and item.strip()]
@@ -123,12 +123,12 @@ def _parse_json_object(raw_value: str | None, field_name: str) -> dict | None:
         parsed = json.loads(raw_value)
     except json.JSONDecodeError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"{field_name} must be a JSON object",
         ) from exc
     if not isinstance(parsed, dict):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"{field_name} must be a JSON object",
         )
     return parsed
@@ -142,7 +142,7 @@ def _title_from_slug(slug: str) -> str:
 def _validate_skill_category(category: str) -> str:
     if category not in _VALID_SKILL_CATEGORIES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"category must be one of {sorted(_VALID_SKILL_CATEGORIES)}",
         )
     return category
@@ -151,7 +151,7 @@ def _validate_skill_category(category: str) -> str:
 def _validate_skill_visibility(visibility: str) -> str:
     if visibility not in _VALID_SKILL_VISIBILITIES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"visibility must be one of {sorted(_VALID_SKILL_VISIBILITIES)}",
         )
     return visibility
@@ -171,13 +171,13 @@ def _resolve_uploaded_slug(parsed_bundle: ParsedBundleArchive, override: str | N
     skill_md_slug = str(parsed_bundle.parsed_skill_md.get("slug") or "").strip()
     if manifest_slug and skill_md_slug and manifest_slug != skill_md_slug:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="bundle slug mismatch between SKILL.md and soulstore-manifest.json",
         )
     slug = (override or manifest_slug or skill_md_slug).strip()
     if not slug:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="slug is required (either in SKILL.md frontmatter, soulstore-manifest.json, or form field)",
         )
     return slug
@@ -188,13 +188,13 @@ def _resolve_uploaded_version(parsed_bundle: ParsedBundleArchive, override: str 
     skill_md_version = str(parsed_bundle.parsed_skill_md.get("version") or "").strip()
     if manifest_version and skill_md_version and manifest_version != skill_md_version:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="bundle version mismatch between SKILL.md and soulstore-manifest.json",
         )
     version = (override or manifest_version or skill_md_version).strip()
     if not version:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="version is required",
         )
     return version
@@ -219,7 +219,7 @@ def _assert_uploaded_bundle_matches_skill(skill: Skill, parsed_bundle: ParsedBun
     bundle_slug = _resolve_uploaded_slug(parsed_bundle, None)
     if bundle_slug != skill.slug:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"bundle slug '{bundle_slug}' does not match skill slug '{skill.slug}'",
         )
 
@@ -230,7 +230,7 @@ async def _read_uploaded_bundle(bundle: UploadFile) -> ParsedBundleArchive:
     try:
         return parse_bundle_archive(filename=filename, body=body)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
 def _build_upload_source_ref(
@@ -271,7 +271,7 @@ def _check_compatibility(skill: Skill, instance) -> None:
     compatibility = _compatibility_from_skill(skill, instance)
     if not compatibility["compatible"]:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "message": "依赖兼容性检查未通过",
                 **compatibility,
@@ -1009,12 +1009,12 @@ async def create_skill(
     try:
         parsed = parse_skill_md(body.skill_content)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
 
     slug = body.slug or parsed.get("slug")
     if not slug:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="slug is required (either in frontmatter 'name' field or request body)",
         )
 
@@ -1245,7 +1245,7 @@ async def update_skill(
         isinstance(value, dict) for value in (release.extra_files_snapshot or {}).values()
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This draft contains uploaded bundle files. Re-upload the bundle to modify release contents.",
         )
 
@@ -1254,7 +1254,7 @@ async def update_skill(
     try:
         parsed = parse_skill_md(skill_content)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
 
     description = update_data.get("description")
     if description is None:
@@ -1456,7 +1456,7 @@ async def create_skill_release(
     try:
         parsed = parse_skill_md(body.skill_content)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
 
     version = body.version or parsed.get("version")
     if not version:
@@ -1582,7 +1582,7 @@ async def _review_release(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     if body.action == "reject" and not body.note:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="reject requires a review note")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="reject requires a review note")
 
     release.release_status = target_status
     release.review_note = body.note

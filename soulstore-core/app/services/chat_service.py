@@ -75,6 +75,7 @@ async def create_message(
     metadata_json: dict | None = None,
     parent_message_id: uuid.UUID | None = None,
 ) -> ChatMessage:
+    timestamp = datetime.now(timezone.utc)
     msg = ChatMessage(
         instance_id=instance_id,
         session_key=session_key,
@@ -83,6 +84,8 @@ async def create_message(
         run_id=run_id,
         metadata_json=metadata_json,
         parent_message_id=parent_message_id,
+        created_at=timestamp,
+        updated_at=timestamp,
     )
     db.add(msg)
     await db.flush()

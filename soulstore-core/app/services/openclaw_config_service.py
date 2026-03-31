@@ -7,6 +7,7 @@ from typing import Any
 
 from app.models.openclaw_instance import OpenClawInstance
 from app.services import openclaw_secret_env_service as secret_env_svc
+from app.utils.crypto import decrypt_credential
 
 OPENCLAW_SETTINGS_KEY = "openclaw_settings"
 INTERNAL_SETTINGS_KEY = "_internal"

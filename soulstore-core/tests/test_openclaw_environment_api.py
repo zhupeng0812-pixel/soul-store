@@ -293,8 +293,8 @@ async def test_build_install_command_disables_apt_sandbox_for_root_exec():
     assert 'mkdir -p /tmp/soulstore-apt/archives/partial /tmp/soulstore-apt/lists/partial' in command
     assert 'golang-go' in command
     assert 'SOULSTORE_GO_VERSION' in command
-    assert 'https://go.dev/VERSION?m=text' in command
-    assert 'https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz' in command
+    assert 'go.dev' not in command
+    assert 'https://dl.google.com/go/go${go_version}.linux-${go_arch}.tar.gz' in command
     assert 'ln -sf /usr/local/go/bin/go /usr/local/bin/go' in command
 
 

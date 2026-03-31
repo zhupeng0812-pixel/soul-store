@@ -169,7 +169,7 @@ class TestDingtalkLogin:
                 json={"auth_code": "code-no-reg"},
             )
             assert r.status_code == 403
-            assert "未绑定" in r.json()["detail"]
+            assert "not linked to a local user" in r.json()["detail"].lower()
 
     @pytest.mark.anyio
     async def test_auto_registered_user_can_set_initial_password_without_old_password(

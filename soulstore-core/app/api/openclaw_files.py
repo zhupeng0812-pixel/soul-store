@@ -223,7 +223,7 @@ async def _read_remote_instance_text_snapshot(
         return None
     if bool(stat_payload.get("is_dir")):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Remote path points to a directory, not a text file",
         )
     if not _is_textual_content_type(content_type):
@@ -256,7 +256,7 @@ def _normalize_office_relative_path(value: str) -> str:
     normalized = posixpath.normpath(f"/{str(value or '').replace('\\', '/')}").lstrip("/")
     if not normalized or normalized == "." or normalized.startswith("../"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid office document path",
         )
     return normalized
@@ -1210,7 +1210,7 @@ def _normalize_runtime_skill_slug(value: str | None) -> str:
     normalized = str(value or "").strip().replace("\\", "/")
     if not normalized:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Runtime skill slug is required",
         )
     normalized = posixpath.normpath(normalized)
@@ -1221,13 +1221,13 @@ def _normalize_runtime_skill_slug(value: str | None) -> str:
         or "/../" in f"/{normalized}/"
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Runtime skill slug is invalid",
         )
     parts = [part for part in normalized.split("/") if part]
     if len(parts) not in {1, 2}:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Runtime skill slug must be a single slug or namespaced slug",
         )
     return normalized
@@ -1241,13 +1241,13 @@ def _resolve_runtime_skill_install_slug(
     name = str(body.name or "").strip()
     if not namespace or not name:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Runtime skill install requires namespace and name",
     )
     parsed_name = str((parsed_bundle.parsed_skill_md or {}).get("slug") or "").strip()
     if parsed_name and parsed_name != name:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Bundle name does not match the requested runtime skill name",
         )
     slug = _normalize_runtime_skill_slug(f"@{namespace}/{name}")
@@ -1598,7 +1598,7 @@ async def install_runtime_skill_from_url(
     requested_version = str(body.version or "").strip()
     if requested_version and parsed_version and requested_version != parsed_version:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Bundle version does not match the requested runtime skill version",
         )
 
@@ -1842,7 +1842,7 @@ async def force_save_instance_office_document(
     normalized_path = _normalize_office_relative_path(path)
     if not _resolve_onlyoffice_document_type(normalized_path):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="当前文件不是受支持的在线 Office 文档",
         )
 
@@ -2027,7 +2027,7 @@ async def put_instance_file(
             payload = OpenClawRemoteTextFileWriteRequest.model_validate_json(raw_body)
         except Exception as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid structured remote text file payload",
             ) from exc
 

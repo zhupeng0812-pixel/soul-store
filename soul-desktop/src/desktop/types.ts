@@ -204,9 +204,26 @@ export interface DesktopSkillHomeVersionDetail {
   publishedAt: string | null
 }
 
+export interface DesktopSkillCredentialDescriptor {
+  id: string
+  env: string
+  label: string
+  description: string
+  secret: boolean
+  required: boolean
+  input: 'password' | 'text' | 'url'
+  helpUrl: string | null
+  group: string | null
+}
+
+export interface DesktopSkillCredentialField extends DesktopSkillCredentialDescriptor {
+  source: 'descriptor' | 'requires_env'
+}
+
 export interface DesktopSkillHomeSkillDetail extends DesktopSkillHomeCatalogItem {
   owner: Record<string, unknown> | null
   versions: DesktopSkillHomeVersionDetail[]
+  credentials: DesktopSkillCredentialDescriptor[]
 }
 
 export interface DesktopOpenClawSecretEnvItem {
@@ -238,6 +255,16 @@ export interface DesktopFileContent {
   versionToken?: string | null
   previewState?: 'ready' | 'too_large'
   previewMessage?: string
+}
+
+export interface DesktopWorkspaceFileEvent {
+  workspaceId: string
+  type: 'changed'
+  payload: {
+    action: 'write'
+    relativePath: string
+    origin: 'user' | 'runtime' | 'system'
+  }
 }
 
 export interface DesktopRemoteFileWriteOptions {
@@ -1180,6 +1207,7 @@ export interface DesktopBridge {
     list(workspaceId: string, relativePath?: string): Promise<DesktopFileEntry[]>
     read(workspaceId: string, relativePath: string): Promise<DesktopFileContent>
     write(workspaceId: string, relativePath: string, content: string): Promise<{ ok: true }>
+    onEvent(listener: (event: DesktopWorkspaceFileEvent) => void): () => void
     importLocal(
       workspaceId: string,
       localPath: string,

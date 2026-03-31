@@ -41,6 +41,7 @@ import {
 import { guessPreviewKindFromPath } from '../shared/file-language.mjs'
 import {
   normalizeSkillHomeCatalogItem,
+  normalizeSkillHomeCredentialDescriptors,
   shouldRefreshSkillHomeCatalog,
 } from '../src/desktop/skills/skill-home-store.mjs'
 
@@ -402,11 +403,21 @@ function mapSkillHomeCatalogResponseItem(item) {
   return normalizeSkillHomeCatalogItem(item)
 }
 
+function readSkillHomeCredentialDescriptors(item = {}) {
+  if (Array.isArray(item?.credentials)) {
+    return normalizeSkillHomeCredentialDescriptors(item.credentials)
+  }
+  const metadata = item?.metadata && typeof item.metadata === 'object' ? item.metadata : null
+  const openclawMeta = metadata?.openclaw || metadata?.clawdbot || null
+  return normalizeSkillHomeCredentialDescriptors(openclawMeta?.credentials || [])
+}
+
 function mapSkillHomeSkillDetail(item = {}) {
   const normalized = normalizeSkillHomeCatalogItem(item)
   return {
     ...normalized,
     owner: item?.owner || null,
+    credentials: readSkillHomeCredentialDescriptors(item),
     versions: Array.isArray(item?.versions)
       ? item.versions.map((version) => ({
           id: version?.id || null,

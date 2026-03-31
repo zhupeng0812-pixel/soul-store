@@ -13,7 +13,14 @@ async def test_ensure_registry_login_on_ecs_runs_docker_login_for_configured_acr
     ecs_id = uuid.uuid4()
     commands: list[str] = []
 
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(
+        db,
+        target_ecs_id,
+        command,
+        timeout=30,
+        working_directory=None,
+        **kwargs,
+    ):
         assert target_ecs_id == ecs_id
         commands.append(command)
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
@@ -51,7 +58,14 @@ async def test_ensure_registry_login_on_ecs_runs_docker_login_for_configured_acr
 async def test_ensure_registry_login_on_ecs_skips_non_matching_registry(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    async def fake_execute_command(db, target_ecs_id, command, timeout=30):
+    async def fake_execute_command(
+        db,
+        target_ecs_id,
+        command,
+        timeout=30,
+        working_directory=None,
+        **kwargs,
+    ):
         raise AssertionError("docker login should not be executed")
 
     monkeypatch.setattr(

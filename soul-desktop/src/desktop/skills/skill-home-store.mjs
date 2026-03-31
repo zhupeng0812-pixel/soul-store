@@ -12,11 +12,46 @@ function normalizeServerOrigin(value) {
   }
 }
 
+const ALLOWED_CREDENTIAL_INPUTS = new Set(['password', 'text', 'url'])
+
 export function buildSkillHomeSlug(namespace, name) {
   const normalizedNamespace = String(namespace || '').trim().replace(/^@+/, '')
   const normalizedName = String(name || '').trim()
   if (!normalizedNamespace || !normalizedName) return ''
   return `@${normalizedNamespace}/${normalizedName}`
+}
+
+export function normalizeSkillHomeCredentialDescriptor(input = {}, fallbackIndex = 0) {
+  const env = String(input?.env || '').trim()
+  if (!env) return null
+  const secret = input?.secret !== false
+  const normalizedInput = String(input?.input || '').trim().toLowerCase()
+  return {
+    id: String(input?.id || `credential_${fallbackIndex + 1}`).trim() || `credential_${fallbackIndex + 1}`,
+    env,
+    label: String(input?.label || env).trim() || env,
+    description: String(input?.description || '').trim(),
+    secret,
+    required: input?.required !== false,
+    input: ALLOWED_CREDENTIAL_INPUTS.has(normalizedInput)
+      ? normalizedInput
+      : (secret ? 'password' : 'text'),
+    helpUrl: String(input?.help_url || input?.helpUrl || '').trim() || null,
+    group: String(input?.group || '').trim() || null,
+  }
+}
+
+export function normalizeSkillHomeCredentialDescriptors(inputs = []) {
+  if (!Array.isArray(inputs)) return []
+  const items = []
+  const seenEnvs = new Set()
+  for (const [index, input] of inputs.entries()) {
+    const normalized = normalizeSkillHomeCredentialDescriptor(input, index)
+    if (!normalized || seenEnvs.has(normalized.env)) continue
+    seenEnvs.add(normalized.env)
+    items.push(normalized)
+  }
+  return items
 }
 
 export function normalizeSkillHomeCatalogItem(input = {}) {

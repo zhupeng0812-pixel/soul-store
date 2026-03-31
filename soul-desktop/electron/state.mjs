@@ -53,11 +53,20 @@ async function ensureDesktopHome() {
 }
 
 let stateOperationQueue = Promise.resolve()
+let workspaceFileEventBroadcaster = () => {}
 
 function enqueueStateOperation(operation) {
   const task = stateOperationQueue.then(operation, operation)
   stateOperationQueue = task.catch(() => {})
   return task
+}
+
+function emitWorkspaceFileEvent(event) {
+  workspaceFileEventBroadcaster(event)
+}
+
+export function setWorkspaceFileEventBroadcaster(fn) {
+  workspaceFileEventBroadcaster = fn
 }
 
 async function writeTextAtomically(targetPath, content) {
@@ -820,11 +829,20 @@ export async function readWorkspaceFile(workspaceId, relativePath) {
   return readWorkspaceFileFromDisk(workspace.localRootPath, relativePath)
 }
 
-export async function writeWorkspaceFile(workspaceId, relativePath, content) {
+export async function writeWorkspaceFile(workspaceId, relativePath, content, options = {}) {
   const workspace = await getWorkspace(workspaceId)
   ensureLocalWorkspace(workspace)
   await writeWorkspaceFileToDisk(workspace.localRootPath, relativePath, content)
   await touchWorkspace(workspaceId)
+  emitWorkspaceFileEvent({
+    workspaceId,
+    type: 'changed',
+    payload: {
+      action: 'write',
+      relativePath,
+      origin: options.origin || 'system',
+    },
+  })
   return { ok: true }
 }
 
