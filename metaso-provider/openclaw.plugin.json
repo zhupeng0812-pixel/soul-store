@@ -1,0 +1,55 @@
+{
+  "id": "metaso",
+  "providerAuthEnvVars": {
+    "metaso": ["METASO_API_KEY"]
+  },
+  "uiHints": {
+    "webSearch.apiKey": {
+      "label": "Metaso API Key",
+      "help": "Metaso API key for web search (fallback: METASO_API_KEY env var).",
+      "sensitive": true,
+      "placeholder": "ms-..."
+    },
+    "webSearch.baseUrl": {
+      "label": "Metaso Base URL",
+      "help": "Metaso Search API base URL override."
+    },
+    "webSearch.scope": {
+      "label": "Metaso Scope",
+      "help": "Optional default search scope, for example webpage or document."
+    },
+    "webSearch.defaultSize": {
+      "label": "Metaso Default Size",
+      "help": "Default number of results requested from Metaso."
+    }
+  },
+  "contracts": {
+    "webSearchProviders": ["metaso"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "webSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "type": ["string", "object"]
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "defaultSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        }
+      }
+    }
+  }
+}
