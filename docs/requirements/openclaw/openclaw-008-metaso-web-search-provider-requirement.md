@@ -10,6 +10,7 @@ updated: 2026-04-01
 related_docs:
   - docs/requirements/openclaw/openclaw-006-web-search-and-browser-worker-requirement.md
   - docs/plans/openclaw/openclaw-008-metaso-web-search-provider-plan-v1.md
+  - docs/plans/openclaw/openclaw-008-metaso-provider-aware-platform-supplement-plan-v1.md
   - docs/modules/metaso-provider/README.md
   - docs/helps/kimi-web-search-config.md
   - soulstore-core/app/services/org_openclaw_web_search_service.py

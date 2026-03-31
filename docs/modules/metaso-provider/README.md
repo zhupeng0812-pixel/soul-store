@@ -28,7 +28,8 @@ P0 不覆盖：
 
 1. 需求文档：[`docs/requirements/openclaw/openclaw-008-metaso-web-search-provider-requirement.md`](../../requirements/openclaw/openclaw-008-metaso-web-search-provider-requirement.md)
 2. 实施计划：[`docs/plans/openclaw/openclaw-008-metaso-web-search-provider-plan-v1.md`](../../plans/openclaw/openclaw-008-metaso-web-search-provider-plan-v1.md)
-3. 开发目录：[`metaso-provider/`](../../../metaso-provider/)
+3. 平台补充方案：[`docs/plans/openclaw/openclaw-008-metaso-provider-aware-platform-supplement-plan-v1.md`](../../plans/openclaw/openclaw-008-metaso-provider-aware-platform-supplement-plan-v1.md)
+4. 开发目录：[`metaso-provider/`](../../../metaso-provider/)
 
 ## 当前关键判断
 
@@ -39,5 +40,5 @@ P0 不覆盖：
 ## 下一步
 
 1. 完成 `metaso-provider/` 中的 provider 元数据和 API client
-2. 打通 SoulStore 后端 provider 配置模型
+2. 按补充方案把 SoulStore 后端从 `kimi-only` 改成 provider-aware
 3. 将实例侧和组织侧 UI 从 Kimi-only 调整为 provider-aware
