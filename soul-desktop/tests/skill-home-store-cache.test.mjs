@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 
 import {
+  normalizeSkillHomeCatalogItem,
   normalizeSkillHomeCatalogCacheEntry,
+  normalizeSkillHomeCredentialDescriptors,
   shouldRefreshSkillHomeCatalog,
 } from '../src/desktop/skills/skill-home-store.mjs'
 import { defaultState, mergeState } from '../electron/state-model.mjs'
@@ -37,6 +39,46 @@ test('skill-home refresh decision only turns true when catalog version changes',
     ),
     true,
   )
+})
+
+test('skill-home detail response credentials normalize to desktop descriptor fields', () => {
+  const apiPayload = {
+    namespace: 'user',
+    name: 'credential-descriptor-canary',
+    description: '用于验证 skill-home 凭证描述符链路的最小 canary skill',
+    latest_version: '0.1.0',
+    credentials: [
+      {
+        id: 'openai_api_key',
+        env: 'OPENAI_API_KEY',
+        label: 'OpenAI API Key',
+        description: '用于验证 credentials 描述符会被 skill-home 正确解析并返回',
+        secret: true,
+        required: true,
+        input: 'password',
+        help_url: 'https://platform.openai.com/api-keys',
+      },
+    ],
+  }
+
+  const item = normalizeSkillHomeCatalogItem(apiPayload)
+  const credentials = normalizeSkillHomeCredentialDescriptors(apiPayload.credentials)
+
+  assert.equal(item.slug, '@user/credential-descriptor-canary')
+  assert.equal(item.latestVersion, '0.1.0')
+  assert.deepEqual(credentials, [
+    {
+      id: 'openai_api_key',
+      env: 'OPENAI_API_KEY',
+      label: 'OpenAI API Key',
+      description: '用于验证 credentials 描述符会被 skill-home 正确解析并返回',
+      secret: true,
+      required: true,
+      input: 'password',
+      helpUrl: 'https://platform.openai.com/api-keys',
+      group: null,
+    },
+  ])
 })
 
 test('desktop state reserves a dedicated remote cache bucket for skill-home catalogs', () => {
