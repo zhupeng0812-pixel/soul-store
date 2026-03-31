@@ -63,6 +63,31 @@ async def test_create_local_manual_openclaw_instance_requires_bound_soul(
 
 
 @pytest.mark.asyncio
+async def test_delete_bound_soul_returns_409_with_instance_names(
+    client_with_auth: AsyncClient,
+):
+    suffix = uuid.uuid4().hex[:8]
+    soul = await _create_soul(client_with_auth, suffix)
+
+    create_response = await client_with_auth.post(
+        f"{BASE}/shells/openclaw",
+        json={
+            "name": f"bound-instance-{suffix}",
+            "source": "local_manual",
+            "soul_id": soul["id"],
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    delete_response = await client_with_auth.delete(f"{BASE}/souls/{soul['id']}")
+
+    assert delete_response.status_code == 409, delete_response.text
+    detail = delete_response.json()["detail"]
+    assert "bound-instance" in detail
+    assert "解绑" in detail
+
+
+@pytest.mark.asyncio
 async def test_platform_openclaw_instance_still_requires_ecs(
     client_with_auth: AsyncClient,
 ):

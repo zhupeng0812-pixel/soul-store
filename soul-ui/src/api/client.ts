@@ -166,6 +166,18 @@ export function onApiError(callback: (msg: string) => void) {
   errorMessageCallback = callback
 }
 
+export function extractApiErrorMessage(error: unknown, fallback: string): string {
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail
+  }
+  const message = (error as { message?: unknown })?.message
+  if (typeof message === 'string' && message.trim()) {
+    return message
+  }
+  return fallback
+}
+
 // HTTP 状态码错误消息映射
 const errorMessages: Record<number, string> = {
   400: '请求参数错误',

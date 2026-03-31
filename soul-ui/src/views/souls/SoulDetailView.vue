@@ -5,6 +5,7 @@ import {
   NCard, NTabs, NTabPane, NButton, NSpace, NSpin,
   NDescriptions, NDescriptionsItem, NInput, useMessage, useDialog,
 } from 'naive-ui'
+import { extractApiErrorMessage } from '../../api/client'
 import { getSoul, listSoulVersions, deleteSoul, exportSoul, saveAsTemplate, patchSoul } from '../../api/souls'
 import type { SoulResponse, SoulVersionResponse } from '../../types'
 import { formatDate } from '../../utils/format'
@@ -158,7 +159,7 @@ function handleDelete() {
           message.success('已删除')
           router.replace('/souls')
         })
-        .catch(() => message.error('删除失败'))
+        .catch((error) => message.error(extractApiErrorMessage(error, '删除失败')))
     },
   })
 }

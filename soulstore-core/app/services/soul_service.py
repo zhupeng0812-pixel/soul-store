@@ -1,9 +1,13 @@
 import uuid
 
+from fastapi import HTTPException, status
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.department import Department
+from app.models.possession import Possession
+from app.models.shell import Shell
 from app.models.soul import Soul
 from app.models.soul_version import SoulVersion
 from app.models.template import SoulTemplate
@@ -259,10 +263,47 @@ async def update_soul(
 
 
 async def delete_soul(db: AsyncSession, soul: Soul) -> None:
+    direct_shells = (
+        await db.execute(
+            select(Shell.id, Shell.name)
+            .where(Shell.soul_id == soul.id)
+            .order_by(Shell.updated_at.desc())
+        )
+    ).all()
+    possession_shells = (
+        await db.execute(
+            select(Shell.id, Shell.name)
+            .join(Possession, Possession.shell_id == Shell.id)
+            .where(Possession.soul_id == soul.id)
+            .order_by(Shell.updated_at.desc())
+        )
+    ).all()
+    bound_shells = []
+    seen_shell_ids: set[uuid.UUID] = set()
+    for shell_id, shell_name in [*direct_shells, *possession_shells]:
+        if shell_id in seen_shell_ids:
+            continue
+        seen_shell_ids.add(shell_id)
+        bound_shells.append((shell_id, shell_name))
+    if bound_shells:
+        display_names = [name.strip() or str(shell_id) for shell_id, name in bound_shells]
+        preview = "、".join(display_names[:5])
+        if len(display_names) > 5:
+            preview = f"{preview} 等 {len(display_names)} 个实例"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"该灵魂仍被以下实例绑定：{preview}。请先解绑后再删除。",
+        )
     await db.execute(delete(SoulVersion).where(SoulVersion.soul_id == soul.id))
     await db.flush()
-    await db.delete(soul)
-    await db.flush()
+    try:
+        await db.delete(soul)
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该灵魂仍被其他资源引用，请先解绑相关实例后再删除。",
+        ) from exc
 
 
 async def import_soul(

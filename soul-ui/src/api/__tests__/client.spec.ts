@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   apiClient,
   clearTokens,
+  extractApiErrorMessage,
   getApiBaseUrl,
   getRefreshToken,
   isUsingCustomApiBaseUrl,
@@ -116,6 +117,30 @@ describe('API Client', () => {
       onApiError(callback)
 
       expect(callback).toBeDefined()
+    })
+
+    it('prefers backend detail strings when extracting API error messages', () => {
+      const error = {
+        response: {
+          data: {
+            detail: '该灵魂仍被以下实例绑定：深渊探视者。请先解绑后再删除。',
+          },
+        },
+        message: 'Request failed with status code 409',
+      }
+
+      expect(extractApiErrorMessage(error, '删除失败')).toBe(
+        '该灵魂仍被以下实例绑定：深渊探视者。请先解绑后再删除。',
+      )
+    })
+
+    it('falls back to the generic error message when detail is missing', () => {
+      const error = {
+        message: 'Request failed with status code 409',
+      }
+
+      expect(extractApiErrorMessage(error, '删除失败')).toBe('Request failed with status code 409')
+      expect(extractApiErrorMessage({}, '删除失败')).toBe('删除失败')
     })
   })
 })

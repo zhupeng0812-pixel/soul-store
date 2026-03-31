@@ -15,6 +15,7 @@ import {
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { listSouls, deleteSoul } from '../../api/souls'
+import { extractApiErrorMessage } from '../../api/client'
 import { useAuthStore } from '../../stores/auth'
 import type { SoulListResponse } from '../../types'
 import { formatDate } from '../../utils/format'
@@ -185,7 +186,7 @@ function handleDelete(id: string, name: string) {
           message.success('已删除')
           load()
         })
-        .catch((e) => message.error((e as Error).message || '删除失败'))
+        .catch((error) => message.error(extractApiErrorMessage(error, '删除失败')))
     },
   })
 }
