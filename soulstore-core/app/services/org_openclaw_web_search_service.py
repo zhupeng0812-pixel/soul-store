@@ -15,13 +15,17 @@ from app.schemas.openclaw_web_search import (
 )
 from app.utils.crypto import decrypt_credential, encrypt_credential
 
-DEFAULT_PROVIDER = "kimi"
+DEFAULT_PROVIDER = "metaso"
 SUPPORTED_PROVIDERS = {DEFAULT_PROVIDER}
+LEGACY_PROVIDER_ALIASES = {
+    "kimi": DEFAULT_PROVIDER,
+    "moonshot": DEFAULT_PROVIDER,
+}
 PROVIDER_API_ENV_NAMES = {
-    "kimi": "MOONSHOT_API_KEY",
+    "metaso": "METASO_API_KEY",
 }
 PROVIDER_PLUGIN_IDS = {
-    "kimi": "moonshot",
+    "metaso": "metaso",
 }
 
 
@@ -44,6 +48,7 @@ def _mask_secret(encrypted: str | None) -> str:
 
 def _normalize_provider(value: str | None) -> str:
     normalized = (value or "").strip().lower() or DEFAULT_PROVIDER
+    normalized = LEGACY_PROVIDER_ALIASES.get(normalized, normalized)
     if normalized not in SUPPORTED_PROVIDERS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -57,26 +62,18 @@ def _platform_provider() -> str:
 
 
 def _platform_api_key(provider: str) -> str:
-    if provider == "kimi":
-        if (settings.openclaw_web_search_moonshot_api_key or "").strip():
-            return (settings.openclaw_web_search_moonshot_api_key or "").strip()
-        return (settings.openclaw_web_search_kimi_api_key or "").strip()
+    if provider == "metaso":
+        return (settings.openclaw_web_search_metaso_api_key or "").strip()
     return ""
 
 
 def _platform_base_url(provider: str) -> str:
-    if provider == "kimi":
-        if (settings.openclaw_web_search_moonshot_base_url or "").strip():
-            return (settings.openclaw_web_search_moonshot_base_url or "").strip()
-        return (settings.openclaw_web_search_kimi_base_url or "").strip()
+    if provider == "metaso":
+        return (settings.openclaw_web_search_metaso_base_url or "").strip()
     return ""
 
 
 def _platform_model(provider: str) -> str:
-    if provider == "kimi":
-        if (settings.openclaw_web_search_moonshot_model or "").strip():
-            return (settings.openclaw_web_search_moonshot_model or "").strip()
-        return (settings.openclaw_web_search_kimi_model or "").strip()
     return ""
 
 

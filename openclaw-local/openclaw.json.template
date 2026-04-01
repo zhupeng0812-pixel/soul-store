@@ -37,6 +37,14 @@
       }
     ]
   },
+  "tools": {
+    "web": {
+      "search": {
+        "enabled": true,
+        "provider": "metaso"
+      }
+    }
+  },
   "gateway": {
     "port": 18789,
     "mode": "local",
@@ -54,12 +62,26 @@
     }
   },
   "plugins": {
+    "allow": [
+      "soul-bridge",
+      "metaso"
+    ],
     "load": {
       "paths": [
-        "/app/plugins/soul-bridge"
+        "/app/plugins/soul-bridge",
+        "/app/plugins/metaso"
       ]
     },
     "entries": {
+      "metaso": {
+        "enabled": true,
+        "config": {
+          "webSearch": {
+            "apiKey": "${METASO_API_KEY}",
+            "baseUrl": "https://metaso.cn"
+          }
+        }
+      },
       "soul-bridge": {
         "config": {
           "bridge": {

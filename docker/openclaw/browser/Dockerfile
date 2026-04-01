@@ -31,6 +31,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --chown=node:node openclaw-runtime-skills/ /app/skills/
+COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \
     PUPPETEER_SKIP_DOWNLOAD=1 \
@@ -38,3 +39,5 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \
 
 USER node
 WORKDIR /app
+
+RUN openclaw plugins install -l /app/plugins/metaso

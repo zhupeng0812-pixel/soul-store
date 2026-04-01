@@ -69,6 +69,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_BASE_DIR = "/opt/soulstore/instances"
 FALLBACK_BASE_DIR = "$HOME/.soulstore/instances"
 DEFAULT_PLUGIN_DIR = "/opt/soulstore/plugins/soul-bridge"
+METASO_PLUGIN_ID = "metaso"
+METASO_PLUGIN_PATH = "/app/plugins/metaso"
 GATEWAY_PROVIDER_ALIAS = "platform"
 IMAGE = "ghcr.io/openclaw/openclaw:latest"
 RUNTIME_ENV_NAME = "runtime.env"
@@ -1153,8 +1155,9 @@ def generate_openclaw_config(
     from app.config import settings
 
     web_provider = (
-        (web_search_config.provider if web_search_config else settings.openclaw_web_search_provider) or "kimi"
-    ).strip().lower() or "kimi"
+        (web_search_config.provider if web_search_config else settings.openclaw_web_search_provider)
+        or org_web_search_svc.DEFAULT_PROVIDER
+    ).strip().lower() or org_web_search_svc.DEFAULT_PROVIDER
     kimi_web_search_enabled = _is_kimi_web_search_enabled(instance)
 
     config: dict = {
@@ -1219,17 +1222,20 @@ def generate_openclaw_config(
                         },
                         "retry": {"baseMs": 1000, "maxMs": 30000, "maxAttempts": 0},
                     }
-                }
+                },
             },
         },
         "commands": {"native": "auto", "nativeSkills": "auto"},
     }
 
     if kimi_web_search_enabled:
-        plugin_id = web_search_config.plugin_id if web_search_config else ("moonshot" if web_provider == "kimi" else web_provider)
+        plugin_id = web_search_config.plugin_id if web_search_config else METASO_PLUGIN_ID
         plugin_allow = config["plugins"].setdefault("allow", [])
         if plugin_id not in plugin_allow:
             plugin_allow.append(plugin_id)
+        plugin_load = config["plugins"].setdefault("load", {}).setdefault("paths", [])
+        if METASO_PLUGIN_PATH not in plugin_load:
+            plugin_load.append(METASO_PLUGIN_PATH)
         config["tools"]["web"] = {
             "search": {
                 "enabled": True,
@@ -1237,6 +1243,7 @@ def generate_openclaw_config(
             }
         }
         plugin_entry = config["plugins"]["entries"].setdefault(plugin_id, {})
+        plugin_entry["enabled"] = True
         plugin_config = plugin_entry.setdefault("config", {})
         web_search_plugin_config: dict[str, object] = {}
         if web_search_config and web_search_config.api_env_name and web_search_config.api_key:

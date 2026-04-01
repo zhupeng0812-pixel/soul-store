@@ -67,14 +67,14 @@ async def test_org_admin_can_save_and_get_openclaw_web_search_override(
         headers=admin_headers,
         json={
             "enabled": True,
-            "provider": "kimi",
-            "api_key": "kimi-org-secret",
+            "provider": "metaso",
+            "api_key": "metaso-org-secret",
         },
     )
     assert save_response.status_code == 200, save_response.text
     saved = save_response.json()
     assert saved["enabled"] is True
-    assert saved["provider"] == "kimi"
+    assert saved["provider"] == "metaso"
     assert saved["has_api_key"] is True
 
     get_response = await client.get(
@@ -84,6 +84,6 @@ async def test_org_admin_can_save_and_get_openclaw_web_search_override(
     assert get_response.status_code == 200, get_response.text
     loaded = get_response.json()
     assert loaded["enabled"] is True
-    assert loaded["provider"] == "kimi"
+    assert loaded["provider"] == "metaso"
     assert loaded["has_api_key"] is True
     assert loaded["api_key_masked"] == "********"

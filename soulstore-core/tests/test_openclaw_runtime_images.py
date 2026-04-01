@@ -5,6 +5,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 DOCKER_ROOT = PROJECT_ROOT / "docker" / "openclaw"
 RUNTIME_SKILLS_ROOT = PROJECT_ROOT / "openclaw-runtime-skills"
+METASO_PLUGIN_ROOT = DOCKER_ROOT / "plugins" / "metaso"
 
 
 def _read(path: Path) -> str:
@@ -15,8 +16,16 @@ def test_openclaw_runtime_directories_exist():
     assert (DOCKER_ROOT / "base").exists()
     assert (DOCKER_ROOT / "devtools").exists()
     assert (DOCKER_ROOT / "browser").exists()
+    assert METASO_PLUGIN_ROOT.exists()
     assert (RUNTIME_SKILLS_ROOT / "summarize" / "SKILL.md").exists()
     assert (RUNTIME_SKILLS_ROOT / "summarize" / "_meta.json").exists()
+
+
+def test_metaso_runtime_plugin_bundle_exists():
+    assert (METASO_PLUGIN_ROOT / "package.json").exists()
+    assert (METASO_PLUGIN_ROOT / "openclaw.plugin.json").exists()
+    assert (METASO_PLUGIN_ROOT / "index.ts").exists()
+    assert (METASO_PLUGIN_ROOT / "src" / "metaso-web-search-provider.ts").exists()
 
 
 def test_summarize_runtime_skill_matches_official_clawhub_bundle():
@@ -35,6 +44,8 @@ def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
     content = _read(DOCKER_ROOT / "base" / "Dockerfile")
     assert "ARG OPENCLAW_UPSTREAM_IMAGE=" in content
     assert "FROM ${OPENCLAW_UPSTREAM_IMAGE}" in content
+    assert "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/" in content
+    assert "openclaw plugins install -l /app/plugins/metaso" in content
     assert "USER root" in content
     assert "USER node" in content
 
@@ -42,6 +53,8 @@ def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
 def test_devtools_dockerfile_installs_required_binaries():
     content = _read(DOCKER_ROOT / "devtools" / "Dockerfile")
     assert "FROM ghcr.io/openclaw/openclaw:latest" in content
+    assert "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/" in content
+    assert "openclaw plugins install -l /app/plugins/metaso" in content
     for package in ("git", "curl", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
         assert package in content
 
@@ -49,6 +62,8 @@ def test_devtools_dockerfile_installs_required_binaries():
 def test_browser_dockerfile_installs_chromium_and_fonts():
     content = _read(DOCKER_ROOT / "browser" / "Dockerfile")
     assert "FROM ghcr.io/openclaw/openclaw:latest" in content
+    assert "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/" in content
+    assert "openclaw plugins install -l /app/plugins/metaso" in content
     for package in ("chromium", "fonts-noto-cjk", "fonts-noto-color-emoji", "fonts-liberation"):
         assert package in content
     for package in ("git", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
@@ -67,6 +82,19 @@ def test_browser_smoke_script_checks_summarize_cli():
     assert "summarize --help" in content
     assert "test -d /app/skills/summarize" in content
     assert "steipete/tap/summarize" in content
+    assert "openclaw plugins list --json" in content
+    assert "metaso" in content
+
+
+def test_openclaw_local_template_and_compose_enable_metaso():
+    template = _read(PROJECT_ROOT / "openclaw-local" / "openclaw.json.template")
+    compose = _read(PROJECT_ROOT / "openclaw-local" / "docker-compose.yml")
+
+    assert '"provider": "metaso"' in template
+    assert "/app/plugins/metaso" in template
+    assert '"apiKey": "${METASO_API_KEY}"' in template
+    assert "METASO_API_KEY" in compose
+    assert "../docker/openclaw/plugins/metaso:/app/plugins/metaso:ro" in compose
 
 
 def test_readme_records_repo_mapping_and_ocr_deferred():

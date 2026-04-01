@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 class OrgOpenClawWebSearchConfigUpsert(BaseModel):
     enabled: bool = False
-    provider: str = "kimi"
+    provider: str = "metaso"
     api_key: str | None = None
 
 
