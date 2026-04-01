@@ -46,6 +46,10 @@ import type {
   OrgOpenClawWebSearchConfigUpsert,
 } from '../../types'
 import { formatDate } from '../../utils/format'
+import {
+  createDefaultWebSearchForm,
+  normalizeWebSearchProvider,
+} from './webSearchProviderDefaults'
 import BreadcrumbNav from '../../components/layout/BreadcrumbNav.vue'
 
 interface DepartmentTreeRow extends DepartmentResponse {
@@ -71,11 +75,7 @@ const createLoading = ref(false)
 const webSearchLoading = ref(false)
 const webSearchSaving = ref(false)
 const webSearchSecretInput = ref('')
-const webSearchForm = ref<OrgOpenClawWebSearchConfigUpsert>({
-  enabled: false,
-  provider: 'kimi',
-  api_key: null,
-})
+const webSearchForm = ref<OrgOpenClawWebSearchConfigUpsert>(createDefaultWebSearchForm())
 const webSearchHasApiKey = ref(false)
 const webSearchApiKeyMasked = ref('')
 const dingtalkLoading = ref(false)
@@ -200,8 +200,19 @@ const orgContextLabel = computed(() => (isSuperAdmin.value ? '当前选中组织
 const visibleOrgCountLabel = computed(() => `${visibleOrgs.value.length} 个组织`)
 const departmentCountLabel = computed(() => `${departments.value.length} 个部门`)
 const webSearchProviderLabel = computed(() =>
-  webSearchForm.value.provider === 'kimi' ? 'Kimi' : webSearchForm.value.provider,
+  webSearchForm.value.provider === 'metaso' ? 'Metaso' : 'Kimi / Moonshot',
 )
+const webSearchApiKeyLabel = computed(() =>
+  webSearchForm.value.provider === 'metaso' ? 'Metaso API Key' : 'Kimi / Moonshot API Key',
+)
+const webSearchApiKeyPlaceholder = computed(() => {
+  if (webSearchHasApiKey.value) {
+    return '留空则保持现有密钥不变'
+  }
+  return webSearchForm.value.provider === 'metaso'
+    ? '请输入组织级 Metaso API Key'
+    : '请输入组织级 Kimi / Moonshot API Key'
+})
 const webSearchStatusMeta = computed(() => {
   if (!selectedOrg.value) {
     return {
@@ -215,11 +226,11 @@ const webSearchStatusMeta = computed(() => {
   }
   if (!webSearchHasApiKey.value) {
     return {
-      description: '已启用组织级覆盖，但当前仍依赖平台默认 API Key。',
+      description: `已启用组织级覆盖，但当前仍依赖平台默认 ${webSearchProviderLabel.value} API Key。`,
     }
   }
   return {
-    description: '当前组织已保存独立的 Web Search API Key，运行时会优先使用该覆盖配置。',
+    description: `当前组织已保存独立的 ${webSearchProviderLabel.value} Web Search API Key，运行时会优先使用该覆盖配置。`,
   }
 })
 const latestDingtalkJob = computed(() => dingtalkJobs.value[0] ?? null)
@@ -268,7 +279,8 @@ const dingtalkPolicyOptions = [
   { label: '允许组织内自动建号登录', value: 'auto_create_within_org' },
 ]
 const webSearchProviderOptions = [
-  { label: 'Kimi', value: 'kimi' },
+  { label: 'Metaso', value: 'metaso' },
+  { label: 'Kimi / Moonshot', value: 'kimi' },
 ]
 const webSearchModeOptions = [
   { label: '继承平台默认', value: 'inherit' },
@@ -343,11 +355,7 @@ function resetDingtalkForm() {
 }
 
 function resetWebSearchForm() {
-  webSearchForm.value = {
-    enabled: false,
-    provider: 'kimi',
-    api_key: null,
-  }
+  webSearchForm.value = createDefaultWebSearchForm()
   webSearchHasApiKey.value = false
   webSearchApiKeyMasked.value = ''
   webSearchSecretInput.value = ''
@@ -387,7 +395,7 @@ function applyWebSearchConfig(config: {
 }) {
   webSearchForm.value = {
     enabled: config.enabled,
-    provider: config.provider || 'kimi',
+    provider: normalizeWebSearchProvider(config.provider),
     api_key: null,
   }
   webSearchHasApiKey.value = config.has_api_key
@@ -754,7 +762,7 @@ async function handleSaveWebSearch() {
   try {
     const payload: OrgOpenClawWebSearchConfigUpsert = {
       enabled: webSearchForm.value.enabled,
-      provider: (webSearchForm.value.provider || 'kimi').trim().toLowerCase(),
+      provider: normalizeWebSearchProvider(webSearchForm.value.provider),
       api_key: webSearchSecretInput.value.trim() ? webSearchSecretInput.value.trim() : null,
     }
     const config = await updateOrgOpenClawWebSearchConfig(selectedOrgId.value, payload)
@@ -939,9 +947,9 @@ onBeforeUnmount(() => {
             <template #header>
               <div class="flex items-center justify-between gap-3">
                 <div>
-                  <div class="font-medium text-gray-900">OpenClaw Kimi Web Search</div>
+                  <div class="font-medium text-gray-900">OpenClaw Web Search</div>
                   <div v-if="selectedOrg" class="text-sm text-gray-500">
-                    为组织「{{ selectedOrg.name }}」提供实例启用 Kimi Web Search 时使用的凭证
+                    为组织「{{ selectedOrg.name }}」提供实例启用 Web Search 时使用的 Provider 与凭证
                   </div>
                 </div>
                 <NTag size="small" :type="webSearchForm.enabled ? 'success' : 'default'" :bordered="false">
@@ -957,7 +965,7 @@ onBeforeUnmount(() => {
                   <div class="mb-4">
                     <div class="text-sm font-medium text-slate-900">组织级覆盖</div>
                     <div class="mt-1 text-sm text-slate-500">
-                      这里不直接启用实例能力，只决定实例打开 Kimi Web Search 开关后使用哪套凭证。
+                      这里不直接启用实例能力，只决定实例打开 Web Search 开关后使用哪个 Provider 以及哪套凭证。
                     </div>
                   </div>
                   <NForm label-placement="top">
@@ -974,12 +982,12 @@ onBeforeUnmount(() => {
                         :options="webSearchProviderOptions"
                       />
                     </NFormItem>
-                    <NFormItem label="Kimi / Moonshot API Key">
+                    <NFormItem :label="webSearchApiKeyLabel">
                       <NInput
                         v-model:value="webSearchSecretInput"
                         type="password"
                         show-password-on="click"
-                        :placeholder="webSearchHasApiKey ? '留空则保持现有密钥不变' : '请输入组织级 Kimi / Moonshot API Key'"
+                        :placeholder="webSearchApiKeyPlaceholder"
                       />
                       <div v-if="webSearchHasApiKey" class="mt-2 text-xs text-gray-500">
                         当前已保存密钥：{{ webSearchApiKeyMasked }}
@@ -1003,16 +1011,16 @@ onBeforeUnmount(() => {
                       <div class="text-xs font-medium uppercase tracking-[0.12em] text-slate-400">当前 Provider</div>
                       <div class="mt-3 text-lg font-semibold text-slate-900">{{ webSearchProviderLabel }}</div>
                       <p class="mt-3 text-sm leading-6 text-slate-600">
-                        实例只有在显式开启 Kimi Web Search 后，才会读取这里的组织级凭证；否则不会写入额外的 web_search 配置。
+                        实例只有在显式开启 Web Search 后，才会读取这里的组织级 Provider 与凭证；否则不会写入额外的 web_search 配置。
                       </p>
                     </div>
                   </div>
 
                   <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
                     <div class="font-medium text-slate-900">生效顺序</div>
-                    <div class="mt-2">实例开启 Kimi Web Search 且组织覆盖启用并提供密钥时：优先使用组织级 Kimi API Key。</div>
-                    <div class="mt-1">实例开启 Kimi Web Search 但组织未覆盖时：回退到平台默认 Kimi 凭证。</div>
-                    <div class="mt-1">实例未开启 Kimi Web Search 时：不会额外写入 Kimi 的 web_search 配置。</div>
+                    <div class="mt-2">实例开启 Web Search 且组织覆盖启用并提供密钥时：优先使用组织级 {{ webSearchProviderLabel }} API Key。</div>
+                    <div class="mt-1">实例开启 Web Search 但组织未覆盖时：回退到平台默认 Provider 与凭证。</div>
+                    <div class="mt-1">实例未开启 Web Search 时：不会额外写入 web_search 配置。</div>
                   </div>
                 </div>
               </div>
