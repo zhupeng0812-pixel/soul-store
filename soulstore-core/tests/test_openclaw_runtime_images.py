@@ -12,6 +12,14 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _assert_contains_in_order(content: str, *snippets: str) -> None:
+    position = -1
+    for snippet in snippets:
+        next_position = content.find(snippet, position + 1)
+        assert next_position != -1, f"Missing {snippet!r}"
+        position = next_position
+
+
 def test_openclaw_runtime_directories_exist():
     assert (DOCKER_ROOT / "base").exists()
     assert (DOCKER_ROOT / "devtools").exists()
@@ -125,10 +133,13 @@ def test_browser_dockerfile_installs_chromium_and_fonts():
 def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
     for name in ("base", "devtools", "browser"):
         content = _read(DOCKER_ROOT / name / "Dockerfile")
-        assert "COPY docker/openclaw/runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt" in content
-        assert "COPY docker/openclaw/rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh" in content
-        assert "RUN bash /tmp/rebuild-runtime-skills.sh /tmp/runtime-skill-whitelist.txt" in content
-        assert "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/" in content
+        _assert_contains_in_order(
+            content,
+            "COPY docker/openclaw/runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt",
+            "COPY docker/openclaw/rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh",
+            "RUN bash /tmp/rebuild-runtime-skills.sh /tmp/runtime-skill-whitelist.txt",
+            "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/",
+        )
 
 
 def test_smoke_scripts_exist():
