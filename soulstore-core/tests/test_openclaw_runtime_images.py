@@ -20,9 +20,18 @@ def _assert_contains_in_order(content: str, *snippets: str) -> None:
         position = next_position
 
 
+def _non_comment_lines(content: str) -> list[str]:
+    return [
+        line.strip()
+        for line in content.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
 def _assert_smoke_script_contract(content: str) -> None:
+    command_lines = "\n".join(_non_comment_lines(content))
     _assert_contains_in_order(
-        content,
+        command_lines,
         "test -d /app/skills/summarize",
         "test -f /app/skills/summarize/_meta.json",
         "grep -q 'steipete/tap/summarize' /app/skills/summarize/SKILL.md",
