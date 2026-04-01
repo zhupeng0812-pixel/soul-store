@@ -24,6 +24,7 @@ RUN bash /tmp/rebuild-runtime-skills.sh /tmp/runtime-skill-whitelist.txt
 
 COPY --chown=node:node openclaw-runtime-skills/ /app/skills/
 COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/
+RUN chmod -R u=rwX,go=rX /app/plugins/metaso
 
 USER node
 WORKDIR /app

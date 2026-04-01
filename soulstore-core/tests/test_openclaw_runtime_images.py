@@ -164,6 +164,17 @@ def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
         )
 
 
+def test_runtime_dockerfiles_normalize_metaso_plugin_permissions():
+    for name in ("base", "devtools", "browser"):
+        content = _read(DOCKER_ROOT / name / "Dockerfile")
+        _assert_contains_in_order(
+            content,
+            "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/",
+            "RUN chmod -R u=rwX,go=rX /app/plugins/metaso",
+            "USER node",
+        )
+
+
 def test_runtime_smoke_scripts_cover_expected_positive_and_negative_skills():
     for name in ("base", "devtools", "browser"):
         content = _read(DOCKER_ROOT / name / "smoke.sh")
