@@ -9,6 +9,25 @@
 - `openclaw-browser` -> `docker/openclaw/browser/Dockerfile`
 - `openclaw-ocr` -> 预留，暂未落地
 
+## 默认办公白名单 skill 集
+
+这三个 OpenClaw 运行时镜像默认只保留下面这组办公白名单 skill：
+
+- `coding-agent`
+- `github`
+- `gh-issues`
+- `healthcheck`
+- `session-logs`
+- `skill-creator`
+- `summarize`
+- `tmux`
+
+白名单重建逻辑会先清空 `/app/skills`，再按这份名单重建镜像里的技能目录，避免把上游镜像里不需要的 skill 一并带进来。
+
+## 非白名单 skill 的处理方式
+
+非白名单 skill 需要按需安装，不会默认进入这三个镜像。需要某个 skill 时，应在对应镜像或运行环境中显式安装，避免默认镜像膨胀并保留最小办公运行集。
+
 ## 构建顺序
 
 1. 先构建 `base`

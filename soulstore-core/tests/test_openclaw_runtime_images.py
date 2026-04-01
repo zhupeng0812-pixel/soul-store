@@ -142,6 +142,35 @@ def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
         )
 
 
+def test_runtime_smoke_scripts_cover_expected_positive_and_negative_skills():
+    for name in ("base", "devtools", "browser"):
+        content = _read(DOCKER_ROOT / name / "smoke.sh")
+        assert "summarize" in content
+        assert "metaso" in content
+        assert "apple-notes" in content
+        assert "spotify-player" in content
+        assert "test ! -d /app/skills/apple-notes" in content
+        assert "test ! -d /app/skills/spotify-player" in content
+        assert "test -d /app/skills/summarize" in content
+
+
+def test_openclaw_readme_states_default_whitelist_and_on_demand_skills():
+    content = _read(DOCKER_ROOT / "README.md")
+    assert "默认办公白名单" in content
+    assert "coding-agent" in content
+    assert "github" in content
+    assert "gh-issues" in content
+    assert "healthcheck" in content
+    assert "session-logs" in content
+    assert "skill-creator" in content
+    assert "summarize" in content
+    assert "tmux" in content
+    assert "非白名单 skill" in content
+    assert "按需安装" in content
+    assert "apple-notes" not in content
+    assert "spotify-player" not in content
+
+
 def test_smoke_scripts_exist():
     assert (DOCKER_ROOT / "base" / "smoke.sh").exists()
     assert (DOCKER_ROOT / "devtools" / "smoke.sh").exists()
