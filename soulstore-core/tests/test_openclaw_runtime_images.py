@@ -53,12 +53,41 @@ def test_runtime_whitelist_assets_exist_and_include_expected_skills():
         "tmux",
     ]
 
-    script = _read(DOCKER_ROOT / "rebuild-runtime-skills.sh")
-    assert "runtime-skill-whitelist.txt" in script
-    assert 'TARGET_ROOT="${4:-/app/skills}"' in script
-    assert 'rm -rf "${TARGET_ROOT}"' in script
-    assert 'cp -a "${STAGING_ROOT}/." "${TARGET_ROOT}/"' in script
-    assert 'rm -rf "${STAGING_ROOT}"' in script
+    script_lines = [
+        line.strip()
+        for line in _read(DOCKER_ROOT / "rebuild-runtime-skills.sh").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert script_lines == [
+        "set -euo pipefail",
+        'WHITELIST_FILE="${1:-/tmp/runtime-skill-whitelist.txt}"',
+        'SOURCE_ROOT="${2:-/app/skills}"',
+        'STAGING_ROOT="${3:-/tmp/office-runtime-skills}"',
+        'TARGET_ROOT="${4:-/app/skills}"',
+        'rm -rf "${STAGING_ROOT}"',
+        'mkdir -p "${STAGING_ROOT}"',
+        'while IFS= read -r skill || [[ -n "${skill}" ]]; do',
+        '[[ -z "${skill}" ]] && continue',
+        'test -d "${SOURCE_ROOT}/${skill}"',
+        'cp -a "${SOURCE_ROOT}/${skill}" "${STAGING_ROOT}/${skill}"',
+        'done < "${WHITELIST_FILE}"',
+        'rm -rf "${TARGET_ROOT}"',
+        'mkdir -p "${TARGET_ROOT}"',
+        'cp -a "${STAGING_ROOT}/." "${TARGET_ROOT}/"',
+        'rm -rf "${STAGING_ROOT}"',
+    ]
+
+    staging_removals = [
+        index for index, line in enumerate(script_lines) if line == 'rm -rf "${STAGING_ROOT}"'
+    ]
+    assert len(staging_removals) == 2
+
+    source_to_staging = script_lines.index('cp -a "${SOURCE_ROOT}/${skill}" "${STAGING_ROOT}/${skill}"')
+    remove_target = script_lines.index('rm -rf "${TARGET_ROOT}"')
+    copy_target = script_lines.index('cp -a "${STAGING_ROOT}/." "${TARGET_ROOT}/"')
+
+    assert staging_removals[0] < source_to_staging
+    assert source_to_staging < remove_target < copy_target < staging_removals[-1]
 
 
 def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():

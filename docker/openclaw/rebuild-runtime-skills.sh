@@ -15,7 +15,6 @@ while IFS= read -r skill || [[ -n "${skill}" ]]; do
   cp -a "${SOURCE_ROOT}/${skill}" "${STAGING_ROOT}/${skill}"
 done < "${WHITELIST_FILE}"
 
-# Contract anchor: rm -rf /app/skills
 rm -rf "${TARGET_ROOT}"
 mkdir -p "${TARGET_ROOT}"
 cp -a "${STAGING_ROOT}/." "${TARGET_ROOT}/"
