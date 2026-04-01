@@ -20,6 +20,19 @@ def _assert_contains_in_order(content: str, *snippets: str) -> None:
         position = next_position
 
 
+def _assert_smoke_script_contract(content: str) -> None:
+    _assert_contains_in_order(
+        content,
+        "test -d /app/skills/summarize",
+        "test -f /app/skills/summarize/_meta.json",
+        "grep -q 'steipete/tap/summarize' /app/skills/summarize/SKILL.md",
+        "test ! -d /app/skills/apple-notes",
+        "test ! -d /app/skills/spotify-player",
+        "test -f /app/plugins/metaso/openclaw.plugin.json",
+        'openclaw plugins list --json | grep -q \'"metaso"\'',
+    )
+
+
 def test_openclaw_runtime_directories_exist():
     assert (DOCKER_ROOT / "base").exists()
     assert (DOCKER_ROOT / "devtools").exists()
@@ -145,13 +158,7 @@ def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
 def test_runtime_smoke_scripts_cover_expected_positive_and_negative_skills():
     for name in ("base", "devtools", "browser"):
         content = _read(DOCKER_ROOT / name / "smoke.sh")
-        assert "summarize" in content
-        assert "metaso" in content
-        assert "apple-notes" in content
-        assert "spotify-player" in content
-        assert "test ! -d /app/skills/apple-notes" in content
-        assert "test ! -d /app/skills/spotify-player" in content
-        assert "test -d /app/skills/summarize" in content
+        _assert_smoke_script_contract(content)
 
 
 def test_openclaw_readme_states_default_whitelist_and_on_demand_skills():
