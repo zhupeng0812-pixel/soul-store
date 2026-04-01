@@ -1,0 +1,8 @@
+coding-agent
+github
+gh-issues
+healthcheck
+session-logs
+skill-creator
+summarize
+tmux

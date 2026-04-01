@@ -158,6 +158,47 @@ def test_root_context_assets_exist_and_match_docker_openclaw_assets():
     ) == _read(METASO_PLUGIN_ROOT / "src" / "metaso-web-search-provider.ts")
 
 
+def test_image_subdir_context_assets_exist_and_match_shared_assets():
+    for image in ("base", "devtools", "browser"):
+        image_root = DOCKER_ROOT / image
+        image_runtime_skills_root = image_root / "runtime-skills"
+        image_metaso_plugin_root = image_root / "plugins" / "metaso"
+
+        assert (image_root / "runtime-skill-whitelist.txt").exists()
+        assert (image_root / "rebuild-runtime-skills.sh").exists()
+        assert (image_runtime_skills_root / "summarize" / "SKILL.md").exists()
+        assert (image_runtime_skills_root / "summarize" / "_meta.json").exists()
+        assert (image_metaso_plugin_root / "package.json").exists()
+        assert (image_metaso_plugin_root / "openclaw.plugin.json").exists()
+        assert (image_metaso_plugin_root / "index.ts").exists()
+        assert (image_metaso_plugin_root / "src" / "metaso-web-search-provider.ts").exists()
+
+        assert _read(image_root / "runtime-skill-whitelist.txt") == _read(
+            DOCKER_ROOT / "runtime-skill-whitelist.txt"
+        )
+        assert _read(image_root / "rebuild-runtime-skills.sh") == _read(
+            DOCKER_ROOT / "rebuild-runtime-skills.sh"
+        )
+        assert _read(image_runtime_skills_root / "summarize" / "SKILL.md") == _read(
+            RUNTIME_SKILLS_ROOT / "summarize" / "SKILL.md"
+        )
+        assert _read(image_runtime_skills_root / "summarize" / "_meta.json") == _read(
+            RUNTIME_SKILLS_ROOT / "summarize" / "_meta.json"
+        )
+        assert _read(image_metaso_plugin_root / "package.json") == _read(
+            METASO_PLUGIN_ROOT / "package.json"
+        )
+        assert _read(image_metaso_plugin_root / "openclaw.plugin.json") == _read(
+            METASO_PLUGIN_ROOT / "openclaw.plugin.json"
+        )
+        assert _read(image_metaso_plugin_root / "index.ts") == _read(
+            METASO_PLUGIN_ROOT / "index.ts"
+        )
+        assert _read(
+            image_metaso_plugin_root / "src" / "metaso-web-search-provider.ts"
+        ) == _read(METASO_PLUGIN_ROOT / "src" / "metaso-web-search-provider.ts")
+
+
 def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
     content = _read(DOCKER_ROOT / "base" / "Dockerfile")
     assert "ARG OPENCLAW_UPSTREAM_IMAGE=" in content
@@ -275,9 +316,13 @@ def test_readme_records_repo_mapping_and_ocr_deferred():
 def test_readme_documents_docker_openclaw_as_build_context():
     content = _read(DOCKER_ROOT / "README.md")
     assert "当前 ACR 自动构建实际使用的口径" in content
+    assert "各镜像子目录自身" in content
     assert "docker build -f docker/openclaw/base/Dockerfile -t soulstore/openclaw-base:local ." in content
     assert "docker build -f docker/openclaw/devtools/Dockerfile -t soulstore/openclaw-devtools:local ." in content
     assert "docker build -f docker/openclaw/browser/Dockerfile -t soulstore/openclaw-browser:local ." in content
     assert "docker build -f docker/openclaw/base/Dockerfile -t soulstore/openclaw-base:local docker/openclaw" in content
     assert "docker build -f docker/openclaw/devtools/Dockerfile -t soulstore/openclaw-devtools:local docker/openclaw" in content
     assert "docker build -f docker/openclaw/browser/Dockerfile -t soulstore/openclaw-browser:local docker/openclaw" in content
+    assert "cd docker/openclaw/base && docker build -f Dockerfile -t soulstore/openclaw-base:local ." in content
+    assert "cd docker/openclaw/devtools && docker build -f Dockerfile -t soulstore/openclaw-devtools:local ." in content
+    assert "cd docker/openclaw/browser && docker build -f Dockerfile -t soulstore/openclaw-browser:local ." in content
