@@ -1,0 +1,35 @@
+{
+  "id": "metaso",
+  "providerAuthEnvVars": {
+    "metaso": ["METASO_API_KEY"]
+  },
+  "uiHints": {
+    "webSearch.apiKey": {
+      "label": "Metaso API Key",
+      "help": "Metaso Search API key (fallback: METASO_API_KEY env var).",
+      "sensitive": true,
+      "placeholder": "your-metaso-api-key"
+    }
+  },
+  "contracts": {
+    "webSearchProviders": ["metaso"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "webSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "type": ["string", "object"]
+          },
+          "baseUrl": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

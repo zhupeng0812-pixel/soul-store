@@ -50,7 +50,14 @@
 
 当前打包方式不是在本地手工构建，而是通过新建并推送命名符合规则的 Git 分支，触发对应仓库的 ACR 自动构建。
 
-这些镜像当前统一以 `docker/openclaw` 作为构建上下文。也就是说，Dockerfile 内的 `COPY` 路径都相对于 `docker/openclaw` 目录解析，而不是仓库根目录解析。
+这些镜像当前兼容两种构建上下文：
+
+- 仓库根目录 `.`：
+  这是当前 ACR 自动构建实际使用的口径。
+- `docker/openclaw`：
+  这是本地做快速单镜像验证时也常用的口径。
+
+因此，Dockerfile 里引用的白名单、脚本、runtime skill 和 `metaso` 插件资源，既在 `docker/openclaw` 下保留了一份自包含副本，也在仓库根保留了一份镜像构建副本，避免 ACR 与本地验证因为上下文差异再次失败。
 
 分支规则如下：
 
@@ -78,15 +85,23 @@
 - `openclaw-base`
   - Dockerfile: `docker/openclaw/base/Dockerfile`
   - 可选 build arg: `OPENCLAW_UPSTREAM_IMAGE`
-  - Build context: `docker/openclaw`
+  - Build context: `.` 或 `docker/openclaw`
 - `openclaw-devtools`
   - Dockerfile: `docker/openclaw/devtools/Dockerfile`
-  - Build context: `docker/openclaw`
+  - Build context: `.` 或 `docker/openclaw`
 - `openclaw-browser`
   - Dockerfile: `docker/openclaw/browser/Dockerfile`
-  - Build context: `docker/openclaw`
+  - Build context: `.` 或 `docker/openclaw`
 
-本地验证时也应使用相同口径，例如：
+本地验证时可以直接按 ACR 口径从仓库根构建：
+
+```bash
+docker build -f docker/openclaw/base/Dockerfile -t soulstore/openclaw-base:local .
+docker build -f docker/openclaw/devtools/Dockerfile -t soulstore/openclaw-devtools:local .
+docker build -f docker/openclaw/browser/Dockerfile -t soulstore/openclaw-browser:local .
+```
+
+如果只想快速验证 `docker/openclaw` 子目录内的自包含资产，也可以这样构建：
 
 ```bash
 docker build -f docker/openclaw/base/Dockerfile -t soulstore/openclaw-base:local docker/openclaw
