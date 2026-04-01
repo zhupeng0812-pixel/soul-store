@@ -40,6 +40,24 @@ def test_summarize_runtime_skill_matches_official_clawhub_bundle():
     assert meta["version"] == "1.0.0"
 
 
+def test_runtime_whitelist_assets_exist_and_include_expected_skills():
+    whitelist = _read(DOCKER_ROOT / "runtime-skill-whitelist.txt").splitlines()
+    assert whitelist == [
+        "coding-agent",
+        "github",
+        "gh-issues",
+        "healthcheck",
+        "session-logs",
+        "skill-creator",
+        "summarize",
+        "tmux",
+    ]
+
+    script = _read(DOCKER_ROOT / "rebuild-runtime-skills.sh")
+    assert "runtime-skill-whitelist.txt" in script
+    assert "rm -rf /app/skills" in script
+
+
 def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
     content = _read(DOCKER_ROOT / "base" / "Dockerfile")
     assert "ARG OPENCLAW_UPSTREAM_IMAGE=" in content
