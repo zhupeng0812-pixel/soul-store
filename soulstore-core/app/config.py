@@ -109,7 +109,9 @@ class Settings(BaseSettings):
     openclaw_diagnostics_export_metrics: bool = True
     openclaw_diagnostics_export_logs: bool = True
     openclaw_diagnostics_sample_rate: float = 1.0
-    openclaw_web_search_provider: str = "kimi"
+    openclaw_web_search_provider: str = "metaso"
+    openclaw_web_search_metaso_api_key: str = ""
+    openclaw_web_search_metaso_base_url: str = "https://metaso.cn"
     openclaw_web_search_moonshot_api_key: str = ""
     openclaw_web_search_moonshot_base_url: str = ""
     openclaw_web_search_moonshot_model: str = ""

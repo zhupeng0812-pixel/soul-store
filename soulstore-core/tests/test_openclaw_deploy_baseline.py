@@ -126,7 +126,7 @@ def test_generate_openclaw_config_omits_web_search_by_default():
     assert "web" not in config["tools"]
 
 
-def test_generate_openclaw_config_includes_kimi_web_search_when_enabled():
+def test_generate_openclaw_config_includes_metaso_web_search_when_enabled():
     instance = _make_instance(
         provision={
             "openclaw_settings": {
@@ -142,25 +142,25 @@ def test_generate_openclaw_config_includes_kimi_web_search_when_enabled():
         "ws://core.example/api/v1/bridge/ws",
         instance_models=None,
         web_search_config=deploy_service.org_web_search_svc.ResolvedOpenClawWebSearchConfig(
-            provider="kimi",
-            plugin_id="moonshot",
-            api_env_name="MOONSHOT_API_KEY",
-            api_key="kimi-org-key",
-            base_url="https://api.moonshot.cn/v1",
-            model="moonshot-v1-128k",
+            provider="metaso",
+            plugin_id="metaso",
+            api_env_name="METASO_API_KEY",
+            api_key="metaso-org-key",
+            base_url="https://metaso.cn",
+            model=None,
             source="org",
         ),
     )
 
     assert config["tools"]["web"]["search"] == {
         "enabled": True,
-        "provider": "kimi",
+        "provider": "metaso",
     }
-    assert "moonshot" in config["plugins"]["allow"]
-    assert config["plugins"]["entries"]["moonshot"]["config"]["webSearch"] == {
-        "apiKey": "${MOONSHOT_API_KEY}",
-        "baseUrl": "https://api.moonshot.cn/v1",
-        "model": "moonshot-v1-128k",
+    assert "/app/plugins/metaso" in config["plugins"]["load"]["paths"]
+    assert "metaso" in config["plugins"]["allow"]
+    assert config["plugins"]["entries"]["metaso"]["config"]["webSearch"] == {
+        "apiKey": "${METASO_API_KEY}",
+        "baseUrl": "https://metaso.cn",
     }
 
 
@@ -256,19 +256,18 @@ def test_build_runtime_config_artifacts_merges_generated_seed_env_placeholders()
             "web": {
                 "search": {
                     "enabled": True,
-                    "provider": "kimi",
+                    "provider": "metaso",
                 }
             }
         },
         "plugins": {
-            "allow": ["moonshot"],
+            "allow": ["metaso"],
             "entries": {
-                "moonshot": {
+                "metaso": {
                     "config": {
                         "webSearch": {
-                            "apiKey": "${MOONSHOT_API_KEY}",
-                            "baseUrl": "https://api.moonshot.cn/v1",
-                            "model": "moonshot-v1-128k",
+                            "apiKey": "${METASO_API_KEY}",
+                            "baseUrl": "https://metaso.cn",
                         }
                     }
                 }
@@ -280,13 +279,12 @@ def test_build_runtime_config_artifacts_merges_generated_seed_env_placeholders()
         instance,
         config,
         "generated",
-        seed_runtime_env={"MOONSHOT_API_KEY": "org-kimi-key"},
+        seed_runtime_env={"METASO_API_KEY": "org-metaso-key"},
     )
 
-    assert runtime_env["MOONSHOT_API_KEY"] == "org-kimi-key"
-    assert runtime_config["plugins"]["entries"]["moonshot"]["config"]["webSearch"]["apiKey"] == "${MOONSHOT_API_KEY}"
-    assert runtime_config["plugins"]["entries"]["moonshot"]["config"]["webSearch"]["baseUrl"] == "https://api.moonshot.cn/v1"
-    assert runtime_config["plugins"]["entries"]["moonshot"]["config"]["webSearch"]["model"] == "moonshot-v1-128k"
+    assert runtime_env["METASO_API_KEY"] == "org-metaso-key"
+    assert runtime_config["plugins"]["entries"]["metaso"]["config"]["webSearch"]["apiKey"] == "${METASO_API_KEY}"
+    assert runtime_config["plugins"]["entries"]["metaso"]["config"]["webSearch"]["baseUrl"] == "https://metaso.cn"
 
 
 def test_build_channel_plugin_bootstrap_config_strips_external_plugin_refs():
@@ -1121,12 +1119,12 @@ async def test_create_openclaw_instance_persists_runtime_settings_into_generated
             "ws://core.example/api/v1/bridge/ws",
             instance_models=None,
             web_search_config=deploy_service.org_web_search_svc.ResolvedOpenClawWebSearchConfig(
-                provider="kimi",
-                plugin_id="moonshot",
-                api_env_name="MOONSHOT_API_KEY",
-                api_key="platform-kimi-key",
-                base_url="https://api.moonshot.cn/v1",
-                model="moonshot-v1-128k",
+                provider="metaso",
+                plugin_id="metaso",
+                api_env_name="METASO_API_KEY",
+                api_key="platform-metaso-key",
+                base_url="https://metaso.cn",
+                model=None,
                 source="platform",
             ),
         )
@@ -1134,13 +1132,13 @@ async def test_create_openclaw_instance_persists_runtime_settings_into_generated
     assert config["browser"]["enabled"] is False
     assert config["tools"]["web"]["search"] == {
         "enabled": True,
-        "provider": "kimi",
+        "provider": "metaso",
     }
-    assert "moonshot" in config["plugins"]["allow"]
-    assert config["plugins"]["entries"]["moonshot"]["config"]["webSearch"] == {
-        "apiKey": "${MOONSHOT_API_KEY}",
-        "baseUrl": "https://api.moonshot.cn/v1",
-        "model": "moonshot-v1-128k",
+    assert "/app/plugins/metaso" in config["plugins"]["load"]["paths"]
+    assert "metaso" in config["plugins"]["allow"]
+    assert config["plugins"]["entries"]["metaso"]["config"]["webSearch"] == {
+        "apiKey": "${METASO_API_KEY}",
+        "baseUrl": "https://metaso.cn",
     }
 
 
@@ -1169,25 +1167,25 @@ async def test_patch_kimi_web_search_enabled_persists_into_generated_openclaw_co
             "ws://core.example/api/v1/bridge/ws",
             instance_models=None,
             web_search_config=deploy_service.org_web_search_svc.ResolvedOpenClawWebSearchConfig(
-                provider="kimi",
-                plugin_id="moonshot",
-                api_env_name="MOONSHOT_API_KEY",
-                api_key="platform-kimi-key",
-                base_url="https://api.moonshot.cn/v1",
-                model="moonshot-v1-128k",
+                provider="metaso",
+                plugin_id="metaso",
+                api_env_name="METASO_API_KEY",
+                api_key="platform-metaso-key",
+                base_url="https://metaso.cn",
+                model=None,
                 source="platform",
             ),
         )
 
     assert config["tools"]["web"]["search"] == {
         "enabled": True,
-        "provider": "kimi",
+        "provider": "metaso",
     }
-    assert "moonshot" in config["plugins"]["allow"]
-    assert config["plugins"]["entries"]["moonshot"]["config"]["webSearch"] == {
-        "apiKey": "${MOONSHOT_API_KEY}",
-        "baseUrl": "https://api.moonshot.cn/v1",
-        "model": "moonshot-v1-128k",
+    assert "/app/plugins/metaso" in config["plugins"]["load"]["paths"]
+    assert "metaso" in config["plugins"]["allow"]
+    assert config["plugins"]["entries"]["metaso"]["config"]["webSearch"] == {
+        "apiKey": "${METASO_API_KEY}",
+        "baseUrl": "https://metaso.cn",
     }
 
 

@@ -12,11 +12,13 @@ services:
       TERM: xterm-256color
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      METASO_API_KEY: ${METASO_API_KEY:-}
 
     volumes:
       - ./data/config:/home/node/.openclaw
       - ./data/workspace:/home/node/.openclaw/workspace
       - ../soul-bridge-plugin/dist:/app/plugins/soul-bridge:ro
+      - ../docker/openclaw/plugins/metaso:/app/plugins/metaso:ro
 
     ports:
       - "127.0.0.1:${OPENCLAW_GATEWAY_PORT:-18789}:18789"
