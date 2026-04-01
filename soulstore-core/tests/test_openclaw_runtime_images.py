@@ -55,7 +55,10 @@ def test_runtime_whitelist_assets_exist_and_include_expected_skills():
 
     script = _read(DOCKER_ROOT / "rebuild-runtime-skills.sh")
     assert "runtime-skill-whitelist.txt" in script
-    assert "rm -rf /app/skills" in script
+    assert 'TARGET_ROOT="${4:-/app/skills}"' in script
+    assert 'rm -rf "${TARGET_ROOT}"' in script
+    assert 'cp -a "${STAGING_ROOT}/." "${TARGET_ROOT}/"' in script
+    assert 'rm -rf "${STAGING_ROOT}"' in script
 
 
 def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
