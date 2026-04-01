@@ -121,6 +121,16 @@ def test_browser_dockerfile_installs_chromium_and_fonts():
     assert "@steipete/summarize@" in content
     assert "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/" in content
 
+
+def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
+    for name in ("base", "devtools", "browser"):
+        content = _read(DOCKER_ROOT / name / "Dockerfile")
+        assert "COPY docker/openclaw/runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt" in content
+        assert "COPY docker/openclaw/rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh" in content
+        assert "RUN bash /tmp/rebuild-runtime-skills.sh /tmp/runtime-skill-whitelist.txt" in content
+        assert "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/" in content
+
+
 def test_smoke_scripts_exist():
     assert (DOCKER_ROOT / "base" / "smoke.sh").exists()
     assert (DOCKER_ROOT / "devtools" / "smoke.sh").exists()
