@@ -1,4 +1,4 @@
-FROM ghcr.io/openclaw/openclaw:latest
+FROM ghcr.io/openclaw/openclaw@sha256:05f1a6f1c2fa6abde75a64a99e465b16c62a95579173416fdee97045fc0f48e0
 
 USER root
 
@@ -17,13 +17,13 @@ RUN apt-get update \
         zip \
     && rm -rf /var/lib/apt/lists/*
 
-COPY docker/openclaw/runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt
-COPY docker/openclaw/rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh
+COPY runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt
+COPY rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh
 
 RUN bash /tmp/rebuild-runtime-skills.sh /tmp/runtime-skill-whitelist.txt
 
-COPY --chown=node:node openclaw-runtime-skills/ /app/skills/
-COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/
+COPY --chown=node:node runtime-skills/ /app/skills/
+COPY --chown=node:node plugins/metaso/ /app/plugins/metaso/
 RUN chmod -R u=rwX,go=rX /app/plugins/metaso
 
 USER node

@@ -4,7 +4,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 DOCKER_ROOT = PROJECT_ROOT / "docker" / "openclaw"
-RUNTIME_SKILLS_ROOT = PROJECT_ROOT / "openclaw-runtime-skills"
+RUNTIME_SKILLS_ROOT = DOCKER_ROOT / "runtime-skills"
 METASO_PLUGIN_ROOT = DOCKER_ROOT / "plugins" / "metaso"
 
 
@@ -124,7 +124,7 @@ def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
     content = _read(DOCKER_ROOT / "base" / "Dockerfile")
     assert "ARG OPENCLAW_UPSTREAM_IMAGE=" in content
     assert "FROM ${OPENCLAW_UPSTREAM_IMAGE}" in content
-    assert "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/" in content
+    assert "COPY --chown=node:node plugins/metaso/ /app/plugins/metaso/" in content
     assert "openclaw plugins install -l /app/plugins/metaso" in content
     assert "USER root" in content
     assert "USER node" in content
@@ -132,8 +132,8 @@ def test_base_dockerfile_uses_upstream_arg_and_restores_node_user():
 
 def test_devtools_dockerfile_installs_required_binaries():
     content = _read(DOCKER_ROOT / "devtools" / "Dockerfile")
-    assert "FROM ghcr.io/openclaw/openclaw:latest" in content
-    assert "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/" in content
+    assert "FROM ghcr.io/openclaw/openclaw@sha256:05f1a6f1c2fa6abde75a64a99e465b16c62a95579173416fdee97045fc0f48e0" in content
+    assert "COPY --chown=node:node plugins/metaso/ /app/plugins/metaso/" in content
     assert "openclaw plugins install -l /app/plugins/metaso" in content
     for package in ("git", "curl", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
         assert package in content
@@ -141,15 +141,15 @@ def test_devtools_dockerfile_installs_required_binaries():
 
 def test_browser_dockerfile_installs_chromium_and_fonts():
     content = _read(DOCKER_ROOT / "browser" / "Dockerfile")
-    assert "FROM ghcr.io/openclaw/openclaw:latest" in content
-    assert "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/" in content
+    assert "FROM ghcr.io/openclaw/openclaw@sha256:05f1a6f1c2fa6abde75a64a99e465b16c62a95579173416fdee97045fc0f48e0" in content
+    assert "COPY --chown=node:node plugins/metaso/ /app/plugins/metaso/" in content
     assert "openclaw plugins install -l /app/plugins/metaso" in content
     for package in ("chromium", "fonts-noto-cjk", "fonts-noto-color-emoji", "fonts-liberation"):
         assert package in content
     for package in ("git", "jq", "ripgrep", "python3", "zip", "unzip", "procps"):
         assert package in content
     assert "@steipete/summarize@" in content
-    assert "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/" in content
+    assert "COPY --chown=node:node runtime-skills/ /app/skills/" in content
 
 
 def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
@@ -157,10 +157,10 @@ def test_runtime_dockerfiles_use_shared_whitelist_rebuild():
         content = _read(DOCKER_ROOT / name / "Dockerfile")
         _assert_contains_in_order(
             content,
-            "COPY docker/openclaw/runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt",
-            "COPY docker/openclaw/rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh",
+            "COPY runtime-skill-whitelist.txt /tmp/runtime-skill-whitelist.txt",
+            "COPY rebuild-runtime-skills.sh /tmp/rebuild-runtime-skills.sh",
             "RUN bash /tmp/rebuild-runtime-skills.sh /tmp/runtime-skill-whitelist.txt",
-            "COPY --chown=node:node openclaw-runtime-skills/ /app/skills/",
+            "COPY --chown=node:node runtime-skills/ /app/skills/",
         )
 
 
@@ -169,7 +169,7 @@ def test_runtime_dockerfiles_normalize_metaso_plugin_permissions():
         content = _read(DOCKER_ROOT / name / "Dockerfile")
         _assert_contains_in_order(
             content,
-            "COPY --chown=node:node docker/openclaw/plugins/metaso/ /app/plugins/metaso/",
+            "COPY --chown=node:node plugins/metaso/ /app/plugins/metaso/",
             "RUN chmod -R u=rwX,go=rX /app/plugins/metaso",
             "USER node",
         )
@@ -232,3 +232,10 @@ def test_readme_records_repo_mapping_and_ocr_deferred():
     assert "openclaw-ocr" in content
     assert "openclaw-browser-(?<imageTag>[A-Za-z0-9._-]+)" in content
     assert "预留，暂未落地" in content
+
+
+def test_readme_documents_docker_openclaw_as_build_context():
+    content = _read(DOCKER_ROOT / "README.md")
+    assert "docker build -f docker/openclaw/base/Dockerfile -t soulstore/openclaw-base:local docker/openclaw" in content
+    assert "docker build -f docker/openclaw/devtools/Dockerfile -t soulstore/openclaw-devtools:local docker/openclaw" in content
+    assert "docker build -f docker/openclaw/browser/Dockerfile -t soulstore/openclaw-browser:local docker/openclaw" in content

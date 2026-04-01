@@ -50,6 +50,8 @@
 
 当前打包方式不是在本地手工构建，而是通过新建并推送命名符合规则的 Git 分支，触发对应仓库的 ACR 自动构建。
 
+这些镜像当前统一以 `docker/openclaw` 作为构建上下文。也就是说，Dockerfile 内的 `COPY` 路径都相对于 `docker/openclaw` 目录解析，而不是仓库根目录解析。
+
 分支规则如下：
 
 1. `openclaw-base-(?<imageTag>[A-Za-z0-9._-]+)`
@@ -76,10 +78,21 @@
 - `openclaw-base`
   - Dockerfile: `docker/openclaw/base/Dockerfile`
   - 可选 build arg: `OPENCLAW_UPSTREAM_IMAGE`
+  - Build context: `docker/openclaw`
 - `openclaw-devtools`
   - Dockerfile: `docker/openclaw/devtools/Dockerfile`
+  - Build context: `docker/openclaw`
 - `openclaw-browser`
   - Dockerfile: `docker/openclaw/browser/Dockerfile`
+  - Build context: `docker/openclaw`
+
+本地验证时也应使用相同口径，例如：
+
+```bash
+docker build -f docker/openclaw/base/Dockerfile -t soulstore/openclaw-base:local docker/openclaw
+docker build -f docker/openclaw/devtools/Dockerfile -t soulstore/openclaw-devtools:local docker/openclaw
+docker build -f docker/openclaw/browser/Dockerfile -t soulstore/openclaw-browser:local docker/openclaw
+```
 
 ## Smoke Tests
 
