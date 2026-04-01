@@ -1,0 +1,31 @@
+{
+  "name": "@soulstore/metaso-provider",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenClaw Metaso web_search provider scaffold",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && cp openclaw.plugin.json dist/",
+    "dev": "tsc --watch",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.3.24-beta.2"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.28"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.11",
+    "openclaw": "2026.3.23-2",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}
