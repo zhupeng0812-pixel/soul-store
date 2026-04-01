@@ -220,10 +220,12 @@ function updateEnvDraft(key: string, value: string) {
             <div class="skill-detail-section-title">环境变量</div>
             <div v-for="env in envRows" :key="env.key" class="skill-env-row">
               <div class="skill-env-meta">
-                <div class="skill-env-key">{{ env.label }}</div>
-                <div v-if="env.label !== env.key" class="skill-env-raw-key">{{ env.key }}</div>
-                <div v-if="env.description" class="skill-env-description">{{ env.description }}</div>
-                <a
+                <div class="skill-env-key"><span>{{ env.label }}</span>
+                 
+                <div class="skill-env-state">
+                  {{ env.hasValue ? (env.masked || '已配置') : '未配置' }}
+                    <a
+                    style="margin-left: 10px;"
                   v-if="env.helpUrl"
                   class="skill-env-link"
                   :href="env.helpUrl"
@@ -232,9 +234,10 @@ function updateEnvDraft(key: string, value: string) {
                 >
                   获取方式
                 </a>
-                <div class="skill-env-state">
-                  {{ env.hasValue ? (env.masked || '已配置') : '未配置' }}
                 </div>
+              
+              </div>
+               
               </div>
               <div class="skill-env-actions">
                 <NInput
@@ -263,6 +266,7 @@ function updateEnvDraft(key: string, value: string) {
                 >
                   清空
                 </NButton>
+                <div v-if="env.description" class="skill-env-description">{{ env.description }}</div>
               </div>
             </div>
           </section>
