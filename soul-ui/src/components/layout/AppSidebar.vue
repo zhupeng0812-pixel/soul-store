@@ -354,14 +354,12 @@ function handleUpdateValue(key: string) {
         ←
       </NButton>
     </div>
-    <div class="flex-1 min-h-0">
+    <div class="sidebar-scroll flex-1 min-h-0 overflow-y-auto">
       <NMenu
         :value="activeKey"
         :options="(menuOptions as any)"
         :collapsed="collapsed"
         :collapsed-width="64"
-        class="h-full overflow-auto"
-        style="height: 100%"
         @update:value="handleUpdateValue"
       />
     </div>
@@ -372,5 +370,31 @@ function handleUpdateValue(key: string) {
 .sidebar-icon {
   font-size: 1.1rem;
   line-height: 1;
+}
+
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 0.2s;
+}
+.sidebar-scroll:hover {
+  scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
+}
+.sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+.sidebar-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15);
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.25);
 }
 </style>
